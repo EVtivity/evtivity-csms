@@ -1,10 +1,11 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { isDeploymentSetting } from '../../../../scripts/lib/setting-ownership.mjs';
+import { REMOVED_UNUSED_SEED_SETTING_KEYS } from '../seed-settings.js';
 
 const root = resolve(import.meta.dirname, '../..');
 const migrationsDir = resolve(root, 'src/migrations');
@@ -29,7 +30,10 @@ function migrationSettingKeys(): Set<string> {
   return keys;
 }
 
-const movedKeys = helmKeys.filter((key) => !isDeploymentSetting(key));
+// Settings removed since that chart have no default any more.
+const movedKeys = helmKeys.filter(
+  (key) => !isDeploymentSetting(key) && !REMOVED_UNUSED_SEED_SETTING_KEYS.has(key),
+);
 
 describe('settings the dashboard owns', () => {
   it('the Helm key list holds the moved groups', () => {
@@ -53,5 +57,14 @@ describe('settings the dashboard owns', () => {
     const seed = readFileSync(resolve(root, 'src/seed.ts'), 'utf-8');
     expect(movedKeys.filter((key) => !(key in settings))).toEqual([]);
     expect(movedKeys.filter((key) => !seed.includes(`'${key}'`))).toEqual([]);
+  });
+
+  it('the seed defaults hold no removed setting', () => {
+    const { settings } = JSON.parse(
+      readFileSync(resolve(root, 'seed.config.default.json'), 'utf-8'),
+    ) as { settings: Record<string, unknown> };
+    const seed = readFileSync(resolve(root, 'src/seed.ts'), 'utf-8');
+    const removed = [...REMOVED_UNUSED_SEED_SETTING_KEYS.keys()];
+    expect(removed.filter((key) => key in settings || seed.includes(`'${key}'`))).toEqual([]);
   });
 });

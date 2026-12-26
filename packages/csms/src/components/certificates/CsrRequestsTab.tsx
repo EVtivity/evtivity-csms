@@ -1,8 +1,10 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { ColumnVisibilityToggle } from '@/components/ColumnVisibilityToggle';
+import { useColumnVisibility } from '@/hooks/use-column-visibility';
 import { useListSort } from '@/hooks/use-list-sort';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -32,24 +34,60 @@ import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { ListFilterBar } from '@/components/FilterBar';
+import type { ColumnMeta } from '@/lib/column-visibility';
 import { certificateStatusVariant } from '@/lib/status-variants';
 import { Textarea } from '@/components/ui/textarea';
 import { EmptyState } from '@/components/ui/content-state';
 import { FormField } from '@/components/ui/form-field';
+import { EntityLink } from '@/components/entity-link';
+import { CopyButton } from '@/components/ui/copy-button';
+import { DownloadButton } from '@/components/download-button';
+import { ViewIconButton } from '@/components/view-icon-button';
+import { saveTextFile } from '@/lib/recovery-codes-file';
 
 /** The sort keys of `GET /v1/pnc/csr-requests` (the API list sort definition in `lib/sorts/`). */
 const CSR_SORT_KEYS = ['certificateType', 'status', 'createdAt', 'source'] as const;
 
+export const CSR_COLUMNS: ColumnMeta[] = [
+  {
+    key: 'station',
+    label: 'pnc.station',
+    defaultVisible: true,
+    defaultVisibleMobile: true,
+    alwaysVisible: true,
+  },
+  { key: 'status', label: 'common.status', defaultVisible: true, defaultVisibleMobile: true },
+  { key: 'subject', label: 'pnc.subject', defaultVisible: true, defaultVisibleMobile: false },
+  {
+    key: 'certificateType',
+    label: 'pnc.certificateType',
+    defaultVisible: true,
+    defaultVisibleMobile: false,
+  },
+  { key: 'createdAt', label: 'common.created', defaultVisible: true, defaultVisibleMobile: false },
+  { key: 'source', label: 'pnc.source', defaultVisible: false, defaultVisibleMobile: false },
+];
+
 interface CsrRequest {
   id: number;
   stationId: string | null;
+  stationOcppId: string | null;
+  subject: string | null;
+  csr: string;
   certificateType: string;
   status: string;
+  stationStatus: 'sent' | 'installed' | 'refused' | null;
+  stationStatusReason: string | null;
   providerReference: string | null;
   errorMessage: string | null;
   submittedAt: string | null;
   completedAt: string | null;
   createdAt: string;
+}
+
+/** Whether the operator can (again) sign the request: until the station installed its certificate. */
+function canSign(csr: CsrRequest): boolean {
+  return csr.status === 'pending' || (csr.status === 'signed' && csr.stationStatus !== 'installed');
 }
 
 export function CsrRequestsTab(): React.JSX.Element {
@@ -59,11 +97,13 @@ export function CsrRequestsTab(): React.JSX.Element {
   const canWriteCertificates = useHasPermission('certificates:write');
 
   const [csrStatusFilter, setCsrStatusFilter] = useState('');
+  const { visibility, setVisibility } = useColumnVisibility('csr-requests', CSR_COLUMNS);
 
   // Sign CSR dialog
   const [signOpen, setSignOpen] = useState(false);
   const [signCsrId, setSignCsrId] = useState<number | null>(null);
   const [signedChain, setSignedChain] = useState('');
+  const [viewed, setViewed] = useState<CsrRequest | null>(null);
 
   const csrSort = useListSort(CSR_SORT_KEYS);
   const csrParams = { ...(csrStatusFilter ? { status: csrStatusFilter } : {}), ...csrSort.params };
@@ -76,6 +116,7 @@ export function CsrRequestsTab(): React.JSX.Element {
   } = usePaginatedQuery<CsrRequest>('pnc-csr-requests', '/v1/pnc/csr-requests', csrParams);
 
   const signCsrMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: (body: { id: number | null; signedCertificateChain: string }) =>
       api.post(`/v1/pnc/csr-requests/${String(body.id)}/sign`, {
         signedCertificateChain: body.signedCertificateChain,
@@ -88,6 +129,7 @@ export function CsrRequestsTab(): React.JSX.Element {
   });
 
   const rejectCsrMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: (id: number) => api.post(`/v1/pnc/csr-requests/${String(id)}/reject`, {}),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['pnc-csr-requests'] });
@@ -122,6 +164,14 @@ export function CsrRequestsTab(): React.JSX.Element {
                   </Select>
                 }
                 activeCount={csrStatusFilter ? 1 : 0}
+                columns={
+                  <ColumnVisibilityToggle
+                    tableKey="csr-requests"
+                    columns={CSR_COLUMNS}
+                    visibility={visibility}
+                    onChange={setVisibility}
+                  />
+                }
               />
             }
           />
@@ -133,37 +183,79 @@ export function CsrRequestsTab(): React.JSX.Element {
                 <Table>
                   <TableHeader>
                     <TableRow>
-                      <SortableTableHead sortKey="certificateType" sort={csrSort}>
-                        {t('pnc.certificateType')}
-                      </SortableTableHead>
-                      <SortableTableHead sortKey="status" sort={csrSort}>
-                        {t('common.status')}
-                      </SortableTableHead>
-                      <SortableTableHead sortKey="createdAt" sort={csrSort}>
-                        {t('common.created')}
-                      </SortableTableHead>
-                      <SortableTableHead sortKey="source" sort={csrSort}>
-                        {t('pnc.source')}
-                      </SortableTableHead>
+                      <TableHead>{t('pnc.station')}</TableHead>
+                      {visibility['status'] === true && (
+                        <SortableTableHead sortKey="status" sort={csrSort}>
+                          {t('common.status')}
+                        </SortableTableHead>
+                      )}
+                      {visibility['subject'] === true && <TableHead>{t('pnc.subject')}</TableHead>}
+                      {visibility['certificateType'] === true && (
+                        <SortableTableHead sortKey="certificateType" sort={csrSort}>
+                          {t('pnc.certificateType')}
+                        </SortableTableHead>
+                      )}
+                      {visibility['createdAt'] === true && (
+                        <SortableTableHead sortKey="createdAt" sort={csrSort}>
+                          {t('common.created')}
+                        </SortableTableHead>
+                      )}
+                      {visibility['source'] === true && (
+                        <SortableTableHead sortKey="source" sort={csrSort}>
+                          {t('pnc.source')}
+                        </SortableTableHead>
+                      )}
                       <TableHead />
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {csrRequests.map((csr) => (
                       <TableRow key={csr.id}>
-                        <TableCell>{csr.certificateType}</TableCell>
                         <TableCell>
-                          {
-                            <Badge variant={certificateStatusVariant(csr.status)}>
-                              {csr.status}
-                            </Badge>
-                          }
+                          {csr.stationId != null ? (
+                            <EntityLink
+                              to={`/stations/${csr.stationId}`}
+                              className="text-link hover:underline"
+                            >
+                              {csr.stationOcppId ?? t('common.unnamedStation')}
+                            </EntityLink>
+                          ) : (
+                            '-'
+                          )}
                         </TableCell>
-                        <TableCell>{formatDateTime(csr.createdAt, timezone)}</TableCell>
-                        <TableCell>{csr.providerReference ?? '-'}</TableCell>
+                        {visibility['status'] === true && (
+                          <TableCell>
+                            <CsrStatus csr={csr} />
+                          </TableCell>
+                        )}
+                        {visibility['subject'] === true && (
+                          <TableCell className="max-w-48 truncate" title={csr.subject ?? undefined}>
+                            {csr.subject ?? '-'}
+                          </TableCell>
+                        )}
+                        {visibility['certificateType'] === true && (
+                          <TableCell>
+                            {t(
+                              `pnc.certificateTypes.${csr.certificateType}` as 'pnc.certificateTypes.V2GRootCertificate',
+                              { defaultValue: csr.certificateType },
+                            )}
+                          </TableCell>
+                        )}
+                        {visibility['createdAt'] === true && (
+                          <TableCell>{formatDateTime(csr.createdAt, timezone)}</TableCell>
+                        )}
+                        {visibility['source'] === true && (
+                          <TableCell>{csr.providerReference ?? '-'}</TableCell>
+                        )}
                         <TableCell>
-                          {canWriteCertificates && csr.status === 'pending' && (
-                            <div className="flex gap-1">
+                          <div className="flex flex-wrap items-center gap-1 md:flex-nowrap">
+                            <ViewIconButton
+                              title={t('pnc.viewRequest')}
+                              onClick={() => {
+                                setViewed(csr);
+                              }}
+                            />
+                            {canWriteCertificates && canSign(csr) && (
                               <Button
                                 variant="outline"
                                 size="sm"
@@ -172,8 +264,10 @@ export function CsrRequestsTab(): React.JSX.Element {
                                   setSignOpen(true);
                                 }}
                               >
-                                {t('pnc.sign')}
+                                {csr.status === 'pending' ? t('pnc.sign') : t('pnc.signAgain')}
                               </Button>
+                            )}
+                            {canWriteCertificates && csr.status === 'pending' && (
                               <Button
                                 variant="ghost"
                                 size="sm"
@@ -184,8 +278,8 @@ export function CsrRequestsTab(): React.JSX.Element {
                               >
                                 {t('pnc.reject')}
                               </Button>
-                            </div>
-                          )}
+                            )}
+                          </div>
                           {csr.errorMessage != null && (
                             <span className="text-xs text-destructive">{csr.errorMessage}</span>
                           )}
@@ -200,6 +294,38 @@ export function CsrRequestsTab(): React.JSX.Element {
           </CardContent>
         </Card>
       </TabsContent>
+
+      <Dialog
+        open={viewed != null}
+        onOpenChange={(open) => {
+          if (!open) setViewed(null);
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t('pnc.certificateRequest')}</DialogTitle>
+          </DialogHeader>
+          {viewed != null && (
+            <>
+              <p className="text-sm">
+                {[viewed.stationOcppId, viewed.subject].filter((v) => v != null).join(', ')}
+              </p>
+              <FormField id="csr-text" label={t('pnc.requestText')}>
+                <Textarea id="csr-text" className="h-48 font-mono" value={viewed.csr} readOnly />
+              </FormField>
+              <DialogFooter>
+                <CopyButton value={viewed.csr} text={t('common.copy')} size="default" />
+                <DownloadButton
+                  label={t('pnc.downloadRequest')}
+                  onClick={() => {
+                    saveTextFile(`${viewed.stationOcppId ?? 'station'}.csr`, viewed.csr);
+                  }}
+                />
+              </DialogFooter>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
 
       {/* Sign CSR Dialog */}
       <Dialog open={signOpen} onOpenChange={setSignOpen}>
@@ -239,6 +365,29 @@ export function CsrRequestsTab(): React.JSX.Element {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+    </>
+  );
+}
+
+/** The state of a request; once signed, what the station said to the certificate. */
+function CsrStatus({ csr }: { csr: CsrRequest }): React.JSX.Element {
+  const { t } = useTranslation();
+  const state = csr.status === 'signed' && csr.stationStatus != null ? csr.stationStatus : null;
+  return (
+    <>
+      <Badge variant={certificateStatusVariant(state ?? csr.status)}>
+        {t(`pnc.${state ?? csr.status}` as 'pnc.active', { defaultValue: csr.status })}
+      </Badge>
+      {state === 'sent' && (
+        <p className="mt-1 max-w-64 text-xs text-muted-foreground">{t('pnc.sentHint')}</p>
+      )}
+      {state === 'refused' && (
+        <p className="mt-1 max-w-64 text-xs text-muted-foreground">
+          {csr.stationStatusReason != null
+            ? t('pnc.refusedByStation', { reason: csr.stationStatusReason })
+            : t('pnc.refusedNoReason')}
+        </p>
+      )}
     </>
   );
 }

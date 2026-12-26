@@ -1,10 +1,11 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { Children, cloneElement, isValidElement } from 'react';
+import { Children, cloneElement, isValidElement, useState } from 'react';
 import { cn } from '@/lib/utils';
 import { Label } from '@/components/ui/label';
 import { FieldError } from '@/components/ui/field-error';
+import { FieldMessageContext } from '@/components/ui/field-message';
 import { HelpTip } from '@/components/ui/help-tip';
 
 /** The props `FormField` sets on its control. */
@@ -78,8 +79,11 @@ export function FormField({
   labelClassName,
   children,
 }: FormFieldProps): React.JSX.Element {
+  // What the control says about the typed text (`DecimalInput`), shown in place of the error.
+  const [controlMessage, setControlMessage] = useState<string | null>(null);
+  const shownError = controlMessage ?? error;
   const helpId = hasValue(help) ? `${id}-help` : undefined;
-  const errorId = hasValue(error) ? `${id}-error` : undefined;
+  const errorId = hasValue(shownError) ? `${id}-error` : undefined;
   const group = as === 'group';
   const custom = as === 'custom';
   const control = group || custom ? null : Children.only(children);
@@ -125,8 +129,8 @@ export function FormField({
       ) : (
         labelEl
       )}
-      {field}
-      {errorId != null && <FieldError id={errorId}>{error}</FieldError>}
+      <FieldMessageContext value={group ? null : setControlMessage}>{field}</FieldMessageContext>
+      {errorId != null && <FieldError id={errorId}>{shownError}</FieldError>}
       {helpId != null && (
         <p id={helpId} className="text-xs text-muted-foreground">
           {help}

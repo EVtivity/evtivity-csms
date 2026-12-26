@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { eq, and } from 'drizzle-orm';
@@ -17,7 +17,11 @@ import {
   withEvseReadings,
   stationCredit,
 } from '@evtivity/load-rules/load-limit-might';
-import { hasUnconfirmedLimit, expireWaits } from '@evtivity/load-rules/load-limit-reservations';
+import {
+  hasUnconfirmedLimit,
+  expireWaits,
+  stationUnitDue,
+} from '@evtivity/load-rules/load-limit-reservations';
 import {
   CREDIT_CLOCK_MARGIN_MS,
   creditBoundUnknown,
@@ -79,6 +83,7 @@ import {
   summarizeSiteCapacity,
   type UnboundBreachNode,
 } from '@evtivity/load-rules/load-management-rules';
+import { ownSessionDecisions } from '@evtivity/load-rules/load-management-zone';
 import {
   type DelegatedSiteZones,
   type SiteAllocation,
@@ -307,7 +312,9 @@ async function runSiteSend(
     }
   }
   // The cycle counts and sends from the same view of the records as its allocation.
-  const previous = read == null ? null : withEvseReadings(read, managed, nowMs);
+  // Without the decisions about cars that are not the CSMS's to make (safety spec Z1).
+  const previous =
+    read == null ? null : withEvseReadings(ownSessionDecisions(read, managed), managed, nowMs);
   const connectorField = (stationDbId: string): Partial<AppliedAllocation> =>
     connectorStations.has(stationDbId) ? { method: 'evse_defaults' } : {};
 
@@ -680,10 +687,13 @@ async function runSiteSend(
       (s) =>
         s.isOnline && !heldStations.has(s.id) && hasUnconfirmedLimit(previousById.get(s.id), nowMs),
     );
+  const unitDue = managed.some(
+    (s) => s.isOnline && !heldStations.has(s.id) && stationUnitDue(previousById.get(s.id), s),
+  );
   const due =
     sinceSendMs == null ||
     sinceSendMs >= LOAD_MANAGEMENT_REFRESH_MS ||
-    (unconfirmed && sinceSendMs >= LOAD_MANAGEMENT_CUT_CONFIRM_MS);
+    ((unconfirmed || unitDue) && sinceSendMs >= LOAD_MANAGEMENT_CUT_CONFIRM_MS);
   const header: Omit<LoadAllocationHeader, 'kind'> = {
     ...summarizeSiteCapacity(hierarchy, reservedKw),
     totalDrawKw: status.totalDrawKw,
@@ -842,7 +852,7 @@ export async function runLoadManagementCycle(
   log: ServiceLogger,
   targetSiteId?: string,
   options: {
-    /** ENERGY_ASSETS_ALLOW_SIMULATED of the worker (owner decision D13). */
+    /** ENERGY_ASSETS_ALLOW_SIMULATED of the worker. */
     allowSimulatedEnergyAssets?: boolean;
     /** The notification template folders; with them, held charging stations are alerted. */
     templatesDirs?: string[];

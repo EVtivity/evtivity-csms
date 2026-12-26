@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import {
@@ -11,10 +11,12 @@ import {
   boolean,
   timestamp,
   index,
+  uniqueIndex,
+  uuid,
   primaryKey,
-  jsonb,
   check,
 } from 'drizzle-orm/pg-core';
+import { jsonb } from './jsonb.js';
 import { sql } from 'drizzle-orm';
 import { createId } from '../lib/id.js';
 import { drivers } from './drivers.js';
@@ -141,9 +143,14 @@ export const supportCaseMessages = pgTable(
     senderId: text('sender_id'),
     body: text('body').notNull(),
     isInternal: boolean('is_internal').notNull().default(false),
+    /** The key the sender gave this message; the same key never adds a second one. */
+    sendId: uuid('send_id'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (table) => [index('idx_support_case_messages_case_id').on(table.caseId)],
+  (table) => [
+    index('idx_support_case_messages_case_id').on(table.caseId),
+    uniqueIndex('uq_support_case_messages_send_id').on(table.caseId, table.sendId),
+  ],
 );
 
 export const supportCaseAttachments = pgTable(

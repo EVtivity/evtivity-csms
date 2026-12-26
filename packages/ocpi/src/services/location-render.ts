@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Loads a site as the input of `transformLocation` for the location push:
@@ -24,6 +24,7 @@ import type { RemovedOcpiEvse } from '@evtivity/database';
 import { config } from '../lib/config.js';
 import type { EvseRow, LocationTransformInput } from '../transformers/location.transformer.js';
 import type { TariffStation } from './connector-tariffs.js';
+import { siteLineToNeutral } from './site-voltage.js';
 
 /** A unit as an EVSE row shows it to partners. */
 export interface PartnerUnit {
@@ -177,6 +178,7 @@ export async function loadSiteLocation(
     connectorsByEvse.set(c.evseId, list);
   }
   const unitById = await unitsOf(evseRows.map((e) => e.unitId));
+  const lineToNeutralV = (await siteLineToNeutral([siteId])).get(siteId);
 
   const stationById = new Map(stationRows.map((s) => [s.id, s]));
   const evsesWithConnectors = evseRows.map((e) => {
@@ -191,6 +193,7 @@ export async function loadSiteLocation(
       stationOnline: station?.isOnline ?? false,
       ...(station != null ? { stationUpdatedAt: station.updatedAt } : {}),
       ...unitFields(e.unitId, unitById),
+      ...(lineToNeutralV != null ? { lineToNeutralV } : {}),
       // A deleted station is kept with onboarding status `blocked`; a retired
       // EVSE is out of service. Both are REMOVED (OCPI 8.1).
       removed: station?.onboardingStatus === 'blocked' || e.retiredAt != null,

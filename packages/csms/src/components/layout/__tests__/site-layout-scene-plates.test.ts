@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The EVSE number plates and box number plates of the 3D site scene: where
@@ -8,8 +8,8 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
-import { EVSE_PLATE } from '../site-layout-model-evse-plate';
-import { UNIT_PLATE } from '../site-layout-model-unit-plate';
+import { EVSE_PLATE } from '../regions/generic/site-layout-model-evse-plate';
+import { UNIT_PLATE } from '../regions/generic/site-layout-model-unit-plate';
 import {
   evsePlateAnchor,
   evsePlateHoverKey,
@@ -114,9 +114,11 @@ describe('addEvsePlate', () => {
     expect(plate.parent).toBe(g);
     expect(plate.position.toArray()).toEqual([0.1, 1.2, 0.3]);
     expect(plate.rotation.y).toBe(Math.PI);
-    expect(light.color.getHexString()).toBe('ff8800');
+    // Only its own light, so it draws exactly the state color.
+    expect(light.color.getHexString()).toBe('000000');
     expect(light.emissive.getHexString()).toBe('ff8800');
-    expect(light.emissiveIntensity).toBe(0.9);
+    expect(light.emissiveIntensity).toBe(1);
+    expect(light.toneMapped).toBe(false);
     expect(drawn).toEqual(['7']);
     plate.traverse((o) => {
       expect(o.userData['evsePlate']).toBe(true);

@@ -1,16 +1,26 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, cleanup } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
 }));
 
-vi.mock('@/lib/api', () => ({ api: { put: vi.fn() } }));
+const { putMock, tokenMock } = vi.hoisted(() => ({ putMock: vi.fn(), tokenMock: vi.fn() }));
+vi.mock('@/lib/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/api')>()),
+  api: { put: putMock },
+}));
+vi.mock('@/lib/recaptcha', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/recaptcha')>()),
+  executeRecaptcha: tokenMock,
+}));
 
+import { ApiError } from '@/lib/api';
+import { RecaptchaError } from '@/lib/recaptcha';
 import { SecurityRecaptchaSettings } from '../SecurityRecaptchaSettings';
 
 // The viewer holds the write permissions of the controls under test, at every site.
@@ -26,6 +36,8 @@ vi.mock('@/lib/auth', async () => {
 });
 
 afterEach(() => {
+  putMock.mockReset();
+  tokenMock.mockReset();
   cleanup();
 });
 
@@ -68,5 +80,91 @@ describe('SecurityRecaptchaSettings', () => {
     renderWith({ 'security.recaptcha.secretKeyConfigured': false });
     const input = document.getElementById('recaptcha-secret-key') as HTMLInputElement;
     expect(input.placeholder).toBe('');
+  });
+
+  it('says why reCAPTCHA protects nothing: a missing key, or the switch of the server', () => {
+    renderWith({ 'security.recaptcha.enabled': true, recaptchaStatus: 'incomplete' });
+    expect(screen.getByText('settings.recaptchaIncomplete')).toBeTruthy();
+    cleanup();
+    renderWith({ 'security.recaptcha.enabled': true, recaptchaStatus: 'disabled_by_environment' });
+    expect(screen.getByText('settings.recaptchaDisabledByEnvironment')).toBeTruthy();
+  });
+});
+
+describe('switching reCAPTCHA on', () => {
+  const stored = {
+    'security.recaptcha.siteKey': 'stored-site-key',
+    'security.recaptcha.secretKeyConfigured': true,
+    'security.recaptcha.threshold': 0.5,
+  };
+  const type = (id: string, value: string): void => {
+    fireEvent.change(document.getElementById(id) as HTMLInputElement, { target: { value } });
+  };
+  const switchOnAndSave = (): void => {
+    fireEvent.click(screen.getByRole('switch'));
+    fireEvent.submit(document.querySelector('form') as HTMLFormElement);
+  };
+
+  it('asks for both keys and sends nothing without them', async () => {
+    renderWith({});
+    switchOnAndSave();
+    expect(await screen.findByText('errors.RECAPTCHA_SITE_KEY_REQUIRED')).toBeTruthy();
+    expect(screen.getByText('errors.RECAPTCHA_SECRET_REQUIRED')).toBeTruthy();
+    expect(tokenMock).not.toHaveBeenCalled();
+    expect(putMock).not.toHaveBeenCalled();
+  });
+
+  it('refuses a threshold outside 0 to 1 instead of moving it', async () => {
+    renderWith(stored);
+    type('recaptcha-threshold', '7');
+    switchOnAndSave();
+    expect(await screen.findByText('validation.numberRange')).toBeTruthy();
+    expect(putMock).not.toHaveBeenCalled();
+  });
+
+  it('checks the typed Site Key in this browser and sends the token with the save', async () => {
+    tokenMock.mockResolvedValue('browser-token');
+    putMock.mockResolvedValue({ success: true });
+    renderWith(stored);
+    type('recaptcha-site-key', ' typed-key ');
+    type('recaptcha-secret-key', 'typed-secret');
+    switchOnAndSave();
+    expect(await screen.findByText('settings.recaptchaSaved')).toBeTruthy();
+    expect(tokenMock).toHaveBeenCalledWith('typed-key', 'settings_check');
+    expect(putMock).toHaveBeenCalledWith('/v1/security/recaptcha', {
+      enabled: true,
+      siteKey: 'typed-key',
+      secretKey: 'typed-secret',
+      threshold: 0.5,
+      checkToken: 'browser-token',
+    });
+  });
+
+  it('saves nothing when the browser gets no token', async () => {
+    tokenMock.mockRejectedValue(new RecaptchaError('refused'));
+    renderWith(stored);
+    switchOnAndSave();
+    expect(await screen.findByText('settings.recaptchaCheckFailed.siteKey')).toBeTruthy();
+    expect(putMock).not.toHaveBeenCalled();
+  });
+
+  it('names what Google answered to the server', async () => {
+    tokenMock.mockResolvedValue('browser-token');
+    putMock.mockRejectedValue(
+      new ApiError(400, { code: 'RECAPTCHA_CHECK_FAILED', details: { reason: 'secret_key' } }),
+    );
+    renderWith(stored);
+    switchOnAndSave();
+    expect(await screen.findByText('settings.recaptchaCheckFailed.secret_key')).toBeTruthy();
+  });
+
+  it('switches off without a check', async () => {
+    putMock.mockResolvedValue({ success: true });
+    renderWith({ ...stored, 'security.recaptcha.enabled': true });
+    fireEvent.click(screen.getByRole('switch'));
+    fireEvent.click(screen.getByRole('button', { name: 'common.toggleOff.confirm' }));
+    fireEvent.submit(document.querySelector('form') as HTMLFormElement);
+    expect(await screen.findByText('settings.recaptchaSaved')).toBeTruthy();
+    expect(tokenMock).not.toHaveBeenCalled();
   });
 });

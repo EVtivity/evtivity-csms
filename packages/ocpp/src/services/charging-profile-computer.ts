@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { Sql } from 'postgres';
@@ -215,8 +215,8 @@ export async function renegotiateChargingNeedsProfile(
   pubsub: PubSubClient,
   input: { stationUuid: string; stationOcppId: string; evseId: number },
 ): Promise<boolean> {
-  // The send decision of the first send applies again (security review
-  // OO-L2): a station that load management manages now, or whose panel a
+  // The send decision of the first send applies again:
+  // a station that load management manages now, or whose panel a
   // Local Controller took over mid-session, takes no CSMS TxProfile.
   const stationRows = await sql`
     SELECT st.circuit_id IS NOT NULL AS managed,

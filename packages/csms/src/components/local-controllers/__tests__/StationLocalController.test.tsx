@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The station page action that connects a station through a local controller
@@ -115,6 +115,31 @@ describe('StationLocalControllerAction', () => {
     });
   });
 
+  it('says that the web address follows when the controller never connected (N5)', async () => {
+    authState.permissions = ['stations:write', 'settings.stationConfig:write'];
+    apiMock.get.mockResolvedValue({
+      data: [{ id: 'sta_lc', stationId: 'LC01', dnsName: 'lc01.site.example' }],
+    });
+    apiMock.post.mockResolvedValue({ endpoint: 'manual', lcUrl: null });
+    renderAction(STATION);
+    fireEvent.click(screen.getByRole('button', { name: 'localControllers.station.join' }));
+    await screen.findByRole('option', { name: 'LC01 (lc01.site.example)' });
+    fireEvent.change(screen.getByLabelText('localControllers.station.controller'), {
+      target: { value: 'sta_lc' },
+    });
+    fireEvent.click(
+      screen
+        .getAllByRole('button', { name: 'localControllers.station.join' })
+        .at(-1) as HTMLElement,
+    );
+    await waitFor(() => {
+      expect(toastMock).toHaveBeenCalledWith({
+        title: 'localControllers.station.noAddressYet',
+        variant: 'success',
+      });
+    });
+  });
+
   it('offers a member a direct connection back to the CSMS', async () => {
     authState.permissions = ['stations:write', 'settings.stationConfig:write'];
     apiMock.post.mockResolvedValue({ endpoint: 'manual', csmsUrl: 'wss://csms.example' });
@@ -194,5 +219,21 @@ describe('StationLocalControllerAction', () => {
         {},
       );
     });
+  });
+});
+
+describe('a charger that does not report its highest stack level', () => {
+  it('is told on the page of a member station only', () => {
+    const member = { ...STATION, localControllerId: 'sta_lc', localControllerStationId: 'LC01' };
+    renderAction({ ...member, stackLevelUnknown: true });
+    expect(screen.getByTestId('lc-stack-level').textContent).toContain(
+      'localControllers.stackLevelUnknown',
+    );
+    cleanup();
+    renderAction({ ...member, stackLevelUnknown: false });
+    expect(screen.queryByTestId('lc-stack-level')).toBeNull();
+    cleanup();
+    renderAction({ ...STATION, stackLevelUnknown: true });
+    expect(screen.queryByTestId('lc-stack-level')).toBeNull();
   });
 });

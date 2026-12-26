@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
@@ -9,7 +9,8 @@
  */
 
 import { isUiLanguage, type UiLanguage } from './languages.js';
-import { DEFAULT_TIMEZONE, isValidTimezone } from './timezone.js';
+import { DEFAULT_TIMEZONE } from './timezone.js';
+import { currentTimezone } from './timezone-names.js';
 
 export const SYSTEM_TIMEZONE_KEY = 'system.timezone';
 export const SYSTEM_DISTANCE_UNIT_KEY = 'system.distanceUnit';
@@ -43,10 +44,7 @@ export function readDriverDefaults(values: Record<string, unknown>): DriverDefau
   const distanceUnit = values[SYSTEM_DISTANCE_UNIT_KEY];
   const language = values[SYSTEM_DRIVER_LANGUAGE_KEY];
   return {
-    timezone:
-      typeof timezone === 'string' && timezone !== '' && isValidTimezone(timezone)
-        ? timezone
-        : DEFAULT_TIMEZONE,
+    timezone: (typeof timezone === 'string' ? currentTimezone(timezone) : null) ?? DEFAULT_TIMEZONE,
     distanceUnit: isDistanceUnit(distanceUnit) ? distanceUnit : DEFAULT_DISTANCE_UNIT,
     language: isUiLanguage(language) ? language : DEFAULT_DRIVER_LANGUAGE,
   };

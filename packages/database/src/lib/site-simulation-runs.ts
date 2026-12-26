@@ -1,7 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-// The only writer of `site_simulation_runs` (owner decisions 2026-12-02). The
+// The only writer of `site_simulation_runs`. The
 // simulator only reads the rows; a run is live while it is running and its end
 // time is ahead (database clock).
 

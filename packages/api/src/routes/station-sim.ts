@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -962,7 +962,7 @@ export function stationSimRoutes(app: FastifyInstance): void {
         },
       ];
       // The station's SIM changes: each attachment's start and end, whichever
-      // SIM it held (owner decision 2026-12-15: the change shows on the timeline).
+      // SIM it held (the change shows on the timeline).
       sources.push(
         {
           from: 'sim:attached',

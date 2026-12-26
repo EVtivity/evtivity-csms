@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -85,7 +85,11 @@ describe('providerSwitchStore', () => {
     await expect(redisStore.get('k')).resolves.toBe('value of k');
     await expect(redisStore.set('k', 'v', 'EX', 60)).resolves.toBe('OK');
     expect(redisInstances).toHaveLength(1);
-    expect(redisInstances[0]?.options).toEqual({ maxRetriesPerRequest: 2 });
+    expect(redisInstances[0]?.options).toEqual({
+      protocol: 2,
+      replyMapping: 'legacy',
+      maxRetriesPerRequest: 2,
+    });
     // Connection errors go to the structured log, not "[ioredis] Unhandled error event".
     expect(redisListeners).toEqual(['error']);
   });

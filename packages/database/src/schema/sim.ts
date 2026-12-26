@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import {
@@ -7,7 +7,6 @@ import {
   boolean,
   check,
   index,
-  jsonb,
   pgTable,
   serial,
   text,
@@ -15,6 +14,7 @@ import {
   uniqueIndex,
   varchar,
 } from 'drizzle-orm/pg-core';
+import { jsonb } from './jsonb.js';
 import { sql } from 'drizzle-orm';
 import { createId } from '../lib/id.js';
 import { chargingStations, sites } from './assets.js';
@@ -28,7 +28,7 @@ export type SimAttachmentSource = (typeof SIM_ATTACHMENT_SOURCES)[number];
 /**
  * Why an attachment was closed. `deactivated`: the SIM was made inactive.
  * `site_moved`: its station moved to another site; the same attachment opens
- * again at the new site (release review AZ-M2).
+ * again at the new site.
  */
 export const SIM_DETACH_REASONS = [
   'detached',
@@ -118,7 +118,7 @@ export const simAttachments = pgTable(
     // closes the attachment (security case 276). A station attachment: null
     // while the station is at the site it had then (it follows the station);
     // a station site change stamps the old site on every row of the station
-    // that has none and opens the attachment again (release review AZ-M2).
+    // that has none and opens the attachment again.
     siteId: text('site_id').references(() => sites.id, { onDelete: 'set null' }),
     source: varchar('source', { length: 16 }).$type<SimAttachmentSource>().notNull(),
     attachedAt: timestamp('attached_at', { withTimezone: true }).notNull().defaultNow(),

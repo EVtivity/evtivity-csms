@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The fixed cases of the load management safety property test
@@ -22,7 +22,7 @@
 // one (R2, seeds 1 and 24), a credit split base of a box station sent at the split floor
 // (R3), a minimum power retry in W that did not fit the busiest phase (R1), and a late
 // answer to an earlier credit clear (R6), a station that refuses every credit profile
-// (R6, review L2), and a box station on EVSE defaults whose idle EVSE holds 0 A beside
+// (R6), and a box station on EVSE defaults whose idle EVSE holds 0 A beside
 // tariff-capped cars (R5), and a W-only station sent an ending session's 6 A minimum that
 // outlived the session (seed 5). The cases found while idle EVSEs took a 6 A allowance run
 // with idle EVSEs at 0 A now, and idle stations at 0 (R5). The cases found under D6 (a
@@ -232,7 +232,7 @@ export const EVSE_READING_KEPT_OFFLINE: unknown = [
   null,
 ];
 
-// Seed 20261125 at 3000 runs (R6, owner decision 2026-12-02): a 1.6 car that started before any EVSE
+// Seed 20261125 at 3000 runs (R6): a 1.6 car that started before any EVSE
 // default kept drawing 16 A over its accepted 0 A and 12.8 A defaults in a 16 A one-phase box. A
 // reading above the limit no longer proves the car follows it, so the EVSE counts with no bound
 // and the box is recorded in the unavoidable breach.
@@ -803,7 +803,7 @@ export const CLEARED_TXPROFILE_NOT_LIVE: unknown = [
 
 /**
  * LM_PROPERTY_RUNS=3000, seed 20261125, case 2234 (2026-12-07): a station limit
- * cut never answered counts at the higher of sent and held (owner decision 3),
+ * cut never answered counts at the higher of sent and held,
  * through a worker overlap and a reboot.
  */
 export const LOST_STATION_CUT_BOUNDED: unknown = [
@@ -2801,7 +2801,7 @@ export const REGRESSIONS: unknown[] = [
     null,
   ],
   // The shrunk cases of property seeds 1, 2, 4 to 8, 10 to 13, 104 and 105 against the follow
-  // hold states (I3, I4, I11; owner decision 2026-11-30): the counting rule keeps each one.
+  // hold states (I3, I4, I11): the counting rule keeps each one.
   [
     {
       transformerKw: 34,
@@ -4088,7 +4088,7 @@ export const REGRESSIONS: unknown[] = [
     { creditKw: 3, readings: [0, 2, 0, 0, 0], ttlMs: 70001 },
     null,
   ],
-  // Review L1: firmware that drops its limit on a cut it never answers runs above the old
+  // Firmware that drops its limit on a cut it never answers runs above the old
   // limit; counted at that limit, the CSMS counted the station below what it may enforce.
   [
     {
@@ -4854,7 +4854,7 @@ export const REGRESSIONS: unknown[] = [
     { creditKw: 0, readings: [0, 0, 0, 0, 0], ttlMs: 15000 },
     null,
   ],
-  // Review L2: a station that refuses every credit profile. An accepted clear of the
+  // A station that refuses every credit profile. An accepted clear of the
   // refused credit ended its backoff, so the credit went out again one cycle later, never
   // at the doubling wait (R6).
   [
@@ -5256,7 +5256,7 @@ export const REGRESSIONS: unknown[] = [
     { creditKw: 1, readings: [0, 2, 0, 0, 0], ttlMs: 70001 },
     null,
   ],
-  // Seed 5 (R1, owner decision 2026-12-01): a reserved station holding an accepted 0 A whose
+  // Seed 5 (R1): a reserved station holding an accepted 0 A whose
   // single-phase car ignores it got a 6 A retry with the cut that frees its room; counted at
   // its floors, the retry passed as a cut, but it raised the phases its car does not use.
   [
@@ -5341,7 +5341,7 @@ export const REGRESSIONS: unknown[] = [
     { creditKw: 0, readings: [0, 0, 0, 0, 0], ttlMs: 15000 },
     null,
   ],
-  // Seed 1 (R2 on a pause, owner decision 2026-12-01): a car ignoring its 0 A pause beside a
+  // Seed 1 (R2 on a pause): a car ignoring its 0 A pause beside a
   // station whose cut to make room was never answered. The node carries the car's draw
   // until the first cycle after the timeout, which pauses the session (R3, R7).
   [
@@ -5526,7 +5526,7 @@ export const REGRESSIONS: unknown[] = [
   // Beta.5 review M-LM1 and M-LM2 (seed 1 case 202): a breach that appears after a cycle's
   // read, then a boot that drops the cut meant to bound it. The floor window runs to the end
   // of the cycle after the one that first reads it, and a boot counts as unbound until the
-  // next cycle acts on it (owner decision 2026-12-01).
+  // next cycle acts on it.
   [
     {
       transformerKw: 30,

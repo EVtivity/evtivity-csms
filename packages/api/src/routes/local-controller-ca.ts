@@ -1,7 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-// The Local Controller CA (owner decision 2026-12-15): the operator CA whose
+// The Local Controller CA: the operator CA whose
 // key the CSMS holds to sign controller server certificates (LCCertificate)
 // automatically. Generated here or uploaded, stored encrypted in the setting
 // localController.operatorCaEnc, replaced the same way (rotation). No route
@@ -13,6 +13,7 @@ import { eq } from 'drizzle-orm';
 import { db, localControllers, settings, settingAuditLog, writeAudit } from '@evtivity/database';
 import { encryptString, decryptSettingOrNull } from '@evtivity/lib';
 import { LC_OPERATOR_CA_SETTING_KEY } from '@evtivity/lib/local-controller';
+import { LC_CSMS_ROOT_CA_SETTING_KEY } from '@evtivity/lib/local-controller-setup-code';
 import {
   checkUploadedLcOperatorCa,
   describeLcOperatorCa,
@@ -36,6 +37,7 @@ import {
   sessionProofErrorFields,
 } from '../lib/session-proof.js';
 import { config } from '../lib/config.js';
+import { normalizeCsmsRootCa } from '../lib/csms-root-ca.js';
 import { controllerDnsSuffixProblem } from '../lib/local-controller-dns.js';
 
 const ALL_SITES_SETTING_NOT_FOUND = {
@@ -93,6 +95,32 @@ const uploadBody = z.object({
   dnsSuffix: dnsSuffixField,
   proof: proofField,
 });
+
+const csmsRootStatus = z
+  .object({
+    certificates: z
+      .string()
+      .describe(
+        'PEM CA certificates (public) controllers check the CSMS against; empty when unset',
+      ),
+  })
+  .loose();
+
+const csmsRootBody = z.object({
+  certificates: z
+    .string()
+    .max(32768)
+    .describe('One to four PEM CA certificates, valid now; empty removes them'),
+  proof: proofField,
+});
+
+async function storedCsmsRoot(): Promise<string> {
+  const [row] = await db
+    .select({ value: settings.value })
+    .from(settings)
+    .where(eq(settings.key, LC_CSMS_ROOT_CA_SETTING_KEY));
+  return typeof row?.value === 'string' ? row.value : '';
+}
 
 const NOT_CONFIGURED: z.infer<typeof caStatus> = {
   configured: false,
@@ -186,7 +214,11 @@ async function storeCa(request: FastifyRequest, ca: LcOperatorCa): Promise<void>
       .returning({ id: localControllers.stationId });
     return rows.length;
   });
-  const after = describeLcOperatorCa(ca);
+  const auditFields = (stored: typeof ca) => {
+    const { subject, serialNumber, validTo } = describeLcOperatorCa(stored);
+    const { source, dnsSuffix } = stored;
+    return { configured: true, source, dnsSuffix, subject, serialNumber, validTo };
+  };
   await writeAudit(
     { table: settingAuditLog, idColumn: 'setting_key' },
     {
@@ -194,19 +226,9 @@ async function storeCa(request: FastifyRequest, ca: LcOperatorCa): Promise<void>
       entityIdSnapshot: LC_OPERATOR_CA_SETTING_KEY,
       action: 'updated',
       ...getAuditActor(request),
-      before:
-        before == null
-          ? { configured: false }
-          : { configured: true, serialNumber: describeLcOperatorCa(before).serialNumber },
-      after: {
-        configured: true,
-        source: ca.source,
-        dnsSuffix: ca.dnsSuffix,
-        heldControllers: held,
-        subject: after.subject,
-        serialNumber: after.serialNumber,
-        validTo: after.validTo,
-      },
+      before: before == null ? { configured: false } : auditFields(before),
+      after: auditFields(ca),
+      facts: { heldControllers: held },
     },
     db,
     request.log,
@@ -249,6 +271,76 @@ export function localControllerCaRoutes(app: FastifyInstance): void {
       if (!(await requireAllSiteAccess(request, reply, ALL_SITES_SETTING_NOT_FOUND))) return;
       const ca = await loadCa();
       return ca == null ? NOT_CONFIGURED : statusOf(ca);
+    },
+  );
+
+  app.get(
+    '/settings/local-controller-ca/csms-root',
+    {
+      onRequest: [authorize('settings.system:read')],
+      schema: {
+        tags: ['Settings'],
+        summary: 'Get the CA certificates local controllers check the CSMS against',
+        operationId: 'getLocalControllerCsmsRootCa',
+        security: [{ bearerAuth: [] }],
+        response: {
+          200: itemResponse(csmsRootStatus),
+          404: errorWith('Setting not found', [ERROR_CODES.SETTING_NOT_FOUND]),
+        },
+      },
+    },
+    async (request, reply) => {
+      if (!(await requireAllSiteAccess(request, reply, ALL_SITES_SETTING_NOT_FOUND))) return;
+      return { certificates: await storedCsmsRoot() };
+    },
+  );
+
+  app.put(
+    '/settings/local-controller-ca/csms-root',
+    {
+      onRequest: [authorize('settings.system:write')],
+      schema: {
+        tags: ['Settings'],
+        summary: 'Set the CA certificates local controllers check the CSMS against',
+        description:
+          'The installer of a controller gets them with its setup code. Controllers that are set up keep theirs. Takes a fresh proof from a signed-in session; an API key is refused.',
+        operationId: 'setLocalControllerCsmsRootCa',
+        security: [{ bearerAuth: [] }],
+        body: zodSchema(csmsRootBody),
+        response: { 200: itemResponse(csmsRootStatus), ...writeErrors },
+      },
+    },
+    async (request, reply) => {
+      const body = request.body as z.infer<typeof csmsRootBody>;
+      if (!(await requireAllSiteAccess(request, reply, ALL_SITES_SETTING_NOT_FOUND))) return;
+      if (!(await mayWriteCa(request, reply, body.proof))) return;
+      const value = normalizeCsmsRootCa(body.certificates);
+      if (value == null) {
+        await reply.status(400).send({
+          error: 'Give 1 to 4 valid CA certificates in PEM form, and nothing else',
+          code: 'VALIDATION_ERROR',
+        });
+        return;
+      }
+      const before = await storedCsmsRoot();
+      await db
+        .insert(settings)
+        .values({ key: LC_CSMS_ROOT_CA_SETTING_KEY, value })
+        .onConflictDoUpdate({ target: settings.key, set: { value, updatedAt: new Date() } });
+      await writeAudit(
+        { table: settingAuditLog, idColumn: 'setting_key' },
+        {
+          entityId: LC_CSMS_ROOT_CA_SETTING_KEY,
+          entityIdSnapshot: LC_CSMS_ROOT_CA_SETTING_KEY,
+          action: 'updated',
+          ...getAuditActor(request),
+          before: { value: before },
+          after: { value },
+        },
+        db,
+        request.log,
+      );
+      return { certificates: value };
     },
   );
 

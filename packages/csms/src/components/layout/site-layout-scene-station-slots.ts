@@ -1,17 +1,25 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Which connector of a scene station hangs in which holster, and where its car stands.
 
-import { SPLIT_SYSTEM } from '@evtivity/lib/site-layout';
-import { parksBackedIn, type CarPort, type Point3 } from './site-layout-cable';
+import { parksBackedIn, type CarPort } from './site-layout-cable';
 import { CAR_PROFILES, isLargeBodyType, type SceneCar } from './site-layout-car';
 import { AC_HOLSTER, DC_HOLSTER, dcDispenserCableM } from './site-layout-charger-cables';
 import { holsterSlots, type ConnectorKind } from './site-layout-connectors';
-import { DC_BOLLARD, DC_CAR_FRONT_M, DC_CAR_TAIL_M } from './site-layout-dc-bollards';
-import { carNoseAtStop, carTailAtStop, type WheelStopMount } from './site-layout-grid';
-import { acGlandX } from './site-layout-model-ac-pedestal';
+import { DC_CAR_FRONT_M, DC_CAR_TAIL_M } from './site-layout-dc-bollards';
+import {
+  carFrontAtCurb,
+  carNoseAtStop,
+  carTailAtStop,
+  dispenserHolsters,
+  type DispenserHolster,
+  type WheelStopMount,
+} from './site-layout-grid';
+import { acGlandX } from './regions/generic/site-layout-model-ac-pedestal';
 import { vehicleInletOf } from './site-layout-vehicle-inlet';
+import { regionProfile } from './regions';
+import type { SiteRegion } from '@evtivity/lib/site-region';
 
 import { type SceneStation } from './site-layout-scene-types';
 
@@ -46,6 +54,24 @@ export function pluggedHolster(s: SceneStation): {
     : { connector: kind };
 }
 
+/**
+ * The socket-outlets of an AC charger in a region whose AC chargers have
+ * Type 2 sockets (`RegionProfile.acChargerForm`, AFIR Annex II 1.1): one or
+ * two (`CHARGER_PORT_LIMITS.ac`), or null for a tethered charger. A standing
+ * charger is the socket pedestal, at a lot and at a curb alike (German
+ * street charging uses the same twin socket pedestals, `AC_SOCKET_PEDESTAL`);
+ * a wall box is the socket wall box. Only a
+ * station whose drawn EVSEs all report Type 2 gets sockets (the Type 2
+ * socket-outlet is the one AFIR names).
+ */
+export function socketPorts(s: SceneStation, region: SiteRegion): 1 | 2 | null {
+  if (s.kind !== 'ac' || (s.charger != null && s.charger !== 'standard')) return null;
+  if (regionProfile(region).acChargerForm !== 'socket') return null;
+  const ports = Math.min(2, s.evseConnectors?.length ?? 1) === 2 ? 2 : 1;
+  const kinds = Array.from({ length: ports }, (_, evse) => slotKind(s, evse, 0));
+  return kinds.every((k) => k === 'type2') ? ports : null;
+}
+
 /** A plugged AC pedestal cable's gland, from the station's ports and the holster side. */
 export function withAcGland(
   s: SceneStation,
@@ -67,14 +93,11 @@ export function dcDispenserCableOf(s: SceneStation): number | undefined {
   return dcDispenserCableM(s.evseConnectors?.length ?? 1);
 }
 
-/** The bollards in front of a DC dispenser: their center line and front face (6 in pipe, `SITE_BOLLARD`). */
-export const DC_BOLLARD_Z = DC_BOLLARD.z;
 // Holsters on the side walls of the DC cabinet (DC_DISPENSER) and the AC
 // pedestal head (AC_PEDESTAL), the cup center at a height that keeps the
 // handle within the 15 to 48 in (0.38 to 1.22 m) reach range of the 2010 ADA
 // Standards 308.2 and 308.3.
 export const DC_HOLSTER_X = DC_HOLSTER.x;
-export const DC_HOLSTER_Y = DC_HOLSTER.y;
 export const AC_HOLSTER_X = AC_HOLSTER.x;
 export const AC_HOLSTER_Y = AC_HOLSTER.y;
 
@@ -82,16 +105,6 @@ export const AC_HOLSTER_Y = AC_HOLSTER.y;
 // wall box cable holds a hundred), at least 48, at most 400.
 export function tubeSegments(n: number): number {
   return Math.min(400, Math.max(48, n * 2));
-}
-
-/** A holster on the side wall of a split system satellite at `dx` (300 mm wide plus its bevel). */
-export function satelliteHolsterMount(dx: number, side: number, backM: number): Point3 {
-  // A satellite is 0.3 m deep: a second holster on one side stands as far back as the wall allows.
-  return {
-    x: dx + side * (SPLIT_SYSTEM.dispenser.widthM / 2 + 0.015),
-    y: 1.12,
-    z: 0.04 - Math.min(backM, 0.12),
-  };
 }
 
 /**
@@ -143,4 +156,30 @@ export function carFrontAtStop(mount: WheelStopMount, look: SceneCar): number | 
   return parksBackedIn(carLookPort(look))
     ? carTailAtStop(mount, profile)
     : carNoseAtStop(mount, profile);
+}
+
+/**
+ * The end toward the charger of a car in a stall with a head: against its
+ * wheel stop (`stop`, the US), else at the curb where the region has none
+ * (`head`, `carFrontAtCurb`); undefined for a large vehicle or a stall
+ * without either.
+ */
+export function carFrontInStall(
+  look: SceneCar,
+  stop: WheelStopMount | null,
+  head: WheelStopMount | null,
+): number | undefined {
+  if (isLargeBodyType(look.bodyType)) return undefined;
+  if (stop != null) return carFrontAtStop(stop, look);
+  return head != null ? carFrontAtCurb(head) : undefined;
+}
+
+/**
+ * The holsters of satellite `i` of a split system (`dispenserHolsters`), a
+ * one-cable satellite's on the side `satelliteSides` names.
+ */
+export function satelliteHolsters(s: SceneStation, i: number): DispenserHolster[] {
+  const holsters = dispenserHolsters(s.cables?.[i] ?? 1);
+  const side = s.satelliteSides?.[i];
+  return holsters.length === 1 && side != null ? holsters.map((h) => ({ ...h, side })) : holsters;
 }

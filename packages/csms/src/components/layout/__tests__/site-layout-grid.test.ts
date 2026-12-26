@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect } from 'vitest';
@@ -47,7 +47,6 @@ import {
   chargersAtBack,
   clampTarget,
   depotStationPlacement,
-  clampToLot,
   fitFrame,
   fogRange,
   frontCamera,
@@ -66,8 +65,11 @@ import {
   spotRect,
   stationBackPoint,
   stationProp,
-  worldToBay,
+  US_LOT_DIMENSIONS,
+  parkingRowGaps,
 } from '../site-layout-grid';
+import { lotDimensions } from '../regions';
+import { accessibleSpaceBoxes } from '@evtivity/lib/site-layout-generate';
 
 const lot = lotOf(DEFAULT_LAYOUT_GRID);
 const office = lotOf({ ...DEFAULT_LAYOUT_GRID, siteType: 'office_retail', chargers: 6 });
@@ -106,18 +108,19 @@ describe('site layout 3D lot', () => {
       { col: 4, row: 1 },
       { col: 9, row: 1 },
     ]) {
+      // The charger's point lies in its spot.
       const p = bayToWorld(bay, lot);
-      expect(worldToBay(p.x, p.z, lot)).toEqual(bay);
-      // Anywhere in the spot, from its front edge to its back edge.
-      const z0 = lot.pitch * bay.row;
-      expect(worldToBay(p.x + lot.spotW * 0.45, z0 + 0.05, lot)).toEqual(bay);
-      expect(worldToBay(p.x - lot.spotW * 0.45, z0 + lot.spotD - 0.05, lot)).toEqual(bay);
+      const spot = spotRect(bay, lot);
+      expect(p.x).toBeGreaterThan(spot.minX);
+      expect(p.x).toBeLessThan(spot.maxX);
+      expect(p.z).toBeGreaterThanOrEqual(spot.minZ);
+      expect(p.z).toBeLessThanOrEqual(spot.maxZ);
       expect(positionToBay(bayToPosition(bay))).toEqual(bay);
       expect(spotRect(bay, lot)).toEqual({
         minX: lot.spotW * bay.col,
         maxX: lot.spotW * bay.col + lot.spotW,
-        minZ: z0,
-        maxZ: z0 + lot.spotD,
+        minZ: lot.pitch * bay.row,
+        maxZ: lot.pitch * bay.row + lot.spotD,
       });
     }
   });
@@ -154,10 +157,6 @@ describe('site layout 3D lot', () => {
     const three = rows(3);
     expect(bayToWorld({ col: 0, row: 0 }, three).z).toBeCloseTo(BAY_STATION_Z);
     expect(bayToWorld({ col: 0, row: 2 }, three).z).toBeCloseTo(three.depth - BAY_STATION_Z);
-    for (const row of [0, 1, 2]) {
-      const p = bayToWorld({ col: 5, row }, three);
-      expect(worldToBay(p.x, p.z, three)).toEqual({ col: 5, row });
-    }
   });
 
   it('keeps the row arrangement under every facing (the facing turns the whole lot)', () => {
@@ -255,15 +254,6 @@ describe('site layout 3D lot', () => {
     const ground = layoutGroundBox(street);
     expect(ground.minZ).toBeCloseTo(-(CURB_M + SIDEWALK_M));
     expect(ground.maxZ).toBeCloseTo(street.depth + CURB_M + SIDEWALK_M);
-    // Every post maps back to its own spot.
-    for (const bay of [
-      { col: 0, row: 0 },
-      { col: 3, row: 0 },
-      { col: 5, row: 1 },
-    ]) {
-      const p = bayToWorld(bay, street);
-      expect(worldToBay(p.x, p.z, street)).toEqual(bay);
-    }
   });
 
   it('never picks a curb without chargers', () => {
@@ -274,9 +264,7 @@ describe('site layout 3D lot', () => {
       chargersRight: 3,
     });
     expect(oneSide.rowLengths).toEqual([0, 3]);
-    expect(worldToBay(1, -1, oneSide)).toEqual({ col: 0, row: 1 });
     expect(isSpot({ col: 0, row: 0 }, oneSide)).toBe(false);
-    expect(clampToLot(-50, -50, oneSide)).toEqual(bayToWorld({ col: 0, row: 1 }, oneSide));
   });
 
   it('pulses the charging glow gently, steady with reduced motion', () => {
@@ -284,19 +272,14 @@ describe('site layout 3D lot', () => {
     expect(chargingGlowLevel(null)).toEqual(steady);
     const levels = Array.from({ length: 60 }, (_, i) => chargingGlowLevel(i / 10));
     const intensities = levels.map((l) => l.intensity);
-    expect(Math.max(...intensities) - Math.min(...intensities)).toBeGreaterThan(0.5);
+    expect(Math.max(...intensities) - Math.min(...intensities)).toBeGreaterThan(0.4);
+    // At its brightest the strip shows exactly the state color, never more.
+    expect(Math.max(...intensities)).toBeLessThanOrEqual(1);
     for (const l of levels) {
       expect(l.intensity).toBeGreaterThan(0.5);
       expect(l.halo).toBeGreaterThan(0);
       expect(l.halo).toBeLessThan(0.5);
     }
-  });
-
-  it('keeps a pick or a drag inside the lot', () => {
-    expect(worldToBay(-50, -50, lot)).toEqual({ col: 0, row: 0 });
-    expect(worldToBay(1e6, 1e6, lot)).toEqual({ col: 9, row: 1 });
-    expect(clampToLot(-50, -50, lot)).toEqual(bayToWorld({ col: 0, row: 0 }, lot));
-    expect(clampToLot(1e6, 1e6, lot)).toEqual(bayToWorld({ col: 9, row: 1 }, lot));
   });
 
   it('turns the lot by the facing (clockwise from above)', () => {
@@ -412,6 +395,7 @@ describe('site layout 3D lot', () => {
     const models: ChargerLogoModel[] = [
       'dc',
       'ac',
+      'ac_socket',
       'truck_mcs',
       'bus_dispenser',
       'pantograph_down',
@@ -466,7 +450,7 @@ describe('site layout 3D lot', () => {
     expect(faultLightLevel(null)).toBeGreaterThan(0.5);
     const samples = Array.from({ length: 40 }, (_, i) => faultLightLevel(i * 0.05));
     expect(Math.min(...samples)).toBeLessThan(0.3);
-    expect(Math.max(...samples)).toBeGreaterThan(1.5);
+    expect(Math.max(...samples)).toBe(1);
   });
 
   it('keeps every fitted logo inside the face of its charger model', () => {
@@ -579,13 +563,87 @@ describe('site layout 3D lot', () => {
     expect(bayTurn({ col: 1, row: 1 }, lot)).toBe(0);
     const lane = spotRect({ col: 1, row: 1 }, lot);
     expect(lane.maxX - lane.minX).toBe(25);
-    // A point in a lane finds that lane; one on the drive lane the nearest spot.
-    expect(worldToBay((lane.minX + lane.maxX) / 2, (lane.minZ + lane.maxZ) / 2, lot)).toEqual({
-      col: 1,
-      row: 1,
-    });
-    expect(worldToBay(2, 6, lot)).toEqual({ col: 0, row: 0 });
     expect(layoutGroundBox(lot)).toEqual(lot.depot?.yard);
     expect(depotStationPlacement({ col: 0, row: 1 }, lot).spotType).toBe('truck_pull_through');
+  });
+});
+
+describe('site layout 3D lot by site region', () => {
+  const grid = { siteType: 'parking_lot' as const, spotsPerRow: 6, rows: 2, facingDeg: 0 as const };
+
+  it('draws a German lot of 2 rows of 6 with 2.65 x 5.20 m stalls and a 6.00 m aisle', () => {
+    const de = lotOf(grid, lotDimensions('de'));
+    expect(de).toMatchObject({ cols: 6, rows: 2, spotW: 2.65, spotD: 5.2, lane: 6 });
+    expect(de.width).toBeCloseTo(6 * 2.65);
+    expect(de.depth).toBeCloseTo(2 * 5.2 + 6);
+    expect(parkingRowGaps(de)).toEqual([{ kind: 'aisle', minZ: 5.2, maxZ: 11.2 }]);
+    const rect = spotRect({ col: 5, row: 1 }, de);
+    expect(rect.minX).toBeCloseTo(5 * 2.65);
+    expect(rect.maxX).toBeCloseTo(6 * 2.65);
+    expect(rect.minZ).toBeCloseTo(11.2);
+    expect(rect.maxZ).toBeCloseTo(16.4);
+    // The turned row's charger stands at the far lot edge, the car spot stays the same slot.
+    expect(bayToWorld({ col: 2, row: 1 }, de).x).toBeCloseTo(2.5 * 2.65);
+  });
+
+  it('draws a German street with 2.00 x 5.80 m parallel stalls', () => {
+    const street = lotOf(
+      {
+        siteType: 'curbside',
+        spotsPerRow: 4,
+        rows: 2,
+        facingDeg: 0,
+        chargersLeft: 4,
+        chargersRight: 4,
+      },
+      lotDimensions('de'),
+    );
+    expect(street).toMatchObject({ spotW: 5.8, spotD: 2 });
+  });
+
+  it('draws an EU lot as the German one', () => {
+    expect(lotDimensions('eu')).toEqual(lotDimensions('de'));
+  });
+
+  it('draws a US lot exactly as before, with or without its region', () => {
+    expect(lotDimensions('us')).toEqual(US_LOT_DIMENSIONS);
+    const us = lotOf(grid, lotDimensions('us'));
+    expect(us).toEqual(lotOf(grid));
+    expect(us).toMatchObject({ spotW: 2.6, spotD: 5.5, lane: 7.3 });
+    expect(us.depth).toBeCloseTo(18.3);
+  });
+
+  it('gives the German accessible space 3.65 m and a 1.50 m movement area in its two spots', () => {
+    const de = lotOf(grid, lotDimensions('de'));
+    const right = accessibleSpaceBoxes(
+      { stall: { col: 2, row: 0 }, aisle: { col: 3, row: 0 } },
+      de,
+    );
+    expect(right.vehicle.minX).toBeCloseTo(2 * 2.65);
+    expect(right.vehicle.maxX - right.vehicle.minX).toBeCloseTo(3.65);
+    expect(right.aisle.minX).toBeCloseTo(right.vehicle.maxX);
+    expect(right.aisle.maxX - right.aisle.minX).toBeCloseTo(1.5);
+    expect(right.vehicle.maxZ - right.vehicle.minZ).toBeCloseTo(5.2);
+    // The 0.15 m left of the two spots stays plain paving past the aisle.
+    expect(right.area.minX).toBeCloseTo(2 * 2.65);
+    expect(right.area.maxX).toBeCloseTo(4 * 2.65);
+    expect(right.area.maxX - right.aisle.maxX).toBeCloseTo(0.15);
+    // The aisle on the lower side mirrors it, the vehicle space at the station spot's outer line.
+    const left = accessibleSpaceBoxes({ stall: { col: 2, row: 0 }, aisle: { col: 1, row: 0 } }, de);
+    expect(left.vehicle.maxX).toBeCloseTo(3 * 2.65);
+    expect(left.vehicle.maxX - left.vehicle.minX).toBeCloseTo(3.65);
+    expect(left.aisle.maxX).toBeCloseTo(left.vehicle.minX);
+    expect(left.aisle.minX - left.area.minX).toBeCloseTo(0.15);
+  });
+
+  it('keeps the US accessible space filling its two spots exactly', () => {
+    const us = lotOf(grid);
+    const boxes = accessibleSpaceBoxes(
+      { stall: { col: 2, row: 0 }, aisle: { col: 3, row: 0 } },
+      us,
+    );
+    expect(boxes.vehicle).toEqual({ minX: 5.2, maxX: 10.4 - 1.52, minZ: 0, maxZ: 5.5 });
+    expect(boxes.aisle).toEqual({ minX: 10.4 - 1.52, maxX: 10.4, minZ: 0, maxZ: 5.5 });
+    expect(boxes.area).toEqual({ minX: 5.2, maxX: 10.4, minZ: 0, maxZ: 5.5 });
   });
 });

@@ -1,7 +1,9 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useState, useCallback, useEffect, useRef } from 'react';
+import { PlainName } from '@/components/ui/plain-name';
+import { eventName } from '@/lib/plain-names';
+import { useState, useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQueryClient } from '@tanstack/react-query';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -10,7 +12,11 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { FormField } from '@/components/ui/form-field';
 import { Toggle } from '@/components/ui/toggle';
 import { LanguageSelect } from '@/components/ui/language-select';
-import { TemplateEditPanel, type TemplateEditPanelHandle } from '@/components/TemplateEditPanel';
+import {
+  TemplateEditPanel,
+  type TemplateEditPanelHandle,
+  type TemplatePanelPending,
+} from '@/components/TemplateEditPanel';
 import { api } from '@/lib/api';
 import { useHasCompanyWidePermission } from '@/lib/auth';
 import { isSecurityTemplateEventType } from '@evtivity/lib/notification-events';
@@ -20,6 +26,7 @@ import { StatusDot } from '@/components/ui/status-dot';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { SideList } from '@/components/ui/side-list';
 import { StatusMessage } from '@/components/saved-message';
+import { useUnsavedChanges } from '@/lib/unsaved-changes';
 
 const CHANNEL_LABELS: Record<string, string> = {
   email: 'Email',
@@ -114,6 +121,10 @@ export function EventSettingsLayout({
   const [localToggle, setLocalToggle] = useState<Map<string, boolean>>(new Map());
   const templatePanelRef = useRef<TemplateEditPanelHandle>(null);
   const [statusMessage, setStatusMessage] = useState({ success: '', error: '' });
+  const [templatePending, setTemplatePending] = useState<TemplatePanelPending>({
+    write: false,
+    preview: false,
+  });
   const [templateDirty, setTemplateDirty] = useState(false);
 
   const hasToggle = toggleEndpoint != null && toggleQueryKey != null && enabledMap != null;
@@ -130,18 +141,8 @@ export function EventSettingsLayout({
   const dirtyRef = useRef(false);
   dirtyRef.current = isDirty;
 
-  // Warn on browser navigation when dirty
-  useEffect(() => {
-    function handleBeforeUnload(e: BeforeUnloadEvent): void {
-      if (dirtyRef.current) {
-        e.preventDefault();
-      }
-    }
-    window.addEventListener('beforeunload', handleBeforeUnload);
-    return () => {
-      window.removeEventListener('beforeunload', handleBeforeUnload);
-    };
-  }, []);
+  // Leaving the page asks first (UnsavedChangesQuestion).
+  useUnsavedChanges(isDirty);
 
   const [switchSaving, setSwitchSaving] = useState(false);
 
@@ -204,7 +205,8 @@ export function EventSettingsLayout({
                     : false;
                   return {
                     value: et,
-                    label: et,
+                    label: eventName(t, et),
+                    hint: et,
                     trailing: (
                       <>
                         {hasToggle && <StatusDot tone={anyEnabled ? 'success' : 'faint'} />}
@@ -245,7 +247,9 @@ export function EventSettingsLayout({
             return (
               <>
                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-2 md:gap-4">
-                  <h3 className="text-lg font-semibold">{selectedEvent}</h3>
+                  <h3 className="text-lg font-semibold">
+                    <PlainName name={eventName(t, selectedEvent)} code={selectedEvent} />
+                  </h3>
                   <div className="flex items-center gap-2">
                     {statusMessage.success !== '' && (
                       <StatusMessage tone="success">{statusMessage.success}</StatusMessage>
@@ -258,7 +262,7 @@ export function EventSettingsLayout({
                       onClick={() => {
                         templatePanelRef.current?.preview();
                       }}
-                      disabled={templatePanelRef.current?.isPreviewPending}
+                      disabled={templatePending.preview}
                     >
                       {t('notifications.preview')}
                     </Button>
@@ -268,7 +272,7 @@ export function EventSettingsLayout({
                         onClick={() => {
                           templatePanelRef.current?.reset();
                         }}
-                        disabled={templatePanelRef.current?.isPending}
+                        disabled={templatePending.write}
                       >
                         {t('notifications.resetToDefault')}
                       </Button>
@@ -278,7 +282,7 @@ export function EventSettingsLayout({
                         onClick={() => {
                           templatePanelRef.current?.save();
                         }}
-                        disabled={!isDirty || templatePanelRef.current?.isPending}
+                        disabled={!isDirty || templatePending.write}
                       >
                         {t('notifications.save')}
                       </Button>
@@ -307,7 +311,7 @@ export function EventSettingsLayout({
                                   // The visible label is the state (Active or Inactive); the
                                   // name says what the switch controls.
                                   aria-label={t('notifications.eventToggleLabel', {
-                                    event: selectedEvent,
+                                    event: eventName(t, selectedEvent),
                                   })}
                                   checked={on}
                                   disabled={
@@ -347,7 +351,7 @@ export function EventSettingsLayout({
                           <div className="flex h-10 items-center">
                             <Toggle
                               aria-label={t('notifications.channelToggleLabel', {
-                                event: selectedEvent,
+                                event: eventName(t, selectedEvent),
                                 channel: CHANNEL_LABELS[channel] ?? channel,
                               })}
                               checked={isActive}
@@ -402,6 +406,7 @@ export function EventSettingsLayout({
                   variables={variables}
                   onDirtyChange={setTemplateDirty}
                   onStatusChange={setStatusMessage}
+                  onPendingChange={setTemplatePending}
                   onSave={
                     onSave != null
                       ? async () => {
@@ -447,10 +452,10 @@ export function EventSettingsLayout({
         onOpenChange={(open) => {
           if (!open) setPendingEvent(null);
         }}
-        title={t('notifications.unsavedChangesWarning')}
-        description={t('notifications.unsavedChangesDescription')}
-        confirmLabel={t('common.confirm')}
-        variant="default"
+        title={t('common.unsavedChangesTitle')}
+        description={t('common.unsavedChangesDescription')}
+        confirmLabel={t('common.leaveWithoutSaving')}
+        cancelLabel={t('common.keepEditing')}
         onConfirm={() => {
           if (pendingEvent != null) {
             setSelectedEvent(pendingEvent);

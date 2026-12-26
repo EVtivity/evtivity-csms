@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -115,6 +115,11 @@ const h = vi.hoisted(() => {
   return { state, table, selectChain, insertChain, updateChain };
 });
 
+/** What the payments say when the invoice claims its sessions, as they said when it was built. */
+function paid(sessionId: string, status: string, capturedCents: number) {
+  return { sessionId, status, capturedCents };
+}
+
 function queue(tableName: string, ...results: unknown[][]): void {
   h.state.selectQueues[tableName] = [...(h.state.selectQueues[tableName] ?? []), ...results];
 }
@@ -132,6 +137,7 @@ vi.mock('@evtivity/database', () => {
     transaction: vi.fn((cb: (tx: unknown) => unknown) => cb(db)),
   };
   return {
+    standingPaymentSql: (alias: string) => `STANDING(${alias})`,
     announceInvoiceChange,
     announceLedgerChange,
     db,
@@ -143,6 +149,7 @@ vi.mock('@evtivity/database', () => {
     paymentRecords: h.table('paymentRecords'),
     getCompanyCurrency: vi.fn(() => Promise.resolve('EUR')),
     getInvoicePaymentTermsDays: vi.fn(() => Promise.resolve(h.state.paymentTermsDays)),
+    invoiceSnapshots: h.table('invoiceSnapshots'),
     getSystemTimezone: vi.fn(() => Promise.resolve(h.state.timeZone)),
     allocateInvoiceNumber: vi.fn(() =>
       Promise.resolve({ number: 'INV-202606-0042', seriesId: 'ins_1', period: '', value: 42 }),
@@ -188,7 +195,9 @@ vi.mock('drizzle-orm', () => ({
   sql: Object.assign(vi.fn(), { raw: vi.fn(), join: vi.fn() }),
   isNull: vi.fn(),
   isNotNull: vi.fn(),
-  between: vi.fn(),
+  gte: vi.fn(),
+  lt: vi.fn(),
+  lte: vi.fn(),
   asc: vi.fn(),
   ne: vi.fn(),
   inArray: vi.fn((_column: unknown, ids: string[]) => ({ inArray: ids })),
@@ -644,6 +653,7 @@ describe('createSessionInvoice', () => {
 
   it('is paid when the session was captured for its final cost', async () => {
     queue('chargingSessions', [session({ paymentStatus: 'captured', paymentCapturedCents: 357 })]);
+    queue('paymentRecords', [paid('ses_1', 'captured', 357)]);
 
     await createSessionInvoice('ses_1');
 
@@ -653,6 +663,36 @@ describe('createSessionInvoice', () => {
       expect.anything(),
       insertedInvoice()['issuedAt'],
     );
+  });
+
+  it('is built again when the payment went through while it was made', async () => {
+    queue(
+      'chargingSessions',
+      [session({ paymentStatus: 'pre_authorized', paymentCapturedCents: null })],
+      // The lock of the session.
+      [],
+      [session({ paymentStatus: 'captured', paymentCapturedCents: 357 })],
+    );
+    queue('paymentRecords', [paid('ses_1', 'captured', 357)], [paid('ses_1', 'captured', 357)]);
+
+    await createSessionInvoice('ses_1');
+
+    // Paid by the credit card: nothing is asked for a second time.
+    expect(ledgerMocks.allocateProviderPayment).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks to try again when the payments change every time', async () => {
+    const read = session({ paymentStatus: 'pre_authorized', paymentCapturedCents: null });
+    queue('chargingSessions', [read], [], [read], [], [read], []);
+    const now = [paid('ses_1', 'captured', 357)];
+    queue('paymentRecords', now, now, now);
+
+    await expect(createSessionInvoice('ses_1')).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'INVOICE_PAYMENTS_CHANGED',
+      message: 'The payments of these sessions just changed. Try again.',
+    });
+    expect(ledgerMocks.allocateProviderPayment).not.toHaveBeenCalled();
   });
 
   it('is issued when the session has no payment record', async () => {
@@ -694,6 +734,7 @@ describe('createSessionInvoice', () => {
     queue('chargingSessions', [
       session({ billingMode: 'account', paymentStatus: 'captured', paymentCapturedCents: 1190 }),
     ]);
+    queue('paymentRecords', [paid('ses_1', 'captured', 1190)]);
     await expect(createSessionInvoice('ses_1')).resolves.toBeDefined();
   });
 
@@ -818,7 +859,7 @@ describe('createAggregatedInvoice', () => {
       }),
     ]);
 
-    await createAggregatedInvoice('drv_1', start, end);
+    await createAggregatedInvoice('drv_1', { startsAt: start, lastInstant: end });
 
     expect(insertedLines().map((l) => [l.sessionId, l.taxRate, l.totalCents, l.taxCents])).toEqual([
       ['ses_a', '0.19', 1000, 190],
@@ -849,7 +890,7 @@ describe('createAggregatedInvoice', () => {
       session({ id: 'ses_b', costBreakdown: storedSplit(), finalCostCents: 518 }),
     ]);
 
-    await createAggregatedInvoice('drv_1', start, end);
+    await createAggregatedInvoice('drv_1', { startsAt: start, lastInstant: end });
 
     expect(sessionClaims()).toEqual([{ invoiceId: 'inv_1' }]);
     const claimUpdate = vi.mocked(inArray).mock.calls.at(-1);
@@ -867,16 +908,16 @@ describe('createAggregatedInvoice', () => {
       session({ id: 'ses_b', costBreakdown: storedSplit(), finalCostCents: 518 }),
     ]);
 
-    await expect(createAggregatedInvoice('drv_1', start, end)).rejects.toThrow(
-      'Session is already invoiced',
-    );
+    await expect(
+      createAggregatedInvoice('drv_1', { startsAt: start, lastInstant: end }),
+    ).rejects.toThrow('Session is already invoiced');
     expect(h.state.inserted['invoiceLineItems']).toBeUndefined();
   });
 
   it('selects only sessions no invoice has claimed', async () => {
     queue('chargingSessions', [session()]);
 
-    await createAggregatedInvoice('drv_1', start, end);
+    await createAggregatedInvoice('drv_1', { startsAt: start, lastInstant: end });
 
     expect(vi.mocked(isNull)).toHaveBeenCalledWith(chargingSessions.invoiceId);
   });
@@ -893,7 +934,7 @@ describe('createAggregatedInvoice', () => {
       },
     ]);
 
-    await createAggregatedInvoice('drv_1', start, end);
+    await createAggregatedInvoice('drv_1', { startsAt: start, lastInstant: end });
 
     expect(vi.mocked(claimFeeRecordsForInvoice)).toHaveBeenCalledWith(
       expect.anything(),
@@ -916,9 +957,9 @@ describe('createAggregatedInvoice', () => {
       },
     ]);
 
-    await expect(createAggregatedInvoice('drv_1', start, end)).rejects.toThrow(
-      'Reservation fee is already invoiced',
-    );
+    await expect(
+      createAggregatedInvoice('drv_1', { startsAt: start, lastInstant: end }),
+    ).rejects.toThrow('Reservation fee is already invoiced');
     expect(h.state.inserted['invoiceLineItems']).toBeUndefined();
   });
 
@@ -934,7 +975,7 @@ describe('createAggregatedInvoice', () => {
       },
     ]);
 
-    await createAggregatedInvoice('drv_1', start, end);
+    await createAggregatedInvoice('drv_1', { startsAt: start, lastInstant: end });
 
     expect(sessionClaims()).toEqual([]);
   });
@@ -944,7 +985,7 @@ describe('createAggregatedInvoice', () => {
       session({ costBreakdown: chargedCostBreakdown(0, 0.19, 'net'), finalCostCents: 0 }),
     ]);
 
-    await createAggregatedInvoice('drv_1', start, end);
+    await createAggregatedInvoice('drv_1', { startsAt: start, lastInstant: end });
 
     expect(insertedLines()).toHaveLength(1);
     expect(insertedInvoice()['totalCents']).toBe(0);
@@ -970,7 +1011,7 @@ describe('createAggregatedInvoice', () => {
       },
     ]);
 
-    await createAggregatedInvoice('drv_1', start, end);
+    await createAggregatedInvoice('drv_1', { startsAt: start, lastInstant: end });
 
     expect(
       insertedLines().map((l) => [
@@ -1009,7 +1050,7 @@ describe('createAggregatedInvoice', () => {
       },
     ]);
 
-    await createAggregatedInvoice('drv_1', start, end);
+    await createAggregatedInvoice('drv_1', { startsAt: start, lastInstant: end });
 
     expect(insertedInvoice()).toMatchObject({ totalCents: 595, taxCents: 95 });
   });
@@ -1028,8 +1069,12 @@ describe('createAggregatedInvoice', () => {
         createdAt: new Date('2026-06-05T08:00:00Z'),
       },
     ]);
+    queue('paymentRecords', [
+      paid('ses_a', 'captured', 357),
+      paid('ses_b', 'partially_refunded', 400),
+    ]);
 
-    await createAggregatedInvoice('drv_1', start, end);
+    await createAggregatedInvoice('drv_1', { startsAt: start, lastInstant: end });
 
     expect(insertedInvoice()['status']).toBe('issued');
     expect(ledgerMocks.allocateProviderPayment).toHaveBeenCalledTimes(1);
@@ -1040,8 +1085,9 @@ describe('createAggregatedInvoice', () => {
       session({ id: 'ses_a', paymentStatus: 'captured', paymentCapturedCents: 357 }),
       session({ id: 'ses_b', paymentStatus: null, paymentCapturedCents: null }),
     ]);
+    queue('paymentRecords', [], [paid('ses_a', 'captured', 357)]);
 
-    await createAggregatedInvoice('drv_1', start, end);
+    await createAggregatedInvoice('drv_1', { startsAt: start, lastInstant: end });
 
     expect(insertedInvoice()['status']).toBe('issued');
     expect(ledgerMocks.allocateProviderPayment).not.toHaveBeenCalled();
@@ -1059,7 +1105,7 @@ describe('createAggregatedInvoice', () => {
       },
     ]);
 
-    await createAggregatedInvoice('drv_1', start, end);
+    await createAggregatedInvoice('drv_1', { startsAt: start, lastInstant: end });
 
     expect(insertedInvoice()['status']).toBe('issued');
     expect(ledgerMocks.allocateProviderPayment).toHaveBeenCalledTimes(1);
@@ -1067,7 +1113,9 @@ describe('createAggregatedInvoice', () => {
 
   it('throws INVOICE_NO_SESSIONS when nothing is left to invoice', async () => {
     queue('chargingSessions', []);
-    await expect(createAggregatedInvoice('drv_1', start, end)).rejects.toMatchObject({
+    await expect(
+      createAggregatedInvoice('drv_1', { startsAt: start, lastInstant: end }),
+    ).rejects.toMatchObject({
       code: 'INVOICE_NO_SESSIONS',
       statusCode: 400,
     });
@@ -1076,9 +1124,9 @@ describe('createAggregatedInvoice', () => {
   it('throws when the invoice insert returns no row', async () => {
     h.state.failInvoiceInsert = true;
     queue('chargingSessions', [session()]);
-    await expect(createAggregatedInvoice('drv_1', start, end)).rejects.toThrow(
-      'Failed to create invoice',
-    );
+    await expect(
+      createAggregatedInvoice('drv_1', { startsAt: start, lastInstant: end }),
+    ).rejects.toThrow('Failed to create invoice');
   });
 });
 
@@ -1318,7 +1366,7 @@ describe('insertInvoice', () => {
     });
   });
 
-  // Security review PP-M1 and AZ-M1: no domestic reverse charge.
+  // No domestic reverse charge.
   it('bills VAT and raises the operator alert when the bill-to country is the seller country', async () => {
     const { raiseInvoiceIssueAlert } = await import('@evtivity/database');
     await insertInvoice({

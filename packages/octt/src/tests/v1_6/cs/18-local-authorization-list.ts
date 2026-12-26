@@ -1,6 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { waitForConnectorStatus } from '../../../cs-test-helpers.js';
 import type { CsTestCase, StepResult } from '../../../cs-types.js';
 
 export const TC_042_1_CS: CsTestCase = {
@@ -90,9 +91,9 @@ export const TC_042_2_CS: CsTestCase = {
     const getResp = await ctx.server.sendCommand('GetLocalListVersion', {});
     steps.push({
       step: 4,
-      description: 'GetLocalListVersion returns the version from SendLocalList',
-      status: (getResp['listVersion'] as number) === 1 ? 'passed' : 'failed',
-      expected: 'listVersion = 1',
+      description: 'GetLocalListVersion.conf listVersion is 0, the list is empty',
+      status: (getResp['listVersion'] as number) === 0 ? 'passed' : 'failed',
+      expected: 'listVersion = 0',
       actual: `listVersion = ${String(getResp['listVersion'])}`,
     });
     const allPassed = steps.every((s) => s.status === 'passed');
@@ -351,13 +352,13 @@ export const TC_008_1_CS: CsTestCase = {
     });
     // Present identification (should use local list, not send Authorize)
     await ctx.station.authorize(1, 'OCTT_TAG_001');
-    const sn1 = await ctx.server.waitForMessage('StatusNotification', 10_000);
+    const sn1Status = await waitForConnectorStatus(ctx.server, 'Preparing');
     steps.push({
       step: 5,
       description: 'StatusNotification Preparing',
-      status: (sn1['status'] as string) === 'Preparing' ? 'passed' : 'failed',
+      status: sn1Status === 'Preparing' ? 'passed' : 'failed',
       expected: 'status = Preparing',
-      actual: `status = ${String(sn1['status'])}`,
+      actual: `status = ${String(sn1Status)}`,
     });
     await ctx.station.plugIn(1);
     const startTx = await ctx.server.waitForMessage('StartTransaction', 10_000);
@@ -368,13 +369,13 @@ export const TC_008_1_CS: CsTestCase = {
       expected: 'StartTransaction received',
       actual: startTx !== undefined ? 'Received' : 'Not received',
     });
-    const sn2 = await ctx.server.waitForMessage('StatusNotification', 10_000);
+    const sn2Status = await waitForConnectorStatus(ctx.server, 'Charging');
     steps.push({
       step: 9,
       description: 'StatusNotification Charging',
-      status: (sn2['status'] as string) === 'Charging' ? 'passed' : 'failed',
+      status: sn2Status === 'Charging' ? 'passed' : 'failed',
       expected: 'status = Charging',
-      actual: `status = ${String(sn2['status'])}`,
+      actual: `status = ${String(sn2Status)}`,
     });
     const allPassed = steps.every((s) => s.status === 'passed');
     return { status: allPassed ? 'passed' : 'failed', durationMs: 0, steps };
@@ -428,13 +429,13 @@ export const TC_008_2_CS: CsTestCase = {
       expected: 'status = Accepted',
       actual: `status = ${String(rsResp['status'])}`,
     });
-    const sn1 = await ctx.server.waitForMessage('StatusNotification', 10_000);
+    const sn1Status = await waitForConnectorStatus(ctx.server, 'Preparing');
     steps.push({
       step: 7,
       description: 'StatusNotification Preparing',
-      status: (sn1['status'] as string) === 'Preparing' ? 'passed' : 'failed',
+      status: sn1Status === 'Preparing' ? 'passed' : 'failed',
       expected: 'status = Preparing',
-      actual: `status = ${String(sn1['status'])}`,
+      actual: `status = ${String(sn1Status)}`,
     });
     await ctx.station.plugIn(1);
     const startTx = await ctx.server.waitForMessage('StartTransaction', 10_000);
@@ -445,13 +446,13 @@ export const TC_008_2_CS: CsTestCase = {
       expected: 'StartTransaction received',
       actual: startTx !== undefined ? 'Received' : 'Not received',
     });
-    const sn2 = await ctx.server.waitForMessage('StatusNotification', 10_000);
+    const sn2Status = await waitForConnectorStatus(ctx.server, 'Charging');
     steps.push({
       step: 11,
       description: 'StatusNotification Charging',
-      status: (sn2['status'] as string) === 'Charging' ? 'passed' : 'failed',
+      status: sn2Status === 'Charging' ? 'passed' : 'failed',
       expected: 'status = Charging',
-      actual: `status = ${String(sn2['status'])}`,
+      actual: `status = ${String(sn2Status)}`,
     });
     const allPassed = steps.every((s) => s.status === 'passed');
     return { status: allPassed ? 'passed' : 'failed', durationMs: 0, steps };

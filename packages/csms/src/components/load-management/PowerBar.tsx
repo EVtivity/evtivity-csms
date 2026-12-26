@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
@@ -9,7 +9,8 @@ import { FormulaFigure } from './FormulaLabel';
 
 interface PowerBarProps {
   currentKw: number;
-  limitKw: number;
+  /** Null for a station without a limit: said so, instead of a limit of 0. */
+  limitKw: number | null;
   maxKw: number;
   label?: string;
   /**
@@ -39,7 +40,7 @@ const FIGURE_CELL = {
 } as const;
 
 /**
- * The one color rule of every load bar (owner request 2026-12-03): green while the draw is at
+ * The one color rule of every load bar: green while the draw is at
  * or below the limit as shown (one decimal), red above it.
  */
 function getLimitBarColor(currentKw: number, usableKw: number): string {
@@ -50,7 +51,7 @@ function getLimitBarColor(currentKw: number, usableKw: number): string {
 
 export function PowerBar({
   currentKw,
-  limitKw,
+  limitKw: limitOrNone,
   maxKw,
   label,
   creditKw = 0,
@@ -60,6 +61,7 @@ export function PowerBar({
 }: PowerBarProps): React.JSX.Element {
   const { t } = useTranslation();
   const figure = (value: number): string => `${formatNumber(value, 1)} ${unit}`;
+  const limitKw = limitOrNone ?? 0;
   const credit = creditKw > 0 ? creditKw : 0;
   const effectiveMax = maxKw > 0 ? maxKw : Math.max(currentKw, limitKw, 1);
   const total = effectiveMax + credit;
@@ -114,7 +116,7 @@ export function PowerBar({
               label={t('loadManagement.barLimit')}
               tip={tips?.limit}
             >
-              {figure(limitKw)}
+              {limitOrNone == null ? t('loadManagement.barLimitNone') : figure(limitKw)}
             </FormulaFigure>
           ) : (
             <span aria-hidden="true" />

@@ -1,8 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import {
-  checkCardMonthlyLimit,
   checkFleetCreditLimit,
   checkUsageLimits,
   loadCardChargePlace,
@@ -10,13 +9,15 @@ import {
   fleetCreditNoticesClaimed,
   readFleetCreditLimit,
   readUsageLimits,
+  startUnderLimits,
   sessionGroupHasPaidTariff,
   stampFleetCardBilling,
   stampSessionBilling,
+  withBookedReservationFee,
 } from '@evtivity/database';
 import type {
   CardChargePlace,
-  CardMonthlyLimitCheck,
+  MoneyLimitKind,
   FleetCreditCheck,
   UsageLimitsCheck,
   SessionBilling,
@@ -27,6 +28,7 @@ import {
   authorizeSessionHold,
   classifySessionPayment,
   dispatchFleetCreditLimitNotices,
+  dispatchTooLittleLeftNotice,
   dispatchUsageLimitNotices,
   failGuestSessionOfFaultedSession,
   withPaymentActor,
@@ -39,7 +41,7 @@ import {
   dispatchSystemNotification,
   ALL_TEMPLATES_DIRS,
 } from '../notification-dispatcher.js';
-import { activePaymentProvider, activePaymentState } from '../../lib/payments.js';
+import { driverPayment } from '../../lib/payments.js';
 import type { ProjectionDeps } from '../projection-support/context.js';
 import { stopSessionForPayment } from './payment-stop.js';
 import type { FleetCreditThrottle } from './state.js';
@@ -61,7 +63,7 @@ export interface PaymentGateInput {
   /**
    * The RFID card (driver token) the session was started with, null or
    * absent for none. A fleet card with a monthly spending limit is checked
-   * against it at the start (checkCardMonthlyLimit).
+   * against it at the start (startUnderLimits).
    */
   tokenId?: string | null;
   stationDbId: string;
@@ -203,7 +205,7 @@ export type PaymentGateDecision =
        * A payment provider is selected but this process cannot use it (no
        * credentials, or simulated while PAYMENTS_ALLOW_SIMULATED=false): the
        * session is stopped unbilled, never charged for free as with payments
-       * off (owner decision 2026-10-23). An operator fixes the setting.
+       * off. An operator fixes the setting.
        */
       why: 'provider_unavailable';
       reason: 'PaymentFailed';
@@ -267,9 +269,8 @@ type StopDecision = Extract<PaymentGateDecision, { kind: 'stop' }>;
  * billing stamp (`billing`, written by runPaymentGate or the portal start;
  * null when the session has none) and, for an account session, the billing
  * fleet's credit check (`credit`, null when the fleet has no limit): an
- * exposure at or above the limit, or no credit left for the session (its
- * reserved cost ceiling, else the remaining credit, is 0), stops the
- * session. `hold` means a card session on a
+ * exposure at or above the limit stops the session, and so does a money limit
+ * that leaves too little to charge for (`refusedBy`). `hold` means a card session on a
  * priced tariff: the only path that reads the active provider
  * (runPaymentGate), so roaming, prepaid, account, guest and anonymous
  * sessions never read payment settings.
@@ -277,13 +278,11 @@ type StopDecision = Extract<PaymentGateDecision, { kind: 'stop' }>;
 export function planPaymentGate(
   input: PaymentGateInput,
   billing: SessionBilling | null = null,
-  credit: Pick<
-    FleetCreditCheck,
-    'fleetId' | 'level' | 'remainingCents' | 'ceilingCents'
-  > | null = null,
-  card: Pick<CardMonthlyLimitCheck, 'tokenId' | 'remainingCents' | 'ceilingCents'> | null = null,
+  credit: Pick<FleetCreditCheck, 'fleetId' | 'level'> | null = null,
   scope: Pick<CardChargePlace, 'allowed'> | null = null,
   usage: Pick<UsageLimitsCheck, 'reached'> | null = null,
+  /** The money limit that leaves too little for the start (startUnderLimits), else null. */
+  refusedBy: MoneyLimitKind | null = null,
 ): PaymentGateDecision {
   const {
     driverId,
@@ -342,12 +341,12 @@ export function planPaymentGate(
 
   // A fleet card at its monthly spending limit charges nothing more this
   // month, whoever holds it and however the session is paid.
-  if (card != null && (card.ceilingCents ?? card.remainingCents) <= 0) {
+  if (refusedBy === 'card_spend' && input.tokenId != null) {
     return {
       kind: 'stop',
       why: 'card_monthly_limit',
       reason: 'CardMonthlyLimit',
-      tokenId: card.tokenId,
+      tokenId: input.tokenId,
       notice: null,
     };
   }
@@ -383,10 +382,7 @@ export function planPaymentGate(
   // running sessions reserve the rest of the limit (a cost ceiling
   // of 0). A session with credit runs up to its ceiling.
   if (mode === 'account') {
-    if (
-      credit != null &&
-      (credit.level === 'reached' || (credit.ceilingCents ?? credit.remainingCents) <= 0)
-    ) {
+    if (credit != null && (credit.level === 'reached' || refusedBy === 'fleet_credit')) {
       return {
         kind: 'stop',
         why: 'account_credit_limit',
@@ -506,10 +502,22 @@ export function decideAfterHold(outcome: HoldOutcome, driverId: string): Payment
 
 export async function runPaymentGate(
   deps: ProjectionDeps,
-  input: PaymentGateInput,
+  gateInput: PaymentGateInput,
 ): Promise<PaymentGateDecision> {
   const { logger, payments } = deps;
-  const { sessionId, siteId } = input;
+  const { sessionId, siteId } = gateInput;
+  // Paid or free by the reservation fee the session is billed: the booked one.
+  const input =
+    gateInput.reserved && gateInput.sessionTariff != null
+      ? {
+          ...gateInput,
+          sessionTariff: await withBookedReservationFee(
+            deps.sql,
+            sessionId,
+            gateInput.sessionTariff,
+          ),
+        }
+      : gateInput;
 
   // How a driver session is paid, stamped once before the start is allowed
   // (P4, P5): only after roaming and prepaid are ruled out (free vend never
@@ -526,29 +534,13 @@ export async function runPaymentGate(
         ? await stampSessionBilling(deps.sql, sessionId, input.driverId)
         : null;
 
-  // The billing fleet's credit limit, checked under the fleet row lock
-  // (checkFleetCreditLimit) with this session left out of the exposure. In
-  // the same transaction the session gets a bounded reservation as its cost
-  // ceiling (written once): the smaller of the credit left and the
-  // fleet.creditReservationCents slice, so the fleet's other drivers can
-  // still start. Billing is capped at it, a 2.1 station gets it as
-  // transactionLimit.maxCost, and the MeterValues cost loop grows it while
-  // the fleet has credit (growAccountCeiling) and stops a station that
-  // ignores it once the fleet has none. A failed check throws (P9: the limit
-  // check is critical) and the gate runs again (memo('started:gate')).
+  // The billing fleet's credit limit, read under the fleet row lock
+  // (checkFleetCreditLimit) with this session left out of the exposure. A
+  // failed check throws (P9: the limit check is critical) and the gate runs
+  // again (memo('started:gate')).
   const credit =
     billing?.mode === 'account'
-      ? await checkFleetCreditLimit(deps.sql, billing.fleetId, { reserveForSessionId: sessionId })
-      : null;
-
-  // A fleet card's monthly spending limit, under the same fleet row lock:
-  // the session's cost ceiling becomes the smaller of the fleet credit
-  // reservation and what the card may still spend this month. Roaming and
-  // prepaid sessions are left out (a fleet card holds no balance). A failed
-  // check throws (critical), like the credit check.
-  const card =
-    input.tokenId != null && !input.isRoaming && input.prepaidBalanceCents == null
-      ? await checkCardMonthlyLimit(deps.sql, input.tokenId, { reserveForSessionId: sessionId })
+      ? await checkFleetCreditLimit(deps.sql, billing.fleetId, { excludeSessionId: sessionId })
       : null;
 
   // Where a fleet card may charge (its charge scope), decided for this
@@ -563,13 +555,12 @@ export async function runPaymentGate(
         : null;
 
   // The usage limits of the card, the billing fleet and its member, under
-  // the fleet row lock: a reached limit stops the start; else the cost
-  // ceiling is capped at the pool and member spend left and the energy left
+  // the fleet row lock: a reached limit stops the start; else the energy left
   // is stamped for the meter loop. Not for a card outside its scope (it
   // stops anyway). A failed check throws (critical).
   const accountFleetId = billing?.mode === 'account' ? billing.fleetId : null;
   const usageTokenId = input.fleetCardFleetId != null ? (input.tokenId ?? null) : null;
-  const usage =
+  let usage =
     !input.isRoaming &&
     input.prepaidBalanceCents == null &&
     scope?.allowed !== false &&
@@ -585,6 +576,40 @@ export async function runPaymentGate(
         )
       : null;
 
+  // Every money limit that covers the session (fleet credit, fleet and member
+  // spending, the monthly limit of its RFID card), under the fleet row locks:
+  // the start gets its first ceiling, or the limit without the room for it
+  // refuses it (startUnderLimits, R5). Not for a start something else already
+  // stops. A failed read throws (critical).
+  const start =
+    (billing?.mode === 'account' || (billing != null && usageTokenId != null)) &&
+    scope?.allowed !== false &&
+    credit?.level !== 'reached' &&
+    usage?.reached == null
+      ? await startUnderLimits(deps.sql, sessionId)
+      : null;
+  const refusal = start?.refusal ?? null;
+  const refusedBy = refusal?.kind ?? null;
+  if (refusal != null) {
+    void deps.eventBus.track(
+      dispatchTooLittleLeftNotice(
+        refusal,
+        {
+          tokenId: usageTokenId,
+          fleetId: accountFleetId,
+          driverId: accountFleetId != null ? input.driverId : null,
+          cardFleetId: input.fleetCardFleetId ?? null,
+        },
+        { templatesDirs: ALL_TEMPLATES_DIRS },
+        logger,
+      ),
+    );
+  }
+  if (usage != null && (refusedBy === 'fleet_spend' || refusedBy === 'member_spend')) {
+    const kind = refusedBy === 'fleet_spend' ? 'pool_spend' : 'member_spend';
+    usage = { ...usage, reached: usage.states.find((s) => s.kind === kind) ?? null };
+  }
+
   // A free start tariff with a paid tariff ahead in the session's group
   // (split billing) is gated as paid, so the hold is placed now (B3).
   const paidAhead =
@@ -592,7 +617,7 @@ export async function runPaymentGate(
     (isTariffFree(input.sessionTariff, { reserved: input.reserved }) &&
       (await sessionGroupHasPaidTariff(deps.sql, sessionId)));
 
-  let decision = planPaymentGate({ ...input, paidAhead }, billing, credit, card, scope, usage);
+  let decision = planPaymentGate({ ...input, paidAhead }, billing, credit, scope, usage, refusedBy);
 
   // Usage limit alerts (warning and reached) to the fleet managers and the
   // operators, once per limit, subject and period. Fire-and-forget and
@@ -621,24 +646,28 @@ export async function runPaymentGate(
     );
   }
 
-  // Payments off (payments.provider = none): no hold, as the portal start
-  // (owner decision 2026-10-06). A selected provider this process cannot use
-  // stops the session unbilled instead (owner decision 2026-10-23): it is a
+  // Payments off (payments.provider = none): no hold, as the portal start.
+  // A selected provider this process cannot use
+  // stops the session unbilled instead: it is a
   // misconfiguration, not payments off. Holds already placed still settle
   // through their pinned provider. Resolved only for a hold, the one path
   // that would charge.
-  if (decision.kind === 'hold' && (await activePaymentProvider(logger)) == null) {
-    const state = await activePaymentState(logger);
-    decision =
-      state.kind === 'unavailable'
-        ? {
-            kind: 'stop',
-            why: 'provider_unavailable',
-            reason: 'PaymentFailed',
-            providerId: state.providerId,
-            notice: null,
-          }
-        : { kind: 'allow', why: 'payments_off' };
+  // The same reading refuses a start before it (`startPaymentProblem`).
+  if (decision.kind === 'hold') {
+    const state = await driverPayment(decision.driverId, logger);
+    if (state.kind === 'provider_unavailable') {
+      decision = {
+        kind: 'stop',
+        why: 'provider_unavailable',
+        reason: 'PaymentFailed',
+        providerId: state.providerId,
+        notice: null,
+      };
+    } else if (state.kind === 'off') {
+      decision = { kind: 'allow', why: 'payments_off' };
+    } else if (state.kind === 'no_payment_method') {
+      decision = decideAfterHold({ outcome: 'no_method' }, decision.driverId);
+    }
   }
 
   if (decision.kind === 'hold') {
@@ -861,7 +890,7 @@ function logStop(deps: ProjectionDeps, input: PaymentGateInput, decision: StopDe
 /**
  * Refreshes the operator session and Payments pages after a refused or
  * missing payment (`csms_events`). Ids only and the session's site: the
- * decline reason never goes on the stream (owner decision 2026-12-18, D3).
+ * decline reason never goes on the stream.
  */
 async function publishGateRefresh(
   deps: ProjectionDeps,

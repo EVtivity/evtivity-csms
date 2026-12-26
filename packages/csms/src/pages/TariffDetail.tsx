@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import {
@@ -34,10 +34,12 @@ import { SaveButton } from '@/components/save-button';
 import { Badge } from '@/components/ui/badge';
 import { DecimalInput } from '@/components/ui/decimal-input';
 import { TaxPriceHint } from '@/components/pricing/TaxPriceHint';
+import { TariffRestrictionFields } from '@/components/pricing/TariffRestrictionFields';
+import { TariffSaveQuestion, useTariffQuestions } from '@/components/pricing/TariffSaveQuestion';
+import { TaxRateInput } from '@/components/ui/tax-rate-input';
 import { DEFAULT_TAX_BASIS } from '@evtivity/lib/price-display';
 import { useCompanyTaxBasis } from '@/hooks/use-company-tax-basis';
 import { Input } from '@/components/ui/input';
-import { TimeInput } from '@/components/ui/time-input';
 import { Select } from '@/components/ui/select';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { api, ApiError } from '@/lib/api';
@@ -51,7 +53,10 @@ import {
   buildRestrictions,
   deriveRestrictionType,
   formatRestrictionSummary,
-  isRestrictionType,
+  EMPTY_RESTRICTION_FIELDS,
+  restrictionErrors,
+  restrictionFieldsOf,
+  type RestrictionFields,
   useRestrictionLabels,
   type RestrictionType,
   type TariffRestrictions,
@@ -59,7 +64,6 @@ import {
 import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
 import { FieldError, SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
-import { CheckboxField } from '@/components/ui/checkbox-field';
 
 interface Tariff {
   id: string;
@@ -114,32 +118,17 @@ export function TariffDetail(): React.JSX.Element {
 
   // Restriction edit state
   const [restrictionType, setRestrictionType] = useState<RestrictionType>('default');
-  const [startTime, setStartTime] = useState('');
-  const [endTime, setEndTime] = useState('');
-  const [allDay, setAllDay] = useState(false);
-  const [selectedDays, setSelectedDays] = useState<number[]>([]);
-  const [startDate, setStartDate] = useState('');
-  const [endDate, setEndDate] = useState('');
-  const [thresholdKwh, setThresholdKwh] = useState('');
+  const [restrictionFields, setRestrictionFields] =
+    useState<RestrictionFields>(EMPTY_RESTRICTION_FIELDS);
   const [scope, setScope] = useState<TariffScopeValue>({ chargingType: 'both', siteIds: null });
   const chargingTypeLabel = useChargingTypeLabel();
 
-  // Site Availability only for a driver or fleet group (owner decision D-B).
+  // Site Availability only for a driver or fleet group.
   const { data: group } = useQuery({
     queryKey: ['pricing-groups', id],
     queryFn: () => api.get<{ siteAvailabilityAllowed?: boolean }>(`/v1/pricing-groups/${id ?? ''}`),
     enabled: id != null,
   });
-
-  const dayLabels = [
-    t('pricing.sunday'),
-    t('pricing.monday'),
-    t('pricing.tuesday'),
-    t('pricing.wednesday'),
-    t('pricing.thursday'),
-    t('pricing.friday'),
-    t('pricing.saturday'),
-  ];
 
   const { data: tariff, isLoading } = useQuery({
     queryKey: ['tariffs', id, tariffId],
@@ -166,7 +155,7 @@ export function TariffDetail(): React.JSX.Element {
     onSuccess: () => {
       savedToast();
       void queryClient.invalidateQueries({ queryKey: ['tariffs'] });
-      void queryClient.invalidateQueries({ queryKey: ['tariffs'] });
+      void queryClient.invalidateQueries({ queryKey: ['tariff-schedule', id ?? ''] });
       setEditing(false);
       setHasSubmitted(false);
     },
@@ -180,12 +169,6 @@ export function TariffDetail(): React.JSX.Element {
       void navigate(`/pricing/${id ?? ''}?tab=tariffs`);
     },
   });
-
-  function toggleDay(day: number): void {
-    setSelectedDays((prev) =>
-      prev.includes(day) ? prev.filter((d) => d !== day) : [...prev, day],
-    );
-  }
 
   function startEdit(): void {
     if (tariff == null) return;
@@ -203,36 +186,7 @@ export function TariffDetail(): React.JSX.Element {
 
     const type = deriveRestrictionType(tariff.restrictions);
     setRestrictionType(type);
-    if (type === 'time' || type === 'dayTime') {
-      setStartTime(tariff.restrictions?.timeRange?.startTime ?? '');
-      setEndTime(tariff.restrictions?.timeRange?.endTime ?? '');
-    } else {
-      setStartTime('');
-      setEndTime('');
-    }
-    if (type === 'dayTime') {
-      setSelectedDays(tariff.restrictions?.daysOfWeek ?? []);
-      setAllDay(tariff.restrictions?.timeRange == null);
-    } else {
-      setSelectedDays([]);
-      setAllDay(false);
-    }
-    if (type === 'seasonal') {
-      setStartDate(tariff.restrictions?.dateRange?.startDate ?? '');
-      setEndDate(tariff.restrictions?.dateRange?.endDate ?? '');
-    } else {
-      setStartDate('');
-      setEndDate('');
-    }
-    if (type === 'energy') {
-      setThresholdKwh(
-        tariff.restrictions?.energyThresholdKwh != null
-          ? String(tariff.restrictions.energyThresholdKwh)
-          : '',
-      );
-    } else {
-      setThresholdKwh('');
-    }
+    setRestrictionFields(restrictionFieldsOf(tariff.restrictions));
 
     setHasSubmitted(false);
     setEditing(true);
@@ -253,10 +207,10 @@ export function TariffDetail(): React.JSX.Element {
         errors[field] = t('validation.invalidNumber');
       }
     }
-    // Tax rate is a decimal fraction (0.19 = 19%), capped at 1 by the API.
+    // Typed in percent, kept as the fraction the API stores, capped at 1 (100 %).
     if (taxRate.trim() !== '') {
       if (!Number.isFinite(Number(taxRate))) errors.taxRate = t('validation.invalidNumber');
-      else if (Number(taxRate) > 1) errors.taxRate = t('validation.max', { max: 1 });
+      else if (Number(taxRate) > 1) errors.taxRate = t('validation.max', { max: 100 });
     }
     if (scope.siteIds != null && scope.siteIds.length === 0) {
       errors.siteIds = t('pricing.selectSitesRequired');
@@ -269,20 +223,32 @@ export function TariffDetail(): React.JSX.Element {
   }
 
   const validationErrors = getValidationErrors();
+  const missingRestrictions = restrictionErrors(restrictionType, restrictionFields);
+  const askAbout = useTariffQuestions(id ?? '', tariffId ?? null);
+  const [questions, setQuestions] = useState<string[]>([]);
 
   function handleSave(e: React.SyntheticEvent): void {
     e.preventDefault();
     setHasSubmitted(true);
-    if (Object.keys(validationErrors).length > 0) return;
-    const restrictions = buildRestrictions(restrictionType, {
-      startTime,
-      endTime,
-      allDay,
-      days: selectedDays,
-      startDate,
-      endDate,
-      thresholdKwh,
-    });
+    if (Object.keys(validationErrors).length > 0 || Object.keys(missingRestrictions).length > 0) {
+      return;
+    }
+    const open = askAbout(
+      {
+        pricePerKwh,
+        pricePerMinute,
+        pricePerSession,
+        idleFeePricePerMinute,
+        reservationFeePerMinute,
+      },
+      taxRate,
+    );
+    if (open.length > 0) setQuestions(open);
+    else save();
+  }
+
+  function save(): void {
+    const restrictions = buildRestrictions(restrictionType, restrictionFields);
     updateMutation.mutate({
       name,
       pricePerKwh: pricePerKwh.trim() !== '' ? pricePerKwh : null,
@@ -472,16 +438,11 @@ export function TariffDetail(): React.JSX.Element {
               </FormField>
               <FormField
                 id="edit-tax-rate"
-                label={t('pricing.taxRate')}
+                label={t('pricing.taxRatePercent')}
                 help={t('pricing.taxRateHelper')}
                 error={hasSubmitted && validationErrors.taxRate}
               >
-                <DecimalInput
-                  id="edit-tax-rate"
-                  value={taxRate}
-                  onChange={setTaxRate}
-                  placeholder="0.08"
-                />
+                <TaxRateInput id="edit-tax-rate" value={taxRate} onChange={setTaxRate} />
               </FormField>
 
               <TariffScopeFields
@@ -509,141 +470,19 @@ export function TariffDetail(): React.JSX.Element {
                 showError={hasSubmitted}
               />
 
-              <div className="col-span-full border-t pt-4 space-y-4">
-                <p className="text-sm font-medium">{t('pricing.restrictions')}</p>
-                <FormField
-                  id="edit-restriction-type"
-                  label={t('pricing.tariffType')}
-                  help={t('pricing.defaultTariffHelper')}
-                >
-                  <Select
-                    id="edit-restriction-type"
-                    value={restrictionType}
-                    onChange={(e) => {
-                      if (isRestrictionType(e.target.value)) setRestrictionType(e.target.value);
-                    }}
-                  >
-                    <option value="default">
-                      {scope.chargingType === 'both' && scope.siteIds == null
-                        ? t('pricing.noRestrictions')
-                        : t('pricing.noRestrictionsPlain')}
-                    </option>
-                    <option value="time">{t('pricing.timeRange')}</option>
-                    <option value="dayTime">{t('pricing.dayOfWeek')}</option>
-                    <option value="seasonal">{t('pricing.dateRange')}</option>
-                    <option value="holiday">{t('pricing.holiday')}</option>
-                    <option value="energy">{t('pricing.energyThreshold')}</option>
-                  </Select>
-                </FormField>
+              <TariffRestrictionFields
+                idPrefix="edit"
+                type={restrictionType}
+                onTypeChange={setRestrictionType}
+                fields={restrictionFields}
+                onChange={setRestrictionFields}
+                appliesToAll={scope.chargingType === 'both' && scope.siteIds == null}
+                errors={hasSubmitted ? missingRestrictions : {}}
+              />
 
-                {restrictionType === 'dayTime' && (
-                  <CheckboxField
-                    id="edit-tariff-all-day"
-                    label={t('pricing.allDay')}
-                    labelClassName="font-normal leading-5 cursor-pointer"
-                    rowClassName="gap-1.5"
-                    checked={allDay}
-                    onChange={() => {
-                      setAllDay((prev) => !prev);
-                    }}
-                  />
-                )}
-
-                {(restrictionType === 'time' || (restrictionType === 'dayTime' && !allDay)) && (
-                  <div className="grid grid-cols-2 gap-4 items-start">
-                    <FormField id="edit-start-time" label={t('pricing.startTime')}>
-                      <TimeInput
-                        id="edit-start-time"
-                        value={startTime}
-                        onChange={(value) => {
-                          setStartTime(value);
-                        }}
-                      />
-                    </FormField>
-                    <FormField id="edit-end-time" label={t('pricing.endTime')}>
-                      <TimeInput
-                        id="edit-end-time"
-                        value={endTime}
-                        onChange={(value) => {
-                          setEndTime(value);
-                        }}
-                      />
-                    </FormField>
-                    <p className="col-span-full text-xs text-muted-foreground">
-                      {t('pricing.timeRangeHelper')}
-                    </p>
-                  </div>
-                )}
-
-                {restrictionType === 'dayTime' && (
-                  <FormField
-                    id="field-pricing-day-of-week"
-                    label={t('pricing.dayOfWeek')}
-                    as="group"
-                    help={t('pricing.dayWindowHint')}
-                  >
-                    <div className="flex flex-wrap items-start gap-3">
-                      {dayLabels.map((label, idx) => (
-                        <CheckboxField
-                          key={idx}
-                          id={`edit-tariff-day-${String(idx)}`}
-                          label={label}
-                          labelClassName="font-normal leading-5 cursor-pointer"
-                          rowClassName="gap-1.5"
-                          checked={selectedDays.includes(idx)}
-                          onChange={() => {
-                            toggleDay(idx);
-                          }}
-                        />
-                      ))}
-                    </div>
-                  </FormField>
-                )}
-
-                {restrictionType === 'seasonal' && (
-                  <div className="grid grid-cols-2 gap-4 items-start">
-                    <FormField id="edit-start-date" label={t('pricing.startDate')}>
-                      <Input
-                        id="edit-start-date"
-                        value={startDate}
-                        onChange={(e) => {
-                          setStartDate(e.target.value);
-                        }}
-                        placeholder="MM-DD"
-                      />
-                    </FormField>
-                    <FormField id="edit-end-date" label={t('pricing.endDate')}>
-                      <Input
-                        id="edit-end-date"
-                        value={endDate}
-                        onChange={(e) => {
-                          setEndDate(e.target.value);
-                        }}
-                        placeholder="MM-DD"
-                      />
-                    </FormField>
-                    <p className="col-span-full text-xs text-muted-foreground">
-                      {t('pricing.dateRangeHelper')}
-                    </p>
-                  </div>
-                )}
-
-                {restrictionType === 'holiday' && (
-                  <p className="text-sm text-muted-foreground">{t('pricing.holidayDescription')}</p>
-                )}
-
-                {restrictionType === 'energy' && (
-                  <FormField id="edit-threshold" label={t('pricing.thresholdKwh')}>
-                    <DecimalInput
-                      id="edit-threshold"
-                      value={thresholdKwh}
-                      onChange={setThresholdKwh}
-                      placeholder="50"
-                    />
-                  </FormField>
-                )}
-              </div>
-
+              {updateMutation.isError && conflictMessage == null && (
+                <SaveError className="col-span-full" error={updateMutation.error} />
+              )}
               {conflictMessage != null && (
                 <div className="col-span-full">
                   <FieldError>{conflictMessage}</FieldError>
@@ -716,7 +555,7 @@ export function TariffDetail(): React.JSX.Element {
               </DescriptionItem>
               <DescriptionItem label={t('pricing.taxRate')}>
                 {tariff.taxRate == null
-                  ? t('common.na')
+                  ? t('pricing.noTax')
                   : t('invoices.taxRateValue', { rate: formatTaxPercent(tariff.taxRate) })}
               </DescriptionItem>
               <DescriptionItem label={t('common.created')}>
@@ -729,6 +568,14 @@ export function TariffDetail(): React.JSX.Element {
           )}
         </CardContent>
       </Card>
+
+      <TariffSaveQuestion
+        questions={questions}
+        onClose={() => {
+          setQuestions([]);
+        }}
+        onSave={save}
+      />
 
       <ConfirmDialog
         open={deleteOpen}

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { INLET, inletDoorBounds } from '../site-layout-vehicle-inlet';
@@ -17,20 +17,20 @@ import {
 import { BUS_ROOF_RAILS, BUS_ROOF_Y, SEMI_PORT_BOX } from '../site-layout-large-vehicle-geometry';
 import { largeVehiclePose, pantographPoint } from '../site-layout-large-vehicle-pose';
 import { mcsArmCable, mcsArmChargingYaw, mcsArmPole } from '../site-layout-mcs-arm-cable';
-import { cableArmOutlet } from '../site-layout-model-bus-dispenser';
+import { cableArmOutlet } from '../regions/generic/site-layout-model-bus-dispenser';
 import type { Vec3 } from '../site-layout-model-kit';
 import {
   PANTOGRAPH_HOOD_RAIL_Y,
   createPantographHoodKit,
-} from '../site-layout-model-pantograph-hood';
+} from '../regions/generic/site-layout-model-pantograph-hood';
 import {
   PANTOGRAPH_DROP,
   PANTOGRAPH_HOUSING_BOTTOM_Y,
   PANTOGRAPH_LINKAGE,
   createPantographLinkageKit,
   pantographDropFor,
-} from '../site-layout-model-pantograph-pole';
-import { createRoofPantographKit } from '../site-layout-model-roof-pantograph';
+} from '../regions/generic/site-layout-model-pantograph-pole';
+import { createRoofPantographKit } from '../regions/generic/site-layout-model-roof-pantograph';
 import { createVehicleKit } from '../site-layout-vehicle-kit';
 import { boundsOf, depotMaterials } from './depot-model-helpers';
 
@@ -43,6 +43,7 @@ function carMaterials(): CarMaterials {
   return {
     paint: m('paint'),
     glass: m('glass'),
+    window: m('window'),
     tire: m('tire'),
     rim: m('rim'),
     trim: m('trim'),

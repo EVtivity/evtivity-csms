@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { WebhookEndpointInfo } from './types.js';
@@ -27,6 +27,25 @@ export class PaymentProviderUnavailableError extends Error {
   }
 }
 
+/**
+ * The provider took the charge and has no result yet (Adyen `Pending`,
+ * `Received`). It is not known, and the provider is not down.
+ */
+export class PaymentOutcomePendingError extends PaymentProviderUnavailableError {
+  constructor(message: string) {
+    super(message);
+    this.name = 'PaymentOutcomePendingError';
+  }
+}
+
+/** The provider has no such payment, for example after the change from test to live keys. */
+export class PaymentNotFoundError extends Error {
+  constructor(message: string, options: { cause?: unknown } = {}) {
+    super(message, options.cause !== undefined ? { cause: options.cause } : undefined);
+    this.name = 'PaymentNotFoundError';
+  }
+}
+
 /** The provider is unknown, refused in this process, or has no credentials. */
 export class PaymentProviderNotConfiguredError extends Error {
   readonly providerId: string;
@@ -51,6 +70,17 @@ export class PaymentValidationError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'PaymentValidationError';
+  }
+}
+
+/**
+ * The client sent the 3D Secure result of another payment than the one it was
+ * asked for. The other payment is not ours to use, cancel or store here.
+ */
+export class PaymentResultMismatchError extends PaymentValidationError {
+  constructor(what: string) {
+    super(`The 3D Secure result belongs to another payment (${what})`);
+    this.name = 'PaymentResultMismatchError';
   }
 }
 

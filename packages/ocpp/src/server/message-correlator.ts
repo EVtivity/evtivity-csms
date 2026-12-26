@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { randomUUID } from 'node:crypto';
@@ -30,6 +30,14 @@ export class CommandTimeoutError extends Error {
   constructor(action: string, messageId: string) {
     super(`Timeout waiting for response to ${action} (${messageId})`);
     this.name = 'CommandTimeoutError';
+  }
+}
+
+/** The station answered a CALL with a CALLERROR. The server logged that message as it arrived. */
+export class StationCallError extends Error {
+  constructor(errorCode: string, errorDescription: string) {
+    super(`CALLERROR ${errorCode}: ${errorDescription}`);
+    this.name = 'StationCallError';
   }
 }
 
@@ -80,9 +88,10 @@ export interface SendCallOptions {
    * Runs when the CALL goes out to the station: right before the frame is
    * written, after any wait behind the station's outstanding CALL. A CALL
    * that is never sent (queue timeout, closed connection) never runs it.
+   * `messageId` is the one on the wire, which the reply of the station carries.
    * A throw is logged and the CALL is still sent.
    */
-  onSend?: () => void;
+  onSend?: (messageId: string) => void;
   /**
    * Marks the CALL as replaceable while it waits (load management limits only):
    * a newer CALL with the same key takes its place (or queues at the end when
@@ -326,7 +335,7 @@ export class MessageCorrelator {
 
       if (options?.onSend != null) {
         try {
-          options.onSend();
+          options.onSend(messageId);
         } catch (err) {
           // fail-open: the record of the CALL must not stop the CALL itself.
           this.logger.warn(
@@ -396,7 +405,7 @@ export class MessageCorrelator {
       }
       pending.resolve(message[2]);
     } else if (isCallError(message)) {
-      pending.reject(new Error(`CALLERROR ${message[2]}: ${message[3]}`));
+      pending.reject(new StationCallError(message[2], message[3]));
     }
 
     return true;

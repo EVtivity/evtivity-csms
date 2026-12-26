@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useEffect, useMemo, useState } from 'react';
@@ -43,6 +43,7 @@ import {
 } from './load-management-types';
 import { FormulaLabel } from './FormulaLabel';
 import { safetyMarginHint, transformerCapacityFormula } from './infrastructure-formulas';
+import { safetyMarginError } from './safety-margin';
 import { CancelButton } from '@/components/cancel-button';
 import { FieldError, SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
@@ -165,10 +166,12 @@ export function TransformerForm({
       errors.loadingLimitPercent = t('validation.max', {
         max: TRANSFORMER_LOADING_LIMIT_RANGE.max,
       });
-    const margin = Number(safetyMargin);
-    if (safetyMargin.trim() === '') errors.safetyMarginKw = t('validation.required');
-    else if (!Number.isFinite(margin)) errors.safetyMarginKw = t('validation.invalidNumber');
-    else if (margin < 0) errors.safetyMarginKw = t('validation.min', { min: 0 });
+    const marginError = safetyMarginError(
+      t,
+      safetyMargin,
+      computeTransformerCapacityKw(ratedKva, Number(powerFactor), Number(loadingLimit)),
+    );
+    if (marginError != null) errors.safetyMarginKw = marginError;
     if (kind === 'step_down' && fedFromPanelId === '') {
       errors.fedFromPanelId = t('validation.selectRequired');
     }
@@ -263,12 +266,13 @@ export function TransformerForm({
                   <option value="step_down">{t('loadManagement.kindStepDown')}</option>
                 </Select>
               </div>
-              <div className="grid gap-2">
-                <FieldLabel
-                  htmlFor="transformer-kva"
-                  label={t('loadManagement.ratedKva')}
-                  hint={t('loadManagement.ratedKvaHelp')}
-                />
+              <FormField
+                id="transformer-kva"
+                label={t('loadManagement.ratedKva')}
+                tip={t('loadManagement.ratedKvaHelp')}
+                error={fieldError('ratedKva')}
+                as="custom"
+              >
                 <Select
                   id="transformer-kva"
                   value={kvaChoice}
@@ -293,10 +297,7 @@ export function TransformerForm({
                     invalid={isInvalid('ratedKva')}
                   />
                 )}
-                {fieldError('ratedKva') != null && (
-                  <FieldError>{fieldError('ratedKva')}</FieldError>
-                )}
-              </div>
+              </FormField>
             </div>
 
             <FormField
@@ -359,12 +360,12 @@ export function TransformerForm({
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-              <div className="grid gap-2">
-                <FieldLabel
-                  htmlFor="transformer-power-factor"
-                  label={t('loadManagement.powerFactor')}
-                  hint={t('loadManagement.powerFactorHelp')}
-                />
+              <FormField
+                id="transformer-power-factor"
+                label={t('loadManagement.powerFactor')}
+                tip={t('loadManagement.powerFactorHelp')}
+                error={fieldError('powerFactor')}
+              >
                 <DecimalInput
                   id="transformer-power-factor"
                   value={powerFactor}
@@ -372,10 +373,7 @@ export function TransformerForm({
                   decimalScale={2}
                   invalid={isInvalid('powerFactor')}
                 />
-                {fieldError('powerFactor') != null && (
-                  <FieldError>{fieldError('powerFactor')}</FieldError>
-                )}
-              </div>
+              </FormField>
               <div className="grid gap-2">
                 <FieldLabel
                   htmlFor="transformer-loading-limit"
@@ -398,26 +396,23 @@ export function TransformerForm({
               </div>
             </div>
 
-            <div className="grid gap-2">
-              <FieldLabel
-                htmlFor="transformer-safety-margin"
-                label={t('loadManagement.safetyMargin')}
-                hint={safetyMarginHint(
-                  t,
-                  'transformer',
-                  isEdit ? { usableKw: capacityKw, marginKw: Number(safetyMargin), phases } : null,
-                )}
-              />
+            <FormField
+              id="transformer-safety-margin"
+              label={t('loadManagement.safetyMargin')}
+              tip={safetyMarginHint(
+                t,
+                'transformer',
+                isEdit ? { usableKw: capacityKw, marginKw: Number(safetyMargin), phases } : null,
+              )}
+              error={fieldError('safetyMarginKw')}
+            >
               <DecimalInput
                 id="transformer-safety-margin"
                 value={safetyMargin}
                 onChange={setSafetyMargin}
                 invalid={isInvalid('safetyMarginKw')}
               />
-              {fieldError('safetyMarginKw') != null && (
-                <FieldError>{fieldError('safetyMarginKw')}</FieldError>
-              )}
-            </div>
+            </FormField>
 
             {kind === 'step_down' && (
               <div className="grid gap-2">

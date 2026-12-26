@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance } from 'fastify';
@@ -55,10 +55,14 @@ const LONGITUDE_SQL_PATTERN = '^-?[0-9]{1,3}\\.[0-9]{5,7}$';
 // Locations drivers may see: from a connected partner, and not marked
 // publish = false by the CPO (OCPI 8.3.1: such a location is shown only to
 // the drivers of the listed publish_allowed_to tokens, which the portal
-// cannot match).
+// cannot match), and not taken out of service: the operator removes a location
+// by reporting every EVSE REMOVED (OCPI 8.1), and removed EVSEs are not counted.
 const visibleLocation: SQL = and(
   eq(ocpiPartners.status, 'connected'),
   sql`(${ocpiExternalLocations.locationData} ->> 'publish') IS DISTINCT FROM 'false'`,
+  sql`(${ocpiExternalLocations.evseCount} = '0'
+    AND jsonb_typeof(${ocpiExternalLocations.locationData} -> 'evses') = 'array'
+    AND ${ocpiExternalLocations.locationData} -> 'evses' <> '[]'::jsonb) IS NOT TRUE`,
 ) as SQL;
 
 function visibleLocations() {
@@ -127,18 +131,25 @@ export function portalRoamingChargerRoutes(app: FastifyInstance): void {
           const maxLng = lng + lngDelta;
 
           // CASE casts only values that match the OCPI pattern (PostgreSQL does
-          // not promise to evaluate AND conditions left to right).
+          // not promise to evaluate AND conditions in order).
+          const latitude = sql`(CASE WHEN ${ocpiExternalLocations.latitude} ~ ${LATITUDE_SQL_PATTERN}
+            THEN CAST(${ocpiExternalLocations.latitude} AS double precision) END)`;
+          const longitude = sql`(CASE WHEN ${ocpiExternalLocations.longitude} ~ ${LONGITUDE_SQL_PATTERN}
+            THEN CAST(${ocpiExternalLocations.longitude} AS double precision) END)`;
+          // Nearest first: a degree of longitude is shorter by cos(latitude).
+          const cosLat = Math.cos((lat * Math.PI) / 180);
           rows = await visibleLocations()
             .where(
               and(
                 visibleLocation,
-                sql`CASE WHEN ${ocpiExternalLocations.latitude} ~ ${LATITUDE_SQL_PATTERN}
-                  THEN CAST(${ocpiExternalLocations.latitude} AS double precision) END
-                  BETWEEN ${minLat} AND ${maxLat}`,
-                sql`CASE WHEN ${ocpiExternalLocations.longitude} ~ ${LONGITUDE_SQL_PATTERN}
-                  THEN CAST(${ocpiExternalLocations.longitude} AS double precision) END
-                  BETWEEN ${minLng} AND ${maxLng}`,
+                sql`${latitude} BETWEEN ${minLat} AND ${maxLat}`,
+                sql`${longitude} BETWEEN ${minLng} AND ${maxLng}`,
               ),
+            )
+            .orderBy(
+              sql`power(${latitude} - ${lat}::double precision, 2)
+                + power((${longitude} - ${lng}::double precision) * ${cosLat}::double precision, 2)`,
+              ocpiExternalLocations.id,
             )
             .limit(limit);
         } else {

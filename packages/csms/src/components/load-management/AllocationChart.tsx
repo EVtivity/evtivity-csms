@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The limits load management sent at this site over a range, read from the
@@ -7,7 +7,7 @@
 // below, and the CSV export of the same range.
 
 import { useMemo, useState } from 'react';
-import ReactApexChart from 'react-apexcharts';
+import { ApexChart } from '@/components/ui/apex-chart';
 import type { ApexOptions } from 'apexcharts';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -288,7 +288,13 @@ export function AllocationChart({ siteId, timezone }: AllocationChartProps): Rea
         emptyText={t('loadManagement.chart.empty')}
       >
         <div data-testid="allocation-chart-plot">
-          <ReactApexChart options={options} series={series} type="line" height={300} />
+          <ApexChart
+            label={t('loadManagement.chart.title')}
+            options={options}
+            series={series}
+            type="line"
+            height={300}
+          />
         </div>
       </ChartBody>
       {canReadSessions && (

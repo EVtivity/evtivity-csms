@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -99,5 +99,24 @@ describe('SiteCarbonRegionTab', () => {
     await waitFor(() => {
       expect(toastMock).toHaveBeenCalledWith({ variant: 'success', title: 'common.saved' });
     });
+  });
+
+  it('says what a missing region and a grid dirtier than gasoline mean for the figures', async () => {
+    apiMock.get.mockResolvedValue([
+      FACTOR,
+      { ...FACTOR, id: 2, regionCode: 'THA', carbonIntensityKgPerKwh: '0.466' },
+    ]);
+    const tab = (carbonRegionCode: string | null) => (
+      <SiteCarbonRegionTab site={{ id: 's1', carbonRegionCode }} siteId="s1" />
+    );
+    renderIn('carbon-region', tab(null));
+    expect(await screen.findByText('sites.carbonRegionMissing')).toBeTruthy();
+    cleanup();
+    renderIn('carbon-region', tab('THA'));
+    expect(await screen.findByText(/sites.carbonRegionNoSaving/)).toBeTruthy();
+    cleanup();
+    renderIn('carbon-region', tab('US-CAL'));
+    await screen.findByLabelText('sites.carbonRegion');
+    expect(screen.queryByText(/carbonRegionNoSaving|carbonRegionMissing/)).toBeNull();
   });
 });

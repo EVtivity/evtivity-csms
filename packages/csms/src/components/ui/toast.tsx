@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import * as React from 'react';
@@ -202,12 +202,14 @@ function ToastContainer({
   onPause,
   onResume,
 }: ToastContainerProps): React.JSX.Element {
-  // The live region stays mounted so screen readers announce each new toast.
+  // The live region stays mounted so screen readers announce each new toast. It sits at
+  // the top center: the page actions and Prev and Next are at the top right, the AI
+  // assistant at the bottom right.
   return (
     <div
       aria-live="polite"
       aria-relevant="additions"
-      className="fixed top-4 right-4 z-100 flex flex-col gap-2 max-w-sm"
+      className="pointer-events-none fixed inset-x-4 top-4 z-100 mx-auto flex max-w-sm flex-col gap-2 *:pointer-events-auto"
     >
       {toasts.map((t) => (
         <Toast

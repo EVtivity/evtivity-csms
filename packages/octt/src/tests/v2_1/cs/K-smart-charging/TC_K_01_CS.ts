@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { CsTestCase, StepResult } from '../../../../cs-types.js';
@@ -47,6 +47,7 @@ export const TC_K_01_CS: CsTestCase = {
           chargingSchedule: [
             {
               id: 1,
+              startSchedule: new Date().toISOString(),
               chargingRateUnit: 'A',
               chargingSchedulePeriod: [{ startPeriod: 0, limit: 6, numberPhases: 3 }],
             },
@@ -151,6 +152,7 @@ export const TC_K_02_CS: CsTestCase = {
           chargingSchedule: [
             {
               id: 1,
+              startSchedule: new Date().toISOString(),
               chargingRateUnit: 'A',
               chargingSchedulePeriod: [{ startPeriod: 0, limit: 6 }],
             },

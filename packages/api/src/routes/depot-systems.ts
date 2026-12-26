@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Bus depot systems of the VDV 463 interface (the bus depot interface,
@@ -421,7 +421,7 @@ export function depotSystemRoutes(app: FastifyInstance): void {
       const system = await getDepotSystem(id);
       if (system == null) return reply.status(404).send(NOT_FOUND);
       const siteIds = await depotSystemSiteIds(id);
-      // Bus VINs and plates need fleets:read too (security review AZ50-I2);
+      // Bus VINs and plates need fleets:read too;
       // without it they are left out and the charging point ids stay.
       const canReadBuses = await requestHasPermission(request, 'fleets:read');
       if (siteIds.length === 0) {
@@ -561,7 +561,7 @@ export function depotSystemRoutes(app: FastifyInstance): void {
       const body = request.body as z.infer<typeof updateBody>;
       if ((await getDepotSystem(id)) == null) return reply.status(404).send(NOT_FOUND);
       // Whether the proof is needed is decided on the locked row in the
-      // service, never on this unlocked read (security review AUTH-L1).
+      // service, never on this unlocked read.
       let updated: Awaited<ReturnType<typeof updateDepotSystem>>;
       try {
         updated = await updateDepotSystem(

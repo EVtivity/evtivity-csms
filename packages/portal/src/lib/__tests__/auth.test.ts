@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -28,7 +28,10 @@ vi.mock('../theme', () => ({
 
 import { ApiError } from '../api';
 import { useAuth } from '../auth';
+import { readStartKey } from '../guest-start-key';
+import { readGuestQrToken, storeGuestQrToken } from '../guest-start';
 import { queryClient } from '../query';
+import { rememberReturnPath, takeReturnPath } from '../return-path';
 
 const driver = {
   id: 'd1',
@@ -241,6 +244,20 @@ describe('portal useAuth', () => {
       expect(sessionStorage.getItem('noAutoLogin')).toBe('true');
       expect(useAuth.getState().driver).toBeNull();
       expect(useAuth.getState().isAuthenticated).toBe(false);
+    });
+
+    it('forgets the page to return to, and keeps a guest start whose answer may still come', async () => {
+      useAuth.setState({ driver, isAuthenticated: true });
+      rememberReturnPath('/sessions/ses_1');
+      storeGuestQrToken('CS-1', 1, 'scan-token');
+      localStorage.setItem('evtivity.guestStart:CS-1:1', 'start-key');
+
+      await useAuth.getState().logout();
+
+      expect(takeReturnPath()).toBeNull();
+      // A car may be charging on that credit card: the browser can still ask about it.
+      expect(readStartKey('CS-1', 1)).toBe('start-key');
+      expect(readGuestQrToken('CS-1', 1)).toBe('scan-token');
     });
 
     it('drops the cached driver queries, the billing state included', async () => {

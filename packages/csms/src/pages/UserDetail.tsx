@@ -1,7 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -22,6 +22,11 @@ import { SsoLinkCard } from '@/components/user/SsoLinkCard';
 import { api } from '@/lib/api';
 import { isSubsetOf } from '@evtivity/lib/permissions';
 import { useAuth, useHasPermission } from '@/lib/auth';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
+import { AccountProofDialog } from '@/components/user/AccountProofDialog';
+import { formatDateTime, useUserTimezone } from '@/lib/timezone';
+import { AlertTriangle, LockOpen } from 'lucide-react';
 import { LoadingLogo } from '@/components/loading-logo';
 import { AccountAvatar } from '@/components/AccountAvatar';
 
@@ -54,6 +59,9 @@ export function UserDetail(): React.JSX.Element {
     queryFn: () => api.get<UserDetailUser>(`/v1/users/${id ?? ''}`),
     enabled: id != null,
   });
+
+  const timezone = useUserTimezone();
+  const [unlocking, setUnlocking] = useState(false);
 
   const { data: roles } = useQuery({
     queryKey: ['roles'],
@@ -97,6 +105,45 @@ export function UserDetail(): React.JSX.Element {
         nav={<EntityNavButtons resource="users" basePath="/users" currentId={id} />}
       />
 
+      {user.signInLockedUntil != null && (
+        <Alert variant="warning" data-testid="user-locked">
+          <AlertTriangle className="h-4 w-4" />
+          <AlertDescription className="flex flex-wrap items-center justify-between gap-4">
+            <span>
+              {t('users.lockedUntil', { time: formatDateTime(user.signInLockedUntil, timezone) })}
+            </span>
+            {canWriteAccount && (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  setUnlocking(true);
+                }}
+              >
+                <LockOpen className="h-4 w-4" />
+                {t('users.unlock')}
+              </Button>
+            )}
+          </AlertDescription>
+        </Alert>
+      )}
+
+      {unlocking && (
+        <AccountProofDialog
+          path={`/v1/users/${user.id}/unlock`}
+          idPrefix="user-unlock-proof"
+          title={t('users.unlock')}
+          description={t('users.unlockConfirm')}
+          proofHint={t('users.unlockProofHint')}
+          success={t('users.unlocked')}
+          variant="default"
+          queryKey={['users', user.id]}
+          onClose={() => {
+            setUnlocking(false);
+          }}
+        />
+      )}
+
       <Tabs value={activeTab} onValueChange={setActiveTab}>
         <TabsList>
           <TabsTrigger value="details">{t('common.details')}</TabsTrigger>
@@ -130,6 +177,7 @@ export function UserDetail(): React.JSX.Element {
               userId={user.id}
               mfaEnabled={user.mfaEnabled === true}
               mfaMethod={user.mfaMethod ?? null}
+              passkeyCount={user.passkeyCount ?? 0}
             />
             {/* Readers see the link state; changing it needs users:write. */}
             {ssoEnabled &&

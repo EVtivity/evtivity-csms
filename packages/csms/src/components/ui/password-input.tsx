@@ -1,6 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { useTranslation } from 'react-i18next';
 import * as React from 'react';
 import { useState } from 'react';
 import { Eye, EyeOff } from 'lucide-react';
@@ -16,6 +17,7 @@ export interface PasswordInputProps extends Omit<
 
 const PasswordInput = React.forwardRef<HTMLInputElement, PasswordInputProps>(
   ({ className, invalid, ...props }, ref) => {
+    const { t } = useTranslation();
     const [visible, setVisible] = useState(false);
 
     return (
@@ -33,8 +35,9 @@ const PasswordInput = React.forwardRef<HTMLInputElement, PasswordInputProps>(
         />
         <button
           type="button"
-          tabIndex={-1}
-          className="absolute right-0 top-0 flex h-10 w-10 items-center justify-center text-muted-foreground hover:text-foreground"
+          aria-label={visible ? t('auth.hidePassword') : t('auth.showPassword')}
+          aria-pressed={visible}
+          className="absolute right-0 top-0 flex h-10 w-10 items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
           onClick={() => {
             setVisible((v) => !v);
           }}

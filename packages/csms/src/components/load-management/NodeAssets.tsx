@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
@@ -14,7 +14,9 @@ export function NodeAssets({ assets }: { assets: NodeEnergyAsset[] }): React.JSX
     <div className="flex flex-wrap gap-1.5">
       {assets.map((asset) => (
         <Tooltip key={asset.id} content={t(supplyStateKey(asset.supply.state))}>
-          <Badge variant={supplyStateVariant(asset.supply.state)}>{asset.name}</Badge>
+          <Badge className="normal-case" variant={supplyStateVariant(asset.supply.state)}>
+            {asset.name}
+          </Badge>
         </Tooltip>
       ))}
     </div>

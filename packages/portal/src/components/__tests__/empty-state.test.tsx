@@ -1,7 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-// The shared empty state (owner decision 2026-12-12): centered, with an
+// The shared empty state: centered, with an
 // optional small icon, a title, one help sentence and an action; with only a
 // text it stays one centered muted line. ProgressLine marks an action in
 // progress as a status.

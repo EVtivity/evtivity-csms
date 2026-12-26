@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
@@ -85,7 +85,7 @@ export interface UsageLimitState {
   scope: UsageLimitScope;
   /** The limit: sessions, kWh as Wh, or cents. */
   limit: number;
-  /** What the period used (the session being decided left out). */
+  /** What the period really used (the session being decided left out). */
   used: number;
 }
 

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { Fragment, useState } from 'react';
@@ -33,6 +33,7 @@ import { Pagination } from '@/components/ui/pagination';
 import { JsonDetailBlock, JsonPreviewToggle } from '@/components/ExpandableJson';
 import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
+import { zonedInputToIso } from '@evtivity/lib/timezone';
 import { formatDateTime } from '@/lib/timezone';
 import { SECURITY_SEVERITIES } from '@evtivity/lib/security-severity';
 import {
@@ -56,7 +57,14 @@ import { SECURITY_PROFILE_PERMISSION } from '@evtivity/lib/ocpp-command-permissi
 import { DateTimeRangeControl } from '@/components/ui/date-time-range-control';
 import { FieldError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
+import { InfoNote } from '@/components/ui/info-note';
 import { useListPage } from '@/hooks/use-list-page';
+
+/** The reasons the OCPP server logs for a wrong password (`authenticate.ts`). */
+const PASSWORD_REFUSED_REASONS: ReadonlySet<string> = new Set([
+  'Invalid password',
+  'Too many failed password attempts',
+]);
 
 interface ProfileChangeBody {
   securityProfile: number;
@@ -193,13 +201,29 @@ export function StationSecurity({
       if (logsSource !== '') params.set('source', logsSource);
       if (eventFilter !== '') params.set('event', eventFilter);
       if (logsSeverity !== '') params.set('severity', logsSeverity);
-      if (logsFrom !== '') params.set('from', new Date(logsFrom).toISOString());
-      if (logsTo !== '') params.set('to', new Date(logsTo).toISOString());
+      if (logsFrom !== '') params.set('from', zonedInputToIso(logsFrom, timezone));
+      if (logsTo !== '') params.set('to', zonedInputToIso(logsTo, timezone));
       return api.get<{ data: SecurityLog[]; total: number }>(
         `/v1/stations/${stationDbId}/security-logs?${params.toString()}`,
       );
     },
   });
+
+  // The newest connection event of an offline station: a wrong password explains why it stays away.
+  const { data: lastConnection } = useQuery({
+    queryKey: ['stations', stationDbId, 'security-logs', 'last-connection'],
+    queryFn: () =>
+      api.get<{ data: SecurityLog[] }>(
+        `/v1/stations/${stationDbId}/security-logs?source=connection&limit=1`,
+      ),
+    enabled: hasPassword && !isOnline,
+  });
+  const lastEvent = lastConnection?.data[0];
+  const passwordRefused =
+    hasPassword &&
+    !isOnline &&
+    lastEvent?.event === 'auth_failed' &&
+    PASSWORD_REFUSED_REASONS.has(String(lastEvent.metadata?.['reason']));
 
   function showSecurityError(err: unknown): void {
     toast({
@@ -454,6 +478,11 @@ export function StationSecurity({
                     ))}
                 </Select>
               )}
+              {isOnline && securityProfile > 0 && pendingProfile == null && (
+                <p className="basis-full text-xs text-muted-foreground">
+                  {t('stations.lowerProfileHint')}
+                </p>
+              )}
               {canWriteStations &&
                 securityProfile >= 1 &&
                 securityProfile < 3 &&
@@ -629,10 +658,21 @@ export function StationSecurity({
             <div className="border-t pt-4">
               <div className="flex items-center gap-3">
                 <span className="text-sm">{t('stations.passwordStatus')}</span>
-                <Badge variant={hasPassword ? 'default' : 'outline'}>
-                  {hasPassword ? t('stations.passwordSet') : t('stations.passwordNotSet')}
+                <Badge
+                  variant={passwordRefused ? 'destructive' : hasPassword ? 'default' : 'outline'}
+                >
+                  {passwordRefused
+                    ? t('stations.passwordRefused')
+                    : hasPassword
+                      ? t('stations.passwordSet')
+                      : t('stations.passwordNotSet')}
                 </Badge>
               </div>
+              {passwordRefused && (
+                <InfoNote tone="warning" className="mt-2">
+                  {t('stations.passwordRefusedHint')}
+                </InfoNote>
+              )}
             </div>
           </>
         }

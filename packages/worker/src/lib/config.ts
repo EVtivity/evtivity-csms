@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { z } from 'zod';
@@ -12,7 +12,8 @@ const schema = z.object({
   // server and call the API here. Helm and CDK set the in-cluster addresses.
   OCPP_SERVER_URL: z.url().default('ws://localhost:7103'),
   API_BASE_URL: z.url().default('http://localhost:7102'),
-  // The CSMS address the AI insight action digest email links to (`<CSMS_URL>/ai/insights`).
+  // The CSMS address the AI insight action digest email links to (`<CSMS_URL>/ai/insights`)
+  // and the notice of payments that need attention.
   // Helm (shared ConfigMap) and CDK already pass it to the worker, as to the API.
   CSMS_URL: z.url().default('http://localhost:7100'),
   // Allows the simulated (test) payment provider in this process (D-T1). Default:
@@ -52,11 +53,11 @@ const schema = z.object({
     z.url().optional(),
   ),
   // Allows simulated battery and solar readings in the load management cycle
-  // (features/load-management.md, owner decision D13). Default: on when NODE_ENV
+  // (features/load-management.md). Default: on when NODE_ENV
   // is development or test, off otherwise (unset included).
   // The port of the worker's Prometheus endpoint (`/metrics`, BullMQ queue
   // depth), inside the container network only: Compose publishes no port for
-  // it. Unset: no endpoint (platform review PL-L4); Compose sets it with the
+  // it. Unset: no endpoint; Compose sets it with the
   // monitoring profile, Helm only while monitoring is enabled, CDK always
   // (its port is open to the observability security group only).
   WORKER_METRICS_PORT: z.preprocess(

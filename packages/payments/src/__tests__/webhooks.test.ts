@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -58,7 +58,8 @@ const h = vi.hoisted(() => {
     lockRecord: vi.fn(),
     transaction: vi.fn((fn: (tx: unknown) => Promise<unknown>) => fn({ tag: 'tx' })),
     markOpenPaymentFailed: vi.fn(),
-    markRefunded: vi.fn(),
+    recordRefunds: vi.fn(),
+    listRefunds: vi.fn(),
     refreshPayoutAccountById: vi.fn(),
     findRecord: vi.fn(),
     confirmOperation: vi.fn(),
@@ -66,7 +67,17 @@ const h = vi.hoisted(() => {
     markAuthorisationEnded: vi.fn(),
     markCaptured: vi.fn(),
     markHoldFailed: vi.fn(),
-    settleRefund: vi.fn(),
+    correctFailedPayment: vi.fn(),
+    findByOpenCallKey: vi.fn(),
+    findChargeByKey: vi.fn(),
+    markChargeCaptured: vi.fn(),
+    markTopUpDeclined: vi.fn(),
+    findByTopUpKey: vi.fn(),
+    recordLateTopUp: vi.fn(),
+    findByTakenKey: vi.fn(),
+    noteTakenConfirmed: vi.fn(),
+    noteTakenRefused: vi.fn(),
+    markTopUpCharged: vi.fn(),
     attachGuestAuthorisation: vi.fn(),
     matchPendingAdjustment: vi.fn(),
     settleAdjustedHold: vi.fn(),
@@ -96,10 +107,11 @@ vi.mock('drizzle-orm', () => ({
 }));
 vi.mock('../payment-records.js', () => ({
   findByPaymentId: h.findByPaymentId,
+  isSessionOnInvoice: () => Promise.resolve(false),
   findByChargePaymentId: h.findByChargePaymentId,
   lockRecord: h.lockRecord,
   markOpenPaymentFailed: h.markOpenPaymentFailed,
-  markRefunded: h.markRefunded,
+  recordRefunds: h.recordRefunds,
   findRecord: h.findRecord,
   confirmOperation: h.confirmOperation,
   failPendingCapture: h.failPendingCapture,
@@ -107,7 +119,18 @@ vi.mock('../payment-records.js', () => ({
   markCaptured: h.markCaptured,
   markHoldFailed: h.markHoldFailed,
   matchPendingAdjustment: h.matchPendingAdjustment,
-  settleRefund: h.settleRefund,
+  correctFailedPayment: h.correctFailedPayment,
+  findByOpenCallKey: h.findByOpenCallKey,
+  findChargeByKey: h.findChargeByKey,
+  markChargeCaptured: h.markChargeCaptured,
+  markTopUpDeclined: h.markTopUpDeclined,
+  findByTopUpKey: h.findByTopUpKey,
+  recordLateTopUp: h.recordLateTopUp,
+  findByTakenKey: h.findByTakenKey,
+  noteTakenConfirmed: h.noteTakenConfirmed,
+  noteTakenRefused: h.noteTakenRefused,
+  takenAnswers: (metadata: { taken?: unknown[] } | null) => metadata?.taken ?? [],
+  markTopUpCharged: h.markTopUpCharged,
 }));
 vi.mock('../session-payments.js', () => ({ settleAdjustedHold: h.settleAdjustedHold }));
 vi.mock('../guest-payments.js', () => ({
@@ -128,6 +151,8 @@ import {
 import type { PaymentContext } from '../context.js';
 import type { PaymentProviderRegistry } from '../registry.js';
 import type { NormalizedPaymentEvent, WebhookAck } from '../types.js';
+import type { PaymentRecord } from '../payment-records.js';
+import { recordedRefunds } from './helpers/refund-state.js';
 
 const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
 const getPaymentProvider = vi.fn();
@@ -140,6 +165,7 @@ const ctx: PaymentContext = {
 
 const at = new Date('2026-10-01T00:00:00Z');
 
+/** A refund Adyen names. */
 function refunded(
   overrides: Partial<Extract<NormalizedPaymentEvent, { type: 'payment.refunded' }>> = {},
 ): NormalizedPaymentEvent {
@@ -148,13 +174,29 @@ function refunded(
     eventId: 'evt_r',
     paymentId: 'pi_1',
     occurredAt: at,
-    refundId: null,
-    amountCents: null,
-    cumulativeRefundedCents: 1000,
-    capturedCents: 3000,
+    refundId: 'MOD1',
+    amountCents: 1000,
     ...overrides,
   };
 }
+
+/** The signal of Stripe that the refunds of a payment changed. */
+const refundsChanged: NormalizedPaymentEvent = {
+  type: 'payment.refunds_changed',
+  eventId: 'evt_s',
+  paymentId: 'pi_1',
+  occurredAt: at,
+};
+const listed = (refundId: string, amountCents: number, state = 'succeeded', key = null) => ({
+  refundId,
+  amountCents,
+  state,
+  key,
+  createdAt: at,
+});
+
+/** The record as the last event left it. */
+let saved: PaymentRecord | null = null;
 
 beforeEach(() => {
   h.inserts.length = 0;
@@ -167,20 +209,40 @@ beforeEach(() => {
     id: 'stripe',
     verifyWebhook,
     webhookAck: () => ack,
+    listRefunds: h.listRefunds,
   });
   verifyWebhook.mockReturnValue([]);
+  h.listRefunds.mockResolvedValue([]);
   h.findByPaymentId.mockResolvedValue({
     id: 5,
     status: 'captured',
     capturedAmountCents: 3000,
     refundedAmountCents: 0,
+    providerPaymentId: 'pi_1',
+    metadata: null,
+    openCall: null,
+    updatedAt: at,
+    providerRefunds: [],
   });
+  // The refund reads the record again under its lock.
+  h.lockRecord.mockImplementation(() => h.findByPaymentId() as unknown);
+  h.correctFailedPayment.mockResolvedValue(null);
+  h.findByOpenCallKey.mockResolvedValue(null);
+  h.findByTopUpKey.mockResolvedValue(null);
+  h.findChargeByKey.mockResolvedValue(null);
   // A record without top-ups is found by its own payment, as before.
   h.findByChargePaymentId.mockImplementation(
     (provider: string, id: string) => h.findByPaymentId(provider, id) as unknown,
   );
   h.markOpenPaymentFailed.mockResolvedValue(true);
-  h.markRefunded.mockResolvedValue({ id: 5, status: 'partially_refunded' });
+  saved = null;
+  h.recordRefunds.mockImplementation(
+    (_tx: unknown, locked: PaymentRecord, report: Parameters<typeof recordedRefunds>[1]) => {
+      const recorded = recordedRefunds(locked, report);
+      saved = recorded.record;
+      return Promise.resolve(recorded);
+    },
+  );
   h.findRecord.mockImplementation((id: number) => Promise.resolve({ id, status: 'changed' }));
 });
 
@@ -212,7 +274,7 @@ describe('ingestPaymentWebhook', () => {
       refunded({ eventId: 'evt_9' }),
       refunded({ eventId: 'evt_10' }),
     ]);
-    h.markRefunded.mockRejectedValue(new Error('db timeout'));
+    h.recordRefunds.mockRejectedValue(new Error('db timeout'));
     await expect(ingestPaymentWebhook('stripe', 'raw', {}, ctx)).rejects.toThrow('db timeout');
     expect(h.deleteWhere).toHaveBeenCalledOnce();
     expect(h.deleteWhere).toHaveBeenCalledWith({
@@ -250,7 +312,10 @@ describe('ingestPaymentWebhook', () => {
       ack,
       applied: 2,
       duplicates: 1,
-      notices: [{ kind: 'record_changed', record: { id: 5, status: 'changed' } }],
+      notices: [
+        { kind: 'record_changed', record: { id: 5, status: 'changed' } },
+        { kind: 'refund_succeeded', record: saved, amountCents: 1000 },
+      ],
     });
     expect(h.inserts.map((c) => c.values)).toEqual([
       {
@@ -264,7 +329,7 @@ describe('ingestPaymentWebhook', () => {
     ]);
     expect(h.inserts.every((c) => c.conflict)).toBe(true);
     expect(h.markOpenPaymentFailed).toHaveBeenCalledOnce();
-    expect(h.markRefunded).toHaveBeenCalledOnce();
+    expect(h.recordRefunds).toHaveBeenCalledOnce();
     expect(h.deleteWhere).not.toHaveBeenCalled();
     expect(logger.info).toHaveBeenCalledWith(
       { eventId: 'evt_2' },
@@ -434,6 +499,21 @@ describe('applyPaymentEvent', () => {
       );
     });
 
+    it('tells of a refusal of what was recorded as taken, found by its key', async () => {
+      const record = { id: 5, status: 'captured', metadata: { taken: [{}] } };
+      h.findByPaymentId.mockResolvedValue(null);
+      h.findByChargePaymentId.mockResolvedValueOnce(null);
+      h.findByTakenKey.mockResolvedValueOnce(record);
+      h.noteTakenRefused.mockResolvedValueOnce(record);
+      const event = { ...failed('no'), merchantReference: 'topup_PSP1' };
+      expect(await applyPaymentEvent('adyen', event, ctx)).toEqual({
+        kind: 'taken_refused',
+        record,
+      });
+      const report = { of: 'charge', paymentId: 'pi_1', key: 'topup_PSP1' };
+      expect(h.noteTakenRefused).toHaveBeenCalledWith(5, report, 'no');
+    });
+
     it('does nothing for an unknown payment', async () => {
       h.findByPaymentId.mockResolvedValue(null);
       await applyPaymentEvent('stripe', failed('x'), ctx);
@@ -441,278 +521,73 @@ describe('applyPaymentEvent', () => {
     });
   });
 
-  describe('payment.refunded', () => {
-    it('applies a partial cumulative refund against the event capture', async () => {
-      await applyPaymentEvent('stripe', refunded(), ctx);
-      expect(h.markRefunded).toHaveBeenCalledWith(
-        5,
-        { refundedTotalCents: 1000, full: false, previous: expect.anything() },
-        ctx,
-      );
-      expect(logger.info).toHaveBeenCalledWith(
-        { paymentId: 'pi_1', status: 'partially_refunded', refundedAmount: 1000 },
-        'Payment refund status updated via webhook',
-      );
+  describe('payment.refunds_changed', () => {
+    it('reads the refunds at the provider and merges them, whatever the event says', async () => {
+      h.listRefunds.mockResolvedValue([listed('re_1', 1000), listed('re_2', 400, 'pending')]);
+      // Made in the dashboard: nobody asked for it, so nobody is told.
+      expect(await applyPaymentEvent('stripe', refundsChanged, ctx)).toEqual([]);
+      expect(h.listRefunds).toHaveBeenCalledWith('pi_1');
+      expect(h.lockRecord).toHaveBeenCalledWith({ tag: 'tx' }, 5);
+      expect(saved).toMatchObject({ status: 'partially_refunded', refundedAmountCents: 1000 });
+      expect(h.recordRefunds.mock.calls[0]?.[2]).toMatchObject({ allOf: ['pi_1'] });
     });
 
-    it('is full when the cumulative total reaches the captured amount', async () => {
-      await applyPaymentEvent(
-        'stripe',
-        refunded({ cumulativeRefundedCents: 2000, capturedCents: 2000 }),
-        ctx,
-      );
-      expect(h.markRefunded).toHaveBeenCalledWith(
-        5,
-        { refundedTotalCents: 2000, full: true, previous: expect.anything() },
-        ctx,
-      );
+    it('tells of our own refund and of one that failed later', async () => {
+      h.listRefunds.mockResolvedValue([listed('re_1', 1000, 'succeeded', 'k1' as never)]);
+      expect(await applyPaymentEvent('stripe', refundsChanged, ctx)).toMatchObject([
+        { kind: 'refund_succeeded', amountCents: 1000 },
+      ]);
+      h.findByPaymentId.mockResolvedValue(saved);
+      h.listRefunds.mockResolvedValue([listed('re_1', 1000, 'failed', 'k1' as never)]);
+      expect(await applyPaymentEvent('stripe', refundsChanged, ctx)).toMatchObject([
+        { kind: 'refund_failed', amountCents: 1000 },
+      ]);
+      expect(saved).toMatchObject({ status: 'captured', refundedAmountCents: 0 });
     });
 
-    it('falls back to the record capture, then zero', async () => {
-      await applyPaymentEvent(
-        'stripe',
-        refunded({ cumulativeRefundedCents: 3000, capturedCents: null }),
-        ctx,
-      );
-      expect(h.markRefunded).toHaveBeenLastCalledWith(
-        5,
-        { refundedTotalCents: 3000, full: true, previous: expect.anything() },
-        ctx,
-      );
-
-      h.findByPaymentId.mockResolvedValue({
-        id: 6,
-        status: 'captured',
-        capturedAmountCents: null,
-        refundedAmountCents: 0,
-      });
-      await applyPaymentEvent(
-        'stripe',
-        refunded({ cumulativeRefundedCents: 100, capturedCents: null }),
-        ctx,
-      );
-      expect(h.markRefunded).toHaveBeenLastCalledWith(
-        6,
-        { refundedTotalCents: 100, full: true, previous: expect.anything() },
-        ctx,
-      );
+    it('changes nothing without an answer, and the provider delivers the event again', async () => {
+      h.listRefunds.mockRejectedValue(new Error('timeout'));
+      verifyWebhook.mockReturnValue([refundsChanged]);
+      h.insertResults.push([{ eventId: 'evt_s' }]);
+      await expect(ingestPaymentWebhook('stripe', 'raw', {}, ctx)).rejects.toThrow('timeout');
+      expect(h.recordRefunds).not.toHaveBeenCalled();
+      expect(h.deleteWhere).toHaveBeenCalledOnce();
     });
 
-    it.each([[0], [-1]])('skips a refund event with a cumulative total of %i', async (total) => {
-      await applyPaymentEvent('stripe', refunded({ cumulativeRefundedCents: total }), ctx);
-      expect(h.markRefunded).not.toHaveBeenCalled();
-      expect(logger.info).toHaveBeenCalledWith(
-        { paymentId: 'pi_1' },
-        'Refund webhook without a refunded amount',
-      );
-    });
-
-    it('logs when the guarded update does not apply (never lowers the total)', async () => {
-      h.markRefunded.mockResolvedValue(null);
-      h.findByPaymentId.mockResolvedValue({
-        id: 5,
-        status: 'refunded',
-        capturedAmountCents: 3000,
-        refundedAmountCents: 3000,
-      });
-      await applyPaymentEvent('stripe', refunded(), ctx);
-      expect(logger.info).toHaveBeenCalledWith(
-        {
-          paymentId: 'pi_1',
-          status: 'refunded',
-          refundedAmountCents: 3000,
-          refundedAmount: 1000,
-        },
-        'Refund webhook ignored: record not refundable or already refunded further',
-      );
-    });
-
-    it('settles an increment-only refund once through the ledger', async () => {
-      const record = { id: 5, status: 'partially_refunded' };
-      h.settleRefund.mockResolvedValue({
-        status: 'applied',
-        record,
-        entry: { refundId: 'OP1', paymentId: 'pi_1', amountCents: 500, state: 'succeeded' },
-      });
-      const notice = await applyPaymentEvent(
-        'adyen',
-        refunded({
-          cumulativeRefundedCents: null,
-          refundId: 're_1',
-          operationRef: 'OP1',
-          amountCents: 500,
-        }),
-        ctx,
-      );
-      expect(h.settleRefund).toHaveBeenCalledWith(
-        5,
-        {
-          refundId: 'OP1',
-          paymentId: 'pi_1',
-          amountCents: 500,
-          outcome: 'succeeded',
-        },
-        ctx,
-      );
-      expect(h.markRefunded).not.toHaveBeenCalled();
-      expect(notice).toEqual({ kind: 'refund_succeeded', record, amountCents: 500 });
-    });
-
-    it('does nothing for an unknown payment', async () => {
-      h.findByPaymentId.mockResolvedValue(null);
-      await applyPaymentEvent('stripe', refunded(), ctx);
-      expect(h.markRefunded).not.toHaveBeenCalled();
+    it('does nothing for an unknown payment, a gone record or a provider that cannot be asked', async () => {
+      h.findByPaymentId.mockResolvedValueOnce(null);
+      expect(await applyPaymentEvent('stripe', refundsChanged, ctx)).toBeNull();
+      expect(h.listRefunds).not.toHaveBeenCalled();
+      h.lockRecord.mockResolvedValueOnce(null);
+      expect(await applyPaymentEvent('stripe', refundsChanged, ctx)).toBeNull();
+      getPaymentProvider.mockResolvedValue({ id: 'adyen' });
+      expect(await applyPaymentEvent('adyen', refundsChanged, ctx)).toBeNull();
+      expect(h.recordRefunds).not.toHaveBeenCalled();
     });
   });
 
-  describe('payment.refunded on a record with top-ups', () => {
-    // Hold pi_1 captured 2000, top-up pi_top 600: captured 2600.
-    function topUpRecord(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-      return {
-        id: 9,
-        status: 'captured',
-        providerPaymentId: 'pi_1',
-        capturedAmountCents: 2600,
-        refundedAmountCents: 0,
-        preAuthAmountCents: 2000,
-        metadata: { topUps: [{ paymentId: 'pi_top', amountCents: 600, refundedCents: 0 }] },
-        ...overrides,
-      };
-    }
-
-    beforeEach(() => {
-      h.findByChargePaymentId.mockResolvedValue(topUpRecord());
-      h.lockRecord.mockResolvedValue(topUpRecord());
-      h.markRefunded.mockResolvedValue({ id: 9, status: 'partially_refunded' });
+  describe('payment.refunded', () => {
+    it('merges the refund it names, once', async () => {
+      const event = refunded({ refundId: 're_1', operationRef: 'OP1', amountCents: 500 });
+      expect(await applyPaymentEvent('adyen', event, ctx)).toMatchObject([
+        { kind: 'refund_succeeded', amountCents: 500 },
+      ]);
+      expect(saved).toMatchObject({
+        status: 'partially_refunded',
+        refundedAmountCents: 500,
+        providerRefunds: [{ refundId: 'OP1', paymentId: 'pi_1', state: 'succeeded' }],
+      });
+      h.findByPaymentId.mockResolvedValue(saved);
+      expect(await applyPaymentEvent('adyen', event, ctx)).toBeNull();
+      expect(saved?.refundedAmountCents).toBe(500);
     });
 
-    it('finds the record by the top-up and adds its refund to the record total', async () => {
-      await applyPaymentEvent(
-        'stripe',
-        refunded({ paymentId: 'pi_top', cumulativeRefundedCents: 600, capturedCents: 600 }),
-        ctx,
-      );
-      expect(h.findByChargePaymentId).toHaveBeenCalledWith('stripe', 'pi_top');
-      expect(h.lockRecord).toHaveBeenCalledWith({ tag: 'tx' }, 9);
-      expect(h.markRefunded).toHaveBeenCalledWith(
-        9,
-        {
-          refundedTotalCents: 600,
-          full: false,
-          topUps: [{ paymentId: 'pi_top', amountCents: 600, refundedCents: 600 }],
-          previous: expect.anything(),
-        },
-        ctx,
-        { tag: 'tx' },
-      );
-    });
-
-    it('is not full when only the hold charge is refunded in full', async () => {
-      await applyPaymentEvent(
-        'stripe',
-        refunded({ cumulativeRefundedCents: 2000, capturedCents: 2000 }),
-        ctx,
-      );
-      expect(h.markRefunded).toHaveBeenCalledWith(
-        9,
-        {
-          refundedTotalCents: 2000,
-          full: false,
-          topUps: [{ paymentId: 'pi_top', amountCents: 600, refundedCents: 0 }],
-          previous: expect.anything(),
-        },
-        ctx,
-        { tag: 'tx' },
-      );
-    });
-
-    it('is full when the last charge reaches its capture', async () => {
-      h.lockRecord.mockResolvedValue(
-        topUpRecord({ status: 'partially_refunded', refundedAmountCents: 2000 }),
-      );
-      await applyPaymentEvent(
-        'stripe',
-        refunded({ paymentId: 'pi_top', cumulativeRefundedCents: 600, capturedCents: 600 }),
-        ctx,
-      );
-      expect(h.markRefunded).toHaveBeenCalledWith(
-        9,
-        {
-          refundedTotalCents: 2600,
-          full: true,
-          topUps: [{ paymentId: 'pi_top', amountCents: 600, refundedCents: 600 }],
-          previous: expect.anything(),
-        },
-        ctx,
-        { tag: 'tx' },
-      );
-    });
-
-    it('never counts a refund the record already holds (our own refund, a replay)', async () => {
-      // The operator refund recorded hold 2000 and top-up 300.
-      h.lockRecord.mockResolvedValue(
-        topUpRecord({
-          status: 'partially_refunded',
-          refundedAmountCents: 2300,
-          metadata: { topUps: [{ paymentId: 'pi_top', amountCents: 600, refundedCents: 300 }] },
-        }),
-      );
-      await applyPaymentEvent(
-        'stripe',
-        refunded({ paymentId: 'pi_top', cumulativeRefundedCents: 300, capturedCents: 600 }),
-        ctx,
-      );
-      await applyPaymentEvent(
-        'stripe',
-        refunded({ cumulativeRefundedCents: 1500, capturedCents: 2000 }),
-        ctx,
-      );
-      expect(h.markRefunded).not.toHaveBeenCalled();
-      expect(logger.info).toHaveBeenCalledWith(
-        { paymentId: 'pi_top', paymentRecordId: 9 },
-        'Refund webhook ignored: charge already refunded this far',
-      );
-    });
-
-    it('caps a charge at its capture', async () => {
-      await applyPaymentEvent(
-        'stripe',
-        refunded({ paymentId: 'pi_top', cumulativeRefundedCents: 900, capturedCents: 600 }),
-        ctx,
-      );
-      expect(h.markRefunded).toHaveBeenCalledWith(
-        9,
-        {
-          refundedTotalCents: 600,
-          full: false,
-          topUps: [{ paymentId: 'pi_top', amountCents: 600, refundedCents: 600 }],
-          previous: expect.anything(),
-        },
-        ctx,
-        { tag: 'tx' },
-      );
-    });
-
-    it('logs when the record is no longer refundable', async () => {
-      h.markRefunded.mockResolvedValue(null);
-      await applyPaymentEvent(
-        'stripe',
-        refunded({ paymentId: 'pi_top', cumulativeRefundedCents: 600, capturedCents: 600 }),
-        ctx,
-      );
-      expect(logger.info).toHaveBeenCalledWith(
-        { paymentId: 'pi_top', status: 'captured' },
-        'Refund webhook ignored: record not refundable',
-      );
-    });
-
-    it('does nothing when the record vanished or does not list the charge', async () => {
+    it('does nothing for an unknown payment or a gone record', async () => {
+      h.findByPaymentId.mockResolvedValueOnce(null);
+      expect(await applyPaymentEvent('adyen', refunded(), ctx)).toBeNull();
       h.lockRecord.mockResolvedValueOnce(null);
-      await applyPaymentEvent('stripe', refunded({ paymentId: 'pi_top' }), ctx);
-      h.findByChargePaymentId.mockResolvedValueOnce(topUpRecord());
-      h.lockRecord.mockResolvedValueOnce(topUpRecord({ providerPaymentId: 'pi_other' }));
-      await applyPaymentEvent('stripe', refunded({ paymentId: 'pi_1' }), ctx);
-      expect(h.markRefunded).not.toHaveBeenCalled();
+      expect(await applyPaymentEvent('adyen', refunded(), ctx)).toBeNull();
+      expect(h.recordRefunds).not.toHaveBeenCalled();
     });
   });
 
@@ -867,18 +742,10 @@ describe('applyPaymentEvent: authorisation adjustment (P10 Part D)', () => {
     });
   });
 
-  it('refreshes the operator UI for an unrecorded capture, a cancel or a pending adjustment', async () => {
+  it('refreshes the operator UI for an unconfirmed capture, a cancel or a pending adjustment', async () => {
     for (const outcome of [
-      {
-        mode: 'card',
-        status: 'captured',
-        paymentRecordId: 9,
-        driverId: 'd1',
-        capturedCents: 7000,
-        shortfallCents: 0,
-        recorded: false,
-      },
-      { mode: 'card', status: 'cancelled', paymentRecordId: 9, recorded: true },
+      { mode: 'card', status: 'unconfirmed', paymentRecordId: 9, driverId: 'd1' },
+      { mode: 'card', status: 'cancelled', paymentRecordId: 9 },
       { mode: 'card', status: 'adjusting', paymentRecordId: 9, driverId: 'd1' },
     ]) {
       h.settleAdjustedHold.mockResolvedValueOnce(outcome);
@@ -980,7 +847,7 @@ describe('applyPaymentEvent: async provider confirmations (P10a)', () => {
       const notice = await applyPaymentEvent('adyen', event, ctx);
       expect(h.markCaptured).toHaveBeenCalledWith(
         9,
-        { capturedCents: 4000, failureReason: null },
+        { capturedCents: 4000, failureReason: null, confirmedRef: 'MOD1' },
         ctx,
       );
       expect(notice).toMatchObject({ kind: 'capture_confirmed' });
@@ -993,6 +860,20 @@ describe('applyPaymentEvent: async provider confirmations (P10a)', () => {
       expect(logger.info).toHaveBeenCalledWith(
         { paymentRecordId: 9, status: 'failed', operationRef: 'MOD1' },
         'Capture webhook ignored: no matching pending capture',
+      );
+    });
+
+    it.each(['failed', 'cancelled'])('corrects a payment that is wrongly %s', async (status) => {
+      h.findByChargePaymentId.mockResolvedValue({ ...captured, status });
+      h.correctFailedPayment.mockResolvedValue({ id: 9, status: 'captured' });
+      expect(await applyPaymentEvent('adyen', event, ctx)).toMatchObject({
+        kind: 'capture_confirmed',
+      });
+      // The writer refuses the reference of a capture that failed.
+      expect(h.correctFailedPayment).toHaveBeenCalledWith(
+        9,
+        { capturedCents: 4000, operationRef: 'MOD1', fromStatus: status },
+        ctx,
       );
     });
 
@@ -1036,8 +917,22 @@ describe('applyPaymentEvent: async provider confirmations (P10a)', () => {
         9,
         'Adyen capture failed: Insufficient balance',
         ctx,
+        'MOD1',
       );
       expect(notice).toMatchObject({ kind: 'capture_failed', record: { status: 'failed' } });
+    });
+
+    it('fails a capture that was confirmed while the failure was applied', async () => {
+      h.findByChargePaymentId.mockResolvedValueOnce(hold).mockResolvedValueOnce(captured);
+      h.markHoldFailed.mockResolvedValueOnce(false);
+      h.failPendingCapture.mockResolvedValueOnce(null).mockResolvedValueOnce({
+        id: 9,
+        status: 'failed',
+      });
+      expect(await applyPaymentEvent('adyen', event, ctx)).toMatchObject({
+        kind: 'capture_failed',
+        record: { status: 'failed' },
+      });
     });
 
     it('logs an error for a failure it cannot apply (foreign reference or refunded record)', async () => {
@@ -1047,6 +942,15 @@ describe('applyPaymentEvent: async provider confirmations (P10a)', () => {
         expect.objectContaining({ paymentRecordId: 9, refundedAmountCents: 500 }),
         'Capture failure webhook not applied: no matching capture of an unrefunded record',
       );
+    });
+
+    it('tells of a failed capture that is not the recorded one', async () => {
+      const answered = { ...captured, metadata: { taken: [{}] } };
+      h.findByChargePaymentId.mockResolvedValue(answered);
+      h.noteTakenRefused.mockResolvedValueOnce(answered);
+      expect(await applyPaymentEvent('adyen', event, ctx)).toMatchObject({ kind: 'taken_refused' });
+      const report = { of: 'capture', paymentId: event.paymentId, ref: 'MOD1' };
+      expect(h.noteTakenRefused).toHaveBeenCalledWith(9, report, 'Insufficient balance');
     });
 
     it('uses a reason without a provider reason', async () => {
@@ -1119,7 +1023,7 @@ describe('applyPaymentEvent: async provider confirmations (P10a)', () => {
     });
   });
 
-  describe('payment.refund_failed and duplicates', () => {
+  describe('payment.refund_failed and refunds a record cannot take', () => {
     const failed: NormalizedPaymentEvent = {
       ...base,
       type: 'payment.refund_failed',
@@ -1128,74 +1032,31 @@ describe('applyPaymentEvent: async provider confirmations (P10a)', () => {
       reason: 'Refund rejected',
     };
 
-    it('marks the ledger entry failed and returns the notice', async () => {
-      const record = { id: 9, status: 'captured' };
-      h.settleRefund.mockResolvedValue({
-        status: 'applied',
-        record,
-        entry: { refundId: 'MOD1', paymentId: 'PSP1', amountCents: 700, state: 'failed' },
+    it('lists the failed refund and tells of it once', async () => {
+      expect(await applyPaymentEvent('adyen', failed, ctx)).toMatchObject([
+        { kind: 'refund_failed', amountCents: 700, reason: 'Refund rejected' },
+      ]);
+      expect(saved).toMatchObject({
+        refundedAmountCents: 0,
+        providerRefunds: [{ refundId: 'MOD1', state: 'failed' }],
       });
-      const notice = await applyPaymentEvent('adyen', failed, ctx);
-      expect(h.settleRefund).toHaveBeenCalledWith(
-        9,
-        {
-          refundId: 'MOD1',
-          paymentId: 'PSP1',
-          amountCents: 700,
-          outcome: 'failed',
-        },
-        ctx,
-      );
-      expect(notice).toEqual({
-        kind: 'refund_failed',
-        record,
-        amountCents: 700,
-        reason: 'Refund rejected',
-      });
+      // An older event of the same refund changes nothing.
+      h.findByPaymentId.mockResolvedValue(saved);
+      const late = refunded({ paymentId: base.paymentId, refundId: 'MOD1', amountCents: 700 });
+      expect(await applyPaymentEvent('adyen', late, ctx)).toBeNull();
     });
 
-    it('returns nothing for an entry settled before', async () => {
-      h.settleRefund.mockResolvedValue({ status: 'already_settled' });
-      expect(await applyPaymentEvent('adyen', failed, ctx)).toBeNull();
-    });
-
-    it('logs an error for a confirmed refund the record cannot take', async () => {
-      h.settleRefund.mockResolvedValue({ status: 'not_refundable', recordStatus: 'failed' });
-      const notice = await applyPaymentEvent(
-        'adyen',
-        {
-          ...base,
-          type: 'payment.refunded',
-          refundId: 'MOD1',
-          amountCents: 700,
-          cumulativeRefundedCents: null,
-          capturedCents: null,
-        },
-        ctx,
-      );
-      expect(notice).toBeNull();
+    it('logs an error for a refund of a payment that was not captured', async () => {
+      const record = (await h.findByPaymentId()) as object;
+      h.findByPaymentId.mockResolvedValue({ ...record, status: 'failed' });
+      expect(
+        await applyPaymentEvent('adyen', refunded({ paymentId: base.paymentId }), ctx),
+      ).toBeNull();
+      expect(saved).toMatchObject({ status: 'failed', refundedAmountCents: 0 });
       expect(logger.error).toHaveBeenCalledWith(
-        { paymentRecordId: 9, refundId: 'MOD1', status: 'failed' },
+        expect.objectContaining({ refundId: 'MOD1', status: 'failed' }),
         'Refund confirmed by the provider for a record that cannot take it; check the payment',
       );
-    });
-
-    it('warns about an increment refund without an amount', async () => {
-      expect(
-        await applyPaymentEvent(
-          'adyen',
-          {
-            ...base,
-            type: 'payment.refunded',
-            refundId: null,
-            amountCents: null,
-            cumulativeRefundedCents: null,
-            capturedCents: null,
-          },
-          ctx,
-        ),
-      ).toBeNull();
-      expect(h.settleRefund).not.toHaveBeenCalled();
     });
   });
 
@@ -1255,6 +1116,75 @@ describe('applyPaymentEvent: async provider confirmations (P10a)', () => {
         expect.objectContaining({ sessionToken: 'tok', paymentId: 'PSPAUTH' }),
         'Failed to cancel an orphan guest authorisation; it expires by itself',
       );
+    });
+
+    describe('a charge whose answer was lost, named by its key', () => {
+      const topUp = (triedAt: string) => ({
+        id: 9,
+        provider: 'adyen',
+        capturedAmountCents: 5000,
+        openCall: {
+          operation: 'top_up',
+          key: 'topup_PSP1',
+          triedAt,
+          requestedAt: triedAt,
+          request: {
+            capturedCents: 5000,
+            finalCostCents: 7000,
+            askedBy: 'settlement',
+            actorUserId: null,
+          },
+        },
+      });
+
+      it.each([
+        ['tells the driver', '2026-10-01T00:00:00.000Z', 'session_paid'],
+        ['leaves it to the process that is asking', new Date().toISOString(), 'record_changed'],
+      ])('records an open top-up and %s', async (_name, triedAt, kind) => {
+        h.findByOpenCallKey.mockResolvedValue(topUp(triedAt));
+        h.markTopUpCharged.mockResolvedValue({ id: 9, capturedAmountCents: 7000 });
+        const notice = await applyPaymentEvent('adyen', authorised('topup_PSP1'), ctx);
+        expect(h.findByOpenCallKey).toHaveBeenCalledWith('adyen', 'topup_PSP1');
+        expect(h.markTopUpCharged).toHaveBeenCalledWith(
+          9,
+          expect.objectContaining({ key: 'topup_PSP1', capturedCents: 7000 }),
+          ctx,
+        );
+        expect(notice).toMatchObject({ kind });
+      });
+
+      it('records a refused open top-up, so the daily retry goes on', async () => {
+        h.findByPaymentId.mockResolvedValue(null);
+        h.findByOpenCallKey.mockResolvedValue(topUp('2026-10-01T00:00:00.000Z'));
+        h.markTopUpDeclined.mockResolvedValue({ id: 9 });
+        const event = {
+          ...base,
+          type: 'payment.failed' as const,
+          reason: 'Refused',
+          merchantReference: 'topup_PSP1',
+        };
+        expect(await applyPaymentEvent('adyen', event, ctx)).toMatchObject({
+          kind: 'record_changed',
+        });
+        expect(h.markTopUpDeclined).toHaveBeenCalledWith(
+          9,
+          'topup_PSP1',
+          'Top-up declined: Refused; shortfall 2000c',
+        );
+      });
+
+      it.each([
+        ['pending', 1, 0],
+        ['failed', 0, 1],
+      ])('records a fee that is %s', async (status, pending, corrected) => {
+        h.findChargeByKey.mockResolvedValue({ id: 12, status });
+        h.markChargeCaptured.mockResolvedValue(true);
+        h.correctFailedPayment.mockResolvedValue({ id: 12 });
+        const notice = await applyPaymentEvent('adyen', authorised('no-show-fee-r1'), ctx);
+        expect(h.markChargeCaptured).toHaveBeenCalledTimes(pending);
+        expect(h.correctFailedPayment).toHaveBeenCalledTimes(corrected);
+        expect(notice).toMatchObject({ kind: 'record_changed' });
+      });
     });
 
     it.each(['sess_s1', 'method_setup_d1_a1', 'topup_42'])(

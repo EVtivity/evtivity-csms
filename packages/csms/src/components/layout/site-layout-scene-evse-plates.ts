@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The EVSE number plates of the 3D site scene (site-layout-model-evse-plate.ts):
@@ -9,6 +9,7 @@
 
 import * as THREE from 'three';
 import { SCENE_COLORS } from './site-layout-colors';
+import { stateLight } from './site-layout-daylight';
 import {
   EVSE_DIGIT_CANVAS,
   EVSE_PLATE,
@@ -17,13 +18,13 @@ import {
   evseDigitZ,
   evsePlateLightGeometry,
   type EvsePlateMount,
-} from './site-layout-model-evse-plate';
+} from './regions/generic/site-layout-model-evse-plate';
 import type { SceneSlice } from './site-layout-scene-context';
 import type { SceneStation } from './site-layout-scene-types';
 import { SIGN_FONT_FAMILY } from './site-layout-signs';
 
 type PlatesCtx = SceneSlice<
-  'M' | 'built' | 'modelKit' | 'modelOf' | 'track',
+  'shared' | 'M' | 'built' | 'modelKit' | 'modelOf' | 'track',
   'addEvsePlate' | 'addEvsePortLight'
 >;
 
@@ -117,27 +118,35 @@ export function evsePlateLights(scn: object, built: unknown): EvsePlateEntry[] {
   return out;
 }
 
+/** Drops the plates of a station that is built again or gone. */
+export function forgetEvsePlates(scn: object, stationId: string): void {
+  platesByScene.get(scn)?.delete(stationId);
+}
+
 export function installEvsePlates(scn: PlatesCtx): void {
   // The number textures of this build, one per number.
   let digits: { built: unknown; byNumber: Map<number, THREE.Material | null> } | null = null;
   function digitMaterial(n: number): THREE.Material | null {
     if (digits?.built !== scn.built) digits = { built: scn.built, byNumber: new Map() };
-    const cached = digits.byNumber.get(n);
+    const { byNumber } = digits;
+    const cached = byNumber.get(n);
     if (cached !== undefined) return cached;
-    let material: THREE.Material | null = null;
-    const canvas = typeof document === 'undefined' ? null : document.createElement('canvas');
-    const ctx = canvas?.getContext('2d') ?? null;
-    // fail-open: without a 2D context the plate shows its plain face, no number
-    if (canvas != null && ctx != null) {
-      canvas.width = EVSE_DIGIT_CANVAS.width;
-      canvas.height = EVSE_DIGIT_CANVAS.height;
-      drawEvseDigit(ctx, n, SIGN_FONT_FAMILY);
-      const texture = scn.track(new THREE.CanvasTexture(canvas));
-      texture.colorSpace = THREE.SRGBColorSpace;
-      material = scn.track(new THREE.MeshBasicMaterial({ map: texture, toneMapped: false }));
-    }
-    digits.byNumber.set(n, material);
-    return material;
+    return scn.shared(() => {
+      let material: THREE.Material | null = null;
+      const canvas = typeof document === 'undefined' ? null : document.createElement('canvas');
+      const ctx = canvas?.getContext('2d') ?? null;
+      // fail-open: without a 2D context the plate shows its plain face, no number
+      if (canvas != null && ctx != null) {
+        canvas.width = EVSE_DIGIT_CANVAS.width;
+        canvas.height = EVSE_DIGIT_CANVAS.height;
+        drawEvseDigit(ctx, n, SIGN_FONT_FAMILY);
+        const texture = scn.track(new THREE.CanvasTexture(canvas));
+        texture.colorSpace = THREE.SRGBColorSpace;
+        material = scn.track(new THREE.MeshBasicMaterial({ map: texture, toneMapped: false }));
+      }
+      byNumber.set(n, material);
+      return material;
+    });
   }
 
   /**
@@ -157,16 +166,9 @@ export function installEvsePlates(scn: PlatesCtx): void {
     const plate = scn.modelOf(scn.modelKit('evse-plate', createEvsePlateKit), 'evse-plate', {
       plate: scn.M(SCENE_COLORS.dark1, { roughness: 0.5, metalness: 0.2 }),
       face: scn.M(SCENE_COLORS.dark1, { roughness: 0.7 }),
-      bezel: scn.M(SCENE_COLORS.chargerMetal, { roughness: 0.4, metalness: 0.7 }),
+      bezel: scn.M(SCENE_COLORS.chargerMetal, { roughness: 0.4, metalness: 0.45 }),
     });
-    const light = scn.track(
-      new THREE.MeshStandardMaterial({
-        color,
-        emissive: s.lit ? color : '#000000',
-        emissiveIntensity: s.lit ? 0.9 : 0,
-        roughness: 0.3,
-      }),
-    );
+    const light = scn.track(stateLight(color, s.lit ? 1 : 0));
     plate.add(new THREE.Mesh(scn.track(evsePlateLightGeometry()), light));
     const digit = digitMaterial(number);
     if (digit != null) {
@@ -181,6 +183,8 @@ export function installEvsePlates(scn: PlatesCtx): void {
     plate.traverse((o) => {
       o.userData['evsePlate'] = true;
     });
+    // The 2D plan symbol marks the EVSE's connector side in its state color (`designer/plan-symbols.ts`).
+    plate.userData['evseStateColor'] = color;
     plate.position.set(mount.at[0], mount.at[1], mount.at[2]);
     plate.rotation.y = mount.turnY;
     g.add(plate);

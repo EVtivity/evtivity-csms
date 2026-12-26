@@ -1,25 +1,15 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type postgres from 'postgres';
 import { getCompanyCurrency, getSystemTimezone } from './system-settings.js';
+import { standingPaymentSql } from './standing-payment.js';
 import { resolveAccountBilling, resolveFleetCardBilling } from './fleet-billing.js';
-import { getFleetCreditReservationCents } from './fleet-credit-settings.js';
-import { readCardMonthlyLimit } from './card-monthly-limit.js';
-import { sessionSpendLeftCents } from './fleet-usage-limits.js';
 import { FLEET_CREDIT_LIMIT_NOTICE_KINDS } from '../schema/drivers.js';
 import type { FleetCreditLimitNoticeKind } from '../schema/drivers.js';
 
 /** The default warning percent of a fleet credit limit (fleets.credit_limit_warning_percent). */
 export const DEFAULT_CREDIT_LIMIT_WARNING_PERCENT = 80;
-
-/**
- * An account session's cost ceiling grows by another slice once the headroom
- * left under it (ceiling minus priced cost) falls below this percent of the
- * slice, or below twice the cost the last meter reading added, whichever is
- * larger (plan S8, bounded reservation).
- */
-export const CEILING_EXTEND_HEADROOM_PERCENT = 20;
 
 /**
  * What a fleet owes or will owe on account, in cents of the company currency
@@ -51,70 +41,10 @@ export interface FleetCreditCheck {
   exposure: FleetCreditExposure;
   level: FleetCreditLevel;
   /**
-   * The credit a new account session may still use (plan S8): the limit minus
-   * the ended sessions (unbilled and invoiced) and what the active sessions
-   * reserve (their cost ceiling, else their running cost), never below 0.
-   * Concurrent sessions together never take more than the limit.
+   * What the limit leaves: the limit minus the exposure, running sessions at their cost so
+   * far, never below 0. A start needs room beside the running ones too (startUnderLimits).
    */
   remainingCents: number;
-  /**
-   * The cost ceiling of the session the check reserved credit for
-   * (`reserveForSessionId`), as stored: the smaller of the credit left and the
-   * reservation slice (`fleet.creditReservationCents`), written once, so a
-   * rerun returns the first reservation. Null when the check reserved nothing.
-   */
-  ceilingCents: number | null;
-}
-
-/**
- * The first reservation of an account session: the smaller of the credit
- * left and the slice, so one session never holds the whole limit and the
- * fleet's other drivers can start while it charges.
- */
-export function sessionReservationCents(remainingCents: number, sliceCents: number): number {
-  return Math.max(Math.min(remainingCents, sliceCents), 0);
-}
-
-/** The inputs of ceilingExtensionDue. */
-export interface CeilingExtensionInput {
-  /** The cost at this reading before the ceiling caps it. */
-  pricedCents: number;
-  ceilingCents: number;
-  /** The reservation slice (`fleet.creditReservationCents`). */
-  sliceCents: number;
-  /** The cost the last meter reading added; 0 when not known. */
-  lastReadingCents?: number | undefined;
-}
-
-/**
- * Whether an account session's ceiling should grow: the headroom left under
- * it (ceiling minus the priced cost, before the ceiling caps it) is below the
- * larger of CEILING_EXTEND_HEADROOM_PERCENT of the slice and twice the cost
- * the last reading added. The second bound grows the ceiling early for
- * readings large enough to reach it before a 2.1 station gets the grown limit
- * on the next response. Integer math.
- */
-export function ceilingExtensionDue(input: CeilingExtensionInput): boolean {
-  const headroomCents = input.ceilingCents - input.pricedCents;
-  if (headroomCents * 100 < input.sliceCents * CEILING_EXTEND_HEADROOM_PERCENT) return true;
-  return headroomCents < 2 * Math.max(input.lastReadingCents ?? 0, 0);
-}
-
-/**
- * The grown ceiling: one slice above the larger of the current ceiling and the
- * priced cost (a reading can jump past the ceiling), at most what the fleet
- * has left for this session (`availableCents`, null without a limit), and
- * never below the current ceiling (a ceiling only grows, P5).
- */
-export function extendedCeilingCents(input: {
-  currentCents: number;
-  pricedCents: number;
-  sliceCents: number;
-  availableCents: number | null;
-}): number {
-  const wanted = Math.max(input.currentCents, input.pricedCents) + input.sliceCents;
-  const capped = input.availableCents == null ? wanted : Math.min(wanted, input.availableCents);
-  return Math.max(input.currentCents, capped);
 }
 
 type Sql = postgres.Sql | postgres.TransactionSql;
@@ -134,13 +64,6 @@ export function fleetCreditLevel(
   return 'ok';
 }
 
-/** The exposure plus what the fleet's active sessions reserve (ceiling, else running cost). */
-interface ExposureWithReservations {
-  exposure: FleetCreditExposure;
-  /** Active sessions at their cost ceiling, else their running cost. */
-  activeReservedCents: number;
-}
-
 /**
  * A station's transaction by its OCPP ids. It is matched in the exposure query
  * itself, so its session is left out even when it is written just before the
@@ -152,12 +75,13 @@ export interface FleetCreditTransaction {
   transactionId: string;
 }
 
-async function queryFleetExposure(
+/** The exposure in one query; the export serves running-session-limits.ts. */
+export async function queryFleetExposure(
   sql: Sql,
   fleetId: string,
   excludeSessionId: string | null,
   excludeTransaction: FleetCreditTransaction | null = null,
-): Promise<ExposureWithReservations> {
+): Promise<FleetCreditExposure> {
   const currency = await getCompanyCurrency();
   const excludeStationId = excludeTransaction?.stationId ?? null;
   const excludeTransactionId = excludeTransaction?.transactionId ?? null;
@@ -166,7 +90,6 @@ async function queryFleetExposure(
       unbilled: string | null;
       invoiced: string | null;
       running: string | null;
-      reserved: string | null;
     }>
   >`
     SELECT
@@ -179,14 +102,11 @@ async function queryFleetExposure(
                    JOIN invoices ci ON ci.id = li.invoice_id
                    WHERE li.session_id = cs.id AND ci.status = 'credited'
                      AND ci.paid_at IS NOT NULL)
-               THEN COALESCE(cs.final_cost_cents, 0) ELSE 0 END) AS unbilled,
+               THEN COALESCE(cs.final_cost_cents, cs.current_cost_cents, 0) ELSE 0 END) AS unbilled,
       SUM(CASE WHEN cs.status <> 'active' AND i.status IN ('draft', 'issued')
-               THEN COALESCE(cs.final_cost_cents, 0) ELSE 0 END) AS invoiced,
+               THEN COALESCE(cs.final_cost_cents, cs.current_cost_cents, 0) ELSE 0 END) AS invoiced,
       SUM(CASE WHEN cs.status = 'active'
-               THEN GREATEST(COALESCE(cs.current_cost_cents, 0), 0) ELSE 0 END) AS running,
-      SUM(CASE WHEN cs.status = 'active'
-               THEN COALESCE(cs.cost_ceiling_cents, GREATEST(COALESCE(cs.current_cost_cents, 0), 0))
-               ELSE 0 END) AS reserved
+               THEN GREATEST(COALESCE(cs.current_cost_cents, 0), 0) ELSE 0 END) AS running
     FROM charging_sessions cs
     LEFT JOIN invoices i ON i.id = cs.invoice_id
     WHERE cs.billing_fleet_id = ${fleetId}
@@ -199,21 +119,18 @@ async function queryFleetExposure(
           AND st.station_id = ${excludeStationId}::text
           AND cs.transaction_id = ${excludeTransactionId}::text
       ))
-      AND NOT EXISTS (SELECT 1 FROM payment_records pr WHERE pr.session_id = cs.id)
+      AND NOT EXISTS (SELECT 1 FROM payment_records pr WHERE pr.session_id = cs.id AND ${sql.unsafe(standingPaymentSql('pr'))})
   `;
   const row = rows[0];
   const unbilledCents = Number(row?.unbilled ?? 0);
   const invoicedCents = Number(row?.invoiced ?? 0);
   const runningCents = Number(row?.running ?? 0);
   return {
-    exposure: {
-      unbilledCents,
-      invoicedCents,
-      runningCents,
-      totalCents: unbilledCents + invoicedCents + runningCents,
-      currency,
-    },
-    activeReservedCents: Number(row?.reserved ?? 0),
+    unbilledCents,
+    invoicedCents,
+    runningCents,
+    totalCents: unbilledCents + invoicedCents + runningCents,
+    currency,
   };
 }
 
@@ -227,22 +144,7 @@ export async function loadFleetCreditExposure(
   fleetId: string,
   options: { excludeSessionId?: string | undefined } = {},
 ): Promise<FleetCreditExposure> {
-  return (await queryFleetExposure(sql, fleetId, options.excludeSessionId ?? null)).exposure;
-}
-
-/**
- * The credit left for a new account session: the limit minus the ended
- * sessions and the active sessions' reservations, never below 0.
- */
-export function fleetCreditRemaining(
-  limitCents: number,
-  exposure: Pick<FleetCreditExposure, 'unbilledCents' | 'invoicedCents'>,
-  activeReservedCents: number,
-): number {
-  return Math.max(
-    limitCents - exposure.unbilledCents - exposure.invoicedCents - activeReservedCents,
-    0,
-  );
+  return queryFleetExposure(sql, fleetId, options.excludeSessionId ?? null);
 }
 
 interface FleetLimitRow {
@@ -257,16 +159,11 @@ async function creditCheckFor(
   fleet: FleetLimitRow | undefined,
   excludeSessionId: string | null,
   excludeTransaction: FleetCreditTransaction | null = null,
-): Promise<Omit<FleetCreditCheck, 'ceilingCents'> | null> {
+): Promise<FleetCreditCheck | null> {
   if (fleet?.credit_limit_cents == null) return null;
   const limitCents = fleet.credit_limit_cents;
   const warningPercent = fleet.credit_limit_warning_percent;
-  const { exposure, activeReservedCents } = await queryFleetExposure(
-    sql,
-    fleetId,
-    excludeSessionId,
-    excludeTransaction,
-  );
+  const exposure = await queryFleetExposure(sql, fleetId, excludeSessionId, excludeTransaction);
   return {
     fleetId,
     fleetName: fleet.name,
@@ -274,200 +171,29 @@ async function creditCheckFor(
     warningPercent,
     exposure,
     level: fleetCreditLevel(exposure.totalCents, limitCents, warningPercent),
-    remainingCents: fleetCreditRemaining(limitCents, exposure, activeReservedCents),
+    remainingCents: Math.max(limitCents - exposure.totalCents, 0),
   };
 }
 
 /**
- * The credit check of an account start for the fleet: locks the fleet row
- * (`FOR UPDATE`) and reads its limit and exposure in one transaction, so a
- * start is decided against a limit no concurrent change is writing and
- * concurrent starts of the fleet are checked one after the other. With
- * `reserveForSessionId` (the payment gate at Started, plan S8) the session is
- * left out of the exposure and gets a bounded reservation as its cost ceiling
- * in the same transaction: the smaller of the credit left and the slice
- * (`sliceCents`, default the `fleet.creditReservationCents` setting), written
- * once (a rerun keeps the first ceiling). The next start of the fleet counts
- * the session at its ceiling, so concurrent sessions together never take more
- * than the limit, and the rest of the limit stays free for the fleet's other
- * drivers; the ceiling grows while the session charges
- * (extendFleetSessionCeiling). A ceiling of 0 means no credit is left. Null
- * when the fleet has no limit (or no longer exists): the start is allowed
- * without a ceiling. Errors propagate: the caller refuses or stops the start
- * on its own terms (P9, the limit check is critical).
+ * The credit limit and exposure of a fleet at a start, under its row lock (`FOR UPDATE`), so
+ * they are read against a limit no concurrent change is writing. The start itself is decided
+ * by startUnderLimits; this names the level for the fleet's notices
+ * and the refusal. Null when the fleet has no limit (or no longer exists). Errors propagate: the
+ * caller refuses or stops the start on its own terms (P9, the limit check is critical).
  */
 export async function checkFleetCreditLimit(
   sql: postgres.Sql,
   fleetId: string,
-  options: {
-    excludeSessionId?: string | undefined;
-    reserveForSessionId?: string | undefined;
-    sliceCents?: number | undefined;
-  } = {},
+  options: { excludeSessionId?: string | undefined } = {},
 ): Promise<FleetCreditCheck | null> {
-  const sliceCents =
-    options.reserveForSessionId != null
-      ? (options.sliceCents ?? (await getFleetCreditReservationCents()))
-      : 0;
   return sql.begin(async (tx) => {
     const [fleet] = await tx<FleetLimitRow[]>`
       SELECT name, credit_limit_cents, credit_limit_warning_percent
       FROM fleets WHERE id = ${fleetId}
       FOR UPDATE
     `;
-    const reserveFor = options.reserveForSessionId ?? null;
-    const check = await creditCheckFor(
-      tx,
-      fleetId,
-      fleet,
-      reserveFor ?? options.excludeSessionId ?? null,
-    );
-    if (check == null) return null;
-    let ceilingCents: number | null = null;
-    if (reserveFor != null) {
-      // Write-once: COALESCE keeps a ceiling an earlier run stored and
-      // returns it, so a rerun of the gate never reserves twice.
-      const reservation = sessionReservationCents(check.remainingCents, sliceCents);
-      const [row] = await tx<Array<{ cost_ceiling_cents: number | string | null }>>`
-        UPDATE charging_sessions
-        SET cost_ceiling_cents = COALESCE(cost_ceiling_cents, ${reservation}),
-            updated_at = now()
-        WHERE id = ${reserveFor}
-          AND billing_mode = 'account'
-          AND billing_fleet_id = ${fleetId}
-        RETURNING cost_ceiling_cents
-      `;
-      ceilingCents = row?.cost_ceiling_cents != null ? Number(row.cost_ceiling_cents) : null;
-    }
-    const result: FleetCreditCheck = { ...check, ceilingCents };
-    return result;
-  });
-}
-
-/** The outcome of extendFleetSessionCeiling. */
-export interface FleetCeilingExtension {
-  /** The ceiling before the call. */
-  previousCents: number;
-  /** The ceiling after the call (equal to previousCents when it did not grow). */
-  ceilingCents: number;
-  /** The ceiling grew. */
-  grown: boolean;
-}
-
-/**
- * Grows the cost ceiling of a running account session (plan S8, bounded
- * reservation) under the same fleet row lock and exposure calculation as
- * checkFleetCreditLimit: once the extension is due (ceilingExtensionDue,
- * checked again under the lock, so a rerun never grows it twice), the ceiling
- * grows by one slice
- * (extendedCeilingCents), at most to what the fleet has left for this session
- * (the limit minus the ended sessions and the other active sessions'
- * reservations). A ceiling only grows. `grown: false` with a due extension
- * means the fleet has no credit left: the caller stops the session at its
- * ceiling. A fleet whose limit was removed grows the ceiling without a cap.
- * Null when the session is not a running account session of the fleet with a
- * ceiling, or the fleet no longer exists. Errors propagate (the caller decides
- * whether a failure may stop the session).
- */
-export async function extendFleetSessionCeiling(
-  sql: postgres.Sql,
-  fleetId: string,
-  sessionId: string,
-  options: {
-    pricedCents: number;
-    sliceCents?: number | undefined;
-    lastReadingCents?: number | undefined;
-  },
-): Promise<FleetCeilingExtension | null> {
-  const sliceCents = options.sliceCents ?? (await getFleetCreditReservationCents());
-  return sql.begin(async (tx) => {
-    // The card's monthly limit is checked under the card's own fleet row lock,
-    // the lock the payment gate's card check takes, so concurrent sessions of
-    // one card are decided one after the other even when the card has moved to
-    // another fleet since the session started. Both rows lock in id order.
-    const [owner] = await tx<Array<{ fleet_id: string | null }>>`
-      SELECT dt.fleet_id FROM charging_sessions cs
-      JOIN driver_tokens dt ON dt.id = cs.token_id
-      WHERE cs.id = ${sessionId}
-    `;
-    const lockIds = [...new Set([fleetId, owner?.fleet_id ?? fleetId])].sort();
-    const locked = await tx<Array<FleetLimitRow & { id: string }>>`
-      SELECT id, name, credit_limit_cents, credit_limit_warning_percent
-      FROM fleets WHERE id = ANY(${lockIds})
-      ORDER BY id
-      FOR UPDATE
-    `;
-    const fleet = locked.find((f) => f.id === fleetId);
-    if (fleet == null) return null;
-    const [session] = await tx<
-      Array<{ cost_ceiling_cents: number | string | null; token_id: string | null }>
-    >`
-      SELECT cost_ceiling_cents, token_id FROM charging_sessions
-      WHERE id = ${sessionId}
-        AND status = 'active'
-        AND billing_mode = 'account'
-        AND billing_fleet_id = ${fleetId}
-      FOR UPDATE
-    `;
-    if (session?.cost_ceiling_cents == null) return null;
-    const currentCents = Number(session.cost_ceiling_cents);
-    const unchanged: FleetCeilingExtension = {
-      previousCents: currentCents,
-      ceilingCents: currentCents,
-      grown: false,
-    };
-    const due = ceilingExtensionDue({
-      pricedCents: options.pricedCents,
-      ceilingCents: currentCents,
-      sliceCents,
-      lastReadingCents: options.lastReadingCents,
-    });
-    if (!due) return unchanged;
-
-    let availableCents: number | null = null;
-    if (fleet.credit_limit_cents != null) {
-      const { exposure, activeReservedCents } = await queryFleetExposure(tx, fleetId, sessionId);
-      availableCents = fleetCreditRemaining(
-        fleet.credit_limit_cents,
-        exposure,
-        activeReservedCents,
-      );
-    }
-    // The fleet's pool and member spending limits cap the growth too.
-    const spendLeft = await sessionSpendLeftCents(tx, sessionId);
-    if (spendLeft != null) {
-      availableCents = availableCents == null ? spendLeft : Math.min(availableCents, spendLeft);
-    }
-    // A fleet card with a monthly limit never grows past what it may still spend.
-    if (session.token_id != null) {
-      const card = await readCardMonthlyLimit(tx, session.token_id, {
-        excludeSessionId: sessionId,
-      });
-      if (card != null) {
-        availableCents =
-          availableCents == null
-            ? card.remainingCents
-            : Math.min(availableCents, card.remainingCents);
-      }
-    }
-    const next = extendedCeilingCents({
-      currentCents,
-      pricedCents: options.pricedCents,
-      sliceCents,
-      availableCents,
-    });
-    if (next <= currentCents) return unchanged;
-    await tx`
-      UPDATE charging_sessions
-      SET cost_ceiling_cents = ${next}, updated_at = now()
-      WHERE id = ${sessionId}
-    `;
-    const grown: FleetCeilingExtension = {
-      previousCents: currentCents,
-      ceilingCents: next,
-      grown: true,
-    };
-    return grown;
+    return creditCheckFor(tx, fleetId, fleet, options.excludeSessionId ?? null);
   });
 }
 
@@ -504,8 +230,7 @@ export async function readFleetCreditLimit(
     SELECT name, credit_limit_cents, credit_limit_warning_percent
     FROM fleets WHERE id = ${fleetId}
   `;
-  const check = await creditCheckFor(sql, fleetId, fleet, null, options.excludeTransaction ?? null);
-  return check == null ? null : { ...check, ceilingCents: null };
+  return creditCheckFor(sql, fleetId, fleet, null, options.excludeTransaction ?? null);
 }
 
 /** A driver's account billing with a credit limit: the fleet and the credit left for a start. */

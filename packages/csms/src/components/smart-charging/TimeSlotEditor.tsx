@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
@@ -16,12 +16,27 @@ import {
 } from '@/components/ui/table';
 import { offsetToWallClockHHMM, wallClockHHMMToOffset } from '@/lib/schedule-anchor';
 import { RemoveIconButton } from '@/components/remove-icon-button';
+import { FieldError } from '@/components/ui/field-error';
 import { EmptyState } from '@/components/ui/content-state';
 
 export interface SchedulePeriod {
   startPeriod: number;
-  limit: number;
+  /** Null while the operator has not entered a limit. */
+  limit: number | null;
   numberPhases?: number;
+}
+
+/** The error of a schedule that cannot be saved: no time slot, or one without a limit. */
+export function timeSlotsError(
+  periods: readonly SchedulePeriod[],
+): 'smartCharging.timeSlotRequired' | 'smartCharging.limitRequired' | null {
+  if (periods.length === 0) return 'smartCharging.timeSlotRequired';
+  return periods.some((p) => p.limit == null) ? 'smartCharging.limitRequired' : null;
+}
+
+/** True when a time slot stops charging: the save asks before it stores one. */
+export function stopsCharging(periods: readonly SchedulePeriod[]): boolean {
+  return periods.some((p) => p.limit === 0);
 }
 
 interface TimeSlotEditorProps {
@@ -33,6 +48,8 @@ interface TimeSlotEditorProps {
   // time-of-day. Targets Daily Recurring schedules.
   startSchedule?: string | null;
   timezone?: string;
+  /** Marks what is missing, after the first submit. */
+  showErrors?: boolean;
 }
 
 function sortPeriods(periods: SchedulePeriod[]): SchedulePeriod[] {
@@ -45,6 +62,7 @@ export function TimeSlotEditor({
   rateUnit,
   startSchedule = null,
   timezone,
+  showErrors = false,
 }: TimeSlotEditorProps): React.JSX.Element {
   const { t } = useTranslation();
   const anchor = timezone != null ? startSchedule : null;
@@ -55,7 +73,7 @@ export function TimeSlotEditor({
     const newStart = lastPeriod != null ? lastPeriod.startPeriod + 3600 : 0;
     const newPeriods = sortPeriods([
       ...periods,
-      { startPeriod: newStart, limit: 0, numberPhases: 3 },
+      { startPeriod: newStart, limit: null, numberPhases: 3 },
     ]);
     onChange(newPeriods);
   }
@@ -69,7 +87,8 @@ export function TimeSlotEditor({
     if (field === 'startPeriod') {
       existing.startPeriod = wallClockHHMMToOffset(anchor, value, tz);
     } else if (field === 'limit') {
-      existing.limit = parseFloat(value) || 0;
+      const parsed = parseFloat(value);
+      existing.limit = Number.isNaN(parsed) ? null : parsed;
     } else {
       const parsed = parseInt(value, 10);
       if (isNaN(parsed)) {
@@ -88,6 +107,7 @@ export function TimeSlotEditor({
   }
 
   const sorted = sortPeriods(periods);
+  const errorKey = showErrors ? timeSlotsError(periods) : null;
 
   return (
     <Card>
@@ -107,7 +127,7 @@ export function TimeSlotEditor({
       />
       <CardContent>
         {sorted.length === 0 ? (
-          <EmptyState>{t('smartCharging.noTemplates')}</EmptyState>
+          <EmptyState>{t('smartCharging.noTimeSlots')}</EmptyState>
         ) : (
           <div className="overflow-x-auto">
             <Table>
@@ -139,7 +159,9 @@ export function TimeSlotEditor({
                         type="number"
                         min={0}
                         step={rateUnit === 'W' ? 100 : 1}
-                        value={period.limit}
+                        value={period.limit ?? ''}
+                        aria-label={t('smartCharging.powerLimit')}
+                        invalid={showErrors && period.limit == null}
                         onChange={(e) => {
                           updatePeriod(i, 'limit', e.target.value);
                         }}
@@ -153,6 +175,7 @@ export function TimeSlotEditor({
                         max={3}
                         value={period.numberPhases ?? ''}
                         placeholder="3"
+                        aria-label={t('smartCharging.phases')}
                         onChange={(e) => {
                           updatePeriod(i, 'numberPhases', e.target.value);
                         }}
@@ -174,6 +197,7 @@ export function TimeSlotEditor({
             </Table>
           </div>
         )}
+        {errorKey != null && <FieldError>{t(errorKey)}</FieldError>}
       </CardContent>
     </Card>
   );

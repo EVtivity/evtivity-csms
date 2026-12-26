@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { client } from '@evtivity/database';
@@ -23,7 +23,9 @@ const LIMIT_TRIGGERS: Record<string, SessionLimitReached> = {
  * token's credit, AccountCreditLimit for the fleet credit an account session
  * reserved), which reports the cost limit too. An account start the fleet
  * credit limit refused is faulted with AccountCreditLimit and never ran to a
- * limit, so it reports none.
+ * limit, so it reports none. UsageLimit is the spending or the energy limit of
+ * the fleet: named only when the session was held to just one of the two, since
+ * other cars can use up either.
  */
 export async function sessionLimitReached(sessionId: string): Promise<SessionLimitReached | null> {
   const [row] = await client<Array<{ trigger_reason: string | null }>>`
@@ -37,7 +39,13 @@ export async function sessionLimitReached(sessionId: string): Promise<SessionLim
        WHERE id = ${sessionId}
          AND (stopped_reason IN ('GuestHoldExhausted', 'PrepaidCreditExhausted')
               OR (stopped_reason IN ('AccountCreditLimit', 'CardMonthlyLimit')
-                  AND status <> 'faulted')))
+                  AND status <> 'faulted'))),
+      (SELECT CASE
+          WHEN energy_limit_wh IS NULL THEN 'CostLimitReached'
+          WHEN COALESCE(cost_ceiling_cents, 0) = 0 THEN 'EnergyLimitReached'
+        END
+       FROM charging_sessions
+       WHERE id = ${sessionId} AND stopped_reason = 'UsageLimit' AND status <> 'faulted')
     ) AS trigger_reason
   `;
   return row?.trigger_reason != null ? (LIMIT_TRIGGERS[row.trigger_reason] ?? null) : null;

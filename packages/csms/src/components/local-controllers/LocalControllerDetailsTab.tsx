@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -23,8 +23,10 @@ import { useToast } from '@/components/ui/toast';
 import { LocalControllerFunctionsPanel } from './LocalControllerFunctionsPanel';
 import { LocalControllerCsoNamePanel } from './LocalControllerCsoNamePanel';
 import { LocalControllerPasswordPanel } from './LocalControllerPasswordPanel';
+import { LocalControllerSetupPanel } from './LocalControllerSetupPanel';
 import { LocalControllerUpdatePanel } from './LocalControllerUpdatePanel';
 import { LocalControllerHeldMessages } from './LocalControllerHeldMessages';
+import { StackLevelNotice } from './StackLevelNotice';
 import { api } from '@/lib/api';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import {
@@ -130,6 +132,7 @@ export function LocalControllerDetailsTab({
   return (
     <div className="space-y-6">
       <LocalControllerHeldMessages controller={controller} />
+      <StackLevelNotice stations={controller.members.filter((m) => m.stackLevelUnknown === true)} />
       <TabPanel
         title={t('common.details')}
         actions={
@@ -147,7 +150,7 @@ export function LocalControllerDetailsTab({
           <Alert variant="warning" className="mb-4">
             <AlertTriangle className="h-4 w-4" />
             <AlertDescription>
-              {t('localControllers.detail.updateVersion', { range: controller.compatibleRange })}
+              {t('localControllers.detail.updateVersion', { version: controller.minimumVersion })}
             </AlertDescription>
           </Alert>
         )}
@@ -166,6 +169,11 @@ export function LocalControllerDetailsTab({
           <DescriptionItem label={t('localControllers.fields.version')}>
             {controller.firmwareVersion ?? na}
           </DescriptionItem>
+          {controller.packageVersion != null && (
+            <DescriptionItem label={t('localControllers.fields.packageVersion')}>
+              {controller.packageVersion}
+            </DescriptionItem>
+          )}
           <DescriptionItem label={t('localControllers.fields.lastMessage')}>
             {controller.lastHeartbeat != null
               ? formatDateTime(controller.lastHeartbeat, timezone)
@@ -184,6 +192,8 @@ export function LocalControllerDetailsTab({
           </DescriptionItem>
         </DescriptionList>
       </TabPanel>
+
+      <LocalControllerSetupPanel controller={controller} />
 
       <LocalControllerFunctionsPanel controller={controller} />
 

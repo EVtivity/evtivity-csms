@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useQuery } from '@tanstack/react-query';
@@ -12,6 +12,7 @@ import {
 import { CheckboxList } from '@/components/ui/checkbox-list';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { InfoNote } from '@/components/ui/info-note';
 import { FormField } from '@/components/ui/form-field';
 import { Select } from '@/components/ui/select';
 import { SiteMultiPicker } from '@/components/site-multi-picker';
@@ -149,7 +150,7 @@ export function FleetCardChargeScopeField({
   const { data: sitesData } = useQuery({
     queryKey: ['fleets', fleetId, 'card-sites'],
     queryFn: () => api.get<{ data: NamedSite[] }>(`/v1/fleets/${fleetId}/card-sites`),
-    enabled: isFleetUser && scope === 'sites',
+    enabled: (isFleetUser && scope === 'sites') || scope === 'fleet_stations',
   });
   const sites = sitesData?.data ?? [];
   const listedIds = new Set(sites.map((site) => site.id));
@@ -187,6 +188,9 @@ export function FleetCardChargeScopeField({
           isFleetUser ? 'fleets.cards.chargeScope.hintFleetUser' : 'fleets.cards.chargeScope.hint',
         )}
       </p>
+      {scope === 'fleet_stations' && sitesData != null && sites.length === 0 && (
+        <InfoNote tone="warning">{t('fleets.cards.chargeScope.noFleetStations')}</InfoNote>
+      )}
       {scope === 'sites' && unlistedCount > 0 && (
         <p className="text-sm" data-testid={`${idPrefix}-operator-sites`}>
           {t('fleets.cards.chargeScope.operatorSites', { count: unlistedCount })}

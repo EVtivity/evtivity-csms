@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 export const CSMS_ORIGIN_PLACEHOLDER = 'YOUR_CSMS_ORIGIN';
@@ -49,11 +49,10 @@ export const STORAGE_ACCESS_ACTIONS = [
 ] as const;
 
 /** The website section with the MinIO and Wasabi setup steps. */
-export const S3_COMPATIBLE_SETUP_DOCS_URL =
-  'https://evtivity.com/docs/csms/settings#minio-and-wasabi-setup';
+export const S3_COMPATIBLE_SETUP_DOCS_URL = 'https://evtivity.com/docs/csms/storage-minio-wasabi';
 
 /** The website section with the Cloudflare R2 setup steps. */
-export const R2_SETUP_DOCS_URL = 'https://evtivity.com/docs/csms/settings#cloudflare-r2-setup';
+export const R2_SETUP_DOCS_URL = 'https://evtivity.com/docs/csms/storage-cloudflare-r2';
 
 /**
  * The bucket CORS rule for browser uploads (station images, AI chat and

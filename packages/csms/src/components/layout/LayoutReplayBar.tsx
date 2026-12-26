@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The day replay controls of the site Layout tab (not the dashboard card): a
@@ -15,7 +15,8 @@ import { Input } from '@/components/ui/input';
 import { DateInput } from '@/components/ui/date-input';
 import { Select } from '@/components/ui/select';
 import { LoadingLogo } from '@/components/loading-logo';
-import { localDate, REPLAY_SPEEDS, type ReplaySpeed } from './site-layout-replay';
+import { zonedDay } from '@evtivity/lib/timezone';
+import { REPLAY_SPEEDS, type ReplaySpeed } from './site-layout-replay';
 import { ErrorState } from '@/components/ui/content-state';
 import { Card } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
@@ -32,6 +33,8 @@ function minuteLabel(minute: number): string {
 export interface LayoutReplayBarProps {
   date: string;
   onDateChange: (date: string) => void;
+  /** The site's time zone: a replayed day is a day there. */
+  timezone: string;
   /** Minutes into the day (0 to 1439). */
   minute: number;
   onMinuteChange: (minute: number) => void;
@@ -61,12 +64,13 @@ export function LayoutReplayBar({
   isError,
   onRetry,
   onExit,
+  timezone,
 }: LayoutReplayBarProps): React.JSX.Element {
   const { t } = useTranslation();
   const sliderId = useId();
   const dateId = useId();
-  const today = localDate(Date.now());
-  const earliest = localDate(Date.now() - REPLAY_MAX_DAYS * 86_400_000);
+  const today = zonedDay(new Date(), timezone);
+  const earliest = zonedDay(new Date(Date.now() - REPLAY_MAX_DAYS * 86_400_000), timezone);
 
   // Playing moves `speed` replayed minutes every real second, ten steps a second.
   const minuteRef = useRef(minute);

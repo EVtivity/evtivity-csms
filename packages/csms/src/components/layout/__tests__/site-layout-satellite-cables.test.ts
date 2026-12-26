@@ -1,14 +1,20 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { CABLE_HOOK, CABLE_TURN_PITCH } from '../site-layout-model-cable-hook';
+import { CABLE_HOOK, CABLE_TURN_PITCH } from '../regions/generic/site-layout-model-cable-hook';
 import { describe, expect, it } from 'vitest';
+import { regionProfile } from '../regions';
 import { CHARGER_PORT_LIMITS } from '@evtivity/lib/site-layout';
 import { DC_CABLE_M, routeLength } from '../site-layout-charger-cables';
-import { CONNECTOR_SPECS, holsterPose, type ConnectorKind } from '../site-layout-connectors';
+import {
+  CONNECTOR_SPECS,
+  handleCableEntry,
+  holsterPose,
+  type ConnectorKind,
+} from '../site-layout-connectors';
 import { dispenserHolsters } from '../site-layout-grid';
 import type { Vec3 } from '../site-layout-model-kit';
-import { SPLIT_SATELLITE } from '../site-layout-model-split-satellite';
+import { SPLIT_SATELLITE } from '../regions/generic/site-layout-model-split-satellite';
 import {
   SATELLITE_HANGER,
   SATELLITE_SIDE_X,
@@ -76,43 +82,57 @@ function routeGap(a: readonly Vec3[], b: readonly Vec3[]): number {
 
 describe('split system satellite cables', () => {
   it('runs every idle cable unbroken from its gland over its side peg into its handle', () => {
-    for (const kind of KINDS) {
-      for (const count of SATELLITE_COUNTS) {
-        const holsters = dispenserHolsters(count);
-        holsters.forEach((h, k) => {
-          const route = satelliteHolsterCable(h.side, kind, h.backM);
-          const label = `${kind} ${String(count)} cables, holster ${String(k)}`;
-          const gland = satelliteGland(h.side);
-          const first = route[0];
-          const last = route[route.length - 1];
-          if (first == null || last == null) throw new Error('empty route');
-          expect(
-            Math.hypot(first[0] - gland.at[0], first[1] - gland.at[1], first[2] - gland.at[2]),
-            label,
-          ).toBeLessThan(0.05);
-          expect(last, label).toEqual(satelliteHolsterEntry(h.side, h.backM, kind).end);
-          // The cable length is the DC dispenser class median, within 10 percent.
-          expect(Math.abs(routeLength(route) - DC_CABLE_M) / DC_CABLE_M, label).toBeLessThan(0.1);
-          // It goes over the saddle top of its own place on the peg (on a hanger, never loose).
-          const place = satelliteCoilPlace(h.side, kind);
-          const top: Vec3 = [place.center[0], place.center[1] + place.r1, place.center[2]];
-          expect(
-            Math.min(...route.map((p) => Math.hypot(p[0] - top[0], p[1] - top[1], p[2] - top[2]))),
-            label,
-          ).toBeLessThan(0.03);
-          // No point inside the satellite body, and the loops stay off the ground.
-          const d = CONNECTOR_SPECS[kind].cableDiameterM;
-          for (const p of route.slice(2, -2)) {
-            const inside =
-              Math.abs(p[0]) < SATELLITE_SIDE_X - 0.005 &&
-              Math.abs(p[2]) < SPLIT_SATELLITE.depthM / 2 - 0.005 &&
-              p[1] < SPLIT_SATELLITE.heightM;
-            expect(inside, `${label} ${p.join(',')}`).toBe(false);
-            expect(p[1], label).toBeGreaterThan(SPLIT_SATELLITE.basePlate.thickM + d / 2 + 0.09);
-          }
-        });
+    // Every region's holster height (the US 1.12 m, Germany and the EU 1.05 m).
+    for (const holsterY of [1.12, regionProfile('de').satelliteHolsterYM])
+      for (const kind of KINDS) {
+        for (const count of SATELLITE_COUNTS) {
+          const holsters = dispenserHolsters(count);
+          holsters.forEach((h, k) => {
+            const route = satelliteHolsterCable(h.side, kind, h.backM, undefined, holsterY);
+            const label = `${kind} ${String(count)} cables, holster ${String(k)} at ${String(holsterY)}`;
+            const gland = satelliteGland(h.side);
+            const first = route[0];
+            const last = route[route.length - 1];
+            if (first == null || last == null) throw new Error('empty route');
+            expect(
+              Math.hypot(first[0] - gland.at[0], first[1] - gland.at[1], first[2] - gland.at[2]),
+              label,
+            ).toBeLessThan(0.05);
+            expect(last, label).toEqual(satelliteHolsterEntry(h.side, h.backM, kind, holsterY).end);
+            // The handle hangs in its holster at the region's height.
+            const pose = holsterPose(
+              {
+                x: h.side * (SPLIT_SATELLITE.widthM / 2 + 0.015),
+                y: holsterY,
+                z: SPLIT_SATELLITE.rail.zM - Math.min(h.backM, 0.12),
+              },
+              { x: h.side, z: 0 },
+            );
+            expect(last, label).toEqual(handleCableEntry(pose.handle, pose.handleYaw, kind).end);
+            // The cable length is the DC dispenser class median, within 10 percent.
+            expect(Math.abs(routeLength(route) - DC_CABLE_M) / DC_CABLE_M, label).toBeLessThan(0.1);
+            // It goes over the saddle top of its own place on the peg (on a hanger, never loose).
+            const place = satelliteCoilPlace(h.side, kind);
+            const top: Vec3 = [place.center[0], place.center[1] + place.r1, place.center[2]];
+            expect(
+              Math.min(
+                ...route.map((p) => Math.hypot(p[0] - top[0], p[1] - top[1], p[2] - top[2])),
+              ),
+              label,
+            ).toBeLessThan(0.03);
+            // No point inside the satellite body, and the loops stay off the ground.
+            const d = CONNECTOR_SPECS[kind].cableDiameterM;
+            for (const p of route.slice(2, -2)) {
+              const inside =
+                Math.abs(p[0]) < SATELLITE_SIDE_X - 0.005 &&
+                Math.abs(p[2]) < SPLIT_SATELLITE.depthM / 2 - 0.005 &&
+                p[1] < SPLIT_SATELLITE.heightM;
+              expect(inside, `${label} ${p.join(',')}`).toBe(false);
+              expect(p[1], label).toBeGreaterThan(SPLIT_SATELLITE.basePlate.thickM + d / 2 + 0.09);
+            }
+          });
+        }
       }
-    }
   });
 
   it('keeps every cable clear of the others and of the other handles', () => {

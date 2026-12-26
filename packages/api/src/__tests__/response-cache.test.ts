@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
@@ -183,6 +183,11 @@ describe('tagsForWrite', () => {
 
   it('busts the station and site reads on a Local Controller join, leave or delegation', () => {
     expect(tagsForWrite('local-controllers')).toEqual(['local-controllers', 'stations', 'sites']);
+  });
+
+  it('busts the session page on a payment action and on an invoice, which it shows', () => {
+    expect(tagsForWrite('payments')).toEqual(['payments', 'sessions', 'dashboard']);
+    expect(tagsForWrite('invoices')).toEqual(['invoices', 'sessions']);
   });
 
   it('returns only the resource tag when unmapped', () => {

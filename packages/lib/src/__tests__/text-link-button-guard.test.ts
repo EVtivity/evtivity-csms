@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // A text link that acts (Reset, Show Stations, Clear) is `Button variant="link"`
@@ -17,8 +17,8 @@ const FRONTEND_SRC = ['csms/src', 'portal/src'];
 const ALLOWED: Record<string, string> = {
   'csms/src/components/support/MessageThread.tsx':
     'attachment download links in a message (labeled action button guard exception)',
-  'portal/src/pages/SupportCaseDetail.tsx':
-    'attachment download links in a message (labeled action button guard exception)',
+  'csms/src/components/layout/designer/CanvasOverlay.tsx':
+    'the measurement labels on the layout designer canvas, a click edits the length',
 };
 
 function listSources(dir: string): string[] {

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -9,8 +9,6 @@ const { getMock } = vi.hoisted(() => ({ getMock: vi.fn() }));
 vi.mock('@/lib/api', () => ({ api: { get: getMock } }));
 
 import { useDepotSiteOptions } from '../DepotSystemFields';
-
-const depot = { siteType: 'depot' as const };
 
 afterEach(() => {
   cleanup();
@@ -23,15 +21,15 @@ describe('useDepotSiteOptions', () => {
       if (url === '/v1/sites?limit=100&page=1') {
         return Promise.resolve({
           data: [
-            { id: 'sit_1', name: 'Yard B', layoutSettings: depot },
-            { id: 'sit_2', name: 'Mall', layoutSettings: null },
+            { id: 'sit_1', name: 'Yard B', siteType: 'depot' },
+            { id: 'sit_2', name: 'Mall', siteType: 'parking_lot' },
           ],
           total: 150,
         });
       }
       if (url === '/v1/sites?limit=100&page=2') {
         return Promise.resolve({
-          data: [{ id: 'sit_150', name: 'Yard A', layoutSettings: depot }],
+          data: [{ id: 'sit_150', name: 'Yard A', siteType: 'depot' }],
           total: 150,
         });
       }

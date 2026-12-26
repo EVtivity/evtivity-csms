@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
@@ -114,7 +114,7 @@ import { ERROR_CODES, ERROR_MESSAGES } from '../lib/error-codes.generated.js';
 import type { ErrorCode } from '../lib/error-codes.generated.js';
 import { authorize, requestHasPermission } from '../middleware/rbac.js';
 import { getUserSiteIds } from '../lib/site-access.js';
-import { visibleUserIds } from '../lib/user-management-scope.js';
+import { hideInvisibleUsers, visibleUserIds } from '../lib/user-management-scope.js';
 import { insightRowVisible } from '../lib/ai-insight-scope.js';
 import { supportCaseSiteCondition } from '../lib/support-case-scope.js';
 import { sessionIdsInSites } from '../lib/support-case-redaction.js';
@@ -610,8 +610,15 @@ function userName(u: { firstName: string | null; lastName: string | null }): str
 /** The actions of the insights, as DTOs with the deciding user's name. */
 async function actionViews(
   rows: readonly AiInsightRow[],
+  request: FastifyRequest,
 ): Promise<Map<string, Record<string, unknown> & ReturnType<typeof toAiProposalDto>>> {
-  const actions = await insightActionRows(rows.map((r) => r.id));
+  const found = [...(await insightActionRows(rows.map((r) => r.id)))];
+  const shown = await hideInvisibleUsers(
+    request,
+    found.map(([, action]) => action),
+    ['decidedBy'],
+  );
+  const actions = new Map(found.map(([id, action], i) => [id, shown[i] ?? action]));
   const deciders = [
     ...new Set([...actions.values()].map((a) => a.decidedBy).filter((id) => id != null)),
   ];
@@ -645,7 +652,7 @@ async function toView(
     insightTexts(rows, language),
     staleFlags(rows),
     recordNames(rows, canReadDrivers, canReadTokens),
-    actionViews(rows),
+    actionViews(rows, request),
   ]);
   return rows.map((row) => {
     const t = texts.get(row.id);

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // EV charging and virtual status sign textures of the 3D site scene.
@@ -6,21 +6,25 @@
 import * as THREE from 'three';
 import { SCENE_COLORS } from './site-layout-colors';
 import { VIRTUAL_SIGN_OPACITY, type VirtualSign } from './site-layout-grid';
+import { CURB_PAIR_SIGN, SIGN_FONT_FAMILY, signLines } from './site-layout-signs';
+import { signCanvasSize, signLetterPx } from './regions/us/site-layout-sign-faces';
 import {
-  CURB_PAIR_SIGN,
-  SIGN_FONT_FAMILY,
-  signCanvasSize,
-  signLetterPx,
-  signLines,
-} from './site-layout-signs';
+  PLATE_1050_32,
+  paintParkingLetterFace,
+  paintPlate,
+} from './regions/eu/site-layout-model-parking-sign';
+import { paintZusatzzeichen1050_32 } from './regions/de/site-layout-model-parking-sign';
 
 import type { SceneSlice } from './site-layout-scene-context';
 import { VIRTUAL_SIGN_WIDTH_M } from './site-layout-scene-types';
 
 type SignsCtx = SceneSlice<
   'renderer' | 'theme' | 'track' | 'virtualSprites',
-  'evSignTexture' | 'virtualSignSprite' | 'warningTexture'
+  'evSignTexture' | 'parkingSignTexture' | 'virtualSignSprite' | 'warningTexture'
 >;
+
+/** Canvas px of a European sign face's longer side: sharp mip levels at overview zoom. */
+const PARKING_FACE_PX = 1024;
 
 export function installSigns(scn: SignsCtx): void {
   // An EV charging sign face, drawn in code at the sign's proportions: the
@@ -99,6 +103,42 @@ export function installSigns(scn: SignsCtx): void {
   }
   scn.evSignTexture = evSignTexture;
 
+  // A European parking sign face (regions/eu and regions/de
+  // site-layout-model-parking-sign.ts): the blue P sign, the German plate
+  // 1050-32 in its official German text, or the EU H-05.1 panel with its
+  // text in the viewer's language (`signTexts().chargingPanel`).
+  function parkingSignTexture(face: 'sign' | 'de-plate' | 'eu-plate'): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    const square = face === 'sign';
+    canvas.width = PARKING_FACE_PX;
+    canvas.height = square ? PARKING_FACE_PX : Math.round(PARKING_FACE_PX / PLATE_1050_32.aspect);
+    const ctx = canvas.getContext('2d');
+    const inks = {
+      white: SCENE_COLORS.signFaceWhite,
+      blue: SCENE_COLORS.signParkingBlue,
+      black: SCENE_COLORS.signInk,
+    };
+    // Without a 2D context the face stays blank.
+    if (ctx != null) {
+      if (face === 'sign') paintParkingLetterFace(ctx, canvas.width, inks);
+      else if (face === 'de-plate') {
+        paintZusatzzeichen1050_32(ctx, canvas.width, canvas.height, SIGN_FONT_FAMILY, inks);
+      } else {
+        const lines = scn.theme.signs.chargingPanel
+          .split('\n')
+          .map((l) => l.trim())
+          .filter((l) => l !== '');
+        paintPlate(ctx, canvas.width, canvas.height, lines, SIGN_FONT_FAMILY, inks);
+      }
+    }
+    const texture = scn.track(new THREE.CanvasTexture(canvas));
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.anisotropy = scn.renderer.capabilities.getMaxAnisotropy();
+    texture.minFilter = THREE.LinearMipmapLinearFilter;
+    return texture;
+  }
+  scn.parkingSignTexture = parkingSignTexture;
+
   // A virtual status sign (`VirtualSign`): not a physical sign, so it looks
   // like an overlay: a translucent rounded panel in the CSMS state color with
   // a soft glow and a light outline, the word in the viewer's language. The
@@ -156,6 +196,7 @@ export function installSigns(scn: SignsCtx): void {
         transparent: true,
         opacity: VIRTUAL_SIGN_OPACITY,
         depthWrite: false,
+        toneMapped: false,
       }),
     );
     const sprite = new THREE.Sprite(material);

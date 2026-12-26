@@ -1,11 +1,11 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The Load Management tab reasons for a lowered EVSE limit not yet proven by a
 // reading (R6) and for a raise that waits beside it: display only.
 
 import { describe, it, expect } from 'vitest';
-import type { LimitRecord } from '../load-limit-state.js';
+import { limitTransition, parseLimitRecord, type LimitRecord } from '../load-limit-state.js';
 import type { AppliedAllocation } from '../load-limit-records.js';
 import {
   siteLimitHealth,
@@ -15,7 +15,7 @@ import {
   stationRaisePending,
   type StationLimitStatusInput,
 } from '../load-limit-views.js';
-import { STATION_LIMIT_STATES } from '../station-limit-status.js';
+import { parseSiteLimitHealth, STATION_LIMIT_STATES } from '../station-limit-status.js';
 
 const NOW = 1_000_000;
 
@@ -157,6 +157,7 @@ describe('stationLimitStatus', () => {
     foreignProfile: false,
     overLimit: false,
     mayExceedLimit: false,
+    station: { currentDrawKw: 0 },
     raiseWaitsFor: [],
   };
   const states = (input: Partial<StationLimitStatusInput>) =>
@@ -237,6 +238,137 @@ describe('stationLimitStatus', () => {
     ]);
   });
 
+  describe('a draw above the limit the station holds', () => {
+    const SINCE = NOW - 60_000;
+    // N1 of the retest 2026-12-24: 1.9 kW accepted, 6.6 kW drawn.
+    const limit = (extra: Partial<LimitRecord> = {}): LimitRecord =>
+      accepted(1.92, { acceptedAtMs: SINCE, ...extra });
+    const drawing = (kw: number, atMs = NOW - 1_000): StationLimitStatusInput['station'] => ({
+      currentDrawKw: kw,
+      sessions: [{ drawKw: kw, drawAtMs: atMs }] as never,
+    });
+    const at = (kw: number, atMs?: number, entry = stationEntry(limit())) =>
+      states({ entry, station: drawing(kw, atMs) });
+
+    it('marks the station as an error once a reading proves it past the window', () => {
+      expect(
+        stationLimitStatus({ ...base, entry: stationEntry(limit()), station: drawing(6.6) }),
+      ).toEqual([{ state: 'above_limit', severity: 'error' }]);
+      expect(at(6.6, SINCE + 20_000)).toEqual(['above_limit']);
+      expect(at(6.6, SINCE + 19_999)).toEqual([]);
+    });
+
+    it('allows the tolerance: 0.69 kW, or 10 percent of a higher limit', () => {
+      expect(at(1.92 + 0.69)).toEqual([]);
+      expect(at(1.92 + 0.7)).toEqual(['above_limit']);
+      const high = stationEntry(limit({ sentKw: 22 }));
+      expect(at(24.2, undefined, high)).toEqual([]);
+      expect(at(24.3, undefined, high)).toEqual(['above_limit']);
+    });
+
+    it('judges the oldest reading and nothing without one', () => {
+      const station = {
+        currentDrawKw: 6.6,
+        sessions: [
+          { drawKw: 3, drawAtMs: NOW },
+          { drawKw: 3.6, drawAtMs: SINCE - 1 },
+          { drawKw: 0, drawAtMs: null },
+        ] as never,
+      };
+      expect(states({ entry: stationEntry(limit()), station })).toEqual([]);
+      expect(
+        states({ entry: stationEntry(limit()), station: { currentDrawKw: 6.6, sessions: [] } }),
+      ).toEqual([]);
+      expect(
+        states({
+          entry: stationEntry(limit()),
+          station: { ...drawing(6.6), drawMeasured: false },
+        }),
+      ).toEqual([]);
+    });
+
+    it('keeps the mark through a refresh and a raise, and starts anew at a lower limit', () => {
+      const send = (record: LimitRecord, kw: number, commandId: string) =>
+        limitTransition(record, { type: 'send', commandId, kw });
+      const accept = (record: LimitRecord, commandId: string) =>
+        limitTransition(record, { type: 'accepted', commandId, atMs: NOW });
+      const refresh = send(limit(), 1.92, 'r');
+      expect(at(6.6, undefined, stationEntry(refresh))).toEqual([
+        'above_limit',
+        'waiting_for_reply',
+      ]);
+      expect(at(6.6, undefined, stationEntry(accept(refresh, 'r')))).toEqual(['above_limit']);
+      const raise = send(limit(), 7, 'u');
+      expect(at(6.6, undefined, stationEntry(raise))).toEqual(['waiting_for_reply']);
+      expect(at(8, undefined, stationEntry(accept(raise, 'u')))).toEqual(['above_limit']);
+      const lower = accept(send(limit(), 1, 'd'), 'd');
+      expect(at(6.6, NOW + 19_999, stationEntry(lower))).toEqual([]);
+      expect(at(6.6, NOW + 20_000, stationEntry(lower))).toEqual(['above_limit']);
+      // A lost raise may hold until the next accepted limit.
+      const lost = limitTransition(raise, { type: 'timeout', commandId: 'u' });
+      expect(at(6.6, undefined, stationEntry(lost))).toEqual(['no_reply_retrying']);
+      const after = accept(send(lost, 1.92, 'n'), 'n');
+      expect(at(6.6, undefined, stationEntry(after))).toEqual([]);
+      // Stored and read back, the bound stays.
+      const stored: unknown = JSON.parse(JSON.stringify(accept(refresh, 'r')));
+      expect(at(6.6, undefined, stationEntry(parseLimitRecord(stored)))).toEqual(['above_limit']);
+    });
+
+    it('judges nothing without a bound: a boot, a clear, a refusal', () => {
+      const sent = limitTransition(limit(), { type: 'send', commandId: 'x', kw: 1.92 });
+      for (const record of [
+        limitTransition(sent, { type: 'boot' }),
+        limitTransition(sent, { type: 'cleared' }),
+        limitTransition(sent, { type: 'cleared', answered: true }),
+        limitTransition(sent, { type: 'rejected', commandId: 'x', atMs: NOW }),
+        limitTransition(limit(), { type: 'send', commandId: 'c' }),
+      ]) {
+        expect(at(6.6, undefined, stationEntry(record))).not.toContain('above_limit');
+      }
+    });
+
+    it('adds a credit that may hold and the local generation to the limit', () => {
+      const credit = (untilMs: number, record: LimitRecord) =>
+        ({
+          ...stationEntry(limit()),
+          credit: { until: new Date(untilMs).toISOString(), limit: record },
+        }) as AppliedAllocation;
+      const seven = accepted(7, { acceptedAtMs: SINCE });
+      expect(at(6.6, undefined, credit(NOW + 60_000, seven))).toEqual([]);
+      expect(at(8, undefined, credit(NOW + 60_000, seven))).toEqual(['above_limit']);
+      expect(at(6.6, undefined, credit(NOW - 600_000, seven))).toEqual(['above_limit']);
+      expect(
+        states({
+          entry: stationEntry(limit()),
+          station: { ...drawing(6.6), localGenerationKw: 5 },
+        }),
+      ).toEqual([]);
+    });
+
+    it('names the EVSEs above their own limit instead of waiting for a reading', () => {
+      const over = lowered({ acceptedAtMs: SINCE, reading: { kw: 9, atMs: NOW - 1_000 } });
+      for (const entry of [
+        defaultsEntry([accepted(6), over]),
+        stationEntry(accepted(20), [txProfile(2, over), txProfile(3, over, true)]),
+      ]) {
+        expect(stationLimitStatus({ ...base, entry })).toEqual([
+          { state: 'above_limit', severity: 'error', evseNumbers: [2] },
+        ]);
+      }
+    });
+
+    it('judges nothing while a Charging Limit Check holds the station', () => {
+      expect(
+        states({
+          entry: stationEntry(limit()),
+          station: drawing(6.6),
+          heldForLimitCheck: true,
+          reserved: true,
+        }),
+      ).toEqual(['held_for_limit_check']);
+    });
+  });
+
   it('puts the most severe issue first: error, then warning, then neutral', () => {
     const issues = stationLimitStatus({
       ...base,
@@ -281,6 +413,7 @@ describe('stationLimitStatus', () => {
       foreignProfile: true,
       overLimit: true,
       mayExceedLimit: false,
+      station: { currentDrawKw: 0 },
       raiseWaitsFor: ['CS-B'],
     }).map((i) => i.state);
     expect(all).toEqual([
@@ -295,8 +428,9 @@ describe('stationLimitStatus', () => {
       'raise_waiting',
       'held_for_limit_check',
     ]);
-    // Every state but the possible overload, which only shows without a measured one.
-    expect(STATION_LIMIT_STATES).toHaveLength(all.length + 1);
+    // Every state but the possible overload, which only shows without a measured one,
+    // and the draw above a limit in force, which a refused limit rules out.
+    expect(STATION_LIMIT_STATES).toHaveLength(all.length + 2);
   });
 
   it('lets the station own cause lead a possible overload, and the overload lead alone', () => {
@@ -362,6 +496,32 @@ describe('site limit health from the live allocation', () => {
     expect(statuses.get('a')?.map((i) => i.state)).toContain('over_limit');
     expect(statuses.get('a')?.map((i) => i.state)).not.toContain('may_exceed_limit');
     expect(statuses.get('b')).toEqual([]);
+  });
+
+  it('marks a station above its accepted limit, so not every station holds its limit (N1)', () => {
+    const live = allocation(8.3, []) as {
+      status: { stations: Array<Record<string, unknown>> };
+      reservedKw: Map<string, number>;
+    };
+    live.reservedKw = new Map();
+    live.status.stations = [
+      { ...station('a'), currentDrawKw: 6.6, sessions: [{ drawKw: 6.6, drawAtMs: NOW }] },
+      { ...station('b'), currentDrawKw: 1.7, sessions: [{ drawKw: 1.7, drawAtMs: NOW }] },
+    ];
+    const held = accepted(1.92, { acceptedAtMs: NOW - 60_000 });
+    const health = siteLimitHealth({
+      allocation: live as never,
+      appliedAllocations: [
+        stationEntry(held),
+        { ...stationEntry(held), stationId: 'B', stationDbId: 'b' },
+      ],
+      nowMs: NOW,
+    });
+    expect(health.stations.map((s) => s.limitStatus)).toEqual([
+      [{ state: 'above_limit', severity: 'error' }],
+      [],
+    ]);
+    expect(parseSiteLimitHealth(JSON.parse(JSON.stringify(health)))).toEqual(health);
   });
 
   it('is May Exceed Limit while the breach node measures within its capacity', () => {

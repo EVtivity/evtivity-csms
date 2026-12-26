@@ -1,6 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { stateText } from '@/lib/state-text';
 import { useState } from 'react';
 import { EntityLink } from '@/components/entity-link';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -121,6 +122,7 @@ export function StationConfigurationsTab({
 
   const [spinning, setSpinning] = useState(false);
   const refreshMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: async () => {
       setSpinning(true);
       const minSpin = new Promise<void>((r) => setTimeout(r, 1000));
@@ -183,7 +185,7 @@ export function StationConfigurationsTab({
       // a credential variable) says why.
       setPushResult({
         success: false,
-        results: [{ component: '', variable: 'n/a', status: getErrorMessage(err, t) }],
+        results: [{ component: '', variable: '-', status: getErrorMessage(err, t) }],
       });
     },
   });
@@ -357,7 +359,7 @@ export function StationConfigurationsTab({
                         </Tooltip>
                       )}
                     </TableCell>
-                    <TableCell className="text-xs max-w-xs truncate">{v.value ?? 'n/a'}</TableCell>
+                    <TableCell className="text-xs max-w-xs truncate">{v.value ?? '-'}</TableCell>
                     <TableCell className="text-xs">{v.attributeType}</TableCell>
                     <TableCell className="text-xs">{v.source}</TableCell>
                   </TableRow>
@@ -441,7 +443,7 @@ export function StationConfigurationsTab({
                                 <Badge
                                   variant={r.status === 'Accepted' ? 'success' : 'destructive'}
                                 >
-                                  {r.status}
+                                  {stateText(t, r.status)}
                                 </Badge>
                               </TableCell>
                             </TableRow>

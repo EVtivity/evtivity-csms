@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
@@ -82,6 +82,10 @@ vi.mock('@evtivity/database', async () => ({
   chargingStations: { id: 'st.id', stationId: 'st.station_id', siteId: 'st.site_id' },
 }));
 
+vi.mock('@evtivity/services/port-outages', () => ({
+  outagesRecordedFrom: () => Promise.resolve('2026-03-02T00:00:00.000Z'),
+}));
+
 vi.mock('drizzle-orm', () => ({
   eq: vi.fn((c: unknown, v: unknown) => ({ eq: [c, v] })),
   and: vi.fn((...p: unknown[]) => ({ and: p })),
@@ -99,7 +103,7 @@ vi.mock('drizzle-orm', () => ({
 vi.mock('../lib/site-access.js', () => ({
   getUserSiteIds: getUserSiteIdsMock,
   // Restricted users reach only rows of their sites; unsited rows are out of
-  // scope for them (owner decision 2026-10-09).
+  // scope for them.
   userCanAccessSite: async (userId: string, siteId: string | null | undefined) => {
     const ids = (await getUserSiteIdsMock(userId)) as string[] | null;
     if (ids == null) return true;
@@ -178,7 +182,7 @@ describe('NEVI routes site access (cov2)', () => {
       getUserSiteIdsMock.mockResolvedValue([]);
       const res = await app.inject({ method: 'GET', url: '/nevi/station-data', headers: auth });
       expect(res.statusCode).toBe(200);
-      expect(res.json()).toEqual({ data: [] });
+      expect(res.json()).toEqual({ data: [], outagesRecordedFrom: null });
       expect(rec.where).toEqual([]);
     });
 
@@ -186,6 +190,7 @@ describe('NEVI routes site access (cov2)', () => {
       setupDbResults([]);
       const res = await app.inject({ method: 'GET', url: '/nevi/station-data', headers: auth });
       expect(res.statusCode).toBe(200);
+      expect(res.json()).toEqual({ data: [], outagesRecordedFrom: '2026-03-02T00:00:00.000Z' });
       expect(rec.where[0]).toEqual({
         and: [
           { conformancePredicate: 'isOperatorStation' },

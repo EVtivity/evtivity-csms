@@ -1,13 +1,15 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import {
   cutAwaitsFollowReading,
   followReadingDue,
   followReadingDueAfter,
+  heldLimitOf,
   limitCleared,
   limitMightKw,
   limitPartKw,
+  readingAboveHeld,
   type LimitRecord,
 } from './load-limit-state.js';
 import { evseReadingKw, mightEnforceKw } from './load-limit-might.js';
@@ -19,6 +21,7 @@ import {
   type StationPowerInfo,
 } from './load-management-model.js';
 import { LOAD_MANAGEMENT_STACK_LEVEL } from './load-management-profiles.js';
+import { creditMayHold } from './load-limit-credit.js';
 import { onEvseDefaults } from './load-limit-evse-records.js';
 import {
   nodeCapacityKw,
@@ -28,6 +31,7 @@ import {
 } from './load-management-rules.js';
 import { parseAppliedAllocations, type AppliedAllocation } from './load-limit-records.js';
 import { stationRetryInBackoff } from './load-limit-backoff.js';
+import { heldByForeignProfile } from './load-limit-reservations.js';
 import {
   orderStationLimitIssues,
   STATION_LIMIT_SEVERITY,
@@ -110,6 +114,62 @@ export function evsesAwaitingReading(entry: AppliedAllocation | undefined): numb
     : (entry.evses ?? []).filter((e) => e.cleared !== true);
   const numbers = records
     .filter((r) => r.limit != null && awaitsReadingAfterLowered(r.limit))
+    .map((r) => r.evseNumber);
+  return [...new Set(numbers)].sort((a, b) => a - b);
+}
+
+/** What the check of a draw above its limit reads of a station. */
+export type StationDraw = Pick<
+  StationPowerInfo,
+  'currentDrawKw' | 'drawMeasured' | 'localGenerationKw' | 'sessions'
+>;
+
+/** Since when the station holds no higher limit than now, epoch ms; null: not known. */
+export function stationLimitHeldSinceMs(entry: AppliedAllocation): number | null {
+  return heldLimitOf(entry.limit)?.sinceMs ?? null;
+}
+
+/**
+ * True when the station's measured draw stays above the station limit it holds
+ * (`readingAboveHeld`). Judged on the oldest reading of its charging EVSEs, so
+ * no reading from before the limit counts. A credit profile that may still hold
+ * and the local generation the station reports (K27) add to the limit. A
+ * station on EVSE defaults holds no station limit.
+ */
+export function drawsAboveStationLimit(entry: AppliedAllocation, station: StationDraw): boolean {
+  if (onEvseDefaults(entry) || station.drawMeasured === false) return false;
+  let held = heldLimitOf(entry.limit);
+  if (held == null) return false;
+  let readAtMs = Number.POSITIVE_INFINITY;
+  for (const s of station.sessions ?? []) {
+    if (s.drawKw == null || s.drawKw <= 0) continue;
+    readAtMs = Math.min(readAtMs, s.drawAtMs ?? Number.NEGATIVE_INFINITY);
+  }
+  if (!Number.isFinite(readAtMs)) return false;
+  if (entry.credit != null && creditMayHold(entry.credit.until, readAtMs)) {
+    const credit = heldLimitOf(entry.credit.limit);
+    if (credit == null) return false;
+    held = {
+      kw: Math.max(held.kw, credit.kw),
+      sinceMs: Math.max(held.sinceMs, credit.sinceMs),
+    };
+  }
+  return readingAboveHeld(held, {
+    kw: station.currentDrawKw - (station.localGenerationKw ?? 0),
+    atMs: readAtMs,
+  });
+}
+
+/** The EVSEs whose reading stays above the EVSE limit they hold, in EVSE order. */
+export function evsesAboveLimit(entry: AppliedAllocation): number[] {
+  const records: Array<{ evseNumber: number; limit?: LimitRecord }> = onEvseDefaults(entry)
+    ? (entry.evseDefaults ?? [])
+    : (entry.evses ?? []).filter((e) => e.cleared !== true);
+  const numbers = records
+    .filter(({ limit }) => {
+      const held = limit == null ? undefined : heldLimitOf(limit);
+      return held != null && limit?.reading != null && readingAboveHeld(held, limit.reading);
+    })
     .map((r) => r.evseNumber);
   return [...new Set(numbers)].sort((a, b) => a - b);
 }
@@ -206,9 +266,10 @@ export function siteStationLimitStatuses(input: {
         isOnline: s.isOnline,
         reserved: allocation.reservedKw.has(s.id),
         heldForLimitCheck: allocation.heldStations.has(s.id),
-        foreignProfile: s.foreignProfile === true,
+        foreignProfile: heldByForeignProfile(s),
         overLimit: over.has(s.id),
         mayExceedLimit: mayExceed.has(s.id),
+        station: s,
         raiseWaitsFor: (raiseWaits.get(s.id) ?? []).map((id) => ocppIdOf.get(id) ?? id),
       }),
     ]),
@@ -282,6 +343,8 @@ export interface StationLimitStatusInput {
   overLimit: boolean;
   /** Counted at its rating, the unbound station could put a node over its capacity (the live breach). */
   mayExceedLimit: boolean;
+  /** The station's measured draw, to tell one that stays above its limit. */
+  station: StationDraw;
   /** OCPP ids of the stations whose reading a held raise of this station waits for. */
   raiseWaitsFor: readonly string[];
 }
@@ -316,7 +379,14 @@ export function stationLimitStatus(input: StationLimitStatusInput): StationLimit
       entry != null && unboundLimitReasons(entry).some((r) => r.reason === 'limit_reset');
     issues.push(issue('waiting_for_reply', reset ? { cause: 'limit_reset' } : {}));
   }
-  const evseNumbers = evsesAwaitingReading(entry);
+  // A Charging Limit Check runs its own profiles on the station: nothing to judge.
+  const above = entry == null || input.heldForLimitCheck ? [] : evsesAboveLimit(entry);
+  const stationAbove =
+    entry != null && !input.heldForLimitCheck && drawsAboveStationLimit(entry, input.station);
+  if (above.length > 0) issues.push(issue('above_limit', { evseNumbers: above }));
+  else if (stationAbove) issues.push(issue('above_limit'));
+  // An EVSE proven above its limit no longer waits for a reading.
+  const evseNumbers = evsesAwaitingReading(entry).filter((n) => !above.includes(n));
   if (evseNumbers.length > 0) issues.push(issue('waiting_for_reading', { evseNumbers }));
   if (input.raiseWaitsFor.length > 0) {
     issues.push(issue('raise_waiting', { stations: [...input.raiseWaitsFor] }));

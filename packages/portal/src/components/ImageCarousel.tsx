@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState, useEffect, useCallback } from 'react';
@@ -7,6 +7,8 @@ import { useTranslation } from 'react-i18next';
 import { ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { api } from '@/lib/api';
 import { Spinner } from '@/components/ui/spinner';
+import { PressArea } from '@/components/ui/press-area';
+import { RoundIconButton } from '@/components/ui/round-icon-button';
 
 interface ImageItem {
   id: number;
@@ -40,8 +42,7 @@ function ImageThumbnail({
   });
 
   return (
-    <button
-      type="button"
+    <PressArea
       onClick={onClick}
       className="h-20 w-20 shrink-0 overflow-hidden rounded-md bg-muted transition-opacity hover:opacity-80"
     >
@@ -55,7 +56,7 @@ function ImageThumbnail({
       ) : (
         <div className="h-full w-full animate-pulse bg-muted" />
       )}
-    </button>
+    </PressArea>
   );
 }
 
@@ -131,28 +132,27 @@ function ImageOverlay({
       }}
     >
       {/* Close button */}
-      <button
-        type="button"
+      <RoundIconButton
+        tone="overlay"
+        icon={X}
+        title={t('common.close')}
+        className="absolute right-4 top-4 z-10"
         onClick={onClose}
-        className="absolute right-4 top-4 z-10 rounded-full bg-black/50 p-2 text-white transition-colors hover:bg-black/70"
-        aria-label={t('common.close')}
-      >
-        <X className="h-5 w-5" />
-      </button>
+      />
 
       {/* Previous */}
       {images.length > 1 && (
-        <button
-          type="button"
+        <RoundIconButton
+          tone="overlay"
+          icon={ChevronLeft}
+          iconSize="lg"
+          title={t('common.previous')}
+          className="absolute left-2 z-10"
           onClick={(e) => {
             e.stopPropagation();
             goPrev();
           }}
-          className="absolute left-2 z-10 rounded-full bg-black/50 p-2 text-white transition-colors hover:bg-black/70"
-          aria-label={t('common.previous')}
-        >
-          <ChevronLeft className="h-6 w-6" />
-        </button>
+        />
       )}
 
       {/* Image */}
@@ -180,17 +180,17 @@ function ImageOverlay({
 
       {/* Next */}
       {images.length > 1 && (
-        <button
-          type="button"
+        <RoundIconButton
+          tone="overlay"
+          icon={ChevronRight}
+          iconSize="lg"
+          title={t('common.next')}
+          className="absolute right-2 z-10"
           onClick={(e) => {
             e.stopPropagation();
             goNext();
           }}
-          className="absolute right-2 z-10 rounded-full bg-black/50 p-2 text-white transition-colors hover:bg-black/70"
-          aria-label={t('common.next')}
-        >
-          <ChevronRight className="h-6 w-6" />
-        </button>
+        />
       )}
     </div>
   );

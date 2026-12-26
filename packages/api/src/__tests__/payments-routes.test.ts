@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi, beforeEach } from 'vitest';
@@ -121,6 +121,7 @@ vi.mock('drizzle-orm', () => ({
   eq: vi.fn(),
   and: vi.fn(),
   desc: vi.fn(),
+  getTableColumns: vi.fn(() => ({})),
   inArray: vi.fn(),
   like: vi.fn(),
   isNull: vi.fn(),
@@ -221,6 +222,9 @@ vi.mock('@evtivity/payments', async () => ({
   // Pure URL matching: the real implementation.
   partitionWebhookEndpoints: (await import('../../../payments/src/webhook-endpoint-url.js'))
     .partitionWebhookEndpoints,
+  operatorQuestion: () => null,
+  NOT_TAKEN: 'not taken',
+  BELOW_MINIMUM_CAPTURE_PREFIX: 'Capture below the provider minimum charge',
   authorizeSessionHold: mockAuthorizeSessionHold,
   captureSessionHold: mockCaptureSessionHold,
   refundPaymentRecord: mockRefundPaymentRecord,
@@ -1917,6 +1921,8 @@ describe('Payment routes - handler logic', () => {
         preAuthAmountCents: null,
         status: 'captured',
         capturedAmountCents: 1190,
+        attentionReason: null,
+        openCall: null,
       });
       setupDbResults([{ siteId: VALID_SITE_ID }], [fee]);
       const response = await app.inject({
@@ -2083,6 +2089,31 @@ describe('Payment routes - handler logic', () => {
         ],
         [{ status: 'operation_pending', operation: 'capture' }, 409, 'PAYMENT_OPERATION_PENDING'],
         [{ status: 'not_configured', providerId: 'adyen' }, 400, 'PAYMENT_PROVIDER_NOT_CONFIGURED'],
+        [
+          { status: 'provider_refused', reason: 'no', refundedCents: 0, currency: 'EUR' },
+          409,
+          'REFUND_REFUSED',
+        ],
+        [
+          { status: 'provider_refused', reason: 'no', refundedCents: 250, currency: 'EUR' },
+          409,
+          'REFUND_PARTLY_REFUSED',
+        ],
+        [
+          { status: 'provider_unavailable', reason: 'timeout', refundedCents: 0, currency: 'EUR' },
+          503,
+          'REFUND_NOT_CONFIRMED',
+        ],
+        [
+          {
+            status: 'provider_unavailable',
+            reason: 'timeout',
+            refundedCents: 250,
+            currency: 'EUR',
+          },
+          503,
+          'REFUND_PARTLY_NOT_CONFIRMED',
+        ],
       ];
       for (const [outcome, statusCode, code] of cases) {
         setupDbResults([{ id: 7 }], [{ siteId: VALID_SITE_ID }]);
@@ -2090,6 +2121,9 @@ describe('Payment routes - handler logic', () => {
         const response = await refundFee();
         expect(response.statusCode).toBe(statusCode);
         expect(response.json().code).toBe(code);
+        if (code.startsWith('REFUND_PARTLY')) {
+          expect(response.json().details.refunded).toContain('2.50');
+        }
       }
     });
   });
@@ -2153,6 +2187,14 @@ describe('Payment routes - handler logic', () => {
         {
           error: 'The payment provider rejected the top-up: Your card was declined.',
           code: 'PAYMENT_TOP_UP_FAILED',
+        },
+      ],
+      [
+        { status: 'unconfirmed', reason: 'timeout' },
+        503,
+        {
+          error: 'The payment provider did not answer: timeout',
+          code: 'PAYMENT_TOP_UP_NOT_CONFIRMED',
         },
       ],
     ])('maps %o to %i', async (outcome, statusCode, body) => {

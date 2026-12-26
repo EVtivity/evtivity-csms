@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
@@ -17,7 +17,8 @@ import {
 import { ChartBody, type QueryState } from '@/components/charts/ChartBody';
 import { ChartCard } from '@/components/charts/ChartCard';
 import { formatCents } from '@/lib/formatting';
-import { formatDate, useUserTimezone } from '@/lib/timezone';
+import { useCompanyTimezone } from '@/hooks/use-company-timezone';
+import { formatDate } from '@/lib/timezone';
 
 /** `GET /v1/finance/payments-to-assign`, the fields the card shows. */
 export interface PaymentsToAssignData {
@@ -31,6 +32,8 @@ export interface PaymentsToAssignData {
   }>;
   total: number;
   totalUnassignedCents: number;
+  /** Payments in another currency with money to assign, not in the list. */
+  otherCurrencyCount: number;
 }
 
 const TABLE_BODY_HEIGHT = 240;
@@ -48,7 +51,7 @@ export function FinancePaymentsToAssignCard({
   viewAllTo,
 }: FinancePaymentsToAssignCardProps): React.JSX.Element {
   const { t } = useTranslation();
-  const timezone = useUserTimezone();
+  const timezone = useCompanyTimezone();
   const navigate = useNavigate();
   const canOpen = useCanOpenPath();
   const rows = data?.data ?? [];
@@ -57,12 +60,21 @@ export function FinancePaymentsToAssignCard({
       title={t('dashboard.finance.paymentsToAssign')}
       info={t('dashboard.finance.paymentsToAssignInfo')}
       description={
-        data != null && data.total > 0 ? (
-          <span data-testid="payments-to-assign-total">
-            {t('dashboard.finance.paymentsToAssignTotal', {
-              count: data.total,
-              amount: formatCents(data.totalUnassignedCents, data.currency),
-            })}
+        data != null && data.total + data.otherCurrencyCount > 0 ? (
+          <span className="flex flex-col text-sm text-muted-foreground">
+            {data.total > 0 && (
+              <span data-testid="payments-to-assign-total">
+                {t('dashboard.finance.paymentsToAssignTotal', {
+                  count: data.total,
+                  amount: formatCents(data.totalUnassignedCents, data.currency),
+                })}
+              </span>
+            )}
+            {data.otherCurrencyCount > 0 && (
+              <span data-testid="payments-to-assign-other-currency">
+                {t('dashboard.finance.otherCurrencyPayments', { count: data.otherCurrencyCount })}
+              </span>
+            )}
           </span>
         ) : undefined
       }

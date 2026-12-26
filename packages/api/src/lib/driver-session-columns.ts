@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { drivers } from '@evtivity/database';
@@ -9,6 +9,7 @@ export const driverSessionColumns = {
   firstName: drivers.firstName,
   lastName: drivers.lastName,
   email: drivers.email,
+  pendingEmail: drivers.pendingEmail,
   phone: drivers.phone,
   language: drivers.language,
   timezone: drivers.timezone,

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -47,7 +47,7 @@ function controller(overrides: Partial<LocalControllerDetail> = {}): LocalContro
     lastHeartbeat: null,
     firmwareVersion: '0.1.0',
     versionCompatible: true,
-    compatibleRange: '>=0.0.0 <0.2.0',
+    minimumVersion: '0.1.57',
     memberCount: 1,
     createdAt: '2026-12-15T00:00:00.000Z',
     lcUrl: 'wss://lc01.site.example:8443/ocpp',
@@ -60,6 +60,12 @@ function controller(overrides: Partial<LocalControllerDetail> = {}): LocalContro
     heldMessagesAt: null,
     otherCertificateEnabled: true,
     extension: 'evtivity',
+    installKind: null,
+    platform: null,
+    packageVersion: null,
+    setupCodeExpiresAt: null,
+    setupProblem: null,
+    releaseVersion: '0.1.57',
     reportedAt: null,
     memberListCurrent: true,
     memberListAcceptedAt: null,
@@ -156,6 +162,27 @@ describe('Local controller software update', () => {
       expect(toastMock).toHaveBeenCalledWith(
         expect.objectContaining({ title: 'localControllers.update.accepted', variant: 'success' }),
       );
+    });
+  });
+
+  it('takes a release version for a controller installed from a package', async () => {
+    apiMock.post.mockResolvedValue({ delivery: 'accepted', requestId: 9 });
+    setup(controller({ installKind: 'native', platform: 'linux-x64' }));
+    const dialog = await openDialog();
+    const field = within(dialog).getByLabelText('localControllers.update.releaseVersion');
+    expect((field as HTMLInputElement).value).toBe('0.1.57');
+    fill(dialog, { 'localControllers.update.releaseVersion': 'latest' });
+    const send = within(dialog).getByRole('button', { name: 'localControllers.update.action' });
+    fireEvent.click(send);
+    expect(await within(dialog).findByText('localControllers.update.invalidRelease')).toBeTruthy();
+    expect(apiMock.post).not.toHaveBeenCalled();
+    fill(dialog, { 'localControllers.update.releaseVersion': '0.1.58' });
+    fireEvent.click(send);
+    await waitFor(() => {
+      expect(apiMock.post).toHaveBeenCalledWith(URL_, {
+        releaseVersion: '0.1.58',
+        installWhileCharging: false,
+      });
     });
   });
 

@@ -1,8 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import * as THREE from 'three';
-import { DEPOT_SLOTS, type DepotMaterials } from '../site-layout-model-scissor';
+import { DEPOT_SLOTS, type DepotMaterials } from '../regions/generic/site-layout-model-scissor';
 
 export function depotMaterials(): DepotMaterials {
   const m = new THREE.MeshBasicMaterial();

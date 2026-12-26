@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { and, eq } from 'drizzle-orm';
@@ -19,9 +19,7 @@ import {
   evses,
   isStationUnitsFeatureEnabled,
   readStationUnits,
-  refitStationRun,
   setEvseUnit,
-  siteAuditLog,
   stationAuditLog,
   updateStationUnit,
   writeAudit,
@@ -202,36 +200,6 @@ async function stationSite(stationUuid: string): Promise<string | null> {
   return row?.siteId ?? null;
 }
 
-/**
- * The station's run of spots on its site layout follows its units (each
- * unit is its own charger, `refitStationRun`): a run that no longer fits its
- * row or reaches another station's spots moves to a free slot, audited on the
- * site. Fail-open: the unit change is stored; the next layout read places the
- * station as stored.
- */
-async function refitLayout(stationUuid: string, ctx: UnitContext): Promise<void> {
-  try {
-    const moved = await db.transaction(async (tx) => refitStationRun(tx, stationUuid));
-    if (moved == null) return;
-    await writeAudit(
-      { table: siteAuditLog, idColumn: 'site_id' },
-      {
-        entityId: moved.siteId,
-        entityIdSnapshot: moved.siteId,
-        action: 'updated',
-        ...ctx.actor,
-        before: { layoutPositions: [moved.before] },
-        after: { layoutPositions: [moved.after] },
-        notes: 'station layout moved for its units',
-      },
-      db,
-      ctx.log,
-    );
-  } catch (err: unknown) {
-    ctx.log.warn({ err, stationId: stationUuid }, 'Layout refit after a unit change failed');
-  }
-}
-
 interface UnitChange {
   before: UnitSnapshot | null;
   after: UnitSnapshot | null;
@@ -272,7 +240,6 @@ async function afterChange(
   adminOnly = false,
 ): Promise<void> {
   for (const change of changes) await writeUnitAudit(stationUuid, change, ctx);
-  if (!adminOnly) await refitLayout(stationUuid, ctx);
   let siteId: string | null = null;
   try {
     siteId = await stationSite(stationUuid);

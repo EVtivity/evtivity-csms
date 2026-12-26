@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -55,6 +55,10 @@ const invitationItem = z
       .string()
       .nullable()
       .describe('When it was accepted, declined, revoked or expired (ISO 8601)'),
+    replaced: z
+      .boolean()
+      .optional()
+      .describe('Revoked because a newer invitation to the same address took its place'),
   })
   .loose();
 

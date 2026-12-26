@@ -1,8 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // allocateZone, the shared cycle allocation the CSMS and the Local Controller
-// both run (spec 10.6, CSMS review I7): one zone, end to end.
+// both run (spec 10.6): one zone, end to end.
 
 import { describe, expect, it } from 'vitest';
 import type { EvseSessionInfo, HierarchyNode, StationPowerInfo } from '../load-management-model.js';

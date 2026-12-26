@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
@@ -11,7 +11,7 @@
  * no report yet) is not checked.
  */
 
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { getTableName, type Column, type SQL, and, eq, inArray, sql } from 'drizzle-orm';
 import { AppError, chargingProfileClearCriteria, evseChargingKind } from '@evtivity/lib';
 import { chargingNeedsProfileId } from '@evtivity/load-rules/charging-profile-ids';
 import {
@@ -426,6 +426,17 @@ export async function loadManagedStationIds(stationDbIds: readonly string[]): Pr
   return new Set(rows.map((r) => r.id));
 }
 
+/** The same rule as a condition for a query over stations. */
+export function loadManagedStationCondition(stationDbId: Column): SQL {
+  return sql`EXISTS (
+    SELECT 1 FROM ${chargingStations} lms
+    JOIN ${circuits} lmc ON lmc.id = lms.circuit_id
+    JOIN ${panels} lmp ON lmp.id = lmc.panel_id AND lmp.site_id = lms.site_id
+    JOIN ${siteLoadManagement} lm ON lm.site_id = lms.site_id AND lm.is_enabled
+    WHERE lms.id = ${sql.identifier(getTableName(stationDbId.table))}.${sql.identifier(stationDbId.name)}
+  )`;
+}
+
 /** True when load management manages the station, by its OCPP identity. */
 export async function isLoadManagedStationIdentity(stationIdentity: string): Promise<boolean> {
   const [row] = await db
@@ -754,7 +765,7 @@ export const PLAN_TX_PROFILE_ID_MIN = 0x40000000;
  * this profile id, else null. A profile with the same id replaces the plan
  * profile whatever its purpose (K01.FR.05, 1.6 section 3.13.2), so a manual
  * profile (generic command, station push, template push) with that id is
- * refused with 400 CHARGING_PROFILE_LOAD_MANAGED (security review OCPP-L1).
+ * refused with 400 CHARGING_PROFILE_LOAD_MANAGED.
  * Reads the database only for an id in the plan's range.
  */
 export async function plannedProfileIdConflict(

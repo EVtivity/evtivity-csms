@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Our sessions as CPO: charging sessions at our stations started with a
@@ -45,6 +45,7 @@ export interface SessionPlace {
   evseId: string;
   connectorId: string;
   connectorType: string | null;
+  maxPowerKw: string | null;
 }
 
 export async function sessionPlace(session: ChargingSessionRow): Promise<SessionPlace | null> {
@@ -87,15 +88,21 @@ export async function sessionPlace(session: ChargingSessionRow): Promise<Session
 
   let connectorId = '1';
   let connectorType: string | null = null;
+  let maxPowerKw: string | null = null;
   if (session.connectorId != null) {
     const [connector] = await db
-      .select({ connectorId: connectors.connectorId, connectorType: connectors.connectorType })
+      .select({
+        connectorId: connectors.connectorId,
+        connectorType: connectors.connectorType,
+        maxPowerKw: connectors.maxPowerKw,
+      })
       .from(connectors)
       .where(eq(connectors.id, session.connectorId))
       .limit(1);
     if (connector != null) {
       connectorId = String(connector.connectorId);
       connectorType = connector.connectorType;
+      maxPowerKw = connector.maxPowerKw;
     }
   }
 
@@ -107,13 +114,14 @@ export async function sessionPlace(session: ChargingSessionRow): Promise<Session
     evseId,
     connectorId,
     connectorType,
+    maxPowerKw,
   };
 }
 
 /**
  * The partner's token, with its type and contract id when the partner sent
  * them: the token the partner pushed, else the Token object of its
- * START_SESSION (owner decision: accepted without a push), else the uid under
+ * START_SESSION (accepted without a push), else the uid under
  * the partner's own country code and party id (a token is the eMSP's).
  */
 export async function partnerToken(partnerId: string, uid: string): Promise<CdrTokenSource> {

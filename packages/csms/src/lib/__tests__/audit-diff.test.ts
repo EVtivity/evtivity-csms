@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it } from 'vitest';
@@ -19,9 +19,28 @@ describe('auditFieldChanges', () => {
     expect(changes).toEqual([
       { key: 'name', before: 'Old', after: 'New', changed: true },
       { key: 'city', before: 'Berlin', after: 'Berlin', changed: false },
-      { key: 'gone', before: 1, after: undefined, changed: true },
-      { key: 'added', before: undefined, after: true, changed: true },
+      { key: 'gone', before: 1, after: undefined, changed: false, notRecorded: 'after' },
+      { key: 'added', before: undefined, after: true, changed: true, notRecorded: 'before' },
     ]);
+  });
+
+  it('shows an old station edit without calling the missing fields erased', () => {
+    const changes = auditFieldChanges(
+      { model: 'A', imsi: '26201', latitude: null, updatedAt: '1' },
+      { model: 'B', updatedAt: '2' },
+    );
+    expect(changes.filter((c) => c.changed).map((c) => c.key)).toEqual(['model']);
+    expect(changes.filter((c) => c.notRecorded === 'after').map((c) => c.key)).toEqual([
+      'imsi',
+      'latitude',
+    ]);
+  });
+
+  it('counts an erased value and an emptied object as changes', () => {
+    expect(auditFieldChanges({ phone: '1' }, { phone: null })[0]?.changed).toBe(true);
+    const emptied = auditFieldChanges({ filter: { siteId: 'x' } }, { filter: null });
+    expect(emptied.every((c) => c.changed || c.key === 'filter')).toBe(true);
+    expect(emptied.some((c) => c.changed)).toBe(true);
   });
 
   it('flattens nested objects one level and compares arrays by value', () => {

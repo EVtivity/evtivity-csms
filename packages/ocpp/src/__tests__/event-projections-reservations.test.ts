@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -24,6 +24,7 @@ vi.mock('@evtivity/services/reservation-expiry', () => ({
 const mockMatchesStoredHold = vi.fn();
 const mockResendStoredHold = vi.fn();
 vi.mock('@evtivity/services/reservation.service', () => ({
+  publishCancelReservation: vi.fn(),
   reserveNowMatchesStoredHold: (...args: unknown[]) => mockMatchesStoredHold(...args) as unknown,
   resendStoredHold: (...args: unknown[]) => mockResendStoredHold(...args) as unknown,
 }));
@@ -215,7 +216,7 @@ describe('command.ReserveNow answer', () => {
         stationOcppId: 'CS-1',
         driverId: 'drv_1',
       }),
-      { cancellationFeeFormatted: '' },
+      { cancellationFeeFormatted: '', portInUse: true },
       { pubsub, templatesDirs: ['/ocpp/templates', '/api/templates'], logger },
     );
   });
@@ -260,7 +261,7 @@ describe('command.ReserveNow answer', () => {
     expect(mockNotifyReservationDriver).toHaveBeenCalledWith(
       'reservation.Cancelled',
       expect.objectContaining({ reservationDbId: 'rsv_1' }),
-      { cancellationFeeFormatted: '' },
+      { cancellationFeeFormatted: '', stationNoResponse: true },
       expect.anything(),
     );
   });
@@ -348,7 +349,7 @@ describe('ocpp.ReservationStatusUpdate', () => {
     expect(mockNotifyReservationDriver).toHaveBeenCalledWith(
       'reservation.Cancelled',
       expect.objectContaining({ reservationOcppId: 42, driverId: 'drv_1' }),
-      { cancellationFeeFormatted: '' },
+      { cancellationFeeFormatted: '', notAvailable: true },
       expect.anything(),
     );
   });

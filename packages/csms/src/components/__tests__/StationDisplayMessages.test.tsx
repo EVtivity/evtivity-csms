@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -36,7 +36,10 @@ vi.mock('@/lib/auth', async () => {
   const mocked = { useHasPermission: () => true };
   return { ...mocked, useAuth: mockUseAuth(mocked) };
 });
-vi.mock('@/lib/timezone', () => ({ formatDateTime: (value: string) => value }));
+vi.mock('@/lib/timezone', () => ({
+  useUserTimezone: () => 'UTC',
+  formatDateTime: (value: string) => value,
+}));
 
 import { ApiError } from '@/lib/api';
 import { StationDisplayMessages } from '../StationDisplayMessages';
@@ -171,7 +174,7 @@ describe('StationDisplayMessages for an OCPP 2.0.1 station', () => {
     await waitFor(() => {
       expect(postMock).toHaveBeenCalledWith(
         expect.any(String),
-        expect.objectContaining({ startDateTime: new Date('2030-05-06T14:30').toISOString() }),
+        expect.objectContaining({ startDateTime: '2030-05-06T14:30:00.000Z' }),
       );
     });
   });

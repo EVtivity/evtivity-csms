@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { MemoryRouter } from 'react-router';
@@ -198,7 +198,7 @@ describe('the EVSE limits table of a station without units', () => {
 
   it('shows no Total / Max card beside the EVSE Limit Profiles heading', () => {
     renderTable(STATION);
-    // Removed everywhere (owner request 2026-12-02): only unit box rows keep a summary line.
+    // Removed everywhere: only unit box rows keep a summary line.
     expect(screen.queryByTestId('evse-limits-summary')).toBeNull();
   });
 
@@ -255,7 +255,7 @@ describe('a station on EVSE Default Limits (discussion 64 item 4)', () => {
   it('shows Allocated on its own row with the bar below it: Draw, Limit and Max', () => {
     renderTable(onDefaults);
     expect(screen.queryByTestId('station-power-row')).toBeNull();
-    // Type and Max Power share one row, stacked on phones (owner request 2026-12-02).
+    // Type and Max Power share one row, stacked on phones.
     const typeRow = screen.getByTestId('station-type-row');
     expect(typeRow.className).toContain('sm:grid-cols-2');
     expect(typeRow.className).toContain('items-start');
@@ -264,7 +264,7 @@ describe('a station on EVSE Default Limits (discussion 64 item 4)', () => {
     expect(typeRow.children[1]?.textContent).toContain('loadManagement.stationMaxPower');
     const allocated = screen.getByTestId('station-allocated-value');
     expect(allocated.textContent).toMatch(/kW$/);
-    // Like Capacity (owner request 2026-12-02): the value row, then the full-width bar.
+    // Like Capacity: the value row, then the full-width bar.
     const barRow = screen.getByTestId('station-allocation-row');
     expect(barRow.className).toContain('w-full');
     const figures = within(barRow).getByTestId('power-bar-figures');
@@ -311,7 +311,7 @@ describe('a station on EVSE Default Limits (discussion 64 item 4)', () => {
     expect(screen.getByRole('tooltip').textContent).toContain('loadManagement.formula.allocated');
     fireEvent.blur(allocatedIcon);
     const bar = screen.getByTestId('station-allocation-row');
-    // Limit is the allocation, Max the station's Max Power (owner request 2026-12-02).
+    // Limit is the allocation, Max the station's Max Power.
     expect(bar.textContent).toContain('loadManagement.barLimit18.4 kW');
     expect(bar.textContent).toContain('loadManagement.barMax44.0 kW');
     // The Allocated bar carries no calculations on Draw, Limit or Max.

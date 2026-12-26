@@ -1,12 +1,10 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
-import { useToast } from '@/components/ui/toast';
-import { ExportButton } from '@/components/export-button';
-import { API_BASE_URL } from '@/lib/config';
-import { downloadApiFile } from '@/lib/csv-download';
-import { getErrorMessage } from '@/lib/error-message';
+import { useSearchParams } from 'react-router';
+import { formatCents, formatNumber } from '@/lib/formatting';
+import { SessionExportButton } from '@/components/session-export-button';
 import { DateRangeControl } from '@/components/DateRangeControl';
 import { useUrlDateRange } from '@/hooks/use-url-date-range';
 import { useQuery } from '@tanstack/react-query';
@@ -36,6 +34,8 @@ interface SessionRow {
   siteName: string | null;
   driverId: string | null;
   driverName: string | null;
+  driverErased?: boolean;
+  cardLabel?: string | null;
   transactionId: string | null;
   status: string;
   startedAt: string | null;
@@ -61,16 +61,31 @@ export function FleetSessionsTab({ fleetId }: FleetSessionsTabProps): React.JSX.
   const canReadPayments = useHasPermission('payments:read');
   const canReadCards = useHasPermission('fleetCards:read');
   const canExport = useHasPermission('sessions:read');
-  const { toast } = useToast();
   const [openSessionId, setOpenSessionId] = useState<string | null>(null);
   const { page, setPage, pageSize: limit, pageCount } = useListPage();
   const range = useUrlDateRange();
-  const [member, setMember] = useState<FleetMemberSelection | null>(null);
-  const [card, setCard] = useState<FleetCardSelection | null>(null);
+  // The picks are in the URL, so a reload and Back keep them; the names come from the pick,
+  // after a reload from the rows, which all belong to it.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const memberId = searchParams.get('member');
+  const cardId = searchParams.get('card');
+  const [names, setNames] = useState<Record<string, string>>({});
+  const pick = (param: 'member' | 'card', next: { id: string; name: string } | null): void => {
+    if (next != null) setNames((known) => ({ ...known, [next.id]: next.name }));
+    setSearchParams(
+      () => {
+        const params = new URLSearchParams(window.location.search);
+        if (next == null) params.delete(param);
+        else params.set(param, next.id);
+        return params;
+      },
+      { replace: true },
+    );
+  };
   const filterParams: Record<string, string> = {
     ...range.apiParams,
-    ...(member != null ? { driverId: member.id } : {}),
-    ...(card != null ? { tokenId: card.id } : {}),
+    ...(memberId != null ? { driverId: memberId } : {}),
+    ...(cardId != null ? { tokenId: cardId } : {}),
   };
   const listSort = useListSort<SessionSortKey>(FLEET_SESSION_SORT_KEYS);
   // A new sort starts again at page 1.
@@ -96,12 +111,37 @@ export function FleetSessionsTab({ fleetId }: FleetSessionsTabProps): React.JSX.
   } = useQuery({
     queryKey: [...fleetSessionsKey(fleetId), page, limit, listSort.params, filterParams],
     queryFn: () =>
-      api.get<{ data: SessionRow[]; total: number }>(
-        `/v1/fleets/${fleetId}/sessions?${query.toString()}`,
-      ),
+      api.get<{
+        data: SessionRow[];
+        total: number;
+        sums?: { energyWh: number; costCents?: number; currency?: string };
+      }>(`/v1/fleets/${fleetId}/sessions?${query.toString()}`),
   });
 
   const totalPages = pageCount(response?.total ?? 0);
+  const first = response?.data[0];
+  const member: FleetMemberSelection | null =
+    memberId == null
+      ? null
+      : {
+          id: memberId,
+          name: names[memberId] ?? first?.driverName ?? t('fleets.sessionFilters.pickedMember'),
+        };
+  const card: FleetCardSelection | null =
+    cardId == null
+      ? null
+      : {
+          id: cardId,
+          name: names[cardId] ?? first?.cardLabel ?? t('fleets.sessionFilters.pickedCard'),
+        };
+  // Who charged: the member, else the RFID card nobody holds.
+  const sessions = response?.data.map((row) => ({
+    ...row,
+    driverName:
+      row.driverErased === true
+        ? t('drivers.erasedName')
+        : (row.driverName ?? row.cardLabel ?? null),
+  }));
 
   return (
     <>
@@ -109,17 +149,10 @@ export function FleetSessionsTab({ fleetId }: FleetSessionsTabProps): React.JSX.
         title={t('sessions.title')}
         actions={
           canExport ? (
-            <ExportButton
-              label={t('sites.exportCsv')}
-              onClick={() => {
-                const params = new URLSearchParams(filterParams).toString();
-                downloadApiFile(
-                  `${API_BASE_URL}/v1/fleets/${fleetId}/sessions/export${params !== '' ? `?${params}` : ''}`,
-                  'fleet-sessions.csv',
-                ).catch((err: unknown) => {
-                  toast({ title: getErrorMessage(err, t), variant: 'destructive' });
-                });
-              }}
+            <SessionExportButton
+              path={`/v1/fleets/${fleetId}/sessions/export`}
+              params={new URLSearchParams(filterParams)}
+              fileName="fleet-sessions.csv"
             />
           ) : undefined
         }
@@ -132,7 +165,7 @@ export function FleetSessionsTab({ fleetId }: FleetSessionsTabProps): React.JSX.
               value={member}
               activeOnly={false}
               onSelect={(next) => {
-                setMember(next);
+                pick('member', next);
                 setPage(1);
               }}
             />
@@ -144,7 +177,7 @@ export function FleetSessionsTab({ fleetId }: FleetSessionsTabProps): React.JSX.
                 fleetId={fleetId}
                 value={card}
                 onSelect={(next) => {
-                  setCard(next);
+                  pick('card', next);
                   setPage(1);
                 }}
               />
@@ -170,8 +203,17 @@ export function FleetSessionsTab({ fleetId }: FleetSessionsTabProps): React.JSX.
         </div>
       </TabPanel>
       <TabPanel>
+        {response?.sums != null && response.total > 0 && (
+          <p className="mb-4 text-sm" data-testid="fleet-sessions-sums">
+            {t(response.sums.costCents != null ? 'fleets.sessionSumsCost' : 'fleets.sessionSums', {
+              count: response.total,
+              energy: formatNumber(response.sums.energyWh / 1000, 2),
+              cost: formatCents(response.sums.costCents ?? 0, response.sums.currency ?? 'USD'),
+            })}
+          </p>
+        )}
         <SessionsTable
-          sessions={response?.data}
+          sessions={sessions}
           page={page}
           totalPages={totalPages}
           onPageChange={setPage}
@@ -192,7 +234,6 @@ export function FleetSessionsTab({ fleetId }: FleetSessionsTabProps): React.JSX.
             ? {
                 linkEntities: false,
                 visibility: {
-                  driverName: false,
                   vehicle: false,
                   guestSession: false,
                   co2Avoided: false,

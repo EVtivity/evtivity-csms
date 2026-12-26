@@ -1,7 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router';
@@ -23,14 +23,24 @@ import {
 } from '@/components/SessionsTable';
 import type { Session, SessionSortKey } from '@/components/SessionsTable';
 import { ColumnVisibilityToggle } from '@/components/ColumnVisibilityToggle';
+import { DateRangeControl } from '@/components/DateRangeControl';
+import { DriverCombobox } from '@/components/driver-combobox';
+import { SessionExportButton } from '@/components/session-export-button';
 import { ListFilterBar } from '@/components/FilterBar';
+import { useCompanyCurrency } from '@/hooks/use-company-currency';
 import { useColumnVisibility } from '@/hooks/use-column-visibility';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import { useUrlSearch } from '@/hooks/use-url-search';
+import { useUrlDateRange } from '@/hooks/use-url-date-range';
 import { useListSort } from '@/hooks/use-list-sort';
 import { useUserTimezone } from '@/lib/timezone';
 import { api } from '@/lib/api';
-import { SITE_LOOKUP, useCanPickSites, useCanPickStations } from '@/components/picker-lookups';
+import {
+  SITE_LOOKUP,
+  useCanPickDrivers,
+  useCanPickSites,
+  useCanPickStations,
+} from '@/components/picker-lookups';
 import { useCanReadSource } from '@/navigation/route-access';
 
 interface Site {
@@ -51,6 +61,8 @@ export function Sessions(): React.JSX.Element {
   const filterSiteId = searchParams.get('siteId') ?? '';
   const filterStationId = searchParams.get('stationId') ?? '';
   const filterStatus = searchParams.get('status') ?? '';
+  const filterDriverId = searchParams.get('driverId') ?? '';
+  const range = useUrlDateRange();
   const filterCostMissing = searchParams.get('costMissing') === 'true';
   const setFilters = useCallback(
     (changes: Record<string, string>) => {
@@ -86,15 +98,25 @@ export function Sessions(): React.JSX.Element {
     enabled: filterSiteId !== '' && canPickSites,
   });
 
+  const { currency: companyCurrency } = useCompanyCurrency();
   const listSort = useListSort<SessionSortKey>(ALL_SESSIONS_SORT_KEYS);
   const extraParams = useMemo(() => {
     const params: Record<string, string> = { ...listSort.params };
     if (filterSiteId !== '') params.siteId = filterSiteId;
     if (filterStationId !== '') params.stationId = filterStationId;
     if (filterStatus !== '') params.status = filterStatus;
+    if (filterDriverId !== '') params.driverId = filterDriverId;
     if (filterCostMissing) params.costMissing = 'true';
-    return Object.keys(params).length > 0 ? params : undefined;
-  }, [filterSiteId, filterStationId, filterStatus, filterCostMissing, listSort.params]);
+    return { ...params, ...range.apiParams };
+  }, [
+    filterSiteId,
+    filterStationId,
+    filterStatus,
+    filterDriverId,
+    filterCostMissing,
+    range.apiParams,
+    listSort.params,
+  ]);
   const filterSiteName = filterSiteId !== '' ? selectedSite?.name : undefined;
 
   // A link can open the list already searched (`?search=`).
@@ -102,6 +124,7 @@ export function Sessions(): React.JSX.Element {
   const {
     total: listTotal,
     data: sessions,
+    otherCurrencies,
     isLoading,
     isError,
     refetch,
@@ -112,11 +135,51 @@ export function Sessions(): React.JSX.Element {
     setSearch,
   } = usePaginatedQuery<Session>('sessions', '/v1/sessions', extraParams, { search: listSearch });
 
+  // The name of the filtered driver: the picked one, or read for a link that carries only the id.
+  const canPickDrivers = useCanPickDrivers();
+  const [pickedDriver, setPickedDriver] = useState<{ id: string; name: string } | null>(null);
+  const { data: linkedDriver } = useQuery({
+    queryKey: ['drivers', filterDriverId],
+    queryFn: () =>
+      api.get<{ firstName: string; lastName: string }>(
+        `/v1/drivers/${encodeURIComponent(filterDriverId)}`,
+      ),
+    enabled: canPickDrivers && filterDriverId !== '' && pickedDriver?.id !== filterDriverId,
+  });
+  const selectedDriver =
+    filterDriverId === ''
+      ? null
+      : pickedDriver?.id === filterDriverId
+        ? pickedDriver
+        : {
+            id: filterDriverId,
+            name:
+              linkedDriver != null
+                ? `${linkedDriver.firstName} ${linkedDriver.lastName}`.trim()
+                : filterDriverId,
+          };
+
+  // The export covers what the list shows: its search and filters.
+  const exportParams = new URLSearchParams(extraParams);
+  exportParams.delete('sort');
+  exportParams.delete('order');
+  if (search !== '') exportParams.set('search', search);
+
   const { visibility, setVisibility } = useColumnVisibility('sessions', SESSIONS_COLUMNS);
 
   return (
     <div className="space-y-6">
-      <ListPageHeader title={t('sessions.title')} subtitle={t('sessions.subtitle')} />
+      <ListPageHeader
+        title={t('sessions.title')}
+        subtitle={t('sessions.subtitle')}
+        actions={
+          <SessionExportButton
+            path="/v1/sessions/export"
+            params={exportParams}
+            fileName="sessions.csv"
+          />
+        }
+      />
 
       {(() => {
         const searchInput = (
@@ -155,6 +218,28 @@ export function Sessions(): React.JSX.Element {
                 />
               </FormField>
             )}
+            {canPickDrivers && (
+              <FormField id="field-sessions-driver" label={t('sessions.driverName')}>
+                <DriverCombobox
+                  id="field-sessions-driver"
+                  value={selectedDriver}
+                  onSelect={(driver) => {
+                    setPickedDriver(driver);
+                    setFilters({ driverId: driver?.id ?? '' });
+                  }}
+                />
+              </FormField>
+            )}
+            <DateRangeControl
+              layout="fields"
+              id="sessions-started"
+              labels={{ from: t('sessions.startedFrom'), to: t('sessions.startedTo') }}
+              from={range.from}
+              to={range.to}
+              onFromChange={range.setFrom}
+              onToChange={range.setTo}
+              onClear={range.clear}
+            />
             <FormField id="field-common-status" label={t('common.status')} as="custom">
               <Select
                 aria-label={t('common.status')}
@@ -170,6 +255,8 @@ export function Sessions(): React.JSX.Element {
                 <option value="failed">{t('status.failed')}</option>
                 <option value="faulted">{t('status.faulted')}</option>
                 <option value="manual_billing">{t('sessions.manualBilling')}</option>
+                <option value="uncollected">{t('sessions.uncollected')}</option>
+                <option value="check_billing">{t('sessions.checkBilling.badge')}</option>
               </Select>
             </FormField>
             <FormField
@@ -194,6 +281,8 @@ export function Sessions(): React.JSX.Element {
           (filterSiteId !== '' ? 1 : 0) +
           (filterStationId !== '' ? 1 : 0) +
           (filterStatus !== '' ? 1 : 0) +
+          (filterDriverId !== '' ? 1 : 0) +
+          (range.from !== '' || range.to !== '' ? 1 : 0) +
           (filterCostMissing ? 1 : 0);
         const columnsToggle = (
           <ColumnVisibilityToggle
@@ -212,7 +301,15 @@ export function Sessions(): React.JSX.Element {
                 filters={filters}
                 activeCount={activeFilterCount}
                 onClearAll={() => {
-                  setFilters({ siteId: '', stationId: '', status: '', costMissing: '' });
+                  setFilters({
+                    siteId: '',
+                    stationId: '',
+                    status: '',
+                    driverId: '',
+                    from: '',
+                    to: '',
+                    costMissing: '',
+                  });
                 }}
                 columns={columnsToggle}
                 gridClassName="md:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5"
@@ -221,6 +318,22 @@ export function Sessions(): React.JSX.Element {
           </Card>
         );
       })()}
+
+      {otherCurrencies != null && otherCurrencies.length > 0 && (
+        <p className="text-sm text-muted-foreground" data-testid="sessions-other-currencies">
+          {t('sessions.uncollectedOtherCurrencies', {
+            currency: companyCurrency ?? '',
+            list: otherCurrencies
+              .map((other) =>
+                t('dashboard.otherCurrencySessions', {
+                  currency: other.currency,
+                  count: other.sessionCount,
+                }),
+              )
+              .join(', '),
+          })}
+        </p>
+      )}
 
       {filterCostMissing && (
         <Alert variant="warning" data-testid="sessions-cost-missing-notice">

@@ -1,0 +1,842 @@
+[
+  {
+    "id": "el-01",
+    "kind": "parking_space",
+    "v": 1,
+    "geometry": {
+      "type": "rect",
+      "center": {
+        "x": 10,
+        "z": 5
+      },
+      "widthM": 2.6,
+      "depthM": 5.5,
+      "angleDeg": 0
+    },
+    "stallAngle": 90,
+    "spaceNumber": "12"
+  },
+  {
+    "id": "el-02",
+    "kind": "accessible_space",
+    "v": 1,
+    "geometry": {
+      "type": "rect",
+      "center": {
+        "x": 10,
+        "z": 5
+      },
+      "widthM": 4.1,
+      "depthM": 5.5,
+      "angleDeg": 0
+    },
+    "aisleSide": "right"
+  },
+  {
+    "id": "el-03",
+    "kind": "parking_row",
+    "v": 1,
+    "geometry": {
+      "type": "rect",
+      "center": {
+        "x": 10,
+        "z": 5
+      },
+      "widthM": 26,
+      "depthM": 5.5,
+      "angleDeg": 0
+    },
+    "stallAngle": 60,
+    "spaces": 10
+  },
+  {
+    "id": "el-04",
+    "kind": "pull_through_bay",
+    "v": 1,
+    "geometry": {
+      "type": "rect",
+      "center": {
+        "x": 10,
+        "z": 5
+      },
+      "widthM": 4.3,
+      "depthM": 30,
+      "angleDeg": 0
+    }
+  },
+  {
+    "id": "el-05",
+    "kind": "bus_bay",
+    "v": 1,
+    "geometry": {
+      "type": "rect",
+      "center": {
+        "x": 10,
+        "z": 5
+      },
+      "widthM": 4.3,
+      "depthM": 13.2,
+      "angleDeg": 0
+    }
+  },
+  {
+    "id": "el-06",
+    "kind": "truck_lane",
+    "v": 1,
+    "geometry": {
+      "type": "rect",
+      "center": {
+        "x": 10,
+        "z": 5
+      },
+      "widthM": 4.6,
+      "depthM": 30,
+      "angleDeg": 0
+    }
+  },
+  {
+    "id": "el-07",
+    "kind": "paved_area",
+    "v": 1,
+    "geometry": {
+      "type": "polygon",
+      "points": [
+        {
+          "x": 0,
+          "z": 0
+        },
+        {
+          "x": 20,
+          "z": 0
+        },
+        {
+          "x": 20,
+          "z": 12
+        },
+        {
+          "x": 0,
+          "z": 12
+        }
+      ]
+    }
+  },
+  {
+    "id": "el-08",
+    "kind": "depot_yard",
+    "v": 1,
+    "geometry": {
+      "type": "polygon",
+      "points": [
+        {
+          "x": 0,
+          "z": 0
+        },
+        {
+          "x": 20,
+          "z": 0
+        },
+        {
+          "x": 20,
+          "z": 12
+        },
+        {
+          "x": 0,
+          "z": 12
+        }
+      ]
+    }
+  },
+  {
+    "id": "el-09",
+    "kind": "curb_island",
+    "v": 1,
+    "geometry": {
+      "type": "polygon",
+      "points": [
+        {
+          "x": 0,
+          "z": 0
+        },
+        {
+          "x": 20,
+          "z": 0
+        },
+        {
+          "x": 20,
+          "z": 12
+        },
+        {
+          "x": 0,
+          "z": 12
+        }
+      ]
+    }
+  },
+  {
+    "id": "el-10",
+    "kind": "planting_area",
+    "v": 1,
+    "geometry": {
+      "type": "polygon",
+      "points": [
+        {
+          "x": 0,
+          "z": 0
+        },
+        {
+          "x": 20,
+          "z": 0
+        },
+        {
+          "x": 20,
+          "z": 12
+        },
+        {
+          "x": 0,
+          "z": 12
+        }
+      ]
+    }
+  },
+  {
+    "id": "el-11",
+    "kind": "restricted_area",
+    "v": 1,
+    "geometry": {
+      "type": "polygon",
+      "points": [
+        {
+          "x": 0,
+          "z": 0
+        },
+        {
+          "x": 20,
+          "z": 0
+        },
+        {
+          "x": 20,
+          "z": 12
+        },
+        {
+          "x": 0,
+          "z": 12
+        }
+      ]
+    }
+  },
+  {
+    "id": "el-12",
+    "kind": "building",
+    "v": 1,
+    "geometry": {
+      "type": "polygon",
+      "points": [
+        {
+          "x": 0,
+          "z": 0
+        },
+        {
+          "x": 20,
+          "z": 0
+        },
+        {
+          "x": 20,
+          "z": 12
+        },
+        {
+          "x": 0,
+          "z": 12
+        }
+      ]
+    },
+    "heightM": 7.5,
+    "facadeEdge": 0
+  },
+  {
+    "id": "el-13",
+    "kind": "ramp",
+    "v": 1,
+    "geometry": {
+      "type": "rect",
+      "center": {
+        "x": 10,
+        "z": 5
+      },
+      "widthM": 6,
+      "depthM": 30,
+      "angleDeg": 0
+    },
+    "riseM": 3
+  },
+  {
+    "id": "el-14",
+    "kind": "lane",
+    "v": 1,
+    "geometry": {
+      "type": "polyline",
+      "points": [
+        {
+          "x": 0,
+          "z": 0
+        },
+        {
+          "x": 30,
+          "z": 0
+        },
+        {
+          "x": 30,
+          "z": 20
+        }
+      ],
+      "widthM": 7.3
+    },
+    "oneWay": false
+  },
+  {
+    "id": "el-15",
+    "kind": "walkway",
+    "v": 1,
+    "geometry": {
+      "type": "polyline",
+      "points": [
+        {
+          "x": 0,
+          "z": 0
+        },
+        {
+          "x": 30,
+          "z": 0
+        },
+        {
+          "x": 30,
+          "z": 20
+        }
+      ],
+      "widthM": 1.8
+    }
+  },
+  {
+    "id": "el-16",
+    "kind": "street",
+    "v": 1,
+    "geometry": {
+      "type": "polyline",
+      "points": [
+        {
+          "x": 0,
+          "z": 0
+        },
+        {
+          "x": 30,
+          "z": 0
+        },
+        {
+          "x": 30,
+          "z": 20
+        }
+      ],
+      "widthM": 12.8
+    }
+  },
+  {
+    "id": "el-17",
+    "kind": "wall",
+    "v": 1,
+    "geometry": {
+      "type": "polyline",
+      "points": [
+        {
+          "x": 0,
+          "z": 0
+        },
+        {
+          "x": 30,
+          "z": 0
+        },
+        {
+          "x": 30,
+          "z": 20
+        }
+      ],
+      "widthM": 0.2
+    },
+    "heightM": 2.8
+  },
+  {
+    "id": "el-18",
+    "kind": "fence",
+    "v": 1,
+    "geometry": {
+      "type": "polyline",
+      "points": [
+        {
+          "x": 0,
+          "z": 0
+        },
+        {
+          "x": 30,
+          "z": 0
+        },
+        {
+          "x": 30,
+          "z": 20
+        }
+      ],
+      "widthM": 0.05
+    },
+    "heightM": 1.8
+  },
+  {
+    "id": "el-19",
+    "kind": "curb",
+    "v": 1,
+    "geometry": {
+      "type": "polyline",
+      "points": [
+        {
+          "x": 0,
+          "z": 0
+        },
+        {
+          "x": 30,
+          "z": 0
+        },
+        {
+          "x": 30,
+          "z": 20
+        }
+      ],
+      "widthM": 0.15
+    }
+  },
+  {
+    "id": "el-20",
+    "kind": "speed_bump",
+    "v": 1,
+    "geometry": {
+      "type": "polyline",
+      "points": [
+        {
+          "x": 0,
+          "z": 0
+        },
+        {
+          "x": 30,
+          "z": 0
+        },
+        {
+          "x": 30,
+          "z": 20
+        }
+      ],
+      "widthM": 0.9
+    }
+  },
+  {
+    "id": "el-21",
+    "kind": "stop_line",
+    "v": 1,
+    "geometry": {
+      "type": "polyline",
+      "points": [
+        {
+          "x": 0,
+          "z": 0
+        },
+        {
+          "x": 30,
+          "z": 0
+        },
+        {
+          "x": 30,
+          "z": 20
+        }
+      ],
+      "widthM": 0.3
+    }
+  },
+  {
+    "id": "el-22",
+    "kind": "pedestrian_crossing",
+    "v": 1,
+    "geometry": {
+      "type": "rect",
+      "center": {
+        "x": 10,
+        "z": 5
+      },
+      "widthM": 3,
+      "depthM": 7.3,
+      "angleDeg": 0
+    }
+  },
+  {
+    "id": "el-23",
+    "kind": "loading_zone",
+    "v": 1,
+    "geometry": {
+      "type": "rect",
+      "center": {
+        "x": 10,
+        "z": 5
+      },
+      "widthM": 3.6,
+      "depthM": 9,
+      "angleDeg": 0
+    }
+  },
+  {
+    "id": "el-24",
+    "kind": "charging_canopy",
+    "v": 1,
+    "geometry": {
+      "type": "rect",
+      "center": {
+        "x": 10,
+        "z": 5
+      },
+      "widthM": 20,
+      "depthM": 12,
+      "angleDeg": 0
+    }
+  },
+  {
+    "id": "el-25",
+    "kind": "pillar",
+    "v": 1,
+    "geometry": {
+      "type": "rect",
+      "center": {
+        "x": 10,
+        "z": 5
+      },
+      "widthM": 0.6,
+      "depthM": 0.6,
+      "angleDeg": 0
+    }
+  },
+  {
+    "id": "el-26",
+    "kind": "obstacle",
+    "v": 1,
+    "geometry": {
+      "type": "rect",
+      "center": {
+        "x": 10,
+        "z": 5
+      },
+      "widthM": 1,
+      "depthM": 1,
+      "angleDeg": 0
+    }
+  },
+  {
+    "id": "el-27",
+    "kind": "stair_core",
+    "v": 1,
+    "geometry": {
+      "type": "rect",
+      "center": {
+        "x": 10,
+        "z": 5
+      },
+      "widthM": 3,
+      "depthM": 6,
+      "angleDeg": 0
+    }
+  },
+  {
+    "id": "el-28",
+    "kind": "elevator_core",
+    "v": 1,
+    "geometry": {
+      "type": "rect",
+      "center": {
+        "x": 10,
+        "z": 5
+      },
+      "widthM": 3,
+      "depthM": 3,
+      "angleDeg": 0
+    }
+  },
+  {
+    "id": "el-29",
+    "kind": "bollard",
+    "v": 1,
+    "geometry": {
+      "type": "point",
+      "at": {
+        "x": 4,
+        "z": 2
+      },
+      "angleDeg": 90
+    }
+  },
+  {
+    "id": "el-30",
+    "kind": "wheel_stop",
+    "v": 1,
+    "geometry": {
+      "type": "point",
+      "at": {
+        "x": 4,
+        "z": 2
+      },
+      "angleDeg": 90
+    }
+  },
+  {
+    "id": "el-31",
+    "kind": "height_clearance_bar",
+    "v": 1,
+    "geometry": {
+      "type": "point",
+      "at": {
+        "x": 4,
+        "z": 2
+      },
+      "angleDeg": 90
+    },
+    "clearanceM": 2.1,
+    "spanM": 7
+  },
+  {
+    "id": "el-32",
+    "kind": "entry_barrier",
+    "v": 1,
+    "geometry": {
+      "type": "point",
+      "at": {
+        "x": 4,
+        "z": 2
+      },
+      "angleDeg": 90
+    },
+    "armM": 4
+  },
+  {
+    "id": "el-33",
+    "kind": "lighting_pole",
+    "v": 1,
+    "geometry": {
+      "type": "point",
+      "at": {
+        "x": 4,
+        "z": 2
+      },
+      "angleDeg": 90
+    }
+  },
+  {
+    "id": "el-34",
+    "kind": "tree",
+    "v": 1,
+    "geometry": {
+      "type": "point",
+      "at": {
+        "x": 4,
+        "z": 2
+      },
+      "angleDeg": 90
+    }
+  },
+  {
+    "id": "el-35",
+    "kind": "direction_arrow",
+    "v": 1,
+    "geometry": {
+      "type": "point",
+      "at": {
+        "x": 4,
+        "z": 2
+      },
+      "angleDeg": 90
+    }
+  },
+  {
+    "id": "el-36",
+    "kind": "ev_sign",
+    "v": 1,
+    "geometry": {
+      "type": "point",
+      "at": {
+        "x": 4,
+        "z": 2
+      },
+      "angleDeg": 90
+    }
+  },
+  {
+    "id": "el-37",
+    "kind": "road_sign",
+    "v": 1,
+    "geometry": {
+      "type": "point",
+      "at": {
+        "x": 4,
+        "z": 2
+      },
+      "angleDeg": 90
+    },
+    "face": "one_way"
+  },
+  {
+    "id": "el-38",
+    "kind": "label",
+    "v": 1,
+    "geometry": {
+      "type": "point",
+      "at": {
+        "x": 4,
+        "z": 2
+      },
+      "angleDeg": 90
+    },
+    "text": "Level 1"
+  },
+  {
+    "id": "el-39",
+    "kind": "wall_sign",
+    "v": 1,
+    "geometry": {
+      "type": "point",
+      "at": {
+        "x": 4,
+        "z": 2
+      },
+      "angleDeg": 90
+    },
+    "text": "EV Charging Only",
+    "mountM": 2.1
+  },
+  {
+    "id": "el-40",
+    "kind": "gatehouse",
+    "v": 1,
+    "geometry": {
+      "type": "rect",
+      "center": {
+        "x": 4,
+        "z": 2
+      },
+      "widthM": 2.85,
+      "depthM": 4.42,
+      "angleDeg": 90
+    },
+    "armM": 4.3
+  },
+  {
+    "id": "el-41",
+    "kind": "bus_wash_bay",
+    "v": 1,
+    "geometry": {
+      "type": "rect",
+      "center": {
+        "x": 20,
+        "z": 12
+      },
+      "widthM": 8.53,
+      "depthM": 22.86,
+      "angleDeg": 0
+    }
+  },
+  {
+    "id": "el-42",
+    "kind": "maintenance_building",
+    "v": 1,
+    "geometry": {
+      "type": "rect",
+      "center": {
+        "x": 30,
+        "z": 12
+      },
+      "widthM": 21.34,
+      "depthM": 18.29,
+      "angleDeg": 0
+    }
+  },
+  {
+    "id": "el-43",
+    "kind": "sliding_gate",
+    "v": 1,
+    "geometry": {
+      "type": "point",
+      "at": {
+        "x": 4,
+        "z": 2
+      },
+      "angleDeg": 90
+    },
+    "openingM": 6.096
+  },
+  {
+    "id": "el-44",
+    "kind": "planting_bed",
+    "v": 1,
+    "geometry": {
+      "type": "polygon",
+      "points": [
+        {
+          "x": 0,
+          "z": 0
+        },
+        {
+          "x": 8,
+          "z": 0
+        },
+        {
+          "x": 8,
+          "z": 4
+        },
+        {
+          "x": 0,
+          "z": 4
+        }
+      ]
+    }
+  },
+  {
+    "id": "el-45",
+    "kind": "pond",
+    "v": 1,
+    "geometry": {
+      "type": "polygon",
+      "points": [
+        {
+          "x": 0,
+          "z": 0
+        },
+        {
+          "x": 6,
+          "z": -1
+        },
+        {
+          "x": 9,
+          "z": 2
+        },
+        {
+          "x": 5,
+          "z": 5
+        },
+        {
+          "x": 1,
+          "z": 4
+        }
+      ]
+    }
+  },
+  {
+    "id": "el-46",
+    "kind": "bench",
+    "v": 1,
+    "geometry": {
+      "type": "point",
+      "at": {
+        "x": 4,
+        "z": 2
+      },
+      "angleDeg": 90
+    }
+  }
+]

@@ -1,6 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { STATION_IDENTITY } from '@evtivity/lib/station-identity';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { and, count, desc, eq, ilike, inArray, isNotNull, or, sql, type SQL } from 'drizzle-orm';
@@ -20,10 +21,11 @@ import { OCPP201_NETWORK_INTERFACES } from '@evtivity/lib';
 import {
   LC_CERTIFICATE_TYPE,
   LC_OPERATOR_CA_SETTING_KEY,
-  compatibleRangeText,
+  LOCAL_CONTROLLER_COMPATIBLE_RANGE,
   isCompatibleLocalControllerVersion,
   memberListHash,
   parseHeldMessages,
+  stationsWithoutStackLevel,
 } from '@evtivity/lib/local-controller';
 import { LOCAL_CONTROLLER_FUNCTIONS } from '@evtivity/lib/local-controller-functions';
 import {
@@ -44,24 +46,31 @@ import {
 } from '../lib/response-schemas.js';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
 import { paginationQuery, type PaginatedResponse } from '../lib/pagination.js';
+import { APP_VERSION } from '../lib/app-version.js';
+import { isApiKeyRequest } from '../lib/session-proof.js';
 import { getUserSiteIds } from '../lib/site-access.js';
 import { siteInScope } from '../lib/site-scope.js';
 import { getAuditActor } from '../lib/audit-actor.js';
 import { containsPattern } from '../lib/like-pattern.js';
+import { stationIdMatches } from '../lib/station-id-search.js';
 import { localControllerListSort } from '../lib/sorts/local-controller-list-sort.js';
 import {
   addMember,
+  createSetupCode,
   clearUnregisteredControllerFlag,
   deleteLocalController,
   registerLocalController,
   removeMember,
   installOperatorCaOnMembers,
+  openSetupCodeExpiry,
   operatorCaConfigured,
   replaceLcCertificate,
   requestLocalControllerUpdate,
   resendMemberList,
   retryHeldMessages,
+  revokeSetupCode,
   setDelegatedPanel,
+  setupCodeProblem,
   setLocalControllerFunctions,
   setStationCertificateOrganization,
   signLcCertificate,
@@ -73,8 +82,6 @@ import {
 // 8.3). A controller is a charging_stations row of kind 'local_controller', so
 // its routes take the station permissions; delegating a panel also takes
 // loadManagement:write. Every write goes through local-controller.service.ts.
-
-const STATION_ID = /^[A-Za-z0-9*\-_=:+|@.]{1,128}$/;
 
 const idParams = z.object({ id: z.string().describe('Local controller ID (charging station ID)') });
 const memberParams = z.object({
@@ -101,7 +108,7 @@ const listQuery = paginationQuery
 const registerBody = z.object({
   stationId: z
     .string()
-    .regex(STATION_ID)
+    .regex(STATION_IDENTITY)
     .describe(
       'OCPP identity of the controller own connection (1 to 128 identifierString characters)',
     ),
@@ -177,7 +184,7 @@ const controllerItem = z
     lastHeartbeat: z.string().nullable().describe('Last message on its own connection'),
     firmwareVersion: z.string().nullable().describe('Controller version from its BootNotification'),
     versionCompatible: z.boolean().describe('The version is in the range this CSMS supports'),
-    compatibleRange: z.string().describe('Supported controller versions'),
+    minimumVersion: z.string().describe('Oldest controller version that shares power'),
     memberCount: z.number().describe('Member stations'),
     createdAt: z.string().describe('Registered at'),
   })
@@ -191,6 +198,12 @@ const memberItem = z
     ocppProtocol: z.string().nullable().describe('OCPP version'),
     securityProfile: z.number().describe('Security profile'),
     circuitId: z.string().nullable().describe('Circuit of the station'),
+    stackLevelUnknown: z
+      .boolean()
+      .optional()
+      .describe(
+        'Members only: the station does not report its highest charging profile stack level, so the online controller counts it at its full power and gives the other stations less',
+      ),
   })
   .loose();
 
@@ -249,6 +262,30 @@ const detailItem = controllerItem
       .describe(
         'evtivity: runs the EVtivity extension (member list, power sharing, held messages); standard: an OCA controller without it; null: not known yet',
       ),
+    installKind: z
+      .enum(['image', 'native'])
+      .nullable()
+      .describe(
+        'image: runs in a container; native: installed from a package on the host; null: not reported, counts as image',
+      ),
+    platform: z.string().nullable().describe('Reported platform, such as linux-x64'),
+    packageVersion: z
+      .string()
+      .nullable()
+      .describe(
+        'Version of the installed package (native), which holds the updater and the release keys; it changes only with a package',
+      ),
+    setupCodeExpiresAt: z
+      .string()
+      .nullable()
+      .describe('When the open setup code expires; null without one'),
+    setupProblem: z
+      .enum(['securityProfile', 'stationUrl', 'rootCa'])
+      .nullable()
+      .describe(
+        'Why no setup code can be made: securityProfile (needs profile 2), stationUrl (OCPP_STATION_TLS_URL not set), rootCa (localController.csmsRootCa not set); null when it can',
+      ),
+    releaseVersion: z.string().describe('The controller release that goes with this CSMS'),
     reportedAt: z.string().nullable().describe('When the values above were read'),
     memberListCurrent: z.boolean().describe('The controller accepted the current member list'),
     memberListAcceptedAt: z.string().nullable().describe('When it last accepted a member list'),
@@ -374,8 +411,17 @@ const firmwareUpdateBody = z.object({
     .string()
     .min(1)
     .max(2000)
+    .optional()
     .describe(
-      'The controller image named by digest, such as ghcr.io/evtivity/evtivity-local-controller@sha256:<64 hex>',
+      'For a controller that runs in a container (installKind image or null): its image named by digest, such as ghcr.io/evtivity/evtivity-local-controller@sha256:<64 hex>',
+    ),
+  releaseVersion: z
+    .string()
+    .min(1)
+    .max(64)
+    .optional()
+    .describe(
+      'For a controller installed from a package (installKind native): the release version',
     ),
   installWhileCharging: z
     .boolean()
@@ -405,6 +451,23 @@ const caInstallResult = z
 const notFoundError = errorWith('Local controller not found', [
   ERROR_CODES.LOCAL_CONTROLLER_NOT_FOUND,
 ]);
+
+const setupCodeResult = z
+  .object({
+    code: z.string().describe('The setup code; shown once'),
+    expiresAt: z.string().describe('When it stops working'),
+  })
+  .loose();
+
+/** A setup code changes the controller's password: a person does it, signed in. */
+async function refuseApiKey(request: FastifyRequest, reply: FastifyReply): Promise<boolean> {
+  if (!isApiKeyRequest(request)) return false;
+  await reply.status(403).send({
+    error: 'This action needs a signed-in session. API keys cannot use it.',
+    code: 'SESSION_REQUIRED',
+  });
+  return true;
+}
 
 function ctxOf(request: FastifyRequest): LocalControllerContext {
   return { actor: getAuditActor(request), log: request.log };
@@ -453,8 +516,12 @@ const memberCountSql = sql<number>`(
   SELECT count(*)::int FROM charging_stations m WHERE m.local_controller_id = ${chargingStations.id}
 )`;
 
-/** Route prefixes the Local Controllers switch turns off (CSMS review I1). */
-const SWITCHED_PREFIXES = ['/v1/local-controllers', '/v1/settings/local-controller-ca'];
+/** Route prefixes the Local Controllers switch turns off. */
+const SWITCHED_PREFIXES = [
+  '/v1/local-controllers',
+  '/v1/local-controller-setup',
+  '/v1/settings/local-controller-ca',
+];
 
 /**
  * Every controller route is off while the Local Controllers switch is off: the
@@ -472,7 +539,7 @@ export async function localControllerSwitchHook(
   const stationRowId = switched ? undefined : stationRouteId(request, path);
   if (!switched && stationRowId === undefined) return;
   if (await isLocalControllerEnabled()) return;
-  // A station route on a controller row is off too (security review AZ-I3).
+  // A station route on a controller row is off too.
   if (stationRowId !== undefined && !(await isLocalControllerRow(stationRowId))) return;
   await reply.status(400).send({
     error: 'Local controllers are turned off in Settings',
@@ -523,7 +590,7 @@ export function localControllerRoutes(app: FastifyInstance): void {
       if (query.search != null && query.search !== '') {
         const pattern = containsPattern(query.search);
         const match = or(
-          ilike(chargingStations.stationId, pattern),
+          stationIdMatches(chargingStations.stationId, query.search),
           ilike(localControllers.dnsName, pattern),
           ilike(sites.name, pattern),
         );
@@ -565,7 +632,7 @@ export function localControllerRoutes(app: FastifyInstance): void {
         lastHeartbeat: iso(row.lastHeartbeat),
         createdAt: iso(row.createdAt) ?? '',
         versionCompatible: isCompatibleLocalControllerVersion(row.firmwareVersion),
-        compatibleRange: compatibleRangeText(),
+        minimumVersion: LOCAL_CONTROLLER_COMPATIBLE_RANGE.min,
       }));
       return { data, total: total?.count ?? 0 } satisfies PaginatedResponse<(typeof data)[number]>;
     },
@@ -614,8 +681,12 @@ export function localControllerRoutes(app: FastifyInstance): void {
           otherCertificateEnabled: localControllers.otherCertificateEnabled,
           extension: localControllers.extension,
           autoSignHeld: localControllers.autoSignHeld,
+          installKind: localControllers.installKind,
+          platform: localControllers.platform,
+          packageVersion: localControllers.packageVersion,
           reportedAt: localControllers.reportedAt,
           memberListHash: localControllers.memberListHash,
+          zoneStatus: localControllers.zoneStatus,
           memberListAcceptedAt: localControllers.memberListAcceptedAt,
         })
         .from(chargingStations)
@@ -679,18 +750,22 @@ export function localControllerRoutes(app: FastifyInstance): void {
           .from(settings)
           .where(eq(settings.key, LC_OPERATOR_CA_SETTING_KEY)),
       ]);
-      const { memberListHash: acceptedHash, ...rest } = row;
+      const { memberListHash: acceptedHash, zoneStatus, ...rest } = row;
+      const withoutStackLevel = new Set(row.isOnline ? stationsWithoutStackLevel(zoneStatus) : []);
       return {
         ...rest,
         lastHeartbeat: iso(row.lastHeartbeat),
         createdAt: iso(row.createdAt) ?? '',
         reportedAt: iso(row.reportedAt),
+        setupCodeExpiresAt: await openSetupCodeExpiry(id),
+        setupProblem: await setupCodeProblem(row.securityProfile),
+        releaseVersion: APP_VERSION,
         memberListAcceptedAt: iso(row.memberListAcceptedAt),
         heldMessages: parseHeldMessages(row.heldMessages) ?? [],
         heldMessagesAt: iso(row.heldMessagesAt),
         memberListCurrent: acceptedHash === memberListHash(members.map((m) => m.stationId)),
         versionCompatible: isCompatibleLocalControllerVersion(row.firmwareVersion),
-        compatibleRange: compatibleRangeText(),
+        minimumVersion: LOCAL_CONTROLLER_COMPATIBLE_RANGE.min,
         memberCount: members.length,
         members: members.map((m) => ({
           id: m.id,
@@ -699,6 +774,7 @@ export function localControllerRoutes(app: FastifyInstance): void {
           ocppProtocol: m.ocppProtocol,
           securityProfile: m.securityProfile,
           circuitId: m.circuitId,
+          stackLevelUnknown: withoutStackLevel.has(m.stationId),
         })),
         delegatedPanelId: panelRows[0]?.id ?? null,
         delegatedPanelName: panelRows[0]?.name ?? null,
@@ -837,8 +913,9 @@ export function localControllerRoutes(app: FastifyInstance): void {
             ERROR_CODES.STATION_NOT_FOUND,
           ]),
           409: errorWith('Station cannot join', [
+            ERROR_CODES.LOCAL_CONTROLLER_LIST_REFUSED,
             ERROR_CODES.LOCAL_CONTROLLER_MEMBER_INVALID,
-            ERROR_CODES.STATION_OFFLINE,
+            ERROR_CODES.LOCAL_CONTROLLER_OFFLINE,
           ]),
           502: errorWith('Station refused', [
             ERROR_CODES.OCPP_COMMAND_FAILED,
@@ -1150,7 +1227,7 @@ export function localControllerRoutes(app: FastifyInstance): void {
         tags: ['Stations'],
         summary: 'Update the local controller software',
         description:
-          'Sends a controller software update (UpdateFirmware on the controller own connection) with the controller image named by digest. The controller and its updater install only an image of their configured repository named by digest, and install once no member charges, or at once with installWhileCharging (customData com.evtivity.lc). A new image that does not pass its health check within 10 minutes is rolled back. Status reports arrive as FirmwareStatusNotification with the requestId. Not queued: an offline controller answers delivery unreachable. 400 VALIDATION_ERROR for an image not named by digest.',
+          'Sends a controller software update (UpdateFirmware on the controller own connection): imageReference, the controller image named by digest, for a controller that runs in a container, or releaseVersion for one installed from a package (installKind native), which installs only a release signed by EVtivity. The controller and its updater install only an image of their configured repository named by digest, and install once no member charges, or at once with installWhileCharging (customData com.evtivity.lc). A new image that does not pass its health check within 10 minutes is rolled back. Status reports arrive as FirmwareStatusNotification with the requestId. Not queued: an offline controller answers delivery unreachable. 400 VALIDATION_ERROR for an image not named by digest, or for the field that does not fit how the controller is installed; 409 LOCAL_CONTROLLER_VERSION_UNSUPPORTED when the releases have no package for its platform.',
         operationId: 'updateLocalControllerFirmware',
         security: [{ bearerAuth: [] }],
         params: zodSchema(idParams),
@@ -1162,6 +1239,9 @@ export function localControllerRoutes(app: FastifyInstance): void {
             ERROR_CODES.LOCAL_CONTROLLER_DISABLED,
           ]),
           404: notFoundError,
+          409: errorWith('No release package for the platform of the controller', [
+            ERROR_CODES.LOCAL_CONTROLLER_VERSION_UNSUPPORTED,
+          ]),
         },
       },
     },
@@ -1173,6 +1253,68 @@ export function localControllerRoutes(app: FastifyInstance): void {
         return;
       }
       return requestLocalControllerUpdate(id, body, ctxOf(request));
+    },
+  );
+
+  app.post(
+    '/local-controllers/:id/setup-code',
+    {
+      onRequest: [authorize('stations:write', 'settings.stationConfig:write')],
+      schema: {
+        tags: ['Stations'],
+        summary: 'Create the setup code of a local controller',
+        description:
+          'Makes a one-time code, valid for 24 hours, that the Local Controller installer exchanges for the settings of this controller and a new password. An earlier code stops working. The code is returned once. Needs a signed-in session: an API key answers 403 SESSION_REQUIRED.',
+        operationId: 'createLocalControllerSetupCode',
+        security: [{ bearerAuth: [] }],
+        params: zodSchema(idParams),
+        response: {
+          201: itemResponse(setupCodeResult),
+          403: errorWith('API key', [ERROR_CODES.SESSION_REQUIRED]),
+          404: notFoundError,
+          409: errorWith('Setup codes are not available for this controller', [
+            ERROR_CODES.LOCAL_CONTROLLER_SETUP_UNAVAILABLE,
+          ]),
+        },
+      },
+    },
+    async (request, reply) => {
+      const { id } = request.params as z.infer<typeof idParams>;
+      if ((await controllerSite(request, id)) == null) {
+        await sendNotFound(reply);
+        return;
+      }
+      if (await refuseApiKey(request, reply)) return;
+      await reply.status(201).send(await createSetupCode(id, ctxOf(request)));
+    },
+  );
+
+  app.delete(
+    '/local-controllers/:id/setup-code',
+    {
+      onRequest: [authorize('stations:write', 'settings.stationConfig:write')],
+      schema: {
+        tags: ['Stations'],
+        summary: 'Revoke the open setup code of a local controller',
+        operationId: 'revokeLocalControllerSetupCode',
+        security: [{ bearerAuth: [] }],
+        params: zodSchema(idParams),
+        response: {
+          200: successResponse,
+          403: errorWith('API key', [ERROR_CODES.SESSION_REQUIRED]),
+          404: notFoundError,
+        },
+      },
+    },
+    async (request, reply) => {
+      const { id } = request.params as z.infer<typeof idParams>;
+      if ((await controllerSite(request, id)) == null) {
+        await sendNotFound(reply);
+        return;
+      }
+      if (await refuseApiKey(request, reply)) return;
+      await revokeSetupCode(id, ctxOf(request));
+      return { success: true };
     },
   );
 

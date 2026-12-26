@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
@@ -6,12 +6,25 @@ import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/re
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
 
-const { getMock, patchMock, putMock, permissions } = vi.hoisted(() => ({
+const { getMock, patchMock, putMock, permissions, placeSpy } = vi.hoisted(() => ({
   getMock: vi.fn(),
   patchMock: vi.fn(),
   putMock: vi.fn(),
   permissions: new Set<string>(['sites:write']),
+  placeSpy: vi.fn(),
 }));
+
+// The real placement, recorded: the summary reads the lot of the site's region.
+vi.mock('@evtivity/lib/site-layout', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@evtivity/lib/site-layout')>();
+  return {
+    ...actual,
+    placePowerEquipment: (...args: Parameters<typeof actual.placePowerEquipment>) => {
+      placeSpy(...args);
+      return actual.placePowerEquipment(...args);
+    },
+  };
+});
 
 vi.mock('@/lib/auth', async () => {
   const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
@@ -47,10 +60,12 @@ vi.mock('@/components/GoogleMapPicker', () => ({ GoogleMapPicker: () => null }))
 vi.mock('@/components/ai/usage/SiteAiCard', () => ({ SiteAiCard: () => null }));
 vi.mock('@/lib/timezone', () => ({
   TIMEZONE_OPTIONS: [],
+  useUserTimezone: () => 'UTC',
   formatDateTime: (value: string) => `date:${value}`,
 }));
 
 import { Tabs } from '@/components/ui/tabs';
+import { siteDimensions } from '@evtivity/lib/site-region';
 import type { SiteLayoutSettings } from '@evtivity/lib/site-layout';
 import { SiteDetailsTab, type SiteDetailsTabProps } from '../site/SiteDetailsTab';
 
@@ -259,6 +274,15 @@ describe('SiteDetailsTab site type and layout summary', () => {
     expect(link.getAttribute('href')).toBe('/sites/sit_1?tab=layout');
   });
 
+  it('places the equipment on the lot of the site region: German stalls in Germany, US elsewhere', () => {
+    renderTab({ ...SITE, country: 'DE', layoutSettings: BASE, powerEquipment: EQUIPMENT });
+    expect(placeSpy.mock.lastCall?.[3]).toMatchObject(siteDimensions('de'));
+    expect(siteDimensions('de').spotWidthM).not.toBe(siteDimensions('us').spotWidthM);
+    cleanup();
+    renderTab({ ...SITE, country: 'US', layoutSettings: BASE, powerEquipment: EQUIPMENT });
+    expect(placeSpy.mock.lastCall?.[3]).toMatchObject(siteDimensions('us'));
+  });
+
   it('summarizes the lot without equipment when the site carries none (no loadManagement:read)', () => {
     renderTab({ ...SITE, layoutSettings: BASE });
     const link = screen.getByTestId('site-layout-summary');
@@ -298,6 +322,30 @@ describe('SiteDetailsTab site type and layout summary', () => {
   it('defaults a site that never saved a layout to a parking lot of 2 x 10 spots', () => {
     renderTab();
     expect(screen.getByTestId('site-layout-summary').textContent).toContain('"rows":2,"spots":10');
+  });
+
+  it('shows the site type of a saved layout with a link to the layout designer, and never sends one', async () => {
+    renderTab({
+      ...SITE,
+      layoutSettings: BASE,
+      powerEquipment: EQUIPMENT,
+      layoutDesignType: 'multifamily',
+    });
+    expect(screen.getByText('layoutDesigner.siteTypes.multifamily')).toBeTruthy();
+    expect(screen.queryByTestId('charger-placement-value')).toBeNull();
+    fireEvent.click(screen.getByText('common.edit'));
+    expect(screen.queryByLabelText('sites.layoutSettings.siteType')).toBeNull();
+    expect(
+      screen
+        .getByRole('link', { name: 'sites.layoutSettings.changeInDesigner' })
+        .getAttribute('href'),
+    ).toBe('/sites/sit_1?tab=layout');
+    fireEvent.submit(screen.getByLabelText('common.name').closest('form') as HTMLFormElement);
+    await waitFor(() => {
+      expect(patchMock).toHaveBeenCalledTimes(1);
+    });
+    expect(patchMock.mock.calls[0]?.[1]).not.toHaveProperty('siteType');
+    expect(patchMock.mock.calls[0]?.[1]).not.toHaveProperty('chargerPlacement');
   });
 
   it('sends the site type only when it changed', async () => {

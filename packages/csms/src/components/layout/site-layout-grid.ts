@@ -1,8 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The parking lot geometry of the 3D site layout, without three.js so it can
-// be unit tested. Spot (col, row) is grid slot (col, row) of the 2D board
+// be unit tested. Spot (col, row) is grid slot (col, row) of the layout grid
 // (@evtivity/lib/site-layout), so both views read and write the same stored
 // positions. Lot coordinates are meters anchored at the front left corner of
 // spot (0, 0): columns run along x, rows along z, a row is the spot depth plus
@@ -26,43 +26,72 @@
 // (row 1), each slot's station where `depotSlotPlacement` puts it.
 
 import {
-  chargerMountingOf,
-  depotLayout,
-  depotSlotPlacement,
   type DepotLayout,
   freeFootprint,
-  freeSpotsExtent,
   freeToSite,
-  snapFreePlacement,
   type FreePlacement,
-  layoutFacingOf,
-  layoutRowLengths,
-  siteTypeOf,
-  STANDARD_DIMENSIONS,
-  type ChargerMounting,
-  type FreeSpotType,
   type LayoutBay,
-  type LayoutShape,
   type SiteType,
-  parkingChargerOnIsland,
-  parkingChargersAtBack,
-  parkingChargerZ,
-  parkingHeadStrip,
-  parkingRowGap,
-  parkingRowZ,
   CHARGER_BEHIND_STALL_HEAD_M,
   WHEEL_STOP,
 } from '@evtivity/lib/site-layout';
 import type { StationDisplayState } from '@/lib/station-display-state';
+import {
+  BAY_STATION_Z,
+  CURB_M,
+  FACADE_Z,
+  SIDEWALK_M,
+  bayToWorld,
+  buildingBox,
+  chargerBehindStallHead,
+  chargerOnIsland,
+  chargersAtBack,
+  type Box,
+  type Lot,
+  type Point,
+} from '@evtivity/lib/site-layout-generate';
 
-/** How far into its spot a station stands, from the front edge, in meters. */
-export const BAY_STATION_Z = 0.9;
+// The part the server draws with too (`packages/lib/src/site-layout-generate/lot.ts`).
+export {
+  BAY_STATION_Z,
+  CURB_M,
+  SIDEWALK_M,
+  CURB_POST_BACK_M,
+  CURB_POST_IN_M,
+  US_LOT_DIMENSIONS,
+  depotStationPlacement,
+  lotOf,
+  isSpot,
+  chargersAtBack,
+  rowFrontZ,
+  parkingRowGaps,
+  chargerOnIsland,
+  bayTurn,
+  bayToWorld,
+  spotRect,
+  FACADE_Z,
+  BUILDING_DEPTH_M,
+  BUILDING_HEIGHT_M,
+  BUILDING_RIGHT_M,
+  BUILDING_LEFT_M,
+  wallMounted,
+  chargerBehindStallHead,
+  stationBackShift,
+  buildingBox,
+  type LotDimensions,
+  type Lot,
+  type Point,
+  type RowGap,
+  type Box,
+} from '@evtivity/lib/site-layout-generate';
 /** The painted gap at the front and back of each spot line, in meters. */
 export const BAY_LINE_GAP = 0.7;
+/** A US stall line, 4 in (common US practice, no source); a region's own: `RegionProfile.lineWidthM`. */
+export const STALL_LINE_M = 0.1;
 
 /**
- * The camera never comes nearer than this, in meters (owner decision
- * 2026-11-09: 1 m, close enough to read a connector face, an EVSE plate and
+ * The camera never comes nearer than this, in meters (1 m, close enough to read a connector
+ * face, an EVSE plate and
  * an RFID pad; it was 3 m from 2026-11-02). The eye height floor
  * (`MIN_CAMERA_HEIGHT`) still holds, so the camera comes this close only to
  * a point at about charger height (zoom at the pointer, `zoomTowardPoint`).
@@ -84,286 +113,8 @@ export const MAX_DISTANCE_MIN = 160;
 /** Grass the camera may pan over around everything on the site, in meters. */
 export const PAN_MARGIN = 30;
 
-/** The width of the curb strip around the lot and along a street, in meters. */
-export const CURB_M = 0.3;
-/** A sidewalk: between the front curb and the building of an office or retail site, and along each side of a street, in meters. */
-export const SIDEWALK_M = 2.4;
-/** How far behind the curb a curbside charger post stands, on the sidewalk, in meters. */
-export const CURB_POST_BACK_M = 0.45;
-/** How far from the front end of its parallel spot a curbside charger post stands, in meters. */
-export const CURB_POST_IN_M = 0.6;
-
-export interface Lot {
-  siteType: SiteType;
-  /** Spots in each row (`layoutRowLengths`): a street has the left curb (row 0) and the right curb (row 1). */
-  rowLengths: readonly number[];
-  /** Spots in the longest row. */
-  cols: number;
-  /** Rows of spots. */
-  rows: number;
-  /** Spot width along the rows (a parallel spot: its length along the curb), in meters. */
-  spotW: number;
-  /** Spot depth across the rows (a parallel spot: the parking lane), in meters. */
-  spotD: number;
-  /** The drive aisle after a row (a street: its travel lanes), in meters. */
-  lane: number;
-  /** Spot depth plus lane: the distance between two rows. */
-  pitch: number;
-  /** The paved area: the lot, the row and its aisle, or the street from curb to curb. */
-  width: number;
-  depth: number;
-  /** The facing as a rotation about the vertical axis, in radians (clockwise from above). */
-  facing: number;
-  /** Office or retail: wall boxes on the facade or posts at the spots. */
-  mounting: ChargerMounting;
-  /** Depot: the yard, its bays, lanes and roads (null on the other site types). */
-  depot: DepotLayout | null;
-}
-
-/** The layout shape of a depot lot (its bus bays and truck lanes are its row lengths). */
-function depotShape(lot: Lot): LayoutShape {
-  return {
-    siteType: 'depot',
-    spotsPerRow: 1,
-    rows: 1,
-    facingDeg: 0,
-    busBays: lot.rowLengths[0] ?? 0,
-    truckLanes: lot.rowLengths[1] ?? 0,
-  };
-}
-
-/** Where the station of a depot slot stands and its spot type (`depotSlotPlacement`). */
-export function depotStationPlacement(bay: LayoutBay, lot: Lot): FreePlacement {
-  return depotSlotPlacement(bay, depotShape(lot));
-}
-
-/**
- * The geometry of a site's layout in standard real dimensions
- * (`STANDARD_DIMENSIONS`): a parking lot of `rows` rows with a drive aisle
- * between each two; an office or retail site's one row along the building,
- * with the drive aisle in front of it; a street of two parallel parking lanes
- * (the left and right curb) around two travel lanes.
- */
-export function lotOf(settings: LayoutShape & { mounting?: ChargerMounting | undefined }): Lot {
-  const d = STANDARD_DIMENSIONS;
-  const siteType = siteTypeOf(settings);
-  const rowLengths = layoutRowLengths(settings);
-  const cols = Math.max(1, ...rowLengths);
-  const facing = -(layoutFacingOf(settings) * Math.PI) / 180;
-  const mounting = chargerMountingOf(settings);
-  if (siteType === 'depot') {
-    const depot = depotLayout(settings);
-    return {
-      siteType,
-      rowLengths,
-      cols,
-      rows: rowLengths.length,
-      spotW: d.spotWidthM,
-      spotD: d.spotDepthM,
-      lane: d.laneWidthM,
-      pitch: d.spotDepthM + d.laneWidthM,
-      width: depot.yard.maxX - depot.yard.minX,
-      depth: depot.yard.maxZ - depot.yard.minZ,
-      facing,
-      mounting,
-      depot,
-    };
-  }
-  if (siteType === 'curbside') {
-    const spotD = d.parallelSpotWidthM;
-    const lane = 2 * d.travelLaneM;
-    return {
-      siteType,
-      rowLengths,
-      cols,
-      rows: rowLengths.length,
-      spotW: d.parallelSpotLengthM,
-      spotD,
-      lane,
-      pitch: spotD + lane,
-      width: cols * d.parallelSpotLengthM,
-      depth: 2 * spotD + lane,
-      facing,
-      mounting,
-      depot: null,
-    };
-  }
-  const rows = rowLengths.length;
-  return {
-    siteType,
-    rowLengths,
-    cols,
-    rows,
-    spotW: d.spotWidthM,
-    spotD: d.spotDepthM,
-    lane: d.laneWidthM,
-    pitch: d.spotDepthM + d.laneWidthM,
-    width: cols * d.spotWidthM,
-    // An office or retail row has its drive aisle in front of it.
-    depth:
-      siteType === 'office_retail'
-        ? d.spotDepthM + d.laneWidthM
-        : parkingRowZ(rows - 1, rows) + d.spotDepthM,
-    facing,
-    mounting,
-    depot: null,
-  };
-}
-
-export interface Point {
-  x: number;
-  z: number;
-}
-
-/** Whether a slot is a spot of the layout. */
-export function isSpot(bay: LayoutBay, lot: Lot): boolean {
-  return bay.row >= 0 && bay.col >= 0 && bay.col < (lot.rowLengths[bay.row] ?? 0);
-}
-
-/**
- * Whether the chargers of a row stand at its back edge (larger z) and face
- * the lane before it, instead of standing at its front edge and facing the
- * lane after it. A parking lot pairs its rows around the lanes: every odd
- * row, and an odd last row, is turned. A street turns its right curb (row
- * 1). An office or retail row and a row outside the layout (a station on the
- * grass) are not.
- */
-export function chargersAtBack(row: number, lot: Lot): boolean {
-  if (lot.siteType === 'curbside') return row === 1;
-  if (lot.siteType === 'office_retail' || lot.siteType === 'depot') return false;
-  return parkingChargersAtBack(row, lot.rows);
-}
-
-/**
- * The front edge of a row across the rows, in lot meters: a parking lot's
- * rows with an aisle between rows facing each other and a center island
- * between rows back to back (`parkingRowZ`); the other types one pitch apart.
- */
-export function rowFrontZ(row: number, lot: Lot): number {
-  return lot.siteType === 'parking_lot' ? parkingRowZ(row, lot.rows) : lot.pitch * row;
-}
-
-/** A stretch between two rows of a parking lot: a drive aisle or a curbed center island. */
-export interface RowGap {
-  kind: 'aisle' | 'island';
-  /** Its front and back edge across the rows, in lot meters. */
-  minZ: number;
-  maxZ: number;
-}
-
-/**
- * The aisles and islands between the rows of a parking lot (none on the other
- * site types). A charger strip at the head of a row (`parkingHeadStrip`) is an
- * island of its own before the aisle.
- */
-export function parkingRowGaps(lot: Lot): RowGap[] {
-  if (lot.siteType !== 'parking_lot') return [];
-  const gaps: RowGap[] = [];
-  for (let r = 0; r + 1 < lot.rows; r++) {
-    let minZ = parkingRowZ(r, lot.rows) + lot.spotD;
-    if (parkingHeadStrip(r, lot.rows)) {
-      const strip = STANDARD_DIMENSIONS.islandWidthM;
-      gaps.push({ kind: 'island', minZ, maxZ: minZ + strip });
-      minZ += strip;
-    }
-    gaps.push({ kind: parkingRowGap(r, lot.rows), minZ, maxZ: parkingRowZ(r + 1, lot.rows) });
-  }
-  return gaps;
-}
-
-/** Whether the chargers of a row stand on a parking lot's center island. */
-export function chargerOnIsland(bay: LayoutBay, lot: Lot): boolean {
-  return (
-    lot.siteType === 'parking_lot' && isSpot(bay, lot) && parkingChargerOnIsland(bay.row, lot.rows)
-  );
-}
-
-/**
- * The turn of a station in a spot about the vertical axis, in radians: 0 when
- * its front (screen, connectors, the bay with its car) faces +z, a half turn
- * for a row whose chargers stand at its back edge.
- */
-export function bayTurn(bay: LayoutBay, lot: Lot): number {
-  return chargersAtBack(bay.row, lot) ? Math.PI : 0;
-}
-
-/**
- * Where a station in a spot stands, in lot coordinates. A parking lot or an
- * office or retail row: at the curb side of its row. A street: on the
- * sidewalk behind the curb, near the front end of its parallel spot (the left
- * curb faces +z, the right curb is turned). A slot outside the layout stands
- * on the grass past it.
- */
-export function bayToWorld(bay: LayoutBay, lot: Lot): Point {
-  if (lot.siteType === 'depot') {
-    const p = depotStationPlacement(bay, lot);
-    return { x: p.x, z: p.z };
-  }
-  if (lot.siteType === 'curbside') {
-    if (bay.row === 0)
-      return { x: lot.spotW * bay.col + CURB_POST_IN_M, z: -(CURB_M + CURB_POST_BACK_M) };
-    if (bay.row === 1) {
-      return {
-        x: lot.spotW * (bay.col + 1) - CURB_POST_IN_M,
-        z: lot.depth + CURB_M + CURB_POST_BACK_M,
-      };
-    }
-    return {
-      x: lot.spotW * (bay.col + 0.5),
-      z: lot.depth + CURB_M + SIDEWALK_M + 3 + (bay.row - 2) * 4,
-    };
-  }
-  const x = lot.spotW * (bay.col + 0.5);
-  // A parking lot charger stands on the center island of rows back to back.
-  if (lot.siteType === 'parking_lot') return { x, z: parkingChargerZ(bay.row, lot.rows) };
-  const intoRow = chargersAtBack(bay.row, lot) ? lot.spotD - BAY_STATION_Z : BAY_STATION_Z;
-  return { x, z: lot.pitch * bay.row + intoRow };
-}
-
-/** The ground of a spot, in lot coordinates: a perpendicular spot of a row, or a parallel spot of a parking lane. */
-export function spotRect(bay: LayoutBay, lot: Lot): Box {
-  if (lot.depot != null) {
-    const r = bay.row === 0 ? lot.depot.bays[bay.col] : lot.depot.lanes[bay.col];
-    if (r != null) return { ...r };
-  }
-  const minX = lot.spotW * bay.col;
-  const minZ =
-    lot.siteType === 'curbside'
-      ? bay.row === 0
-        ? 0
-        : lot.depth - lot.spotD
-      : rowFrontZ(bay.row, lot);
-  return { minX, maxX: minX + lot.spotW, minZ, maxZ: minZ + lot.spotD };
-}
-
 /** How far behind the charger the load management link ends, in meters. */
 export const STATION_BACK_OFFSET = 0.45;
-
-/** The building front (facade) of an office or retail site, in lot z: past the curb and sidewalk. */
-export const FACADE_Z = -(CURB_M + SIDEWALK_M);
-/** Depth and height of the building, in meters. */
-export const BUILDING_DEPTH_M = 16;
-export const BUILDING_HEIGHT_M = 8;
-/** Building past the right end of the row (the entrance stands there), in meters. */
-export const BUILDING_RIGHT_M = 9;
-/** Building past the left end of the row, in meters. */
-export const BUILDING_LEFT_M = 6;
-
-/**
- * Whether a station is a wall box on the building facade: an AC charger in
- * the row of an office or retail site that mounts its chargers on the wall.
- * DC chargers, stall posts, stations off the row and every other site type
- * stand at the curb.
- */
-export function wallMounted(bay: LayoutBay, lot: Lot, kind: 'ac' | 'dc'): boolean {
-  return (
-    lot.siteType === 'office_retail' &&
-    lot.mounting === 'wall' &&
-    kind === 'ac' &&
-    bay.row === 0 &&
-    isSpot(bay, lot)
-  );
-}
 
 /**
  * How far in front of the facade line a wall sign's back sits, in meters: on
@@ -389,54 +140,9 @@ export function wallBoxOffset(): number {
 /** The front edge of an AC pedestal's concrete pad (1.0 by 0.9 m, centered on the charger), in the station's own z. */
 export const AC_PAD_FRONT_Z = 0.45;
 
-/**
- * Whether a station that would stand in the head of its spot stands behind
- * the stall head line instead (`CHARGER_BEHIND_STALL_HEAD_M`): an AC pedestal
- * in a spot of a parking lot row whose charger edge is the lot edge (a Lot
- * Edge row, the first and last row of Islands), behind the curb strip, or of
- * an office or retail row with stall mounting, on the sidewalk (ChargePoint
- * CPF50 site design guide: the station "against the curb between spaces").
- * The stall keeps its full depth and its wheel stop the 2 ft setback from the
- * stall head (`WHEEL_STOP`). A DC dispenser keeps its place in the head of
- * its spot, behind its bollards; a wall box hangs on the facade; an island
- * charger already stands behind its curb, and so does a charger of the next
- * to last row of an odd lot, on the charger strip at its head
- * (`parkingHeadStrip`).
- */
-export function chargerBehindStallHead(
-  bay: LayoutBay,
-  lot: Lot,
-  kind: 'ac' | 'dc',
-  wall: boolean,
-): boolean {
-  if (kind !== 'ac' || wall || !isSpot(bay, lot)) return false;
-  if (lot.siteType === 'office_retail') return true;
-  if (lot.siteType !== 'parking_lot' || chargerOnIsland(bay, lot)) return false;
-  const front = rowFrontZ(bay.row, lot);
-  const head = chargersAtBack(bay.row, lot) ? front + lot.spotD : front;
-  return head <= 1e-6 || head >= lot.depth - 1e-6;
-}
-
 /** Whether a station's charger stands behind a curb at the head of its spot: on an island, or behind the lot edge or a sidewalk curb (`chargerBehindStallHead`). */
 export function chargerAtCurb(bay: LayoutBay, lot: Lot, kind: 'ac' | 'dc', wall: boolean): boolean {
   return chargerOnIsland(bay, lot) || chargerBehindStallHead(bay, lot, kind, wall);
-}
-
-/**
- * How far behind its spot point (`bayToWorld`) a station stands, in its own
- * z (toward its curb): from `BAY_STATION_Z` into the spot to
- * `CHARGER_BEHIND_STALL_HEAD_M` behind the stall head for a station behind
- * the head (`chargerBehindStallHead`), else 0.
- */
-export function stationBackShift(
-  bay: LayoutBay,
-  lot: Lot,
-  kind: 'ac' | 'dc',
-  wall: boolean,
-): number {
-  return chargerBehindStallHead(bay, lot, kind, wall)
-    ? BAY_STATION_Z + CHARGER_BEHIND_STALL_HEAD_M
-    : 0;
 }
 
 /**
@@ -449,22 +155,30 @@ export function stationBackShift(
  */
 export type WheelStopMount = 'curb' | 'wall';
 
-/**
- * Whether a station's spots get wheel stops, and measured from what
- * (`WHEEL_STOP`): AC stations in a spot of a parking lot or an office or
- * retail row and the car spots of an AC station on a custom site. DC chargers
- * keep their bollards; parallel spots along a curb and depot bays and lanes
- * get none; a station off the layout (on the grass) has no spot.
- */
-export function wheelStopMount(input: {
+/** What decides a station's stall head and wheel stops (`stallHeadMount`, `wheelStopMount`). */
+export interface StallHeadInput {
   siteType: SiteType;
   kind: 'ac' | 'dc';
   wall: boolean;
   onSpot: boolean;
   /** A custom site station with bus bays or truck lanes. */
   largeSpot: boolean;
-}): WheelStopMount | null {
-  if (input.kind !== 'ac' || input.largeSpot) return null;
+  /** The lot's region puts DC dispensers behind the stall head (`LotDimensions.dcBehindStallHead`). */
+  dcBehindStallHead?: boolean | undefined;
+}
+
+/**
+ * Where the stall head of a station's spots is measured from, or null where
+ * the station has no such stall: AC stations in a spot of a parking lot or an
+ * office or retail row and the car spots of an AC station on a custom site,
+ * and DC dispensers there too where the region stands them behind the stall
+ * head. Other DC chargers keep their bollards; parallel spots along a curb and
+ * depot bays and lanes have none; a station off the layout (on the grass) has
+ * no spot.
+ */
+export function stallHeadMount(input: StallHeadInput): WheelStopMount | null {
+  if (input.largeSpot) return null;
+  if (input.kind === 'dc' && input.dcBehindStallHead !== true) return null;
   switch (input.siteType) {
     case 'custom':
       return 'curb';
@@ -475,6 +189,20 @@ export function wheelStopMount(input: {
     default:
       return null;
   }
+}
+
+/**
+ * Whether a station's spots get wheel stops, and measured from what
+ * (`WHEEL_STOP`): the AC stalls of `stallHeadMount` in a region with wheel
+ * stops (`LotDimensions.wheelStops`, the US). DC chargers never get one
+ * (wheel stops and bollards are not combined); Germany and the EU have none,
+ * the curb stops the car (`carFrontAtCurb`).
+ */
+export function wheelStopMount(
+  input: StallHeadInput & { wheelStops?: boolean | undefined },
+): WheelStopMount | null {
+  if (input.wheelStops === false || input.kind !== 'ac') return null;
+  return stallHeadMount(input);
 }
 
 /**
@@ -545,6 +273,19 @@ export function carTailAtStop(
 }
 
 /**
+ * Where the end toward the charger of a car parked at a curb without a wheel
+ * stop stands, in the station's own z: at the stall head line, the curb, nose
+ * in or backed in. EAR 23 (FGSV 283, 2023) 3.4.2 counts the 0.70 m overhang
+ * strip in the 5.20 m stall and makes the curb the stop, so the car's body
+ * overhangs that strip up to the curb and never reaches past the stall
+ * (derived: the body ends at the stall head line, the chargers, guards and
+ * sign posts stand behind it).
+ */
+export function carFrontAtCurb(mount: WheelStopMount): number {
+  return stallHeadZ(mount);
+}
+
+/**
  * The back of a station in a spot (where its load management link ends), in
  * lot coordinates: behind the charger on the curb side of its row, the
  * charger `backShift` behind its spot point (`stationBackShift`).
@@ -553,20 +294,6 @@ export function stationBackPoint(bay: LayoutBay, lot: Lot, backShift = 0): Point
   const p = bayToWorld(bay, lot);
   const sign = chargersAtBack(bay.row, lot) ? 1 : -1;
   return { x: p.x, z: p.z + sign * (STATION_BACK_OFFSET + backShift) };
-}
-
-/**
- * The building of an office or retail site, in lot coordinates: along the
- * front edge of the row past the sidewalk, wider than the row on both sides
- * (the entrance is on the right part).
- */
-export function buildingBox(lot: Lot): Box {
-  return {
-    minX: -BUILDING_LEFT_M,
-    maxX: lot.width + BUILDING_RIGHT_M,
-    minZ: FACADE_Z - BUILDING_DEPTH_M,
-    maxZ: FACADE_Z,
-  };
 }
 
 /**
@@ -633,9 +360,9 @@ export function depotLinkGround(depot: DepotLayout): Box {
  * (reduced motion).
  */
 export function chargingGlowLevel(timeS: number | null): { intensity: number; halo: number } {
-  if (timeS == null) return { intensity: 1.3, halo: 0.3 };
+  if (timeS == null) return { intensity: 1, halo: 0.3 };
   const wave = 0.5 + 0.5 * Math.sin(timeS * 2.4);
-  return { intensity: 0.8 + 0.9 * wave, halo: 0.14 + 0.26 * wave };
+  return { intensity: 0.52 + 0.48 * wave, halo: 0.14 + 0.26 * wave };
 }
 
 /**
@@ -643,14 +370,14 @@ export function chargingGlowLevel(timeS: number | null): { intensity: number; ha
  * a second), or steady and bright without motion (`null`, prefers-reduced-motion).
  */
 export function faultLightLevel(timeS: number | null): number {
-  if (timeS == null) return 0.9;
+  if (timeS == null) return 1;
   const wave = Math.max(0, Math.sin(timeS * 6.3));
-  return 0.1 + 1.6 * wave;
+  return Math.min(1, 0.1 + 1.6 * wave);
 }
 
 /**
  * The overhead badges (state markers and driver avatars) are world-size
- * within a clamp (owner decision 2026-11-01): `worldM` across in the scene,
+ * within a clamp: `worldM` across in the scene,
  * so they shrink with the site as the camera moves away, never larger on
  * screen than their full size up close (`markerPx`, `avatarPx`, the sizes
  * they had before) and never smaller than a readable minimum (`minMarkerPx`,
@@ -671,7 +398,7 @@ export const OVERHEAD_BADGE = {
  * The hit area of an overhead badge drawn at `fullPx` and shown at `scale`,
  * in the badge's own (unscaled) px: never less than `OVERHEAD_BADGE.minHitPx`
  * on screen, so a badge scaled down far away still takes a 24 px hover and
- * click (owner report 2026-11-01).
+ * click.
  */
 export function overheadHitPx(scale: number, fullPx: number): number {
   if (!(scale > 0)) return fullPx;
@@ -750,78 +477,6 @@ export function stationLabelInRange(
   return distance <= Math.max(40, viewDistance * 1.4);
 }
 
-/**
- * The spot under a lot point: the nearest spot of the layout (a row with no
- * spots, such as an empty curb, is never chosen). Null when the layout has
- * no spot.
- */
-export function worldToBay(x: number, z: number, lot: Lot): LayoutBay | null {
-  let best: LayoutBay | null = null;
-  let bestDistance = Infinity;
-  if (lot.siteType === 'depot') {
-    // The bay or lane whose ground is nearest the point.
-    for (let row = 0; row < lot.rows; row++) {
-      for (let col = 0; col < (lot.rowLengths[row] ?? 0); col++) {
-        const r = spotRect({ col, row }, lot);
-        const dx = x < r.minX ? r.minX - x : x > r.maxX ? x - r.maxX : 0;
-        const dz = z < r.minZ ? r.minZ - z : z > r.maxZ ? z - r.maxZ : 0;
-        const d = dx * dx + dz * dz;
-        if (d < bestDistance) {
-          best = { col, row };
-          bestDistance = d;
-        }
-      }
-    }
-    return best;
-  }
-  for (let row = 0; row < lot.rows; row++) {
-    const n = lot.rowLengths[row] ?? 0;
-    if (n === 0) continue;
-    const r = spotRect({ col: 0, row }, lot);
-    const dz = z < r.minZ ? r.minZ - z : z > r.maxZ ? z - r.maxZ : 0;
-    const col = Math.min(n - 1, Math.max(0, Math.floor(x / lot.spotW)));
-    const c = spotRect({ col, row }, lot);
-    const dx = x < c.minX ? c.minX - x : x > c.maxX ? x - c.maxX : 0;
-    const d = dx * dx + dz * dz;
-    if (d < bestDistance) {
-      best = { col, row };
-      bestDistance = d;
-    }
-  }
-  return best;
-}
-
-/** Clamps a dragged station's point to the station points of the spots of the layout. */
-export function clampToLot(x: number, z: number, lot: Lot): Point {
-  let minX = Infinity;
-  let maxX = -Infinity;
-  let minZ = Infinity;
-  let maxZ = -Infinity;
-  for (let row = 0; row < lot.rows; row++) {
-    const n = lot.rowLengths[row] ?? 0;
-    if (n === 0) continue;
-    for (const col of [0, n - 1]) {
-      const p = bayToWorld({ col, row }, lot);
-      minX = Math.min(minX, p.x);
-      maxX = Math.max(maxX, p.x);
-      minZ = Math.min(minZ, p.z);
-      maxZ = Math.max(maxZ, p.z);
-    }
-  }
-  if (!Number.isFinite(minX)) return { x, z };
-  return {
-    x: Math.min(maxX, Math.max(minX, x)),
-    z: Math.min(maxZ, Math.max(minZ, z)),
-  };
-}
-
-export interface Box {
-  minX: number;
-  maxX: number;
-  minZ: number;
-  maxZ: number;
-}
-
 /** The ground of the site type plus every point outside it (stations on the grass, transformers), with a small border. */
 export function sceneBox(lot: Lot, points: readonly Point[]): Box {
   let { minX, maxX, minZ, maxZ } = layoutGroundBox(lot);
@@ -865,6 +520,13 @@ function frameDistance(box: Box, aspect: number): number {
   const forWidth = w / 2 / Math.tan(hHalf);
   const forDepth = (d * 0.62) / 2 / Math.tan(vHalf);
   return Math.max(forWidth, forDepth) * 1.18 + 4;
+}
+
+/** How far the camera stands for the 2D plan view to show a whole box from straight above. */
+export function planFrameDistance(box: Box, aspect: number): number {
+  const w = box.maxX - box.minX + 4;
+  const d = box.maxZ - box.minZ + 4;
+  return (Math.max(w / aspect, d) / 2 / Math.tan(((CAMERA_FOV / 2) * Math.PI) / 180)) * 1.05;
 }
 
 /**
@@ -1008,6 +670,7 @@ export function stationProp(state: StationDisplayState, pluggedIn = false): Stat
   if (pluggedIn) return 'car';
   switch (state) {
     case 'charging':
+    case 'ev_connected':
       return 'car';
     case 'maintenance':
       return 'cone';
@@ -1051,6 +714,7 @@ export function logoFit(
 export type ChargerLogoModel =
   | 'dc'
   | 'ac'
+  | 'ac_socket'
   | 'truck_mcs'
   | 'bus_dispenser'
   | 'pantograph_down'
@@ -1069,23 +733,20 @@ export type ChargerLogoModel =
  * `facing` is the side the logo shows on (-1 back, +1 front): the front for a
  * wall box and the pantograph control module (both backs are covered).
  */
-export const CHARGER_LOGO_PANELS: Readonly<
-  Record<
-    ChargerLogoModel,
-    {
-      width: number;
-      height: number;
-      x: number;
-      y: number;
-      z: number;
-      facing: -1 | 1;
-      /** A side face: the panel turned this far about y (radians) around the model center the scene passes. */
-      turn?: number;
-    }
-  >
-> = {
+export interface LogoPanelSpec {
+  width: number;
+  height: number;
+  x: number;
+  y: number;
+  z: number;
+  facing: -1 | 1;
+  /** A side face: the panel turned this far about y (radians) around the model center the scene passes. */
+  turn?: number;
+}
+
+export const CHARGER_LOGO_PANELS: Readonly<Record<ChargerLogoModel, LogoPanelSpec>> = {
   // Every plate stands on the flat part of its face with at least 2 cm left on
-  // each side (owner report 2026-11-01: the plates ran onto the rounded edges).
+  // each side (they once ran onto the rounded edges).
   // The DC dispenser back (DC_DISPENSER: 732 mm wide, its flat back 692 mm
   // between the 20 mm rounded edges): a plate in its upper part, inside the
   // back door seam.
@@ -1093,11 +754,14 @@ export const CHARGER_LOGO_PANELS: Readonly<
   // The pedestal head's flat back (CHARGER_LOGO_FACES.ac, the head 346 mm
   // wide): 0.2 of its 0.287 m flat width, so the plate never reaches the rounded corners.
   ac: { width: 0.2, height: 0.24, x: 0, y: 1.3, z: -0.1285, facing: -1 },
+  // The socket pedestal's flat back (CHARGER_LOGO_FACES.ac_socket, 353 mm wide):
+  // the AC plate in its upper part, under the rounded top.
+  ac_socket: { width: 0.2, height: 0.24, x: 0, y: 1.2, z: -0.111, facing: -1 },
   // The MCS dispenser back (0.62 m flat), upper part, clear of the island bollards.
   truck_mcs: { width: 0.52, height: 0.4, x: 0, y: 1.8, z: -0.22, facing: -1 },
   // The bus dispenser back beside its cable mast (x -0.09 to 0.09 m), inside the 0.74 m flat face.
   bus_dispenser: { width: 0.26, height: 0.26, x: 0.22, y: 1.6, z: -0.36, facing: -1 },
-  // The pantograph control module (owner decision 2026-11-02): its front keeps only the
+  // The pantograph control module: its front keeps only the
   // screen, card reader and status light, so the plate goes on its side facing the bay
   // entrance (-x, the gate end of the yard), in the module's own frame (`PANTOGRAPH_POLE_LOGO`, a test keeps the two equal).
   pantograph_down: {
@@ -1139,6 +803,8 @@ export const CHARGER_LOGO_FACES: Readonly<
 > = {
   dc: { width: 0.732, flatWidth: 0.692, minY: 0.08, maxY: 2.03, z: -0.374 },
   ac: { width: 0.346, flatWidth: 0.286, minY: 0.9, maxY: 1.47, z: -0.1225 },
+  // The socket pedestal body (`AC_SOCKET_PEDESTAL`, 0.03 m rounded edges) from its foot to its back top.
+  ac_socket: { width: 0.353, flatWidth: 0.293, minY: 0.04, maxY: 1.43, z: -0.105 },
   truck_mcs: { width: 0.81, flatWidth: 0.62, minY: 0.105, maxY: 2.335, z: -0.225 },
   bus_dispenser: { width: 0.93, flatWidth: 0.74, minY: 0.105, maxY: 2.435, z: -0.365 },
   // The side of the control module (`PANTOGRAPH_POLE.module`: 0.477 m deep, its
@@ -1215,27 +881,6 @@ export function alignmentGuides(moving: Point, others: readonly Point[]): Alignm
 }
 
 /**
- * The turn of a station toward the pointer while its rotation handle is
- * dragged: the handle stands in front of the station (its local +z), so the
- * turn is the angle from the station to the pointer, clockwise from above.
- * Snapped to 15 degrees unless `free` (Shift), then one decimal.
- */
-export function handleRotation(center: Point, pointer: Point, free: boolean): number {
-  // Local +z maps to (sin a, cos a) with a = -rotation (freeToSite).
-  const a = Math.atan2(pointer.x - center.x, pointer.z - center.z);
-  const deg = (-a * 180) / Math.PI;
-  return snapFreePlacement({ x: 0, z: 0, rotationDeg: deg }, { freeRotation: free }).rotationDeg;
-}
-
-/**
- * Where the rotation handle of a station stands, in its own frame: 1.6 m past
- * the back of its spots (6.2 m for car spots).
- */
-export function rotationHandleZ(spots: number, spotType: FreeSpotType = 'car'): number {
-  return Math.round((freeSpotsExtent(spots, spotType).back + 1.6) * 100) / 100;
-}
-
-/**
  * Fit to View on a narrow stage (a phone) for a wide site: the window of
  * `windowM` meters along the site's long axis that holds the most stations,
  * over the full depth, so the stations stay readable; the full site is one
@@ -1292,19 +937,30 @@ export const SCREEN_MESSAGE = {
   reader: { width: 0.1425, height: 0.081, canvas: { width: 256, height: 146 } },
 } as const;
 
-/**
- * The reach range a card reader's interface stays within, in meters above
- * the ground: 15 to 48 in (2010 ADA Standards for Accessible Design, 308.2
- * forward reach and 308.3 side reach, unobstructed).
- */
-export const READER_REACH_M = { min: 15 * 0.0254, max: 48 * 0.0254 } as const;
-
 /** How far above its mount point the reader's card interface sits (the model scaled 1.5), in meters. */
 export const READER_INTERFACE_ABOVE_MOUNT_M = 0.045;
 
 /**
- * A card reader of an AC wall box mounts on the facade above the box (owner
- * decision 2026-11-10), clear of the J hooks and cable turns beside it
+ * The reach range a reader's interface keeps, in meters above the surface in
+ * front of it (`RegionProfile.readerReachM`: US 15 to 48 in, Germany and the
+ * EU 0.85 to 1.05 m at the element centre).
+ */
+export interface ReaderReach {
+  min: number;
+  max: number;
+}
+
+/** Where a reader mounts on its charger and which way it faces: turned `turnY` about y from +z. */
+export interface ReaderMountPoint {
+  x: number;
+  y: number;
+  z: number;
+  turnY: number;
+}
+
+/**
+ * A card reader of an AC wall box mounts on the facade above the box,
+ * clear of the J hooks and cable turns beside it
  * (`WALL_BOX_HOOK`: from 0.31 m right of a one-port box's center, from
  * 0.435 m either side of a two-port box) and of its signs (a one-port box's
  * beside it at x -0.75, a two-port box's over it from 1.5 m,
@@ -1321,45 +977,124 @@ export const READER_INTERFACE_ABOVE_MOUNT_M = 0.045;
 export const WALL_READER = { mountY: 1.14, portX: 0.125, pitchM: 0.22 } as const;
 
 /**
+ * The reader layout of a reach range too narrow for the US positions
+ * (Germany and the EU: 0.85 to 1.05 m at the element centre, CIAG
+ * Leitfaden barrierefreie Ladeinfrastruktur 1.0 5.1.1.1; DIN SPEC 91504 850
+ * to 1050 mm in the 2025 Commission guideline, Table 3). Derived from the
+ * screen reader at the scene scale (132 x 88 mm times 1.5: 0.099 m half
+ * wide, its body 0.066 m above and below its interface, the chip slot lip
+ * 0.012 m under it):
+ * - DC dispenser: every reader in one row, its interface `dcAboveMinM` over
+ *   the low end (0.87 m), `dcPitchM` apart (one reader width plus 0.017 m),
+ *   connector readers at their side, under the RFID pad that moves to 0.01
+ *   m under the high end (`dcRfidPad`), its bottom 0.048 m over the row.
+ * - Wall box: beside the box at the middle of the range above the sidewalk
+ *   (the box's front leaves no room above it within reach): left of a
+ *   one-port box (its coil hangs right), `wallGapM` clear of the box's
+ *   mounting plate (half wide 0.125 m); outside the cable turns of a
+ *   two-port box (hook 0.585 m out, turns 0.15 m round it), each connector's
+ *   on its side.
+ * - Socket pedestal: on a side wall, centered in its depth (0.21 m, the
+ *   reader 0.198 m across), its interface at the middle of the range: the
+ *   front holds the sockets, their labels, the RFID pads, the lenses and the
+ *   screen. A connector's reader on its port's side, station-wide readers
+ *   right then left.
+ */
+export const NARROW_READER = {
+  readerHalfWidthM: 0.099,
+  dcAboveMinM: 0.02,
+  dcPitchM: 0.215,
+  wallGapM: 0.02,
+  wallOnePortX: 0.125 + 0.02 + 0.099,
+  wallTwoPortX: 0.585 + 0.15 + 0.02 + 0.099,
+  socketWallX: 0.353 / 2,
+} as const;
+
+/** Where the DC dispenser's US readers put their interfaces (connector and station-wide). */
+const DC_US_INTERFACES = [0.92, 0.72].map((y) => y + READER_INTERFACE_ABOVE_MOUNT_M);
+
+function within(reach: ReaderReach, y: number): boolean {
+  return y >= reach.min - 1e-9 && y <= reach.max + 1e-9;
+}
+
+/**
  * Where a card reader mounts on its charger, in the charger's own frame: the
  * point on the host surface its bracket stands on (the reader models stand
- * off it themselves). On the front of a DC dispenser (integrated, as
- * dispensers of the class offer it), a connector's reader under its side of
- * the screen and a station-wide one in the middle below; on the front of an
- * AC pedestal's column (0.233 m wide, so its readers stack, the first EVSE's
- * below the second's); on the facade above an AC wall box (`WALL_READER`).
- * Every card interface stays within `READER_REACH_M`.
+ * off it themselves) and its turn. On the front of a DC dispenser
+ * (integrated, as dispensers of the class offer it), a connector's reader
+ * under its side of the screen and a station-wide one in the middle below;
+ * on the front of an AC pedestal's column (0.233 m wide, so its readers
+ * stack, the first EVSE's below the second's); on the facade above an AC
+ * wall box (`WALL_READER`); on a side wall of a socket pedestal. Every card
+ * interface stays within `reach` (the region profile's `readerReachM`,
+ * measured from `floorM`, the sidewalk in front of a wall box): where the
+ * US positions leave it, `NARROW_READER`. A tethered AC pedestal keeps its
+ * US positions (no German or EU site draws one off the curb).
  */
 export function readerMount(
-  kind: 'dc' | 'ac',
+  kind: 'dc' | 'ac' | 'ac-socket',
   wall: boolean,
   side: -1 | 0 | 1,
   index: number,
   wallOffset: number,
-  wallPorts: 1 | 2 = 1,
-  count = 1,
-): { x: number; y: number; z: number } {
+  wallPorts: 1 | 2,
+  count: number,
+  reach: ReaderReach,
+  floorM = 0,
+): ReaderMountPoint {
+  const n = NARROW_READER;
+  const mid = (reach.min + reach.max) / 2 - READER_INTERFACE_ABOVE_MOUNT_M;
   if (kind === 'dc') {
     // The DC dispenser front fascia: 10 mm proud of the 0.34 m front (`DC_DISPENSER`).
-    return { x: side === 0 ? -index * 0.16 : side * 0.17, y: side === 0 ? 0.72 : 0.92, z: 0.35 };
+    if (DC_US_INTERFACES.every((y) => within(reach, y))) {
+      return {
+        x: side === 0 ? -index * 0.16 : side * 0.17,
+        y: side === 0 ? 0.72 : 0.92,
+        z: 0.35,
+        turnY: 0,
+      };
+    }
+    const x = side !== 0 ? side * n.dcPitchM : (index - (count - 1) / 2) * n.dcPitchM;
+    return {
+      x,
+      y: reach.min + n.dcAboveMinM - READER_INTERFACE_ABOVE_MOUNT_M,
+      z: 0.35,
+      turnY: 0,
+    };
+  }
+  if (kind === 'ac-socket') {
+    const wallSide = side !== 0 ? side : index % 2 === 0 ? 1 : -1;
+    return { x: wallSide * n.socketWallX, y: mid, z: 0, turnY: (wallSide * Math.PI) / 2 };
   }
   if (wall) {
-    // Over the box: a connector's reader over its own dock of a two-port box;
-    // station-wide readers centered over a two-port box (its coils on both
-    // sides), from the middle to the left over a one-port box (its coil right).
+    if (within(reach, WALL_READER.mountY + READER_INTERFACE_ABOVE_MOUNT_M - floorM)) {
+      // Over the box: a connector's reader over its own dock of a two-port box;
+      // station-wide readers centered over a two-port box (its coils on both
+      // sides), from the middle to the left over a one-port box (its coil right).
+      const x =
+        side !== 0 && wallPorts === 2
+          ? side * WALL_READER.portX
+          : wallPorts === 2
+            ? (index - (count - 1) / 2) * WALL_READER.pitchM
+            : -index * WALL_READER.pitchM;
+      return { x, y: WALL_READER.mountY, z: wallOffset, turnY: 0 };
+    }
+    // Beside the box (`NARROW_READER`).
     const x =
-      side !== 0 && wallPorts === 2
-        ? side * WALL_READER.portX
-        : wallPorts === 2
-          ? (index - (count - 1) / 2) * WALL_READER.pitchM
-          : -index * WALL_READER.pitchM;
-    return { x, y: WALL_READER.mountY, z: wallOffset };
+      wallPorts === 1
+        ? -n.wallOnePortX - index * WALL_READER.pitchM
+        : side !== 0
+          ? side * n.wallTwoPortX
+          : (index % 2 === 0 ? 1 : -1) *
+            (n.wallTwoPortX + Math.floor(index / 2) * WALL_READER.pitchM);
+    return { x, y: floorM + mid, z: wallOffset, turnY: 0 };
   }
   // The AC pedestal column front (`AC_PEDESTAL.post`: 0.18 m deep).
   return {
     x: side === 0 ? -index * 0.16 : 0,
     y: side === -1 ? 0.62 : side === 1 ? 0.94 : 0.78,
     z: 0.09,
+    turnY: 0,
   };
 }
 

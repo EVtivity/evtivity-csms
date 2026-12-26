@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
@@ -26,6 +26,9 @@ vi.mock('../middleware/rbac.js', () => ({
     },
   invalidatePermissionCache: vi.fn(),
 }));
+
+// The routes under test never sign: signing is covered in pnc-certificates-cov2.test.ts.
+vi.mock('@evtivity/ocpp', () => ({ csrSubject: vi.fn(), sendSignedCertificate: vi.fn() }));
 
 vi.mock('@evtivity/database', () => ({
   db: {},

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { lockSiteAndAssertStrategy } from '../lib/local-controller-strategy.js';
@@ -15,12 +15,16 @@ import {
   toIsoOrNull,
   parseUnboundBreach,
 } from '@evtivity/database';
-import { effectiveBalancingMode } from '@evtivity/load-rules/load-management-rules';
+import {
+  effectiveBalancingMode,
+  pauseHeldUntilMs,
+} from '@evtivity/load-rules/load-management-rules';
 import {
   stationLimitCheckPassedMethods,
   stationLimitMethodStatuses,
 } from '@evtivity/services/station-limit-check.service';
 import { stationRetryInBackoff } from '@evtivity/load-rules/load-limit-backoff';
+import { heldByForeignProfile } from '@evtivity/load-rules/load-limit-reservations';
 import { LOAD_ALLOCATION_STRATEGIES } from '@evtivity/lib';
 import { chargingNeedsProfileId } from '@evtivity/load-rules/charging-profile-ids';
 import type { LoadAllocationReason } from '@evtivity/load-rules/load-allocation-reasons';
@@ -42,9 +46,10 @@ import {
   stationLimitRecordView,
   unboundLimitReasons,
 } from '@evtivity/load-rules/load-limit-views';
+import { stationRates } from '@evtivity/load-rules/load-management-allocate';
+import { swappableRejectedUnits } from '@evtivity/load-rules/load-management-rate-units';
 import { parseAppliedAllocations } from '@evtivity/load-rules/load-limit-records';
 import { buildEvseLimitProfile } from '@evtivity/load-rules/evse-limit-profiles';
-import { type HierarchyNode } from '@evtivity/load-rules/load-management-model';
 import { getUserSiteIds } from '../lib/site-access.js';
 import { liveSessions, loadLiveSessionNames } from '../lib/load-management-live-sessions.js';
 import { authorize, requestHasPermission } from '../middleware/rbac.js';
@@ -224,22 +229,14 @@ export function loadManagementRoutes(app: FastifyInstance): void {
         parts: connectedParts,
         kinds: stationKinds,
       } = await connectedKwByStation(shownHierarchy);
-      const stationCircuits = new Map<string, { voltageV: number; phases: number }>();
-      const walkCircuits = (nodes: readonly HierarchyNode[]): void => {
-        for (const node of nodes) {
-          if (
-            node.type === 'circuit' &&
-            typeof node.voltageV === 'number' &&
-            typeof node.phases === 'number'
-          ) {
-            for (const station of node.stations) {
-              stationCircuits.set(station.id, { voltageV: node.voltageV, phases: node.phases });
-            }
-          }
-          walkCircuits(node.children);
-        }
-      };
-      walkCircuits(shownHierarchy);
+      // The unit, voltage and phases the cycle sends each station limit with.
+      const sentRates = stationRates(
+        shownHierarchy,
+        swappableRejectedUnits(
+          [...appliedEntries.values()],
+          new Map(status.stations.map((s) => [s.id, s])),
+        ),
+      );
       // The live allocation decides Over Limit and May Exceed Limit (`unboundBreaches`).
       const limitStatuses = enabled
         ? siteStationLimitStatuses({
@@ -279,7 +276,7 @@ export function loadManagementRoutes(app: FastifyInstance): void {
         stations: status.stations.map((s) => {
           const allocatedLimitKw = allocationMap.get(s.id) ?? null;
           const limitAppliedAt = toIsoOrNull(config?.appliedAt ?? null);
-          const circuit = stationCircuits.get(s.id);
+          const rate = sentRates.get(s.id);
           const stationEntry = appliedEntries.get(s.id);
           const stationLimitView =
             stationEntry != null ? stationLimitRecordView(stationEntry) : null;
@@ -287,32 +284,20 @@ export function loadManagementRoutes(app: FastifyInstance): void {
             enabled &&
             allocatedLimitKw != null &&
             (s.limitMethod == null || s.limitMethod === 'station_max') &&
-            circuit != null
+            rate != null
               ? {
                   allocatedKw: allocatedLimitKw,
-                  limitA:
-                    s.rateUnit === 'A'
-                      ? limitInUnit(allocatedLimitKw * 1000, {
-                          rateUnit: s.rateUnit,
-                          voltageV: circuit.voltageV,
-                          phases: circuit.phases,
-                        })
-                      : null,
-                  rateUnit: s.rateUnit,
+                  limitA: rate.rateUnit === 'A' ? limitInUnit(allocatedLimitKw * 1000, rate) : null,
+                  rateUnit: rate.rateUnit,
                   status:
                     stationLimitView?.kind === 'station_limit'
                       ? (stationLimitView.records[0]?.status ?? 'unknown')
                       : 'unknown',
                   profileId: s.profileId,
-                  profile: buildLoadManagementProfile(allocatedLimitKw * 1000, nowDate, {
-                    rateUnit: s.rateUnit,
-                    voltageV: circuit.voltageV,
-                    phases: circuit.phases,
-                    profileId: s.profileId,
-                  }),
+                  profile: buildLoadManagementProfile(allocatedLimitKw * 1000, nowDate, rate),
                   limitAt: limitAppliedAt,
-                  voltageV: circuit.voltageV,
-                  phases: circuit.phases,
+                  voltageV: rate.voltageV,
+                  phases: rate.phases,
                 }
               : null;
           const parts = connectedParts.get(s.id);
@@ -421,10 +406,10 @@ export function loadManagementRoutes(app: FastifyInstance): void {
                   sessions: liveSessions(
                     s.sessions ?? [],
                     // A car the depot plan holds at 0 A waits for its slot; it is not paused.
-                    new Set(
+                    new Map(
                       (appliedEntries.get(s.id)?.pauses ?? [])
                         .filter((pz) => pz.plan !== true)
-                        .map((pz) => pz.sessionId),
+                        .map((pz) => [pz.sessionId, pauseHeldUntilMs(pz, nowMs)]),
                     ),
                     liveNames,
                     liveShow,
@@ -444,7 +429,7 @@ export function loadManagementRoutes(app: FastifyInstance): void {
           enabled ? parseUnboundBreach(config.unboundBreach) : null,
           new Map(status.stations.map((s) => [s.id, s.stationId])),
           (stationDbId) => [
-            ...(status.stations.find((s) => s.id === stationDbId)?.foreignProfile === true
+            ...(heldByForeignProfile(status.stations.find((s) => s.id === stationDbId) ?? {})
               ? [{ evseNumber: null, reason: 'foreign_profile' as const }]
               : []),
             ...unboundLimitReasons(appliedEntries.get(stationDbId)),

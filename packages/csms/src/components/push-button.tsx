@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { Upload } from 'lucide-react';
@@ -30,7 +30,8 @@ export function PushButton({
   return (
     <Button
       type={type}
-      className="relative gap-1.5"
+      size="wrap"
+      className="relative max-w-full gap-1.5"
       disabled={disabled === true || pending}
       onClick={onClick}
     >

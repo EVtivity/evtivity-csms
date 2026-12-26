@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
@@ -101,6 +101,7 @@ function renderPage(id = 'inv_1'): void {
 function mockInvoice(data: Record<string, unknown>, payments: unknown[] = []): void {
   h.get.mockImplementation((path: string) => {
     if (path.endsWith('/payments')) return Promise.resolve(payments);
+    if (path.endsWith('/refunds')) return Promise.resolve([]);
     return path.startsWith('/v1/invoices/') ? Promise.resolve(data) : Promise.resolve({});
   });
 }
@@ -314,6 +315,8 @@ describe('InvoiceDetail', () => {
         {
           lineItems: [
             line(1, {
+              // As stored: the net after the discount.
+              unitPriceCents: 900,
               totalCents: 900,
               listNetCents: 1000,
               discountCents: 100,
@@ -331,6 +334,11 @@ describe('InvoiceDetail', () => {
     expect(discountRows).toHaveLength(1);
     expect(discountRows[0]?.textContent).toContain('invoices.discountRow');
     expect(discountRows[0]?.textContent).toMatch(/-.*1\.00/);
+    // The unit price is the one before the discount, like the amount and the PDF (E5).
+    const cells = [...(screen.getAllByTestId('invoice-line')[0]?.querySelectorAll('td') ?? [])].map(
+      (cell) => cell.textContent,
+    );
+    expect(cells[3]).toBe(cells[5]);
     const lines = screen.getAllByTestId('invoice-line');
     expect(lines[0]?.textContent).toMatch(/10\.00/);
     const totals = screen.getByTestId('invoice-totals-mobile');
@@ -401,8 +409,14 @@ describe('InvoiceDetail', () => {
     expect(screen.queryByText('invoices.markPaid')).toBeNull();
     cleanup();
 
+    // Never emailed: Send. Emailed before: Resend (E4).
     h.permissions = new Set(['invoices:write']);
     mockInvoice(detail());
+    renderPage();
+    expect(await screen.findByText('invoices.send')).toBeDefined();
+    expect(screen.getByText('invoices.notSent')).toBeDefined();
+    cleanup();
+    mockInvoice(detail({ sentAt: '2026-06-02T10:00:00.000Z' }));
     renderPage();
     expect(await screen.findByText('invoices.resend')).toBeDefined();
     expect(screen.queryByText('invoices.markPaid')).toBeNull();
@@ -450,8 +464,6 @@ describe('InvoiceDetail', () => {
     fireEvent.change(await screen.findByLabelText('invoices.paymentDate'), {
       target: { value: '2026-06-05' },
     });
-    fireEvent.change(screen.getByLabelText('common.hour'), { target: { value: '09' } });
-    fireEvent.change(screen.getByLabelText('common.minute'), { target: { value: '30' } });
     fireEvent.change(screen.getByLabelText('invoices.paymentReference'), {
       target: { value: 'TX-1' },
     });
@@ -460,10 +472,23 @@ describe('InvoiceDetail', () => {
 
     await waitFor(() => {
       expect(h.patch).toHaveBeenCalledWith('/v1/invoices/inv_1/paid', {
-        paidAt: new Date('2026-06-05T09:30').toISOString(),
+        paidAt: '2026-06-05T12:00:00.000Z',
         reference: 'TX-1',
       });
     });
+  });
+
+  it('refuses a payment day before the issue date instead of moving it (review M3)', async () => {
+    mockInvoice(detail());
+    renderPage();
+    fireEvent.click(await screen.findByText('invoices.markPaid'));
+    fireEvent.change(await screen.findByLabelText('invoices.paymentDate'), {
+      target: { value: '2026-05-20' },
+    });
+    const confirm = screen.getAllByText('invoices.markPaid');
+    fireEvent.click(confirm[confirm.length - 1] as HTMLElement);
+    expect(await screen.findByText('invoices.paidBeforeIssue')).toBeDefined();
+    expect(h.patch).not.toHaveBeenCalled();
   });
 
   it('renders a credit note with the credited invoice and the reason, and no actions', async () => {
@@ -609,9 +634,9 @@ describe('InvoiceDetail', () => {
     h.post.mockResolvedValue({ success: true });
     renderPage();
 
-    fireEvent.click(await screen.findByText('invoices.resend'));
+    fireEvent.click(await screen.findByText('invoices.send'));
     expect(await screen.findByText('invoices.confirmResendFleet')).toBeDefined();
-    const buttons = screen.getAllByRole('button', { name: 'invoices.resend' });
+    const buttons = screen.getAllByRole('button', { name: 'invoices.send' });
     fireEvent.click(buttons.at(-1) as HTMLElement);
     await waitFor(() => {
       expect(h.post).toHaveBeenCalledWith('/v1/invoices/inv_1/send', {});

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
@@ -20,11 +20,13 @@
  * - A captured id is claimed only by the session's own driver.
  */
 
-import { and, eq, inArray, ne, or, sql, type SQL } from 'drizzle-orm';
+import { and, eq, inArray, isNull, ne, notInArray, or, sql, type SQL } from 'drizzle-orm';
 import {
   db,
   chargingSessions,
   drivers,
+  vehicleDepartures,
+  vehicleDepartureSchedules,
   vehicles,
   vehicleAuditLog,
   sessionAuditLog,
@@ -515,6 +517,69 @@ export async function updateVehicle(
   return result.after;
 }
 
+/** What deleting a vehicle takes along and what stays, as one reader may see it. */
+export interface VehicleUsage {
+  /** Null: the reader may not read departures. */
+  plannedDepartures: number | null;
+  schedules: number | null;
+  /** Null: the reader may not read sessions. */
+  sessions: number | null;
+  /** Something the reader may read, but at a site outside theirs (never what or where). */
+  usedAtOtherSites: boolean;
+}
+
+/**
+ * The departures and weekly schedules a delete removes and the sessions that stay, counted
+ * at the reader's sites (`siteIds`, null for every site).
+ */
+export async function vehicleUsage(
+  vehicleId: string,
+  reader: { siteIds: string[] | null; departures: boolean; sessions: boolean },
+): Promise<VehicleUsage> {
+  const { siteIds } = reader;
+  const parts = [
+    {
+      table: vehicleDepartures,
+      of: and(
+        eq(vehicleDepartures.vehicleId, vehicleId),
+        eq(vehicleDepartures.status, 'scheduled'),
+      ),
+      siteId: vehicleDepartures.siteId,
+      readable: reader.departures,
+    },
+    {
+      table: vehicleDepartureSchedules,
+      of: eq(vehicleDepartureSchedules.vehicleId, vehicleId),
+      siteId: vehicleDepartureSchedules.siteId,
+      readable: reader.departures,
+    },
+    {
+      table: chargingSessions,
+      of: eq(chargingSessions.vehicleId, vehicleId),
+      siteId: chargingSessions.siteId,
+      readable: reader.sessions,
+    },
+  ];
+  const [departures, schedules, sessions] = await Promise.all(
+    parts.map(async ({ table, of, siteId, readable }) => ({
+      count: readable
+        ? await db.$count(table, siteIds == null ? of : and(of, inArray(siteId, siteIds)))
+        : null,
+      // A session without a site is seen by all-site users only.
+      elsewhere:
+        readable &&
+        siteIds != null &&
+        (await db.$count(table, and(of, or(isNull(siteId), notInArray(siteId, siteIds))))) > 0,
+    })),
+  );
+  return {
+    plannedDepartures: departures?.count ?? null,
+    schedules: schedules?.count ?? null,
+    sessions: sessions?.count ?? null,
+    usedAtOtherSites: [departures, schedules, sessions].some((part) => part?.elsewhere === true),
+  };
+}
+
 /** Deletes a driver's vehicle. A vehicle of another driver answers like a missing one. */
 export async function deleteVehicle(
   driverId: string,
@@ -522,12 +587,28 @@ export async function deleteVehicle(
   actor: AuditActorInfo,
   log: AuditLog,
 ): Promise<void> {
-  // One statement, so a concurrent delete cannot audit twice.
-  const [deleted] = await db
-    .delete(vehicles)
-    .where(and(eq(vehicles.id, vehicleId), eq(vehicles.driverId, driverId)))
-    .returning();
-  if (deleted == null) throw new VehicleNotFoundError();
+  const deleted = await db.transaction(async (tx) => {
+    // The row lock: a concurrent delete waits, finds nothing and audits nothing.
+    const [vehicle] = await tx
+      .select()
+      .from(vehicles)
+      .where(and(eq(vehicles.id, vehicleId), eq(vehicles.driverId, driverId)))
+      .for('update');
+    if (vehicle == null) throw new VehicleNotFoundError();
+    // Its sessions stay and lose the link (ON DELETE SET NULL): they keep the name,
+    // never the license plate, which names a person.
+    const name = [vehicle.year, vehicle.make, vehicle.model].filter(Boolean).join(' ');
+    await tx
+      .update(chargingSessions)
+      .set(
+        name === ''
+          ? { deletedVehicleName: null, deletedVehicleDriverId: null }
+          : { deletedVehicleName: name.slice(0, 255), deletedVehicleDriverId: driverId },
+      )
+      .where(eq(chargingSessions.vehicleId, vehicleId));
+    await tx.delete(vehicles).where(eq(vehicles.id, vehicleId));
+    return vehicle;
+  });
   await audit('deleted', deleted, actor, log, deleted, null);
 }
 

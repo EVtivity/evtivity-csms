@@ -1,8 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState, useEffect } from 'react';
-import { NavLink, Outlet, useNavigate } from 'react-router';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
 import { Home, Activity, PlugZap, User, Bell, Star, Eye, CalendarClock } from 'lucide-react';
@@ -16,6 +16,8 @@ import { useDriverAvatar } from '@/lib/avatar';
 import { useAuth } from '@/lib/auth';
 import { usePortalEvents } from '@/hooks/use-portal-events';
 import { CountBadge } from '@/components/ui/count-badge';
+import { PressArea } from '@/components/ui/press-area';
+import { RoundIconButton } from '@/components/ui/round-icon-button';
 
 const navItems = [
   { to: '/', labelKey: 'nav.home', icon: Home },
@@ -25,13 +27,29 @@ const navItems = [
   { to: '/account', labelKey: 'nav.account', icon: User },
 ];
 
+/** The pages reached from Account, which keeps its tab marked on them. */
+const ACCOUNT_PAGES = [
+  '/support',
+  '/payment-methods',
+  '/rfid-cards',
+  '/vehicles',
+  '/favorites',
+  '/station-watches',
+  '/fleet-invitations',
+];
+
 export function Layout(): React.JSX.Element {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const onAccountPage = ACCOUNT_PAGES.some((p) => pathname === p || pathname.startsWith(`${p}/`));
   const { companyName, companyLogo } = useAuthBranding();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [isOffline, setIsOffline] = useState(!navigator.onLine);
-  usePortalEvents();
+  const driver = useAuth((s) => s.driver);
+  // The API refuses every driver route until the email address is verified.
+  const verified = driver?.emailVerified === true;
+  usePortalEvents(verified);
 
   useEffect(() => {
     const handleOnline = (): void => {
@@ -52,6 +70,7 @@ export function Layout(): React.JSX.Element {
     queryKey: ['portal-notifications-unread'],
     queryFn: () => api.get<{ count: number }>('/v1/portal/notifications/unread-count'),
     refetchInterval: 60000,
+    enabled: verified,
   });
   const unreadCount = unreadData?.count ?? 0;
 
@@ -59,6 +78,7 @@ export function Layout(): React.JSX.Element {
     queryKey: ['portal-favorites'],
     queryFn: () => api.get<unknown[]>('/v1/portal/favorites'),
     staleTime: 60_000,
+    enabled: verified,
   });
   const hasFavorites = (favorites?.length ?? 0) > 0;
 
@@ -66,6 +86,7 @@ export function Layout(): React.JSX.Element {
     queryKey: ['portal-station-watches'],
     queryFn: () => api.get<unknown[]>('/v1/portal/station-watches'),
     staleTime: 60_000,
+    enabled: verified,
   });
   const watchCount = watches?.length ?? 0;
 
@@ -75,8 +96,7 @@ export function Layout(): React.JSX.Element {
   // every page load.
   const { data: features } = usePortalFeatures();
   const reservationEnabled = features?.reservationEnabled ?? true;
-  const driver = useAuth((s) => s.driver);
-  const { data: avatar } = useDriverAvatar();
+  const { data: avatar } = useDriverAvatar(verified);
   const visibleNavItems = navItems.filter(
     (item) => item.to !== '/reservations' || reservationEnabled,
   );
@@ -85,7 +105,7 @@ export function Layout(): React.JSX.Element {
     <div className="flex h-dvh flex-col overflow-hidden">
       {/* Header */}
       <header className="flex items-center justify-between border-b px-4 py-3">
-        <button
+        <PressArea
           onClick={() => {
             void navigate('/');
           }}
@@ -97,41 +117,33 @@ export function Layout(): React.JSX.Element {
             className="h-6 w-6 object-contain"
           />
           <span className="font-bold">{companyName ?? 'EVtivity'}</span>
-        </button>
+        </PressArea>
         <div className="flex items-center gap-2">
-          <button
+          <RoundIconButton
+            icon={Star}
+            title={t('favorites.title')}
+            highlighted={hasFavorites}
             onClick={() => {
               void navigate('/favorites');
             }}
-            className={cn(
-              'relative h-10 w-10 flex items-center justify-center rounded-full bg-muted transition-colors hover:bg-muted/80',
-              hasFavorites ? 'text-warning-text' : 'text-muted-foreground hover:text-foreground',
-            )}
-            aria-label={t('favorites.title')}
-          >
-            <Star className="h-5 w-5" fill={hasFavorites ? 'currentColor' : 'none'} />
-          </button>
-          <button
+          />
+          <RoundIconButton
+            icon={Eye}
+            title={t('watch.title')}
+            badge={<CountBadge count={watchCount} tone="count" placement="corner" />}
             onClick={() => {
               void navigate('/station-watches');
             }}
-            className="relative h-10 w-10 flex items-center justify-center rounded-full bg-muted text-muted-foreground transition-colors hover:bg-muted/80 hover:text-foreground"
-            aria-label={t('watch.title')}
-          >
-            <Eye className="h-5 w-5" />
-            <CountBadge count={watchCount} tone="count" placement="corner" />
-          </button>
-          <button
+          />
+          <RoundIconButton
+            icon={Bell}
+            title={t('notifications.title')}
+            badge={<CountBadge count={unreadCount} tone="unread" placement="corner" />}
             onClick={() => {
               setDrawerOpen(true);
             }}
-            className="relative h-10 w-10 flex items-center justify-center rounded-full bg-muted text-muted-foreground transition-colors hover:bg-muted/80 hover:text-foreground"
-            aria-label={t('notifications.title')}
-          >
-            <Bell className="h-5 w-5" />
-            <CountBadge count={unreadCount} tone="unread" placement="corner" />
-          </button>
-          <button
+          />
+          <PressArea
             onClick={() => {
               void navigate('/account');
             }}
@@ -144,7 +156,7 @@ export function Layout(): React.JSX.Element {
               lastName={driver?.lastName}
               size="md"
             />
-          </button>
+          </PressArea>
         </div>
       </header>
 
@@ -171,7 +183,9 @@ export function Layout(): React.JSX.Element {
               className={({ isActive }) =>
                 cn(
                   'flex flex-1 flex-col items-center gap-1 py-2 text-xs font-medium transition-colors',
-                  isActive ? 'text-link' : 'text-muted-foreground',
+                  isActive || (item.to === '/account' && onAccountPage)
+                    ? 'text-link'
+                    : 'text-muted-foreground',
                 )
               }
             >

@@ -1,9 +1,10 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import {
   pgTable,
   pgEnum,
+  bigserial,
   text,
   serial,
   varchar,
@@ -13,7 +14,6 @@ import {
   boolean,
   timestamp,
   date,
-  jsonb,
   smallint,
   check,
   index,
@@ -22,6 +22,7 @@ import {
   primaryKey,
   foreignKey,
 } from 'drizzle-orm/pg-core';
+import { jsonb } from './jsonb.js';
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 import type { VehicleBodyType, VehicleColor } from '@evtivity/lib/vehicle-appearance';
@@ -48,6 +49,9 @@ export const drivers = pgTable(
     firstName: varchar('first_name', { length: 100 }).notNull(),
     lastName: varchar('last_name', { length: 100 }).notNull(),
     email: varchar('email', { length: 255 }),
+    // The address the driver corrected a mistyped, unverified one to. It replaces `email`
+    // only when the link sent to it is opened (services/driver-email.service.ts).
+    pendingEmail: varchar('pending_email', { length: 255 }),
     phone: varchar('phone', { length: 50 }),
     passwordHash: varchar('password_hash', { length: 255 }),
     registrationSource: varchar('registration_source', { length: 20 }).notNull().default('admin'),
@@ -102,7 +106,7 @@ export const drivers = pgTable(
     // The row stays as an anonymized stub for the sessions and invoices.
     erasedAt: timestamp('erased_at', { withTimezone: true }),
     // A test driver of the simulator: its cards are refused at every station that is
-    // not a simulator station. Set only by the seed (owner decision 2026-12-03).
+    // not a simulator station. Set only by the seed.
     simulatorOnly: boolean('simulator_only').notNull().default(false),
     // The invoice template of the driver's invoices; null uses the default template.
     invoiceTemplateId: text('invoice_template_id').references(
@@ -198,6 +202,10 @@ export const guestSessions = pgTable(
     // UI language of the guest at checkout (en, de, es, zh, zh-TW); guest
     // notices use it. Null: the company language.
     language: varchar('language', { length: 10 }),
+    // How often the guest corrected the address on the session page.
+    emailChanges: integer('email_changes').notNull().default(0),
+    // The token of the last emailed link, as a hash; it opens the session like sessionToken.
+    linkTokenHash: varchar('link_token_hash', { length: 64 }),
     preAuthAmountCents: integer('pre_auth_amount_cents'),
     // An ad hoc payment (POST /v1/ad-hoc-payments, OCPP 2.1 C24, C25): a
     // stand-alone payment terminal or a payment provider authorized the card
@@ -229,7 +237,37 @@ export const guestSessions = pgTable(
     index('idx_guest_sessions_status').on(table.status),
     // One guest checkout per charging session.
     uniqueIndex('uq_guest_sessions_charging_session').on(table.chargingSessionId),
+    uniqueIndex('uq_guest_sessions_link_token').on(table.linkTokenHash),
+    // One payment at the provider holds for one guest session.
+    uniqueIndex('uq_guest_sessions_provider_payment')
+      .on(table.provider, table.providerPaymentId)
+      .where(sql`${table.providerPaymentId} IS NOT NULL`),
   ],
+);
+
+/**
+ * One row per start key a guest page sent (or asked about), written before the
+ * hold and settled before the reply. `packages/payments/src/guest-start-request.ts`
+ * is its only writer and reader. The key itself is never stored, only its hash:
+ * it opens the guest's session.
+ */
+export const guestStartRequests = pgTable(
+  'guest_start_requests',
+  {
+    keyHash: varchar('key_hash', { length: 64 }).primaryKey(),
+    stationOcppId: varchar('station_ocpp_id', { length: 255 }).notNull(),
+    evseId: integer('evse_id').notNull(),
+    // Null: the page asked about a key the server never received, so it is closed.
+    sessionToken: varchar('session_token', { length: 64 }).unique(),
+    receivedAt: timestamp('received_at', { withTimezone: true }).notNull().defaultNow(),
+    // Null while the hold and the station command run.
+    settledAt: timestamp('settled_at', { withTimezone: true }),
+    // Why the start was refused (an API error code). Null: it was not refused.
+    refusalCode: varchar('refusal_code', { length: 64 }),
+    // Whether the server knows that no hold is left on the card of a refused start.
+    holdReleased: boolean('hold_released'),
+  },
+  (table) => [index('idx_guest_start_requests_received').on(table.receivedAt)],
 );
 
 export const driverTokens = pgTable(
@@ -694,6 +732,35 @@ export const cardMonthlyLimitNotices = pgTable(
 );
 
 /**
+ * A money limit of a fleet or an RFID card that a save replaced (`kind` as in limit-room.ts, null
+ * for none before). A reading that comes late is billed up to the limit that applied when it was
+ * measured, the first one replaced after it, or the current one when that is higher. Written by applyLimitsToRunningSessions only.
+ */
+export const moneyLimitChanges = pgTable(
+  'money_limit_changes',
+  {
+    id: bigserial('id', { mode: 'number' }).primaryKey(),
+    fleetId: text('fleet_id').references(() => fleets.id, { onDelete: 'cascade' }),
+    tokenId: text('token_id').references(() => driverTokens.id, { onDelete: 'cascade' }),
+    kind: varchar('kind', { length: 16 }).notNull(),
+    limitCents: integer('limit_cents'),
+    replacedAt: timestamp('replaced_at', { withTimezone: true }).notNull(),
+  },
+  (table) => [
+    index('idx_money_limit_changes_fleet')
+      .on(table.fleetId, table.replacedAt)
+      .where(sql`${table.fleetId} IS NOT NULL`),
+    index('idx_money_limit_changes_token')
+      .on(table.tokenId, table.replacedAt)
+      .where(sql`${table.tokenId} IS NOT NULL`),
+    check(
+      'money_limit_changes_subject_check',
+      sql`num_nonnulls(${table.fleetId}, ${table.tokenId}) = 1`,
+    ),
+  ],
+);
+
+/**
  * The claim of a usage limit alert (fleet.UsageLimitWarning,
  * fleet.UsageLimitReached): one row per fleet, subject (`fleet`,
  * `member:<driverId>` or `card:<tokenId>`), limit kind, level, period and
@@ -724,7 +791,10 @@ export const fleetUsageLimitNotices = pgTable(
         table.limitValue,
       ],
     }),
-    check('fleet_usage_limit_notices_level_check', sql`${table.level} IN ('warning', 'reached')`),
+    check(
+      'fleet_usage_limit_notices_level_check',
+      sql`${table.level} IN ('warning', 'reached', 'too_low')`,
+    ),
   ],
 );
 

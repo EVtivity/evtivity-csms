@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Notices and save feedback look the same everywhere in the CSMS and the
@@ -40,7 +40,6 @@ const STATUS_ICONS = new Set(Object.values(VARIANT_ICON));
 const BOX_ALLOWED: Record<string, string> = {
   'csms/src/components/load-management/PowerBar.tsx': 'a bar segment of the power chart',
   'csms/src/components/ai/ConfirmActionCard.tsx': 'the AI confirm card itself',
-  'portal/src/pages/Home.tsx': 'the active session card',
 };
 
 // Spinners inside a button that mark loading of content, not a button action.

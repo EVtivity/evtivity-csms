@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { CsTestCase, StepResult } from '../../../../cs-types.js';
@@ -129,6 +129,8 @@ export const TC_E_17_CS: CsTestCase = {
     setupHandler(ctx);
 
     // Before: TxStopPoint contains Authorized, StopTxOnEVSideDisconnect true, State is EnergyTransferSuspended
+    ctx.station.setConfigValue('TxCtrlr.TxStopPoint', 'Authorized');
+    ctx.station.setConfigValue('TxCtrlr.StopTxOnEVSideDisconnect', 'true');
 
     // Setup: Start a charging session to reach EnergyTransferStarted state
     await ctx.station.plugIn(1);
@@ -204,6 +206,7 @@ export const TC_E_39_CS: CsTestCase = {
     setupHandler(ctx);
 
     // Before: TxStopPoint contains Authorized, EVConnectionTimeOut configured, State is Authorized
+    ctx.station.setConfigValue('TxCtrlr.TxStopPoint', 'Authorized');
     ctx.station.setConfigValue('TxCtrlr.EVConnectionTimeOut', '3');
     await ctx.station.authorize(1, 'OCTT-TOKEN-001');
     // Drain Authorize message
@@ -282,6 +285,7 @@ export const TC_E_07_CS: CsTestCase = {
     setupHandler(ctx);
 
     // Before: TxStopPoint contains PowerPathClosed, State is EnergyTransferStarted
+    ctx.station.setConfigValue('TxCtrlr.TxStopPoint', 'PowerPathClosed');
 
     // Setup: Start a charging session to reach EnergyTransferStarted state
     await ctx.station.plugIn(1);
@@ -327,11 +331,15 @@ export const TC_E_35_CS: CsTestCase = {
     setupHandler(ctx);
 
     // Before: TxStopPoint contains PowerPathClosed, State is EnergyTransferStarted
+    ctx.station.setConfigValue('TxCtrlr.TxStopPoint', 'PowerPathClosed');
 
     // Setup: Start a charging session to reach EnergyTransferStarted state
     await ctx.station.plugIn(1);
-    const txId = await ctx.station.startCharging(1, 'OCTT-TOKEN-001');
-    await waitForChargingState(ctx.server, 'Charging', 10_000);
+    await ctx.station.startCharging(1, 'OCTT-TOKEN-001');
+    const charging = await waitForChargingState(ctx.server, 'Charging', 10_000);
+    const txId = (charging?.['transactionInfo'] as Record<string, unknown> | undefined)?.[
+      'transactionId'
+    ];
     // Drain leftover StatusNotifications from start sequence
     for (let _d = 0; _d < 5; _d++) {
       if ((await ctx.server.waitForMessageOrNull('StatusNotification', 200)) == null) break;
@@ -390,6 +398,8 @@ export const TC_E_37_CS: CsTestCase = {
     setupHandler(ctx);
 
     // Before: TxStopPoint contains PowerPathClosed, StopTxOnEVSideDisconnect false, State is EnergyTransferSuspended
+    ctx.station.setConfigValue('TxCtrlr.TxStopPoint', 'PowerPathClosed');
+    ctx.station.setConfigValue('TxCtrlr.StopTxOnEVSideDisconnect', 'false');
 
     // Setup: Start a charging session to reach EnergyTransferStarted state
     await ctx.station.plugIn(1);
@@ -445,6 +455,7 @@ export const TC_E_08_CS: CsTestCase = {
     setupHandler(ctx);
 
     // Before: TxStopPoint contains EnergyTransfer, State is EnergyTransferStarted
+    ctx.station.setConfigValue('TxCtrlr.TxStopPoint', 'EnergyTransfer');
 
     // Setup: Start a charging session to reach EnergyTransferStarted state
     await ctx.station.plugIn(1);
@@ -487,6 +498,7 @@ export const TC_E_22_CS: CsTestCase = {
     setupHandler(ctx);
 
     // Before: TxStopPoint contains EnergyTransfer, State is EnergyTransferStarted
+    ctx.station.setConfigValue('TxCtrlr.TxStopPoint', 'EnergyTransfer');
 
     // Setup: Start a charging session to reach EnergyTransferStarted state
     await ctx.station.plugIn(1);
@@ -542,6 +554,7 @@ export const TC_E_14_CS: CsTestCase = {
     setupHandler(ctx);
 
     // Before: TxStopPoint contains EVConnected, State is EVConnectedPostSession
+    ctx.station.setConfigValue('TxCtrlr.TxStopPoint', 'EVConnected');
 
     // Setup: Start a charging session to reach EnergyTransferStarted state
     await ctx.station.plugIn(1);
@@ -592,6 +605,8 @@ export const TC_E_20_CS: CsTestCase = {
     setupHandler(ctx);
 
     // Before: TxStopPoint contains EVConnected, StopTxOnEVSideDisconnect false, State is EnergyTransferSuspended
+    ctx.station.setConfigValue('TxCtrlr.TxStopPoint', 'EVConnected');
+    ctx.station.setConfigValue('TxCtrlr.StopTxOnEVSideDisconnect', 'false');
 
     // Setup: Start a charging session to reach EnergyTransferStarted state
     await ctx.station.plugIn(1);
@@ -647,6 +662,8 @@ export const TC_E_54_CS: CsTestCase = {
     setupHandler(ctx);
 
     // Before: TxStopPoint contains EVConnected, StopTxOnEVSideDisconnect false, State is EnergyTransferSuspended
+    ctx.station.setConfigValue('TxCtrlr.TxStopPoint', 'EVConnected');
+    ctx.station.setConfigValue('TxCtrlr.StopTxOnEVSideDisconnect', 'false');
 
     // Setup: Start a charging session to reach EnergyTransferStarted state
     await ctx.station.plugIn(1);
@@ -702,6 +719,7 @@ export const TC_E_15_CS: CsTestCase = {
     setupHandler(ctx);
 
     // Before: TxStopPoint contains Authorized, State is EnergyTransferStarted
+    ctx.station.setConfigValue('TxCtrlr.TxStopPoint', 'Authorized');
 
     // Setup: Start a charging session to reach EnergyTransferStarted state
     await ctx.station.plugIn(1);
@@ -752,11 +770,15 @@ export const TC_E_21_CS: CsTestCase = {
     setupHandler(ctx);
 
     // Before: TxStopPoint contains Authorized, State is EnergyTransferStarted
+    ctx.station.setConfigValue('TxCtrlr.TxStopPoint', 'Authorized');
 
     // Setup: Start a charging session to reach EnergyTransferStarted state
     await ctx.station.plugIn(1);
-    const txId = await ctx.station.startCharging(1, 'OCTT-TOKEN-001');
-    await waitForChargingState(ctx.server, 'Charging', 10_000);
+    await ctx.station.startCharging(1, 'OCTT-TOKEN-001');
+    const charging = await waitForChargingState(ctx.server, 'Charging', 10_000);
+    const txId = (charging?.['transactionInfo'] as Record<string, unknown> | undefined)?.[
+      'transactionId'
+    ];
     // Drain leftover StatusNotifications from start sequence
     for (let _d = 0; _d < 5; _d++) {
       if ((await ctx.server.waitForMessageOrNull('StatusNotification', 200)) == null) break;
@@ -815,6 +837,7 @@ export const TC_E_19_CS: CsTestCase = {
     setupHandler(ctx);
 
     // Before: TxStopPoint contains ParkingBayOccupancy, State is EVDisconnected
+    ctx.station.setConfigValue('TxCtrlr.TxStopPoint', 'ParkingBayOccupancy');
 
     // Setup: Start a charging session to reach EnergyTransferStarted state
     await ctx.station.plugIn(1);

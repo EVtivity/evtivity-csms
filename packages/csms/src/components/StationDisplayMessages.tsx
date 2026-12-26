@@ -1,6 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { stateText } from '@/lib/state-text';
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -34,6 +35,7 @@ import { api } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
 import { useToast } from '@/components/ui/toast';
 import { Select } from '@/components/ui/select';
+import { zonedInputToIso } from '@evtivity/lib/timezone';
 import { formatDateTime } from '@/lib/timezone';
 import {
   OCPP201_MESSAGE_CONTENT_MAX_LENGTH,
@@ -230,7 +232,7 @@ export function StationDisplayMessages({
     } else if (is201 && content.length > OCPP201_MESSAGE_CONTENT_MAX_LENGTH) {
       errors.content = t('validation.maxLength', { max: OCPP201_MESSAGE_CONTENT_MAX_LENGTH });
     }
-    if (endNotAfterStart(startDateTime, endDateTime)) {
+    if (endNotAfterStart(startDateTime, endDateTime, timezone)) {
       errors.endDateTime = t('validation.endAfterStart');
     }
     return errors;
@@ -249,8 +251,8 @@ export function StationDisplayMessages({
     };
     if (language !== '') body['language'] = language;
     if (state !== '') body['state'] = state;
-    if (startDateTime !== '') body['startDateTime'] = new Date(startDateTime).toISOString();
-    if (endDateTime !== '') body['endDateTime'] = new Date(endDateTime).toISOString();
+    if (startDateTime !== '') body['startDateTime'] = zonedInputToIso(startDateTime, timezone);
+    if (endDateTime !== '') body['endDateTime'] = zonedInputToIso(endDateTime, timezone);
     if (transactionId !== '') body['transactionId'] = transactionId;
     if (evseId !== '') body['evseId'] = Number(evseId);
     createMutation.mutate(body);
@@ -329,7 +331,9 @@ export function StationDisplayMessages({
                   <TableCell>{msg.format}</TableCell>
                   <TableCell>{msg.state ?? '-'}</TableCell>
                   <TableCell>
-                    <Badge variant={STATUS_VARIANTS[msg.status] ?? 'outline'}>{msg.status}</Badge>
+                    <Badge variant={STATUS_VARIANTS[msg.status] ?? 'outline'}>
+                      {stateText(t, msg.status)}
+                    </Badge>
                   </TableCell>
                   <TableCell>{formatDateTime(msg.createdAt, timezone)}</TableCell>
                   <TableCell>

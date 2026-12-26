@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -161,9 +161,9 @@ function mockReads(
     if (url.startsWith('/v1/sites')) {
       return Promise.resolve({
         data: [
-          { id: 'sit_depot', name: 'North Depot', layoutSettings: { siteType: 'depot' } },
-          { id: 'sit_south', name: 'South Depot', layoutSettings: { siteType: 'depot' } },
-          { id: 'sit_lot', name: 'Main Lot', layoutSettings: null },
+          { id: 'sit_depot', name: 'North Depot', siteType: 'depot' },
+          { id: 'sit_south', name: 'South Depot', siteType: 'depot' },
+          { id: 'sit_lot', name: 'Main Lot', siteType: 'parking_lot' },
         ],
         total: 3,
       });

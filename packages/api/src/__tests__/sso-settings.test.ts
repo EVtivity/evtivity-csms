@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
@@ -50,6 +50,10 @@ function makeChain() {
 }
 
 const proofState = vi.hoisted(() => ({ allow: true, apiKey: false, calls: 0 }));
+// The certificate itself is checked in sso-certificate.test.ts.
+vi.mock('../lib/sso-certificate.js', () => ({
+  readSsoCertificate: () => ({ expiresAt: new Date('2126-01-01T00:00:00Z') }),
+}));
 vi.mock('../lib/mfa-factor-proof.js', async () => {
   const { z } = await import('zod');
   return { factorProof: z.object({ kind: z.string() }).loose() };
@@ -166,6 +170,7 @@ vi.mock('../middleware/rbac.js', () => ({
 }));
 
 vi.mock('@evtivity/lib', () => ({
+  tryParseJson: (text: string) => JSON.parse(text) as unknown,
   OCTT_PENDING_RESTORE_SETTING_KEY: 'octt.pendingRestore',
   permissionCatalog: { defaultsFor: vi.fn(() => ['stations:read']) },
   WEBHOOK_SIGNING_SECRET_KEY: 'notifications.webhookSigningSecretEnc',
@@ -491,6 +496,53 @@ describe('SSO Settings routes', () => {
     });
     expect(response.statusCode).toBe(403);
     expect(JSON.parse(response.body).code).toBe('SESSION_REQUIRED');
+  });
+
+  // Values an older version stored are checked when they change or when it is switched on.
+  it.each([
+    ['switches off with a bad address', { entryPoint: 'not a url' }, true, false, 200],
+    ['switches off with a bad domain', { allowedDomains: ['@@'] }, true, false, 200],
+    ['switches off without a default role', { autoProvision: true }, true, false, 200],
+    [
+      'switches off with a deleted role',
+      { autoProvision: true, defaultRoleId: 'x' },
+      true,
+      false,
+      200,
+    ],
+    ['keeps running with http', { entryPoint: 'http://idp.example.com/sso' }, true, true, 200],
+    [
+      'is not switched on with http',
+      { entryPoint: 'http://idp.example.com/sso' },
+      false,
+      true,
+      400,
+    ],
+  ])('PUT /sso/settings %s', async (_name, old, wasEnabled, enabled, status) => {
+    const values = {
+      provider: 'okta',
+      entryPoint: 'https://idp.example.com/sso',
+      issuer: 'csms',
+      autoProvision: false,
+      defaultRoleId: '',
+      attributeMapping: {},
+      allowedDomains: [] as string[],
+      ...old,
+    };
+    setupDbResults([
+      { key: 'sso.enabled', value: wasEnabled },
+      ...Object.entries(values).map(([name, value]) => ({
+        key: `sso.${name}`,
+        value: name === 'attributeMapping' ? '{}' : value,
+      })),
+    ]);
+    const response = await app.inject({
+      method: 'PUT',
+      url: '/sso/settings',
+      headers: { authorization: `Bearer ${token}` },
+      payload: { ...values, enabled },
+    });
+    expect(response.statusCode, response.body).toBe(status);
   });
 
   it('PUT /sso/settings refuses the Finance Manager role as the default role', async () => {

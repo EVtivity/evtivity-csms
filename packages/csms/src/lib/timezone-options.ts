@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 /** The IANA time zones the CSMS pickers offer, with their display labels. */
@@ -21,7 +21,7 @@ export const TIMEZONE_OPTIONS = [
   { value: 'America/Lima', label: 'Lima' },
   { value: 'America/Caracas', label: 'Caracas' },
   { value: 'America/Santiago', label: 'Santiago' },
-  { value: 'America/Buenos_Aires', label: 'Buenos Aires' },
+  { value: 'America/Argentina/Buenos_Aires', label: 'Buenos Aires' },
   { value: 'America/Sao_Paulo', label: 'Sao Paulo' },
 
   // Europe

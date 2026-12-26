@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { DomainEvent } from '@evtivity/lib';
@@ -20,8 +20,11 @@ import {
 import type { OcppSettlementStatus, SettlementOutcome } from '@evtivity/payments';
 import { pgConnectionErrorKind } from '@evtivity/database';
 import { dispatchDriverNotification, ALL_TEMPLATES_DIRS } from '../notification-dispatcher.js';
+import { SESSION_ENDED_BY_CSMS } from '../csms-session-end.js';
+import { projectionQueueFor, transactionKey } from '../projection-queue.js';
 import type { ProjectionDeps } from '../projection-support/context.js';
 import type { ProjectionAttempt } from '../projection-retry.js';
+import { noteUnrecordedSettlement, reusedTransaction } from './reused-transaction.js';
 
 const SETTLEMENT_STATUSES: readonly OcppSettlementStatus[] = [
   'Settled',
@@ -35,10 +38,14 @@ function settlementStatus(value: unknown): OcppSettlementStatus | undefined {
   return SETTLEMENT_STATUSES.find((s) => s === value);
 }
 
+/** How long a settlement waits for the projection of its transaction's start. */
+const SESSION_WAIT_MS = 5000;
+
 /** NotifySettlement: the station settled the payment itself (terminal payment). */
 export async function projectNotifySettlement(
   deps: ProjectionDeps,
   event: DomainEvent,
+  attempt: ProjectionAttempt,
 ): Promise<void> {
   const { sql, eventBus, pubsub, logger, lookups, notify } = deps;
   const payload = event.payload;
@@ -53,33 +60,79 @@ export async function projectNotifySettlement(
     return;
   }
 
-  const sessionRows = await sql`
-    SELECT cs.id, cs.driver_id, cs.station_id, st.site_id, UPPER(cs.currency) AS currency
-    FROM charging_sessions cs
-    JOIN charging_stations st ON st.id = cs.station_id
-    WHERE st.station_id = ${event.aggregateId} AND cs.transaction_id = ${transactionId}
-  `;
-  const session = sessionRows[0];
-  if (session == null) return;
+  const readSession = async () => {
+    const [row] = await sql`
+      SELECT cs.id, cs.driver_id, cs.station_id, st.site_id, UPPER(cs.currency) AS currency
+      FROM charging_sessions cs
+      JOIN charging_stations st ON st.id = cs.station_id
+      WHERE st.station_id = ${event.aggregateId} AND cs.transaction_id = ${transactionId}
+    `;
+    return row;
+  };
+  let session = await readSession();
+  if (session == null) {
+    // The start of the transaction is projected on its own lane, and after an
+    // outage it can still be at it.
+    await projectionQueueFor(eventBus).settled(
+      [transactionKey(event.aggregateId, transactionId)],
+      SESSION_WAIT_MS,
+    );
+    session = await readSession();
+  }
+  // The time of the payment tells a late one of the ended session from one of a charge that
+  // reuses its id: only a charge the security log names counts, every payment comes after an end.
+  const at = typeof payload.settlementTime === 'string' ? payload.settlementTime : null;
+  const reused =
+    session == null
+      ? null
+      : await reusedTransaction(sql, {
+          stationUuid: session.station_id as string,
+          transactionId,
+          at,
+          seqNo: null,
+        });
+  if (session == null || reused?.noted === true) {
+    logger.error(
+      { stationId: event.aggregateId, transactionId, settlementAmount, reused: reused != null },
+      'NotifySettlement belongs to no session; payment not recorded, record it by hand',
+    );
+    const stationUuid = await lookups.resolveStationUuid(event.aggregateId);
+    if (stationUuid == null) return;
+    await noteUnrecordedSettlement(sql, {
+      stationUuid,
+      transactionId,
+      amount: settlementAmount,
+      pspRef: typeof payload.pspRef === 'string' ? payload.pspRef : null,
+      status: typeof payload.status === 'string' ? payload.status : null,
+      at,
+    });
+    return;
+  }
 
   // Convert settlement amount to cents (OCPP sends in major currency units)
   const capturedAmountCents = centsFromMajorUnits(settlementAmount);
 
   const status = settlementStatus(payload.status);
   const statusInfo = typeof payload.statusInfo === 'string' ? payload.statusInfo : null;
-  const recorded = await recordTerminalSettlement(
-    {
-      sessionId: session.id as string,
-      driverId: (session.driver_id as string | null) ?? null,
-      currency: session.currency as string,
-      capturedCents: capturedAmountCents,
-      status,
-      statusInfo,
-    },
-    withPaymentActor(deps.payments, { actor: 'ocpp', actorLabel: 'NotifySettlement' }),
+  const recorded = await attempt.memo('settlement:record', () =>
+    recordTerminalSettlement(
+      {
+        sessionId: session.id as string,
+        driverId: (session.driver_id as string | null) ?? null,
+        currency: session.currency as string,
+        capturedCents: capturedAmountCents,
+        status,
+        statusInfo,
+        pspRef: typeof payload.pspRef === 'string' ? payload.pspRef : null,
+      },
+      withPaymentActor(deps.payments, { actor: 'ocpp', actorLabel: 'NotifySettlement' }),
+    ),
   );
 
-  if (!recorded) {
+  // On a rerun this settlement's own record can be the one the first run wrote
+  // before it lost its connection: its notices have not gone out yet.
+  const ownRecord = recorded === 'recorded' || (recorded === 'repeated' && attempt.number > 1);
+  if (!ownRecord) {
     logger.warn(
       { transactionId, sessionId: session.id },
       'Duplicate NotifySettlement ignored; payment already exists for session',
@@ -110,41 +163,47 @@ export async function projectNotifySettlement(
       session.station_id != null
         ? await lookups.resolveSiteName(session.station_id as string)
         : null;
-    void eventBus.track(
-      dispatchDriverNotification(
-        sql,
-        'session.PaymentReceived',
-        session.driver_id as string,
-        {
-          siteName: settleSiteName ?? '',
-          stationId: event.aggregateId,
-          transactionId,
-          amountCents: capturedAmountCents,
-          amountFormatted: notificationMoney(capturedAmountCents, session.currency as string),
-          currency: session.currency as string,
-        },
-        ALL_TEMPLATES_DIRS,
-        pubsub,
-      ),
-    );
+    await attempt.once('settlement:payment-received', () => {
+      void eventBus.track(
+        dispatchDriverNotification(
+          sql,
+          'session.PaymentReceived',
+          session.driver_id as string,
+          {
+            siteName: settleSiteName ?? '',
+            stationId: event.aggregateId,
+            transactionId,
+            amountCents: capturedAmountCents,
+            amountFormatted: notificationMoney(capturedAmountCents, session.currency as string),
+            currency: session.currency as string,
+          },
+          ALL_TEMPLATES_DIRS,
+          pubsub,
+        ),
+      );
+      return Promise.resolve();
+    });
 
     // Driver notification: payment complete
-    void eventBus.track(
-      dispatchDriverNotification(
-        sql,
-        'payment.Complete',
-        session.driver_id as string,
-        {
-          stationId: event.aggregateId,
-          transactionId,
-          amountCents: capturedAmountCents,
-          amountFormatted: notificationMoney(capturedAmountCents, session.currency as string),
-          currency: session.currency as string,
-        },
-        ALL_TEMPLATES_DIRS,
-        pubsub,
-      ),
-    );
+    await attempt.once('settlement:payment-complete', () => {
+      void eventBus.track(
+        dispatchDriverNotification(
+          sql,
+          'payment.Complete',
+          session.driver_id as string,
+          {
+            stationId: event.aggregateId,
+            transactionId,
+            amountCents: capturedAmountCents,
+            amountFormatted: notificationMoney(capturedAmountCents, session.currency as string),
+            currency: session.currency as string,
+          },
+          ALL_TEMPLATES_DIRS,
+          pubsub,
+        ),
+      );
+      return Promise.resolve();
+    });
   }
 }
 
@@ -188,13 +247,18 @@ async function notifySessionEnded(
   const status = endedSession.status as string;
   if (status === 'faulted' || status === 'failed' || status === 'active') return;
   const [record] = await sql`
-    SELECT status, failure_reason, pending_operation, captured_amount_cents FROM payment_records
+    SELECT status, failure_reason, pending_operation, captured_amount_cents,
+           open_call IS NOT NULL AS outcome_open
+    FROM payment_records
     WHERE session_id = ${sessionId}
     ORDER BY id LIMIT 1`;
   const captureFailed = record != null && record.status === 'failed';
   const capturePending =
     record != null &&
-    (record.pending_operation === 'capture' || record.pending_operation === 'adjust');
+    (record.pending_operation === 'capture' ||
+      record.pending_operation === 'adjust' ||
+      // Asked and not answered yet: the settlement job sends the receipt.
+      record.outcome_open === true);
   const notCharged =
     record != null &&
     isReleasedBelowMinimum({
@@ -288,6 +352,15 @@ export async function settleTransactionEnded(
     `;
     const session = sessionRows[0];
     if (session == null) return null;
+    // The end of a charge under a reused id settles nothing of the ended session.
+    if (event.eventType !== SESSION_ENDED_BY_CSMS) {
+      const stationUuid = session.station_uuid as string;
+      const at = payload.timestamp as string;
+      const seqNo = payload.seqNo as number;
+      if ((await reusedTransaction(sql, { stationUuid, transactionId, at, seqNo })) != null) {
+        return null;
+      }
+    }
     // The projection of the end gave up, before or after it completed the
     // session: without a final cost the settlement would release the hold the
     // session's bill still needs.
@@ -403,7 +476,7 @@ export async function settleTransactionEnded(
               'payment.CaptureFailed',
               outcome.driverId,
               {
-                stationId: event.aggregateId,
+                stationId,
                 transactionId,
                 amountFormatted: notificationMoney(finalCostCents ?? 0, sessionCurrency),
                 reason: outcome.reason.slice(0, 200),
@@ -423,9 +496,9 @@ export async function settleTransactionEnded(
       return outcome;
     }
 
-    // Notify on capture only when it was recorded (a capture whose record
-    // update failed is logged for manual reconciliation instead).
-    if (outcome.status === 'captured' && outcome.recorded) {
+    // An `unconfirmed` outcome says nothing to the driver: the settlement job
+    // tells them once the provider answered.
+    if (outcome.status === 'captured') {
       const stationUuid = session.station_uuid as string | null;
       const captureSiteName =
         stationUuid != null ? await lookups.resolveSiteName(stationUuid) : null;

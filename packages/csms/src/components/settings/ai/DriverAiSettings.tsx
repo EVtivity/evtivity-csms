@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useEffect, useMemo, useState } from 'react';
@@ -90,7 +90,7 @@ export function DriverAiSettings({ settings }: DriverAiSettingsProps): React.JSX
   const aiDefaults = useAiDefaults('settings');
   const loaded = useMemo(() => loadDriverAiValues(settings), [settings]);
   // A refetch (the switch, another card's save, window focus) keeps edits in progress.
-  const [values, setValues] = useLoadedValues<Values>(loaded);
+  const [values, setValues, , base] = useLoadedValues<Values>(loaded);
   // The switch saves on change; a settings reload puts the stored value back.
   const enabledStored = settings?.[K.enabled] === true;
   const [enabled, setEnabled] = useState(enabledStored);
@@ -103,10 +103,10 @@ export function DriverAiSettings({ settings }: DriverAiSettingsProps): React.JSX
   };
 
   // An unchanged built-in prompt is saved empty, so later defaults still apply.
-  const saveSurface = useSaveKeys(SURFACE_KEYS, loaded, (key, v) =>
+  const saveSurface = useSaveKeys(SURFACE_KEYS, base, (key, v) =>
     key === K.systemPrompt && isDefaultPrompt(v, aiDefaults?.driver) ? '' : v,
   );
-  const saveLimits = useSaveKeys(LIMIT_KEYS, loaded, (key, v) =>
+  const saveLimits = useSaveKeys(LIMIT_KEYS, base, (key, v) =>
     parseAiLimitValue(key as AiDriverNumberSettingKey, v),
   );
 

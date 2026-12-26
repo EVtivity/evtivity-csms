@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach, afterEach, beforeAll } from 'vitest';
@@ -669,6 +669,48 @@ describe('notification-dispatch (coverage: record/push/pubsub/system)', () => {
   // -----------------------------------------------------------------------
 
   describe('dispatchDriverNotification push + pubsub', () => {
+    it.each([
+      ['of the site', [{ timezone: 'America/Denver' }], /9:05\sAM MST/],
+      ['of the driver without a site, and names it', [], /11:05\sAM EST/],
+    ])('shows the time of a reservation in the zone %s', async (_, zone, shown) => {
+      const { dispatchDriverNotification } = notificationDispatchModule;
+      const clock = advanceClock();
+      setupSqlResults(
+        [{ is_enabled: true }],
+        [
+          {
+            first_name: 'A',
+            last_name: 'B',
+            email: 'a@test.com',
+            phone: null,
+            language: 'en',
+            timezone: 'America/New_York',
+          },
+        ],
+        [{ email_enabled: true, sms_enabled: false, push_enabled: false }],
+        [{ key: 'company.name', value: 'Co' }],
+        [
+          { key: 'smtp.host', value: 'smtp.example.com' },
+          { key: 'smtp.port', value: '587' },
+          { key: 'smtp.username', value: 'user' },
+          { key: 'smtp.passwordEnc', value: '' },
+          { key: 'smtp.from', value: 'from@example.com' },
+        ],
+        zone,
+        [{ subject: 'Reservation', body_html: 'from {{startsAt}}' }],
+        [],
+      );
+      await dispatchDriverNotification(
+        sql as never,
+        'reservation.Created',
+        'drv_1',
+        { stationId: 'CS-1', startsAt: '2026-12-26T16:05:00.000Z' },
+        [],
+      );
+      expect(decodeInsert(findInsert('email')!).body).toMatch(shown);
+      clock.restore();
+    });
+
     it('records email sent, sms sent, and push rows when both channels configured', async () => {
       const { dispatchDriverNotification } = notificationDispatchModule;
       const clock = advanceClock();
@@ -790,6 +832,8 @@ describe('notification-dispatch (coverage: record/push/pubsub/system)', () => {
           stationId: 'CS-1',
           reservationId: 17,
           reservationDbId: 'rsv_abc',
+          transactionId: 'tx-1',
+          caseNumber: '',
         },
         [],
       );
@@ -810,7 +854,12 @@ describe('notification-dispatch (coverage: record/push/pubsub/system)', () => {
       const email = decodeInsert(findInsert('email')!);
       expect(email.status).toBe('sent');
       expect(email.recipient).toBe('both@test.com');
-      expect(email.metadata).toEqual({ driverId: 'drv_99', reservationId: 'rsv_abc' });
+      expect(email.metadata).toEqual({
+        driverId: 'drv_99',
+        reservationId: 'rsv_abc',
+        transactionId: 'tx-1',
+        transactionStationId: 'CS-1',
+      });
 
       const smsRow = decodeInsert(findInsert('sms')!);
       expect(smsRow.status).toBe('sent');
@@ -819,8 +868,8 @@ describe('notification-dispatch (coverage: record/push/pubsub/system)', () => {
       const push = decodeInsert(findInsert('push')!);
       expect(push.status).toBe('sent');
       expect(push.recipient).toBe('drv_99');
-      expect(push.metadata).toEqual({ driverId: 'drv_99', reservationId: 'rsv_abc' });
-      expect(smsRow.metadata).toEqual({ driverId: 'drv_99', reservationId: 'rsv_abc' });
+      expect(push.metadata).toEqual(email.metadata);
+      expect(smsRow.metadata).toEqual(email.metadata);
       // push body is JSON { title, message }
       const parsed = JSON.parse(push.body) as { title: string; message: string };
       expect(parsed).toHaveProperty('title');

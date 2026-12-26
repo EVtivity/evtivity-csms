@@ -1,22 +1,22 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect } from 'vitest';
 import { EV_SIGNS, STANDARD_DIMENSIONS, freeSpotRects } from '@evtivity/lib/site-layout';
+import { SIGN_POST_INSET_M, signLines, stationSignMount, signSupport } from '../site-layout-signs';
 import {
   ENGLISH_SIGN_TEXTS,
-  SIGN_POST_INSET_M,
   SIGN_TEXT_KEYS,
-  isCaliforniaSite,
   SIGN_PX_PER_INCH,
   signCanvasSize,
   signLetterPx,
-  signLines,
   signTexts,
-  stationSignMount,
-  signSupport,
-} from '../site-layout-signs';
-import { CURB_PAIR_SIGN, WALL_SIGN } from '../site-layout-signs';
+} from '../regions/us/site-layout-sign-faces';
+import { CURB_PAIR_SIGN, WALL_SIGN, streetSignPostZ } from '../site-layout-signs';
+import { DE_PROFILE } from '../regions/de/profile';
+import { EU_PROFILE } from '../regions/eu/profile';
+import { US_PROFILE } from '../regions/us/profile';
+import { CURB_M, CURB_POST_BACK_M } from '../site-layout-grid';
 import en from '@/i18n/locales/en.json';
 import de from '@/i18n/locales/de.json';
 import es from '@/i18n/locales/es.json';
@@ -60,6 +60,12 @@ describe('EV charging sign placement', () => {
     expect(one?.arrows).toBeUndefined();
     // The sign post leaves the NKL AR22 90 cm of the sidewalk free behind it.
     expect(2.4 - (0.45 - CURB_PAIR_SIGN.z) - EV_SIGNS.postWidthM / 2).toBeGreaterThan(0.9);
+  });
+
+  it('stands the post in from the side line of the region stall width', () => {
+    // A German 2.65 m stall (EAR 23) moves the post with its side line.
+    const mount = stationSignMount({ ...base, siteType: 'parking_lot', spotWidthM: 2.65 });
+    expect(mount?.x).toBeCloseTo(-2.65 / 2 + SIGN_POST_INSET_M);
   });
 
   it('stands a post at the head of each parking lot and office stall, beside the charger', () => {
@@ -160,14 +166,6 @@ describe('EV charging sign placement', () => {
     expect(mount?.chargingOnlyBottomM).toBeCloseTo(EV_SIGNS.mountBottomM);
   });
 
-  it('recognizes a California site by its state and country', () => {
-    expect(isCaliforniaSite({ state: 'CA', country: 'US' })).toBe(true);
-    expect(isCaliforniaSite({ state: 'California', country: null })).toBe(true);
-    expect(isCaliforniaSite({ state: 'NY', country: 'US' })).toBe(false);
-    expect(isCaliforniaSite({ state: 'CA', country: 'Canada' })).toBe(false);
-    expect(isCaliforniaSite({ state: null, country: 'US' })).toBe(false);
-  });
-
   it('keeps the post at the stall head behind the wheel stop, clear of every parked car body', () => {
     // MUTCD 11th Edition 2B.53: the R7-113 stands adjacent to the stall. The
     // post stands at the head (station z 0), behind the wheel stop line, so a
@@ -188,6 +186,130 @@ describe('EV charging sign placement', () => {
   });
 });
 
+describe('German and EU charging signs by site region', () => {
+  const lotTypes = ['parking_lot', 'office_retail'] as const;
+
+  it('draws Zeichen 314 over plate 1050-32 with the plate bottom at 2.00 m on a German lot', () => {
+    for (const siteType of lotTypes) {
+      const mount = stationSignMount({
+        ...base,
+        siteType,
+        spotWidthM: 2.65,
+        signs: DE_PROFILE.signs,
+      });
+      // StVO Anlage 3 Nr. 7 with 1050-32; VwV-StVO Rn. 13 size 1, Rn. 42 bottom 2 m.
+      expect(mount?.regional).toMatchObject({
+        set: 'de-314',
+        sign: { widthM: 0.42, heightM: 0.42 },
+        plate: { widthM: 0.42, heightM: 0.315 },
+        plateBottomM: 2,
+        post: { shape: 'round', widthM: 0.0603, finish: 'grey' },
+      });
+      // StVO § 39 Abs. 3: the plate directly below the sign.
+      expect(mount?.chargingOnlyBottomM).toBeCloseTo(2.315);
+      expect(mount?.postTopM).toBeCloseTo(2.735);
+      // Same place as the US post: the stall head, in from the side line.
+      expect(mount).toMatchObject({ z: 0, onWall: false });
+      expect(mount?.x).toBeCloseTo(-2.65 / 2 + SIGN_POST_INSET_M);
+    }
+  });
+
+  it('draws no R7-113 and no tow-away sign in Germany, even with the California flag set', () => {
+    const mount = stationSignMount({
+      ...base,
+      siteType: 'parking_lot',
+      california: true,
+      signs: DE_PROFILE.signs,
+    });
+    expect(mount?.towAwayBottomM).toBeNull();
+    expect(mount?.arrows).toBeUndefined();
+    expect(mount?.regional?.set).toBe('de-314');
+  });
+
+  it('uses size 2 on a street, the post 0.50 m from the carriageway edge', () => {
+    const mount = stationSignMount({ ...base, siteType: 'curbside', signs: DE_PROFILE.signs });
+    expect(mount?.regional).toMatchObject({
+      sign: { widthM: 0.6, heightM: 0.6 },
+      plate: { widthM: 0.6, heightM: 0.45 },
+      plateBottomM: 2,
+    });
+    // VwV-StVO Rn. 43: in towns 0.50 m from the edge, never less than 0.30 m.
+    const curbFaceZ = CURB_POST_BACK_M + CURB_M;
+    expect(curbFaceZ - (mount?.z ?? 0)).toBeCloseTo(0.5);
+    expect(mount?.z).toBeCloseTo(streetSignPostZ(0.5));
+    // A two-port curb post keeps its one sign behind the post, past the minimum.
+    const pair = stationSignMount({
+      ...base,
+      siteType: 'curbside',
+      curbPorts: 2,
+      signs: DE_PROFILE.signs,
+    });
+    expect(pair).toMatchObject({ x: 0, z: CURB_PAIR_SIGN.z });
+    expect(curbFaceZ - CURB_PAIR_SIGN.z).toBeGreaterThanOrEqual(0.3);
+  });
+
+  it('hangs a German wall sign flat on the facade with its top under the window sill', () => {
+    for (const wallPorts of [1, 2] as const) {
+      const mount = stationSignMount({
+        ...base,
+        siteType: 'office_retail',
+        wall: true,
+        wallPorts,
+        wallZ: wallBoxOffset(),
+        signs: DE_PROFILE.signs,
+      });
+      expect(mount).toMatchObject({ onWall: true, postTopM: null, z: wallBoxOffset() });
+      const top = (mount?.chargingOnlyBottomM ?? 0) + 0.42;
+      expect(top).toBeLessThan(2.25);
+      expect(signSupport(mount!)).toEqual({ kind: 'wall', z: wallBoxOffset() });
+    }
+  });
+
+  it('draws E-12.1 with the H-05.1 panel at the German sizes and height on an EU lot', () => {
+    const mount = stationSignMount({ ...base, siteType: 'parking_lot', signs: EU_PROFILE.signs });
+    expect(mount?.regional).toMatchObject({
+      set: 'eu-p',
+      sign: { widthM: 0.42, heightM: 0.42 },
+      plate: { widthM: 0.42, heightM: 0.315 },
+      plateBottomM: 2,
+    });
+    expect(mount?.towAwayBottomM).toBeNull();
+  });
+
+  it('keeps every US mount exactly as without a profile', () => {
+    const cases = [
+      { siteType: 'parking_lot' as const },
+      { siteType: 'parking_lot' as const, california: true },
+      { siteType: 'office_retail' as const, wall: true, wallZ: wallBoxOffset() },
+      { siteType: 'office_retail' as const, wall: true, wallPorts: 2 as const, california: true },
+      { siteType: 'curbside' as const, curbPorts: 2 as const },
+      { siteType: 'custom' as const, freeSpots: 2 },
+      { siteType: 'depot' as const },
+    ];
+    for (const c of cases) {
+      expect(stationSignMount({ ...base, ...c, signs: US_PROFILE.signs })).toEqual(
+        stationSignMount({ ...base, ...c }),
+      );
+    }
+    expect(
+      stationSignMount({ ...base, siteType: 'parking_lot', signs: US_PROFILE.signs })?.regional,
+    ).toBeUndefined();
+  });
+
+  it('places no German sign at a depot or in a bus bay', () => {
+    expect(stationSignMount({ ...base, siteType: 'depot', signs: DE_PROFILE.signs })).toBeNull();
+    expect(
+      stationSignMount({
+        ...base,
+        siteType: 'custom',
+        freeSpots: 1,
+        largeSpot: true,
+        signs: DE_PROFILE.signs,
+      }),
+    ).toBeNull();
+  });
+});
+
 describe('sign texts in the viewer language', () => {
   const locales = { en, de, es, zh, 'zh-TW': zhTW } as const;
   const lookup = (bundle: unknown, key: string): unknown =>
@@ -200,6 +322,7 @@ describe('sign texts in the viewer language', () => {
   it('has every sign text and virtual sign tooltip in all five locales', () => {
     const keys = [
       ...Object.values(SIGN_TEXT_KEYS),
+      'sites.layoutSigns.de.parkingWhileCharging',
       ...['Now', 'Until', 'Window'].flatMap((s) => [
         `sites.layoutSigns.reserved${s}`,
         `sites.layoutSigns.maintenance${s}`,

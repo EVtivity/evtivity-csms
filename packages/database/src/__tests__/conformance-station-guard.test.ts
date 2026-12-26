@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
@@ -39,10 +39,14 @@ const BY_ID_ONLY = new Set([
   // The Dashboard controllers (kind checked) and their members by the controller id; the
   // members' draw goes through controllerMembersLiveDrawKwSql, which applies the helper.
   'api/src/routes/local-controller-dashboard.ts',
+  // The station of the driver's own session a notice names, by the session's station id.
+  'api/src/routes/portal/notifications.ts',
   // The Dashboard SIM data limit list: the station of a SIM's open attachment, by its id.
   'api/src/routes/sim-dashboard.ts',
   // Zone membership of one station, by its OCPP id (a conformance station is never a member).
   'api/src/lib/controller-zone-member.ts',
+  // Whether the controller of one station is online, by the controller id.
+  'api/src/lib/station-stack-level.ts',
   // The station of one local list send, by its OCPP id.
   'api/src/lib/local-list-sync.ts',
   // The members and delegated panel of one controller, by the controller id.
@@ -53,6 +57,8 @@ const BY_ID_ONLY = new Set([
   'services/src/local-controller-zone.ts',
   // The member stations of one firmware campaign publication, by the campaign rows' station ids.
   'database/src/lib/firmware-campaign-dispatch.ts',
+  // The stations and controllers a saved layout design names, by their ids at the site.
+  'database/src/lib/site-layout-design.ts',
   'services/src/local-controller-sync.ts',
   'worker/src/handlers/local-controller-certificate-alerts.ts',
   // The controller of a queued LCCertificate request, by the request's station id.
@@ -73,8 +79,12 @@ const BY_ID_ONLY = new Set([
   // A driver's own sessions name their station by the session's station id.
   'api/src/lib/driver-data-export.ts',
   'api/src/lib/fleet-operation-scope.ts',
+  // The station of one guest's own session, by its OCPP id.
+  'api/src/lib/guest-session-link.ts',
   'api/src/lib/pricing-events.ts',
   'api/src/lib/remote-start-timeout.ts',
+  // A driver's own reservations name their station by the reservation's station id.
+  'api/src/lib/reservation-charges.ts',
   'api/src/lib/session-site-scope.ts',
   'api/src/lib/sim-site-scope.ts',
   'api/src/lib/sim-views.ts',
@@ -120,10 +130,14 @@ const BY_ID_ONLY = new Set([
   'api/src/services/station-simulator.service.ts',
   'api/src/services/station.service.ts',
   'api/src/services/token.service.ts',
+  // Dynamic QR changes: the site of the station a change names, by its id.
+  'api/src/services/web-payment-change.service.ts',
   'database/src/lib/autocharge.ts',
   'database/src/lib/firmware-updates.ts',
   'database/src/lib/fixture-stations.ts',
   'database/src/lib/card-monthly-limit.ts',
+  // The station of each running session under a limit, by the session's station id.
+  'database/src/lib/running-session-limits.ts',
   'database/src/lib/fleet-credit-limit.ts',
   'database/src/lib/free-vend-setting.ts',
   // A recompute request names the station by its id; a station on no circuit matches nothing.
@@ -137,6 +151,8 @@ const BY_ID_ONLY = new Set([
   'database/src/lib/remote-start-timeout.ts',
   'database/src/lib/reservation-fee-terms.ts',
   'database/src/lib/session-fee-floor.ts',
+  // When the station of one session was added, by the session's station id.
+  'database/src/lib/session-measurement.ts',
   'database/src/lib/session-site.ts',
   'database/src/lib/station-offline.ts',
   'database/src/lib/station-status.ts',
@@ -182,6 +198,8 @@ const BY_ID_ONLY = new Set([
   // The stations of Charging Limit Check runs by their ids; the pending clear sweep is a
   // protocol cron over the runs.
   'services/src/station-limit-check.service.ts',
+  // The station of one certificate request, by the request's station id.
+  'ocpp/src/services/pki/station-certificate-signing.ts',
   'services/src/station-sim.service.ts',
   'services/src/support-case-notify.ts',
   'worker/src/driver-ai/analyze.ts',

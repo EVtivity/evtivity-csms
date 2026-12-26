@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -789,7 +789,7 @@ describe('simulated battery and solar readings', () => {
         latitude: '51.4769',
         longitude: '0',
         timezone: 'UTC',
-        layoutSettings: { siteType: 'depot' },
+        siteType: 'depot',
       },
     ]);
     // 02:00, while the buses charge: it discharges, its usable energy over nine hours.
@@ -1470,7 +1470,7 @@ describe('credit profiles that end with their readings (security case 334)', () 
 
     await runLoadManagementCycle(makeLogger(), 'site-1');
 
-    // The credit profile ends one clock margin before the reading (review M1).
+    // The credit profile ends one clock margin before the reading.
     const validTo = new Date(
       measuredAt.getTime() + TTL_S * 1000 - CREDIT_CLOCK_MARGIN_MS,
     ).toISOString();
@@ -1599,7 +1599,7 @@ describe('credit profiles that end with their readings (security case 334)', () 
 
     await runLoadManagementCycle(makeLogger(), 'site-1');
 
-    // The credit profile ends one clock margin before the reading (review M1).
+    // The credit profile ends one clock margin before the reading.
     const validTo = new Date(
       measuredAt.getTime() + TTL_S * 1000 - CREDIT_CLOCK_MARGIN_MS,
     ).toISOString();
@@ -1652,7 +1652,7 @@ describe('credit profiles that end with their readings (security case 334)', () 
 
     await runLoadManagementCycle(makeLogger(), 'site-1');
 
-    // The credit profile ends one clock margin before the reading (review M1).
+    // The credit profile ends one clock margin before the reading.
     const validTo = new Date(
       measuredAt.getTime() + TTL_S * 1000 - CREDIT_CLOCK_MARGIN_MS,
     ).toISOString();
@@ -1693,7 +1693,7 @@ describe('credit profiles that end with their readings (security case 334)', () 
     ).toBe(true);
   });
 
-  // Owner decision 2026-12-01: no start allowance. Idle stations hold nothing, with a
+  // No start allowance. Idle stations hold nothing, with a
   // credit or without one (was: allowances fitted without the credit, A5, I1).
   it('sends idle stations 0 and no credit profile, whatever the credit', async () => {
     site(
@@ -1842,7 +1842,7 @@ describe('credit profiles that end with their readings (security case 334)', () 
     );
     expect(split.baseKw).toEqual(new Map([['sta_a', 20]]));
     expect(split.allocations.find((a) => a.stationDbId === 'sta_b')?.allocatedKw).toBe(20);
-    // The profile ends one clock margin before the reading (review M1): a station
+    // The profile ends one clock margin before the reading: a station
     // whose clock lags by the margin drops it by the time the reading ends.
     expect(split.validToMs).toBe(freshUntil.getTime() - CREDIT_CLOCK_MARGIN_MS);
     // A credit that would last one cycle or less is not sent: every station gets

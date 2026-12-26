@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import {
@@ -6,6 +6,7 @@ import {
   type CommandDef,
   type CommandFieldDef,
 } from '@evtivity/lib/ocpp-command-schema';
+import { fromZonedInput, isoOrNull, toZonedInput } from '@evtivity/lib/timezone';
 
 // The API response of /v1/ocpp/commands/{version}/{action}/schema.
 export type CommandSchema = CommandDef;
@@ -42,12 +43,19 @@ export interface ResolvedField {
   arrayItem?: ResolvedField | undefined;
 }
 
+/** The text of an OCPP schema without its model ids (`Log urn:x-enexis:ecdm:uid:2:233373`). */
+export function plainDescription(text: string | undefined): string | undefined {
+  // The 2.0.1 schemas start a text with the model name and its id, on one or two lines.
+  const plain = text?.replace(/^(?:(?!urn:)[^\n])*\n?urn:x-\S+\s*/, '').trim();
+  return plain == null || plain === '' ? undefined : plain;
+}
+
 function commandFieldToResolved(field: CommandFieldDef): ResolvedField {
   const resolved: ResolvedField = {
     name: field.name,
     kind: field.type,
     required: field.required,
-    description: field.description || undefined,
+    description: plainDescription(field.description),
     minimum: field.minimum,
     maximum: field.maximum,
     multipleOf: field.multipleOf,
@@ -101,10 +109,11 @@ function hasEnteredValue(value: unknown): boolean {
 export function formToPayloadJson(
   values: Record<string, unknown>,
   schema: CommandSchema,
+  timezone: string,
   now: Date = new Date(),
 ): string {
   if (!hasEnteredValue(values)) return generateJsonStub(schema, now);
-  return JSON.stringify(formValuesToPayload(values, resolveFields(schema)), null, 2);
+  return JSON.stringify(formValuesToPayload(values, resolveFields(schema), timezone), null, 2);
 }
 
 export interface ValidationIssue {
@@ -289,7 +298,7 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 }
 
 // The payload value of one form value, or undefined when the form leaves it out.
-function toPayloadValue(field: ResolvedField, value: unknown): unknown {
+function toPayloadValue(field: ResolvedField, value: unknown, timezone: string): unknown {
   if (value === '' || value === undefined || value === null) {
     return field.required && field.kind === 'boolean' ? false : undefined;
   }
@@ -303,23 +312,23 @@ function toPayloadValue(field: ResolvedField, value: unknown): unknown {
       return Boolean(value);
     case 'datetime': {
       // An unparseable value stays as typed, so validation reports it.
-      const date = new Date(value as string);
-      return Number.isNaN(date.getTime()) ? value : date.toISOString();
+      const date = fromZonedInput(value as string, timezone);
+      return isoOrNull(date) ?? value;
     }
     case 'object': {
       const record = asRecord(value);
       if (record == null || field.objectFields == null) return undefined;
-      const nested = formValuesToPayload(record, field.objectFields);
+      const nested = formValuesToPayload(record, field.objectFields, timezone);
       return Object.keys(nested).length > 0 || field.required ? nested : undefined;
     }
     case 'array': {
       if (!Array.isArray(value)) return undefined;
       const items = value
         .map((item: unknown) => {
-          if (field.arrayItem != null) return toPayloadValue(field.arrayItem, item);
+          if (field.arrayItem != null) return toPayloadValue(field.arrayItem, item, timezone);
           const record = asRecord(item);
           if (field.arrayItemFields != null && record != null) {
-            const nested = formValuesToPayload(record, field.arrayItemFields);
+            const nested = formValuesToPayload(record, field.arrayItemFields, timezone);
             return Object.keys(nested).length > 0 ? nested : undefined;
           }
           return item === '' || item == null ? undefined : item;
@@ -335,48 +344,40 @@ function toPayloadValue(field: ResolvedField, value: unknown): unknown {
 export function formValuesToPayload(
   values: Record<string, unknown>,
   fields: ResolvedField[],
+  timezone: string,
 ): Record<string, unknown> {
   const result: Record<string, unknown> = {};
   for (const field of fields) {
-    const converted = toPayloadValue(field, values[field.name]);
+    const converted = toPayloadValue(field, values[field.name], timezone);
     if (converted !== undefined) result[field.name] = converted;
   }
   return result;
 }
 
-function pad(value: number): string {
-  return String(value).padStart(2, '0');
-}
-
-// The datetime-local input value (local time, whole seconds) of an ISO date.
-function toDatetimeLocal(value: unknown): unknown {
+// The date-time field value (in the time zone, whole seconds) of an ISO date.
+function toDateTimeFieldValue(value: unknown, timezone: string): unknown {
   if (typeof value !== 'string') return value;
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return (
-    `${String(date.getFullYear())}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}` +
-    `T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
-  );
+  return toZonedInput(value, timezone, { seconds: true }) || value;
 }
 
-function toFormValue(field: ResolvedField, value: unknown): unknown {
+function toFormValue(field: ResolvedField, value: unknown, timezone: string): unknown {
   if (value === undefined || value === null) return undefined;
   switch (field.kind) {
     case 'datetime':
-      return toDatetimeLocal(value);
+      return toDateTimeFieldValue(value, timezone);
     case 'object': {
       const record = asRecord(value);
       return record != null && field.objectFields != null
-        ? payloadToFormValues(record, field.objectFields)
+        ? payloadToFormValues(record, field.objectFields, timezone)
         : value;
     }
     case 'array':
       if (!Array.isArray(value)) return value;
       return value.map((item: unknown) => {
-        if (field.arrayItem != null) return toFormValue(field.arrayItem, item);
+        if (field.arrayItem != null) return toFormValue(field.arrayItem, item, timezone);
         const record = asRecord(item);
         return record != null && field.arrayItemFields != null
-          ? payloadToFormValues(record, field.arrayItemFields)
+          ? payloadToFormValues(record, field.arrayItemFields, timezone)
           : item;
       });
     default:
@@ -386,16 +387,17 @@ function toFormValue(field: ResolvedField, value: unknown): unknown {
 
 /**
  * The form values of a payload (the inverse of formValuesToPayload): ISO dates
- * become datetime-local values. Properties that are not form fields are left
+ * become date-time field values in the time zone. Properties that are not form fields are left
  * out, since the form cannot show them.
  */
 export function payloadToFormValues(
   payload: Record<string, unknown>,
   fields: ResolvedField[],
+  timezone: string,
 ): Record<string, unknown> {
   const values: Record<string, unknown> = {};
   for (const field of fields) {
-    const value = toFormValue(field, payload[field.name]);
+    const value = toFormValue(field, payload[field.name], timezone);
     if (value !== undefined) values[field.name] = value;
   }
   return values;

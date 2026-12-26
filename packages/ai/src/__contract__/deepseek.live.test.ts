@@ -1,11 +1,11 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Live contract run (TC-AI-P-LIVE-DS), opt-in only:
 //   AI_LIVE=deepseek DEEPSEEK_EVTIVITY_API_KEY=... npx vitest run --config vitest.workspace.ts \
 //     --project @evtivity/ai-live packages/ai/src/__contract__/deepseek.live.test.ts
-// Skips without the key. The key is read here only and never logged or stored
-// (owner decision O5). It also lists the models, which settles the model ids.
+// Skips without the key. The key is read here only and never logged or stored.
+// It also lists the models, which settles the model ids.
 
 import assert from 'node:assert/strict';
 import { it } from 'vitest';

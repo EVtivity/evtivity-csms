@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Where the EV charging signs of a station stand, without three.js. Each
@@ -7,8 +7,7 @@
 // bottom 7 ft above the ground (Section 2A.15): on a post at the head of the
 // stall, beside the charger, or flat on the facade above a wall box. Every
 // standing sign has its post down to the ground in an anchor post
-// (`signSupport`); a facade sign hangs on the wall itself, never in the air
-// (owner decision 2026-11-01). An
+// (`signSupport`); a facade sign hangs on the wall itself, never in the air. An
 // offstreet stall of a California site (parking lot, office or retail,
 // custom) adds the Vehicle Code 22511(d)(1) tow-away sign below it, as a
 // secondary sign 1 ft lower (Section 2A.15 paragraph 06). A curbside stall is
@@ -19,15 +18,22 @@
 // applies to roads open to public travel, and private lots not open to the
 // public do not have to follow it (AFDC, Charging Station Signage,
 // https://afdc.energy.gov/fuels/electricity_charging_station_signage.html).
-// Sizes and sources: EV_SIGNS in @evtivity/lib/site-layout.
+// Sizes and sources: EV_SIGNS in @evtivity/lib/site-layout. The sign faces (texts, canvas and
+// letter sizes): regions/us/site-layout-sign-faces.ts.
+// Outside the US the region profile's sign set replaces the R7-113 at the
+// same places (`RegionSigns`): Germany Zeichen 314 with plate 1050-32, other
+// EU countries E-12.1 with an H-05.1 panel, the plate's bottom edge at the
+// profile's height, a street post at the profile's distance from the
+// carriageway (regions/de and regions/eu site-layout-model-parking-sign.ts).
 
-import type { TFunction } from 'i18next';
 import {
   EV_SIGNS,
   STANDARD_DIMENSIONS,
   freeSpotRects,
   type SiteType,
 } from '@evtivity/lib/site-layout';
+import { CURB_M, CURB_POST_BACK_M } from './site-layout-grid';
+import type { RegionPanelSize, RegionSigns } from './regions/region-profile';
 
 /** The signs of one stall, in the station's own frame (the charger at the origin, its front +z). */
 export interface StationSigns {
@@ -49,10 +55,26 @@ export interface StationSigns {
    * a double-headed arrow (`CURB_PAIR_SIGN`). Absent: no arrow.
    */
   arrows?: 'both' | undefined;
+  /**
+   * A European sign set in place of the R7-113 (absent: the MUTCD sign):
+   * the sign directly over its plate, the plate's bottom at
+   * `chargingOnlyBottomM - plate.heightM`.
+   */
+  regional?: RegionalSign | undefined;
+}
+
+/** The European sign of one mount: the set, the panel sizes and the post. */
+export interface RegionalSign {
+  set: 'de-314' | 'eu-p';
+  sign: RegionPanelSize;
+  plate: RegionPanelSize;
+  /** The plate's bottom edge above the ground. */
+  plateBottomM: number;
+  post: RegionSigns['post'];
 }
 
 /**
- * The sign of a two-port curb post (owner decision 2026-11-12): one R7-113
+ * The sign of a two-port curb post: one R7-113
  * with a double-headed arrow under its legend, the parking zone running both
  * ways from the sign (MUTCD 11th Edition, Sections 2B.52 and 2B.53: parking
  * signs for EV charging spaces with a double-headed arrow, as the Joint
@@ -105,6 +127,73 @@ export function stallSignPostXs(
   });
 }
 
+/** Something on the ground a sign post must not stand in, in the station's own frame. */
+export type PostObstacle =
+  | { kind: 'circle'; x: number; z: number; radiusM: number }
+  | { kind: 'rect'; minX: number; maxX: number; minZ: number; maxZ: number };
+
+/**
+ * How far a sign post's center keeps from anything on the ground (a carport
+ * pier, a bollard, a guard, a charger pad): half its anchor post and a 5 cm
+ * gap (derived, no source sets the gap).
+ */
+export const SIGN_POST_CLEAR_M = EV_SIGNS.anchorWidthM / 2 + 0.05;
+
+/** Whether a sign post at (x, z) would stand in or touch an obstacle (`SIGN_POST_CLEAR_M`). */
+export function signPostBlocked(x: number, z: number, obstacles: readonly PostObstacle[]): boolean {
+  const c = SIGN_POST_CLEAR_M;
+  return obstacles.some((o) =>
+    o.kind === 'circle'
+      ? Math.hypot(x - o.x, z - o.z) < o.radiusM + c - 1e-9
+      : x > o.minX - c + 1e-9 &&
+        x < o.maxX + c - 1e-9 &&
+        z > o.minZ - c + 1e-9 &&
+        z < o.maxZ + c - 1e-9,
+  );
+}
+
+/** The x just clear of an obstacle on either side along the post line z, or none when the line misses it. */
+function clearXsBeside(o: PostObstacle, z: number): number[] {
+  const c = SIGN_POST_CLEAR_M + 1e-6;
+  if (o.kind === 'circle') {
+    const reach = o.radiusM + c;
+    const dz = Math.abs(z - o.z);
+    if (dz >= reach) return [];
+    const dx = Math.sqrt(reach * reach - dz * dz);
+    return [o.x - dx, o.x + dx];
+  }
+  if (z <= o.minZ - c || z >= o.maxZ + c) return [];
+  return [o.minX - c, o.maxX + c];
+}
+
+/**
+ * Where a stall's sign post stands along its post line, clear of what stands
+ * on the ground: its own place
+ * (`SIGN_POST_INSET_M` in from the stall line), else the same place at the
+ * stall's other line, else just beside the obstacle in the way, inside the
+ * stall where it can, nearest first. A carport pier, 0.91 m across and
+ * centered on a stall line, takes in the post 0.2 m from that line. Unchanged
+ * when nothing is in the way, or when no place is clear.
+ */
+export function clearSignPostX(
+  x: number,
+  z: number,
+  stall: { x: number; width: number } | null,
+  obstacles: readonly PostObstacle[],
+): number {
+  if (!signPostBlocked(x, z, obstacles)) return x;
+  const candidates: number[] = [];
+  if (stall != null) candidates.push(2 * stall.x - x);
+  const inStall = (v: number): boolean =>
+    stall == null || Math.abs(v - stall.x) <= stall.width / 2 - SIGN_POST_CLEAR_M + 1e-9;
+  const beside = obstacles
+    .filter((o) => signPostBlocked(x, z, [o]))
+    .flatMap((o) => clearXsBeside(o, z))
+    .sort((a, b) => Number(inStall(b)) - Number(inStall(a)) || Math.abs(a - x) - Math.abs(b - x));
+  candidates.push(...beside);
+  return candidates.find((v) => !signPostBlocked(v, z, obstacles)) ?? x;
+}
+
 /**
  * The R7-113 of a wall box hangs flat on the facade beside the box, not on a
  * post: MUTCD 11th Edition Section 2A.15 sets the 7 ft bottom for signs on
@@ -147,8 +236,15 @@ export function stationSignMount(input: {
   wallPorts?: 1 | 2 | undefined;
   /** A curb post's ports: a two-port post has one sign with two arrows (`CURB_PAIR_SIGN`). */
   curbPorts?: 1 | 2 | undefined;
+  /** The stall width of the site region (`Lot.spotW`); the US stall without it. */
+  spotWidthM?: number | undefined;
+  /** The region profile's signs; the MUTCD R7-113 without them. */
+  signs?: RegionSigns | undefined;
 }): StationSigns | null {
   if (input.siteType === 'depot' || input.largeSpot) return null;
+  if (input.signs != null && input.signs.set !== 'mutcd') {
+    return regionalSignMount(input, input.signs);
+  }
   const onWallDual =
     input.wall && input.siteType === 'office_retail' && input.wallPorts === 2 && input.onSpot;
   if (onWallDual) {
@@ -177,7 +273,7 @@ export function stationSignMount(input: {
           ? input.siteType === 'office_retail'
             ? WALL_SIGN.x
             : 0
-          : -STANDARD_DIMENSIONS.spotWidthM / 2 + SIGN_POST_INSET_M;
+          : -(input.spotWidthM ?? STANDARD_DIMENSIONS.spotWidthM) / 2 + SIGN_POST_INSET_M;
   }
   const onWall = input.wall && input.siteType === 'office_retail';
   // 22511(d)(1): offstreet facilities only; (d)(2): street stalls follow the CA MUTCD.
@@ -210,6 +306,74 @@ export function stationSignMount(input: {
   };
 }
 
+/**
+ * How far behind the carriageway edge (the curb face) a single street sign
+ * post stands, in the station frame of a curb post (z toward the street):
+ * the curb face is `CURB_POST_BACK_M + CURB_M` in front of the charger.
+ */
+export function streetSignPostZ(offsetM: number): number {
+  return CURB_POST_BACK_M + CURB_M - offsetM;
+}
+
+/**
+ * The European mount: the places of the R7-113 (a post at the stall head, on
+ * the facade beside a wall box, one along the curb, a two-port curb post's
+ * one sign behind it), the profile's panels on them. A post on a street
+ * stands the profile's nominal distance from the carriageway; a two-port
+ * curb post's sign stays behind the post (farther than that, so never less
+ * than the minimum). Facade signs keep their US heights: their bottom under
+ * the window sill (`WALL_SIGN`, `DUAL_WALL_SIGN`).
+ */
+function regionalSignMount(
+  input: Parameters<typeof stationSignMount>[0],
+  signs: RegionSigns,
+): StationSigns | null {
+  const set = signs.set === 'de-314' ? 'de-314' : 'eu-p';
+  const curbside = input.siteType === 'curbside';
+  const face = curbside ? signs.street : signs.lot;
+  const plate = face.plate ?? { widthM: 0, heightM: 0 };
+  const onWall = input.wall && input.siteType === 'office_retail';
+  let x: number;
+  if (input.siteType === 'custom') {
+    if (input.freeSpots == null) return null;
+    const rects = freeSpotRects(input.freeSpots, 'car');
+    x = Math.min(...rects.map((r) => r.minX)) + SIGN_POST_INSET_M;
+  } else {
+    if (!input.onSpot) return null;
+    x = curbside
+      ? -1
+      : onWall
+        ? input.wallPorts === 2
+          ? 0
+          : WALL_SIGN.x
+        : -(input.spotWidthM ?? STANDARD_DIMENSIONS.spotWidthM) / 2 + SIGN_POST_INSET_M;
+  }
+  const curbPair = curbside && input.curbPorts === 2;
+  const plateBottomM = onWall
+    ? input.wallPorts === 2
+      ? DUAL_WALL_SIGN.bottomM
+      : WALL_SIGN.bottomM
+    : signs.bottomM;
+  const chargingOnlyBottomM = plateBottomM + plate.heightM;
+  const z = onWall
+    ? (input.wallZ ?? 0)
+    : curbPair
+      ? CURB_PAIR_SIGN.z
+      : curbside && signs.postOffsetM != null
+        ? streetSignPostZ(signs.postOffsetM.nominal)
+        : 0;
+  return {
+    x: curbPair ? 0 : x,
+    z,
+    onWall,
+    chargingOnlyBottomM,
+    towAwayBottomM: null,
+    towAwayDxM: 0,
+    postTopM: onWall ? null : chargingOnlyBottomM + face.sign.heightM,
+    regional: { set, sign: face.sign, plate, plateBottomM, post: signs.post },
+  };
+}
+
 /** What holds a station's signs up: a post from the ground, or the facade. */
 export type SignSupport =
   | {
@@ -236,70 +400,6 @@ export function signSupport(mount: StationSigns): SignSupport {
   };
 }
 
-/**
- * Whether a site is in California (its state and country): the tow-away sign
- * of Vehicle Code 22511 applies there only.
- */
-export function isCaliforniaSite(site: {
-  state?: string | null | undefined;
-  country?: string | null | undefined;
-}): boolean {
-  const state = site.state?.trim().toLowerCase() ?? '';
-  const country = site.country?.trim().toLowerCase() ?? '';
-  const us =
-    country === '' || ['us', 'usa', 'united states', 'united states of america'].includes(country);
-  return us && (state === 'ca' || state === 'california');
-}
-
-/**
- * The texts of the signs the 3D view draws, in the viewer's CSMS language.
- * Real US signs are in English in practice (the MUTCD legends and the
- * California Vehicle Code 22511 statement are English); the view shows their meaning in the viewer's
- * language, line breaks marked with a newline in the locale files.
- * `reserved` and `maintenance` are the virtual status signs (overlays, not
- * physical signs).
- */
-export interface SignTexts {
-  /** R7-113 legend (MUTCD 11th Edition, Section 2B.53). */
-  chargingOnly: string;
-  /** California tow-away statement (Vehicle Code 22511(d)(1)). */
-  towAway: string;
-  reserved: string;
-  maintenance: string;
-  /** The line on every charger's RFID reader pad (site-layout-model-rfid-pad.ts). */
-  rfidTap: string;
-}
-
-/** The i18n keys of the sign texts (every one exists in all five CSMS locales). */
-export const SIGN_TEXT_KEYS = {
-  chargingOnly: 'sites.layoutSigns.chargingOnly',
-  towAway: 'sites.layoutSigns.towAway',
-  reserved: 'sites.layoutSigns.reserved',
-  maintenance: 'sites.layoutSigns.maintenance',
-  rfidTap: 'sites.layoutSigns.rfidTap',
-} as const satisfies Record<keyof SignTexts, string>;
-
-/** The English texts, the legends of the real signs (the scene's default before a language loads). */
-export const ENGLISH_SIGN_TEXTS: SignTexts = {
-  chargingOnly: 'NO\nPARKING\nEXCEPT\nWHILE\nCHARGING',
-  towAway:
-    "UNAUTHORIZED\nVEHICLES NOT\nCONNECTED FOR\nELECTRIC CHARGING\nPURPOSES WILL BE\nTOWED AWAY AT\nOWNER'S EXPENSE",
-  reserved: 'Reserved',
-  maintenance: 'Maintenance',
-  rfidTap: 'Tap RFID card',
-};
-
-/** The sign texts in the viewer's language (`t` of react-i18next). */
-export function signTexts(t: TFunction): SignTexts {
-  return {
-    chargingOnly: t('sites.layoutSigns.chargingOnly'),
-    towAway: t('sites.layoutSigns.towAway'),
-    reserved: t('sites.layoutSigns.reserved'),
-    maintenance: t('sites.layoutSigns.maintenance'),
-    rfidTap: t('sites.layoutSigns.rfidTap'),
-  };
-}
-
 /** The lines of a sign legend, upper case in the viewer's locale, empty lines dropped. */
 export function signLines(text: string, locale?: string): string[] {
   return text
@@ -314,45 +414,3 @@ export function signLines(text: string, locale?: string): string[] {
  */
 export const SIGN_FONT_FAMILY =
   'Inter, system-ui, -apple-system, "Segoe UI", Roboto, "PingFang SC", "PingFang TC", "Hiragino Sans", "Microsoft YaHei", "Microsoft JhengHei", "Noto Sans CJK SC", sans-serif';
-
-/**
- * Canvas px per sign inch. At 20 px per inch the legend blurred to an
- * unreadable smear once the texture was minified at a normal overview zoom;
- * 80 px per inch keeps sharp mip levels down to the size a sign shows at
- * (owner report 2026-11-01, sign text readability).
- */
-export const SIGN_PX_PER_INCH = 80;
-const SIGN_CANVAS_SCALE = SIGN_PX_PER_INCH / 20;
-
-/** The canvas of a sign face: 12 by 18 in (R7-113) or 17 by 22 in (tow-away) at `SIGN_PX_PER_INCH`. */
-export function signCanvasSize(kind: 'chargingOnly' | 'towAway'): {
-  width: number;
-  height: number;
-  /** Border inset, border line width and the legend's top and side margins, in canvas px. */
-  inset: number;
-  border: number;
-  marginY: number;
-  marginX: number;
-} {
-  const [w, h] = kind === 'chargingOnly' ? [12, 18] : [17, 22];
-  return {
-    width: w * SIGN_PX_PER_INCH,
-    height: h * SIGN_PX_PER_INCH,
-    inset: 12 * SIGN_CANVAS_SCALE,
-    border: 10 * SIGN_CANVAS_SCALE,
-    marginY: 35 * SIGN_CANVAS_SCALE,
-    marginX: 25 * SIGN_CANVAS_SCALE,
-  };
-}
-
-/**
- * The letter size of a sign legend line, in px of its canvas
- * (`SIGN_PX_PER_INCH`): at most the English legend's size (about 2.6 in on
- * the R7-113, 1.7 in on the tow-away sign) and at most 80 percent of the line
- * pitch, so a language with more lines keeps them apart. The caller shrinks a
- * line further until it fits the width inside the border.
- */
-export function signLetterPx(kind: 'chargingOnly' | 'towAway', pitchPx: number): number {
-  const english = (kind === 'chargingOnly' ? 52 : 34) * SIGN_CANVAS_SCALE;
-  return Math.max(12 * SIGN_CANVAS_SCALE, Math.floor(Math.min(english, pitchPx * 0.8)));
-}

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useQuery } from '@tanstack/react-query';
@@ -20,7 +20,12 @@ import { useChargingPointPath } from '@/hooks/use-charging-point-path';
 import { api } from '@/lib/api';
 import { formatCents, formatDuration, formatNumber } from '@/lib/formatting';
 import { sessionStatusVariant } from '@/lib/status-variants';
+import { stopReasonName } from '@/lib/plain-names';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
+import { grossUnitPrice } from '@evtivity/lib/price-display';
+import { formatUnitPrice } from '@evtivity/lib/currency';
+import { TabPanel } from '@/components/ui/tab-panel';
+import { SessionCostCard, type SessionCost } from '@/components/session/SessionCostCard';
 import { fleetSessionsKey } from '@/lib/list-query-keys';
 
 /** `GET /v1/fleets/:id/sessions/:sessionId`: the reduced session view a fleet user reads. */
@@ -31,6 +36,8 @@ export interface FleetSessionView {
   endedAt: string | null;
   energyDeliveredWh: number;
   siteName: string | null;
+  /** IANA time zone of the site. */
+  siteTimezone?: string | null;
   stationName: string | null;
   unitName?: string | null;
   evseId?: number | null;
@@ -43,6 +50,73 @@ export interface FleetSessionView {
   currentCostCents?: number | null;
   finalCostCents?: number | null;
   currency?: string;
+  stoppedReason?: string | null;
+  /** The parts and the tax of the cost (payments:read). */
+  cost?: Omit<SessionCost, 'tariffs'>;
+  /** The unit prices behind the cost, one entry for each tariff that applied. */
+  prices?: SessionPrice[];
+}
+
+export interface SessionPrice {
+  startedAt: string | null;
+  pricePerKwh: string | null;
+  pricePerMinute: string | null;
+  pricePerSession: string | null;
+  idleFeePricePerMinute: string | null;
+  taxRate: number;
+  taxBasis: 'net' | 'gross';
+}
+
+const PRICE_PARTS = [
+  ['pricePerKwh', 'perKwh'],
+  ['pricePerMinute', 'perMinute'],
+  ['pricePerSession', 'perSession'],
+  ['idleFeePricePerMinute', 'idlePerMinute'],
+] as const;
+
+/** The unit prices of the fleet for this session, tax included, as the cost parts are. */
+function SessionPrices({
+  prices,
+  currency,
+  timezone,
+}: {
+  prices: readonly SessionPrice[];
+  currency: string;
+  timezone: string;
+}): React.JSX.Element {
+  const { t, i18n } = useTranslation();
+  return (
+    <TabPanel title={t('fleets.sessionDialog.pricesTitle')}>
+      <div className="space-y-4" data-testid="fleet-session-prices">
+        {prices.map((price, index) => (
+          <DescriptionList key={index} layout="rows" className="max-w-md">
+            {prices.length > 1 && price.startedAt != null && (
+              <DescriptionItem label={t('fleets.sessionDialog.pricesFrom')} align="end">
+                {formatDateTime(price.startedAt, timezone)}
+              </DescriptionItem>
+            )}
+            {PRICE_PARTS.map(([field, key]) => {
+              const amount = Number(price[field] ?? 0);
+              if (!(amount > 0)) return null;
+              return (
+                <DescriptionItem
+                  key={field}
+                  label={t(`fleets.sessionDialog.prices.${key}`)}
+                  align="end"
+                >
+                  {formatUnitPrice(
+                    grossUnitPrice(amount, price.taxRate, price.taxBasis),
+                    currency,
+                    i18n.language,
+                  )}
+                </DescriptionItem>
+              );
+            })}
+          </DescriptionList>
+        ))}
+      </div>
+    </TabPanel>
+  );
 }
 
 interface FleetSessionDialogProps {
@@ -96,51 +170,76 @@ export function FleetSessionDialog({
               }}
             />
           ) : (
-            <DescriptionList data-testid="fleet-session-view">
-              <DescriptionItem label={t('sessions.sessionId')}>{data.id}</DescriptionItem>
-              <DescriptionItem label={t('sessions.chargingPoint')}>
-                {chargingPointPath({
-                  siteName: data.siteName,
-                  stationName: data.stationName,
-                  unitName: data.unitName ?? null,
-                  evseId: data.evseId ?? null,
-                  connectorId: data.connectorId ?? null,
-                  connectorType: data.connectorType ?? null,
-                }) || '-'}
-              </DescriptionItem>
-              <DescriptionItem label={t('common.status')}>
-                <Badge variant={sessionStatusVariant(data.status, false)}>
-                  {t(`status.${data.status}`, { defaultValue: data.status })}
-                </Badge>
-              </DescriptionItem>
-              <DescriptionItem label={t('sessions.driverName')}>
-                {data.driverErased === true ? t('drivers.erasedName') : (data.driverName ?? '-')}
-              </DescriptionItem>
-              {data.cardLabel != null && (
-                <DescriptionItem label={t('fleets.sessionDialog.card')}>
-                  {data.cardLabel}
+            <div className="space-y-4">
+              <DescriptionList data-testid="fleet-session-view">
+                <DescriptionItem label={t('sessions.sessionId')}>{data.id}</DescriptionItem>
+                <DescriptionItem label={t('sessions.chargingPoint')}>
+                  {chargingPointPath({
+                    siteName: data.siteName,
+                    stationName: data.stationName,
+                    unitName: data.unitName ?? null,
+                    evseId: data.evseId ?? null,
+                    connectorId: data.connectorId ?? null,
+                    connectorType: data.connectorType ?? null,
+                  }) || '-'}
                 </DescriptionItem>
-              )}
-              <DescriptionItem label={t('sessions.started')}>
-                {data.startedAt != null ? formatDateTime(data.startedAt, timezone) : '-'}
-              </DescriptionItem>
-              <DescriptionItem label={t('sessions.ended')}>
-                {data.endedAt != null ? formatDateTime(data.endedAt, timezone) : '-'}
-              </DescriptionItem>
-              <DescriptionItem label={t('sessions.duration')}>
-                {formatDuration(data.startedAt, data.endedAt)}
-              </DescriptionItem>
-              <DescriptionItem label={t('sessions.energy')}>
-                {t('sessions.energyKwh', {
-                  value: formatNumber(data.energyDeliveredWh / 1000, 2),
-                })}
-              </DescriptionItem>
-              {data.currency != null && (
-                <DescriptionItem label={t('payments.cost')}>
-                  {cost != null ? formatCents(cost, data.currency) : '-'}
+                <DescriptionItem label={t('common.status')}>
+                  <Badge variant={sessionStatusVariant(data.status, false)}>
+                    {t(`status.${data.status}`, { defaultValue: data.status })}
+                  </Badge>
                 </DescriptionItem>
+                {data.stoppedReason != null && (
+                  <DescriptionItem label={t('sessions.stoppedReason')}>
+                    {stopReasonName(t, data.stoppedReason)}
+                  </DescriptionItem>
+                )}
+                <DescriptionItem label={t('sessions.driverName')}>
+                  {data.driverErased === true ? t('drivers.erasedName') : (data.driverName ?? '-')}
+                </DescriptionItem>
+                {data.cardLabel != null && (
+                  <DescriptionItem label={t('fleets.sessionDialog.card')}>
+                    {data.cardLabel}
+                  </DescriptionItem>
+                )}
+                <DescriptionItem label={t('sessions.started')}>
+                  {data.startedAt != null
+                    ? formatDateTime(data.startedAt, data.siteTimezone ?? timezone)
+                    : '-'}
+                </DescriptionItem>
+                <DescriptionItem label={t('sessions.ended')}>
+                  {data.endedAt != null
+                    ? formatDateTime(data.endedAt, data.siteTimezone ?? timezone)
+                    : '-'}
+                </DescriptionItem>
+                <DescriptionItem label={t('sessions.duration')}>
+                  {formatDuration(data.startedAt, data.endedAt)}
+                </DescriptionItem>
+                <DescriptionItem label={t('sessions.energy')}>
+                  {t('sessions.energyKwh', {
+                    value: formatNumber(data.energyDeliveredWh / 1000, 2),
+                  })}
+                </DescriptionItem>
+                {data.currency != null && data.cost == null && (
+                  <DescriptionItem label={t('payments.cost')}>
+                    {cost != null ? formatCents(cost, data.currency) : '-'}
+                  </DescriptionItem>
+                )}
+              </DescriptionList>
+              {data.cost != null && data.currency != null && (
+                <SessionCostCard
+                  cost={{ ...data.cost, tariffs: [] }}
+                  currency={data.currency}
+                  active={data.status === 'active'}
+                />
               )}
-            </DescriptionList>
+              {data.currency != null && (data.prices ?? []).length > 0 && (
+                <SessionPrices
+                  prices={data.prices ?? []}
+                  currency={data.currency}
+                  timezone={data.siteTimezone ?? timezone}
+                />
+              )}
+            </div>
           )}
         </DialogBody>
         <DialogFooter>

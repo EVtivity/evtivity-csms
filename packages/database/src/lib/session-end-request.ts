@@ -1,6 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import type { CsmsStopReason } from '@evtivity/lib/session-end-reason';
 import type postgres from 'postgres';
 
 /**
@@ -25,14 +26,14 @@ export const CSMS_SESSION_END_REASONS = [
   'GhostRecovered',
   'OperatorEnded',
   'PowerLoss',
-] as const;
+] as const satisfies readonly CsmsStopReason[];
 
 /**
  * The stopped reason of a session whose CSMS end failed too often: the OCPP
  * sweep faulted it unbilled (`giveUpSessionEnd`). An operator can re-bill it
  * (`session-rebill.ts`).
  */
-export const SESSION_END_FAILED_REASON = 'EndRequestFailed';
+export const SESSION_END_FAILED_REASON = 'EndRequestFailed' satisfies CsmsStopReason;
 
 export type CsmsSessionEndReason = (typeof CSMS_SESSION_END_REASONS)[number];
 

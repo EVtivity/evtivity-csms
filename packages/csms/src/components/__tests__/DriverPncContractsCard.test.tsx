@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -21,7 +21,17 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 
-vi.mock('@/lib/api', () => ({ api: { get: getMock, post: postMock } }));
+vi.mock('@/lib/api', () => ({
+  api: { get: getMock, post: postMock },
+  ApiError: class ApiError extends Error {
+    body: unknown;
+    constructor(body: unknown) {
+      super('refused');
+      this.body = body;
+    }
+  },
+}));
+vi.mock('@/navigation/route-access', () => ({ useCanOpenPath: () => () => true }));
 // No settings permission: the card reads Plug & Charge from the public features endpoint.
 vi.mock('@/lib/auth', async () => {
   const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
@@ -33,6 +43,8 @@ vi.mock('@/lib/auth', async () => {
 });
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: toastMock }) }));
 
+import { MemoryRouter } from 'react-router';
+import { ApiError } from '@/lib/api';
 import { DriverPncContractsCard } from '../driver/DriverPncContractsCard';
 
 const ACTIVE = {
@@ -53,7 +65,9 @@ function renderCard(): void {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
-      <DriverPncContractsCard driverId="drv_1" timezone="UTC" />
+      <MemoryRouter>
+        <DriverPncContractsCard driverId="drv_1" timezone="UTC" />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
 }
@@ -119,6 +133,23 @@ describe('DriverPncContractsCard', () => {
         pcid: 'WMIV0000001',
       });
     });
+  });
+
+  it('names every missing setting at once, with a link to them', async () => {
+    const Refusal = ApiError as unknown as new (body: unknown) => Error;
+    postMock.mockRejectedValue(new Refusal({ code: 'LOCAL_CA_NOT_CONFIGURED' }));
+    renderCard();
+    fireEvent.click(await screen.findByRole('button', { name: /drivers\.pncContractCreate/ }));
+    fireEvent.change(await screen.findByLabelText('drivers.pncPcid'), {
+      target: { value: 'WMIV0000001' },
+    });
+    const buttons = screen.getAllByRole('button', { name: /drivers\.pncContractCreate/ });
+    fireEvent.click(buttons[buttons.length - 1] as HTMLElement);
+    expect(await screen.findByText('drivers.pncContractNeedsSetup')).toBeTruthy();
+    expect(screen.getByRole('link').getAttribute('href')).toBe(
+      '/settings?tab=integrations&sub=pnc',
+    );
+    expect(toastMock).not.toHaveBeenCalled();
   });
 
   it('hides the actions without drivers:write', async () => {

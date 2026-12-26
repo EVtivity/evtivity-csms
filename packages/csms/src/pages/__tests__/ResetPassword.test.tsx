@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -122,5 +122,20 @@ describe('ResetPassword', () => {
     await waitFor(() => {
       expect(securityCalls()).toBe(2);
     });
+  });
+});
+
+describe('ResetPassword without a usable link', () => {
+  it('leads to a new link', () => {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={['/reset-password']}>
+          <ResetPassword />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(
+      screen.getByRole('link', { name: 'auth.requestNewResetLink' }).getAttribute('href'),
+    ).toBe('/forgot-password');
   });
 });

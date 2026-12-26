@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The local ISO 15118 contract CA (pnc.provider = 'local') and its contracts.
@@ -226,7 +226,8 @@ export function pncLocalRoutes(app: FastifyInstance): void {
           action: 'updated',
           ...getAuditActor(request),
           before: { key: CA_KEY, configured: false },
-          after: { key: CA_KEY, configured: true, createdAt: ca.createdAt },
+          after: { key: CA_KEY, configured: true },
+          facts: { createdAt: ca.createdAt },
         },
         db,
         request.log,

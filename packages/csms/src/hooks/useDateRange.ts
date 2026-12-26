@@ -1,8 +1,9 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState, useCallback } from 'react';
 import { presetRange } from '@/lib/date-range';
+import { useUserTimezone } from '@/lib/timezone';
 
 interface DateRangeState {
   days: number;
@@ -17,6 +18,7 @@ interface DateRangeState {
 }
 
 export function useDateRange(defaultDays = 7): DateRangeState {
+  const timezone = useUserTimezone();
   const [days, setDays] = useState(defaultDays);
   const [customFrom, setCustomFrom] = useState<string | null>(null);
   const [customTo, setCustomTo] = useState<string | null>(null);
@@ -24,7 +26,7 @@ export function useDateRange(defaultDays = 7): DateRangeState {
   const dateQuery =
     customFrom && customTo ? `from=${customFrom}&to=${customTo}` : `days=${String(days)}`;
 
-  const derived = presetRange(days);
+  const derived = presetRange(days, timezone);
   const effectiveFrom = customFrom ?? derived.from;
   const effectiveTo = customTo ?? derived.to;
 

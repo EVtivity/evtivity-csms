@@ -1,15 +1,17 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-// The dashboard Site Layout widget: the 3D layout of one site, view only.
-// The user picks the site (stored in the dashboard layout, `siteId` of the
-// `chart.siteLayout3d` item); the layout is changed on the site's Layout tab.
-// three.js loads with SiteLayout3D (React.lazy) only when the widget renders,
-// and the scene renders only while the widget is on screen and the tab shows.
+// The dashboard Site Layout widget: the saved layout design of one site, view
+// only, without the designer's toolbars. The user picks the site (stored in the
+// dashboard layout, `siteId` of the `chart.siteLayout3d` item); the layout is
+// changed on the site's Layout tab. three.js loads with the viewer (React.lazy)
+// only when the widget renders, and the scene renders only while the widget is
+// on screen and the tab shows.
 
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import { useNavigate } from 'react-router';
 import { EntityLink } from '@/components/entity-link';
 import { Map as MapIcon } from 'lucide-react';
 import { ResetButton } from '@/components/reset-button';
@@ -23,10 +25,20 @@ import { webglAvailable } from '@/lib/webgl';
 import { useLayoutInsights, useSiteLayoutView } from '@/components/layout/site-layout-data';
 import { StationStateLegend } from '@/components/layout/StationStateIcon';
 import { layoutLegend } from '@/components/layout/site-layout-legend';
+import { LayoutStationList } from '@/components/layout/LayoutStationList';
+import { layoutViewStations } from '@/components/layout/site-layout-free';
+import { layoutStationIdOf } from '@/components/layout/site-layout-units';
+import { InfoNote } from '@/components/ui/info-note';
 import { ChartCard } from '@/components/charts/ChartCard';
+import { useSiteControllers } from '@/components/layout/designer/use-site-controllers';
+import { designerSite } from '@/components/layout/designer/designer-site';
 
 // three.js loads only when the widget renders.
-const SiteLayout3D = lazy(() => import('@/components/layout/SiteLayout3D'));
+const DesignerViewer = lazy(() =>
+  import('@/components/layout/designer/DesignerViewer').then((m) => ({
+    default: m.DesignerViewer,
+  })),
+);
 
 /** The stage: 360 px on phones, 460 px from sm. */
 export const WIDGET_STAGE_CLASS = 'h-[360px] sm:h-[460px]';
@@ -76,10 +88,6 @@ function useOnScreen(ref: React.RefObject<HTMLElement | null>): boolean {
   return inView && tabShown;
 }
 
-function noop(): void {
-  // View only: nothing moves.
-}
-
 export interface SiteLayoutWidgetProps {
   /** The site the user chose; null for the default site. */
   siteId: string | null;
@@ -97,6 +105,7 @@ export function SiteLayoutWidget({
   const containerRef = useRef<HTMLDivElement>(null);
   const onScreen = useOnScreen(containerRef);
   const [webgl, setWebgl] = useState(webglAvailable);
+  const navigate = useNavigate();
   const [fitKey, setFitKey] = useState(0);
 
   // Site scoped by the API: a site-restricted user gets only their sites.
@@ -110,6 +119,23 @@ export function SiteLayoutWidget({
   const siteId = chosenId ?? fallback?.id ?? '';
   const view = useSiteLayoutView(siteId, onScreen);
   const insights = useLayoutInsights(siteId, onScreen);
+  const controllers = useSiteControllers(siteId);
+  const site = useMemo(
+    () =>
+      designerSite({
+        stations: view.stations,
+        stored: view.stored,
+        equipment: view.equipment,
+        equipmentHidden: view.equipmentHidden,
+        hierarchy: view.hierarchy,
+        region: view.region,
+        roadSigns: view.roadSigns,
+        california: view.california,
+        logoUrl: view.logoUrl,
+        controllers,
+      }),
+    [view, controllers],
+  );
   const siteName = options.find((s) => s.id === siteId)?.name ?? view.siteName ?? undefined;
   // Clearing the site opens the search; the shown site stays until another is picked.
   const [picking, setPicking] = useState(false);
@@ -172,9 +198,20 @@ export function SiteLayoutWidget({
     if (view.stations.length === 0) return <EmptyState>{t('sites.noStationsAtSite')}</EmptyState>;
     if (!webgl) {
       return (
-        <p className="text-sm text-muted-foreground" data-testid="site-layout-widget-webgl-note">
-          {t('dashboard.siteLayout.webglUnavailable')}
-        </p>
+        <div className="space-y-3">
+          <InfoNote>
+            <span data-testid="site-layout-widget-webgl-note">
+              {t('dashboard.siteLayout.webglUnavailable')}
+            </span>
+          </InfoNote>
+          <LayoutStationList
+            className="max-h-96 overflow-y-auto"
+            stations={layoutViewStations(view.stations, view.settings)}
+            currentDrawKw={(id) => view.power.get(id)?.currentDrawKw}
+            selectedId={null}
+            onSelect={(id) => void navigate(`/stations/${layoutStationIdOf(id)}`)}
+          />
+        </div>
       );
     }
     return (
@@ -188,27 +225,18 @@ export function SiteLayoutWidget({
           </div>
         }
       >
-        <SiteLayout3D
+        <DesignerViewer
           key={siteId}
-          stations={view.stations}
-          settings={view.settings}
+          siteId={siteId}
+          site={site}
           terminals={view.terminals}
-          hierarchy={view.hierarchy}
-          equipment={view.equipment}
-          loadManaged={view.loadManaged}
-          logoUrl={view.logoUrl}
-          california={view.california}
           insights={insights}
-          editing={false}
-          viewOnly
-          cameraView="front"
+          loadManaged={view.loadManaged}
           stageClassName={WIDGET_STAGE_CLASS}
           active={onScreen}
           fitKey={fitKey}
           currentDrawKw={(id) => view.power.get(id)?.currentDrawKw}
           allocatedLimitKw={(id) => view.power.get(id)?.allocatedLimitKw}
-          onMove={noop}
-          onTransformerMove={noop}
           onUnavailable={() => {
             setWebgl(false);
           }}

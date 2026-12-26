@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
@@ -94,6 +94,7 @@ vi.mock('@evtivity/database', async () => ({
     siteId: 'st.site_id',
     vendorId: 'st.vendor_id',
     model: 'st.model',
+    onboardingStatus: 'st.onboarding_status',
   },
   firmwareUpdates: {},
   client: {},
@@ -110,6 +111,7 @@ vi.mock('@evtivity/database', async () => ({
 
 vi.mock('drizzle-orm', () => ({
   eq: vi.fn((c: unknown, v: unknown) => ({ eq: [c, v] })),
+  ne: vi.fn((c: unknown, v: unknown) => ({ ne: [c, v] })),
   and: vi.fn((...p: unknown[]) => ({ and: p })),
   inArray: vi.fn((c: unknown, v: unknown) => ({ inArray: [c, v] })),
   or: vi.fn(),
@@ -304,6 +306,7 @@ describe('firmware campaign routes (cov2)', () => {
       expect(rec.where).toContainEqual({
         and: [
           { conformancePredicate: 'isOperatorStation' },
+          { ne: ['st.onboarding_status', 'blocked'] },
           { eq: ['st.site_id', 'sit_1'] },
           { eq: ['st.vendor_id', 'vnd_1'] },
           { eq: ['st.model', 'Terra AC'] },
@@ -324,7 +327,11 @@ describe('firmware campaign routes (cov2)', () => {
       });
       expect(res.statusCode).toBe(200);
       expect(rec.where[1]).toEqual({
-        and: [{ conformancePredicate: 'isOperatorStation' }, { eq: ['st.is_online', false] }],
+        and: [
+          { conformancePredicate: 'isOperatorStation' },
+          { ne: ['st.onboarding_status', 'blocked'] },
+          { eq: ['st.is_online', false] },
+        ],
       });
     });
 
@@ -372,6 +379,7 @@ describe('firmware campaign routes (cov2)', () => {
       expect(rec.where).toContainEqual({
         and: [
           { conformancePredicate: 'isOperatorStation' },
+          { ne: ['st.onboarding_status', 'blocked'] },
           { eq: ['st.site_id', 'sit_1'] },
           { eq: ['st.vendor_id', 'vnd_1'] },
           { eq: ['st.model', 'Terra AC'] },

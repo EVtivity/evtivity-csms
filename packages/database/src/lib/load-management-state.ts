@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type postgres from 'postgres';
@@ -16,6 +16,11 @@ import {
   type LimitEvent,
   type LimitRecord,
 } from '@evtivity/load-rules/load-limit-state';
+import { evseChargingKind } from '@evtivity/lib';
+import {
+  RATE_UNIT_VARIABLES,
+  supportedRateUnits,
+} from '@evtivity/load-rules/load-management-rate-units';
 import { currentLoadManagementFence } from './load-management-fence.js';
 
 // Station events that change what the load management cycle sends next. The
@@ -101,7 +106,14 @@ export type StationLimitEvent =
   /** The station ended the transaction: its TxProfiles end with it (1.6 errata 3.8, K01.FR.32). */
   | { type: 'txProfileEnded'; transactionId: string }
   /** A boot, or an accepted clear that may have removed the station limit. */
-  | { type: 'boot' }
+  | {
+      type: 'boot';
+      /**
+       * A DC-only station that reports W: a W it refused is tried once more after
+       * the boot (it may have been busy, or runs another firmware now).
+       */
+      retryWatts?: boolean;
+    }
   | { type: 'cleared' }
   /**
    * Load management is about to end `sessionId` (D6): recorded before the send,
@@ -150,6 +162,37 @@ function recordEvent(event: StationLimitEvent, atMs: number): LimitEvent | null 
   }
 }
 
+/** The units a station entry refused, the latest refusal last. */
+function refusedUnits(entry: Record<string, unknown>): unknown[] {
+  return Array.isArray(entry['rejectedUnits']) ? (entry['rejectedUnits'] as unknown[]) : [];
+}
+
+/** True for a station that reports W and whose EVSEs are all typed DC (`hasOnlyDcEvses`). */
+async function prefersReportedWatts(
+  tx: postgres.TransactionSql,
+  stationUuid: string,
+): Promise<boolean> {
+  const rows = await tx<{ value: string | null }[]>`
+    SELECT value FROM station_configurations
+    WHERE station_id = ${stationUuid} AND variable IN ${tx([...RATE_UNIT_VARIABLES])}
+  `;
+  if (!supportedRateUnits(rows.flatMap((r) => r.value ?? [])).includes('W')) return false;
+  const connectors = await tx<
+    { evse: string; bare: boolean; type: string | null; max_power_kw: string | null }[]
+  >`
+    SELECT e.id AS evse, c.id IS NULL AS bare, c.connector_type AS type, c.max_power_kw
+    FROM evses e LEFT JOIN connectors c ON c.evse_id = e.id
+    WHERE e.station_id = ${stationUuid} AND (c.id IS NOT NULL OR e.retired_at IS NULL)
+  `;
+  const byEvse = new Map<string, { connectorType: string | null; maxPowerKw: string | null }[]>();
+  for (const c of connectors) {
+    const list = byEvse.get(c.evse) ?? [];
+    if (!c.bare) list.push({ connectorType: c.type, maxPowerKw: c.max_power_kw });
+    byEvse.set(c.evse, list);
+  }
+  return byEvse.size > 0 && [...byEvse.values()].every((e) => evseChargingKind(e) === 'dc');
+}
+
 /** True while a stored record waits for the answer to its clear (a send of no limit). */
 function awaitsClear(record: LimitRecord): boolean {
   return record.state === 'awaiting' && record.sentKw == null;
@@ -188,7 +231,7 @@ function clearSendFailure(
 /**
  * The credit after its clear was accepted, while it carries refusals: no credit
  * profile holds, so it counts at 0 kW, and its refusal count and backoff stay
- * (R6, review L2), so a station that keeps refusing its credit profile is sent
+ * (R6), so a station that keeps refusing its credit profile is sent
  * it again only after a doubling wait. Its end moves to the backoff's end at
  * least, so the backoff gates the next send. Null without refusals: the credit
  * record ends.
@@ -262,7 +305,7 @@ function retiredEvseBackedOff(
   if (!Array.isArray(raw) || commandId == null) return entry;
   const list = raw as unknown[];
   // Only the answer of the send the release left unanswered, once: a duplicate or
-  // an older command moves nothing (review L2).
+  // an older command moves nothing.
   const matches = (e: unknown): e is Record<string, unknown> =>
     e != null &&
     typeof e === 'object' &&
@@ -403,9 +446,9 @@ export function stationEntryAfterEvent(
         ? (entry[key] as unknown[]).filter((u) => u === 'A' || u === 'W')
         : [];
     const rejected = unitsOf('rejectedUnits');
-    const units = event.accepted
-      ? rejected.filter((u) => u !== event.unit)
-      : [...new Set([...rejected, event.unit])];
+    // The unit refused last stands last: the next try of a DC-only station takes the other.
+    const others = rejected.filter((u) => u !== event.unit);
+    const units = event.accepted ? others : [...others, event.unit];
     const next: Record<string, unknown> = { ...entry, rejectedUnits: units };
     if (units.length === 0) delete next['rejectedUnits'];
     // A station that accepted an A limit is kept on A limits on any circuit.
@@ -531,6 +574,11 @@ export function stationEntryAfterEvent(
     // The EVSE TxProfiles end with a boot, and a boot may drop the defaults;
     // a clear of the station limit leaves both.
     if (event.type === 'boot') {
+      if (event.retryWatts === true) {
+        const others = refusedUnits(entry).filter((u) => u !== 'W');
+        if (others.length > 0) next['rejectedUnits'] = others;
+        else delete next['rejectedUnits'];
+      }
       for (const key of ['evses', 'evseDefaults', 'retiredDefaults', 'retiredEvses'] as const) {
         if (!Array.isArray(entry[key])) continue;
         next[key] = (entry[key] as unknown[]).map((e) =>
@@ -781,8 +829,20 @@ export async function applyStationLimitEvent(
     const station = { stationUuid, stationId: row.station_id };
     const hasStoredLimit =
       bootAddsEntry(current, stationUuid, event) && (await hasStoredStationLimit(tx, stationUuid));
+    const retriesWatts =
+      event.type === 'boot' &&
+      Array.isArray(current) &&
+      (current as unknown[]).some(
+        (e) =>
+          e != null &&
+          typeof e === 'object' &&
+          (e as Record<string, unknown>)['stationDbId'] === stationUuid &&
+          refusedUnits(e as Record<string, unknown>).includes('W'),
+      ) &&
+      (await prefersReportedWatts(tx, stationUuid));
+    const applied: StationLimitEvent = retriesWatts ? { type: 'boot', retryWatts: true } : event;
     // A backoff runs on the database clock, which the cycle reads too.
-    const { next, changed, resend } = allocationsAfterStationEvent(current, station, event, {
+    const { next, changed, resend } = allocationsAfterStationEvent(current, station, applied, {
       hasStoredLimit,
       atMs: Number.isFinite(Number(row.now_ms)) ? Number(row.now_ms) : Date.now(),
     });
@@ -1032,7 +1092,7 @@ export interface LimitCheckBasis {
   evseSet: string | null;
 }
 
-// Under the site and station row locks (review L2): no run is open, the check is the
+// Under the site and station row locks: no run is open, the check is the
 // newest finished one, and the station still has its firmware, protocol and EVSE set.
 async function limitCheckRefusal(
   tx: postgres.TransactionSql,

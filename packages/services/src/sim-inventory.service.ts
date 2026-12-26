@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { eq } from 'drizzle-orm';
@@ -659,7 +659,7 @@ function reportedImsi(value: string | null | undefined): string | null {
 
 /**
  * BootNotification with another ICCID than the stored one while a SIM
- * provider switch is on (owner decision 2026-12-15, E10): after the
+ * provider switch is on: after the
  * `iccid_changed` close, the reported SIM is found or created by ICCID (a new
  * SIM takes the reported IMSI) and attached as on a Refresh
  * (`attachReportedStationSim`): `reported`, unconfirmed, with no attaching
@@ -749,8 +749,8 @@ async function confirmStation(
 }
 
 /**
- * A station moved to another site (station PATCH, site import; release review
- * AZ-M2): in the caller's transaction, after the station row changed, hands
+ * A station moved to another site (station PATCH, site import): in the caller's transaction, after
+ * the station row changed, hands
  * the station's SIM attachment over to the new site
  * (`handOffStationSimAttachments`) and writes the SIM `detached` and
  * `attached` rows (notes `site_moved`). The SIM stays at the station, so the

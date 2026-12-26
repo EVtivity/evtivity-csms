@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -69,13 +69,39 @@ vi.mock('@evtivity/database', () => ({
   },
 }));
 
-vi.mock('drizzle-orm', () => ({ eq: vi.fn(), and: vi.fn(), gte: vi.fn(), isNull: vi.fn() }));
+vi.mock('drizzle-orm', () => ({
+  eq: vi.fn(),
+  and: vi.fn(),
+  gte: vi.fn(),
+  inArray: vi.fn(),
+  isNull: vi.fn(),
+}));
 vi.mock('../lib/public-station.js', () => ({ qrCheckableStation: () => 'QR_CHECKABLE_STATION' }));
 
 const resetHolds = vi.fn(() => Promise.resolve());
 vi.mock('../services/web-payment-hold.service.js', () => ({
   resetWebPaymentHoldCodes: (...args: unknown[]) => resetHolds(...(args as [])),
 }));
+
+// The claim itself is tested against the database (61-web-payments).
+const changes = vi.hoisted(() => ({
+  claimChange: vi.fn(),
+  finishChange: vi.fn(() => Promise.resolve()),
+  renewClaim: vi.fn(() => Promise.resolve()),
+  readChanges: vi.fn(() => Promise.resolve(new Map<string, { unconfirmed: boolean }>())),
+  lost: false,
+}));
+vi.mock('../services/web-payment-change.service.js', async () => {
+  const { db } = await import('@evtivity/database');
+  const { AppError } = await import('@evtivity/lib');
+  const inProgress = () => new AppError('Another change', 409, 'STATION_CHANGE_IN_PROGRESS');
+  return {
+    ...changes,
+    changeInProgress: inProgress,
+    withHeldClaim: (_claim: unknown, write: (tx: unknown) => Promise<unknown>) =>
+      changes.lost ? Promise.reject(inProgress()) : write(db),
+  };
+});
 
 const sendOcppCommandAndWait = vi.fn();
 vi.mock('@evtivity/services/ocpp-command', () => ({
@@ -84,6 +110,7 @@ vi.mock('@evtivity/services/ocpp-command', () => ({
 
 import {
   enableWebPayments,
+  changeFailureReason,
   disableWebPayments,
   validateQrCodeUrl,
   qrUrlTemplate,
@@ -130,6 +157,8 @@ const DEFAULTS_VIEW = { validitySeconds: 60, totpLength: 8, qrCodeQuality: null 
 
 beforeEach(() => {
   vi.clearAllMocks();
+  changes.lost = false;
+  changes.claimChange.mockResolvedValue({ stationDbId: 'sta_1', token: 'own' });
   dbResults = [];
   dbCallIndex = 0;
   webSettings.value = {
@@ -165,6 +194,7 @@ describe('enableWebPayments', () => {
 
     expect(view).toEqual({
       enabled: true,
+      unconfirmed: false,
       validitySeconds: 30,
       totpLength: 8,
       totpVersion: 'v1',
@@ -436,7 +466,10 @@ describe('enableWebPayments', () => {
   });
 
   it('refuses with WEB_PAYMENTS_NOT_SUPPORTED when the last report shows Available false', async () => {
-    dbResults = [[STATION], [{ variable: 'Available', value: 'false', updatedAt: new Date() }]];
+    dbResults = [
+      [STATION],
+      [{ stationId: 'sta_1', variable: 'Available', value: 'false', updatedAt: new Date() }],
+    ];
 
     await expect(
       enableWebPayments('sta_1', { validitySeconds: 30, totpLength: 8 }, ctx),
@@ -490,7 +523,146 @@ describe('enableWebPayments', () => {
   });
 });
 
+describe('one change per station', () => {
+  it('says that the station may hold another secret, until a change succeeds', async () => {
+    changes.readChanges.mockResolvedValue(new Map([['sta_1', { unconfirmed: true }]]));
+    const row = {
+      validitySeconds: 60,
+      totpLength: 8,
+      totpVersion: 'v1',
+      urlTemplate: 'u',
+      qrCodeQuality: null,
+    };
+    dbResults = [[STATION], [row]];
+    expect((await getWebPaymentConfig('sta_1')).unconfirmed).toBe(true);
+
+    sendOcppCommandAndWait.mockResolvedValue(accepted(ALL_VARIABLES));
+    dbResults = [[STATION], [], [row], [], [STATION], [row]];
+    dbCallIndex = 0;
+    expect((await enableWebPayments('sta_1', {}, ctx)).unconfirmed).toBe(false);
+    changes.readChanges.mockResolvedValue(new Map());
+  });
+
+  it('puts a refused or unanswered change into the station history, with the user', async () => {
+    for (const [reply, note] of [
+      [{ commandId: 'c', error: 'late', timedOut: true }, 'did not answer'],
+      [{ commandId: 'c', response: { setVariableResult: [] } }, 'did not accept'],
+    ] as const) {
+      for (const run of [
+        () => enableWebPayments('sta_1', {}, ctx, held),
+        () => disableWebPayments('sta_1', ctx),
+      ]) {
+        writeAudit.mockClear();
+        sendOcppCommandAndWait.mockReset();
+        sendOcppCommandAndWait.mockResolvedValue(reply);
+        dbResults = [[STATION], [], []];
+        dbCallIndex = 0;
+        await expect(run()).rejects.toThrow();
+        expect(writeAudit).toHaveBeenCalledTimes(1);
+        expect(writeAudit.mock.calls[0]?.[1]).toMatchObject({
+          actorUserId: 'usr_1',
+          notes: expect.stringContaining(note),
+        });
+        const sent = JSON.stringify(sendOcppCommandAndWait.mock.calls);
+        const secret = /"SharedSecret"},"attributeValue":"([^"]+)"/.exec(sent)?.[1];
+        if (secret != null) expect(JSON.stringify(writeAudit.mock.calls)).not.toContain(secret);
+      }
+    }
+  });
+
+  const held = { stationDbId: 'sta_1', token: 'batch' };
+
+  it('sends nothing while another change holds the station', async () => {
+    changes.claimChange.mockResolvedValue(null);
+    for (const run of [
+      () => enableWebPayments('sta_1', {}, ctx),
+      () => disableWebPayments('sta_1', ctx),
+    ]) {
+      dbResults = [[STATION], []];
+      dbCallIndex = 0;
+      await expect(run()).rejects.toMatchObject({ code: 'STATION_CHANGE_IN_PROGRESS' });
+    }
+    expect(sendOcppCommandAndWait).not.toHaveBeenCalled();
+  });
+
+  it('records the result of its own claim, and leaves that to the batch that passes one', async () => {
+    sendOcppCommandAndWait.mockResolvedValue(accepted(ALL_VARIABLES));
+    dbResults = [[STATION], [], [], [], [STATION], []];
+    await enableWebPayments('sta_1', {}, ctx);
+    expect(changes.finishChange).toHaveBeenCalledWith(
+      { stationDbId: 'sta_1', token: 'own' },
+      'done',
+      null,
+    );
+
+    changes.claimChange.mockClear();
+    changes.finishChange.mockClear();
+    dbResults = [[STATION], [], [], [], [STATION], []];
+    dbCallIndex = 0;
+    await enableWebPayments('sta_1', {}, ctx, held);
+    expect(changes.claimChange).not.toHaveBeenCalled();
+    expect(changes.finishChange).not.toHaveBeenCalled();
+    expect(changes.renewClaim).toHaveBeenLastCalledWith(held);
+  });
+
+  it('sends nothing once the claim is lost, and stores nothing when it is lost during the send', async () => {
+    changes.renewClaim.mockRejectedValueOnce(new Error('lost'));
+    dbResults = [[STATION], [], []];
+    await expect(enableWebPayments('sta_1', {}, ctx, held)).rejects.toThrow('lost');
+    expect(sendOcppCommandAndWait).not.toHaveBeenCalled();
+
+    changes.lost = true;
+    sendOcppCommandAndWait.mockResolvedValue(accepted(ALL_VARIABLES));
+    dbResults = [[STATION], [], []];
+    dbCallIndex = 0;
+    await expect(enableWebPayments('sta_1', {}, ctx, held)).rejects.toMatchObject({
+      code: 'STATION_CHANGE_IN_PROGRESS',
+    });
+    expect(insertValues).not.toHaveBeenCalled();
+  });
+
+  it('never queues a command for a reconnect and names why it failed', async () => {
+    const reasonFor = async (reply: Record<string, unknown>): Promise<string> => {
+      sendOcppCommandAndWait.mockResolvedValue({ commandId: 'c', ...reply });
+      dbResults = [[STATION], [], []];
+      dbCallIndex = 0;
+      return enableWebPayments('sta_1', {}, ctx).then(
+        () => 'none',
+        (err: unknown) => changeFailureReason(err),
+      );
+    };
+    expect(await reasonFor({ error: 'Station not connected', offline: true })).toBe('offline');
+    expect(await reasonFor({ error: 'No response within 35s', timedOut: true })).toBe('no_answer');
+    expect(await reasonFor({ error: 'Connection closed', replyLost: true })).toBe('no_answer');
+    expect(await reasonFor({ error: 'CALLERROR InternalError' })).toBe('error');
+    expect(changes.finishChange).toHaveBeenLastCalledWith(expect.anything(), 'failed', 'error');
+    for (const call of sendOcppCommandAndWait.mock.calls) {
+      expect(call[4]).toEqual({ noQueue: true });
+    }
+  });
+});
+
 describe('disableWebPayments', () => {
+  it('removes the secret of a station that turns out to be offline', async () => {
+    sendOcppCommandAndWait.mockResolvedValue({ commandId: 'c', error: 'gone', offline: true });
+    dbResults = [[STATION], [{ stationId: 'sta_1' }], [STATION], []];
+    await disableWebPayments('sta_1', ctx);
+    expect(writeAudit).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the secret when the station refuses or does not answer', async () => {
+    sendOcppCommandAndWait.mockResolvedValue({ commandId: 'c', error: 'late', timedOut: true });
+    dbResults = [[STATION], [{ stationId: 'sta_1' }]];
+    await expect(disableWebPayments('sta_1', ctx)).rejects.toMatchObject({
+      code: 'OCPP_COMMAND_FAILED',
+    });
+    // Only the failure is recorded: the configuration stays.
+    expect(writeAudit).toHaveBeenCalledTimes(1);
+    expect(writeAudit.mock.calls[0]?.[1]).toMatchObject({
+      notes: expect.stringContaining('disable failed'),
+    });
+  });
+
   it('sets Enabled false on an online station and removes the secret', async () => {
     sendOcppCommandAndWait.mockResolvedValue(accepted(['Enabled']));
     dbResults = [[STATION], [{ stationId: 'sta_1' }], [STATION], []];
@@ -818,8 +990,13 @@ describe('checkWebPaymentSupport', () => {
     dbResults = [
       [STATION],
       [
-        { variable: 'TOTPVersion', value: 'v1', updatedAt: new Date(NOW - 120_000) },
-        { variable: 'Enabled', value: 'true', updatedAt: reportedAt },
+        {
+          stationId: 'sta_1',
+          variable: 'TOTPVersion',
+          value: 'v1',
+          updatedAt: new Date(NOW - 120_000),
+        },
+        { stationId: 'sta_1', variable: 'Enabled', value: 'true', updatedAt: reportedAt },
       ],
     ];
     expect(await checkWebPaymentSupport('sta_1', stored, NOW)).toEqual({
@@ -832,7 +1009,10 @@ describe('checkWebPaymentSupport', () => {
       qrCodeQualityAvailable: null,
     });
 
-    dbResults = [[STATION], [{ variable: 'Available', value: 'false', updatedAt: reportedAt }]];
+    dbResults = [
+      [STATION],
+      [{ stationId: 'sta_1', variable: 'Available', value: 'false', updatedAt: reportedAt }],
+    ];
     dbCallIndex = 0;
     expect(await checkWebPaymentSupport('sta_1', stored, NOW)).toMatchObject({
       status: 'not_supported',

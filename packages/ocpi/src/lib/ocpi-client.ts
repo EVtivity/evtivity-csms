@@ -1,7 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { createLogger, readCappedBody, safeFetch } from '@evtivity/lib';
+import { createLogger, readCappedBody, safeFetch, tryParseJson } from '@evtivity/lib';
 import type { SafeFetchInit, SafeFetchResponse } from '@evtivity/lib';
 import { buildRoutingHeaders } from './ocpi-headers.js';
 import { OcpiStatusCode } from './ocpi-response.js';
@@ -24,6 +24,18 @@ const REQUEST_TIMEOUT_MS = 30_000;
 // address. Redirects are followed manually so each hop keeps its method and
 // body, and each hop's connection is checked the same way.
 const MAX_OUTBOUND_REDIRECTS = 5;
+
+/** A reply without an OCPI answer: only its HTTP status says something. */
+export class OcpiHttpError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    options?: ErrorOptions,
+  ) {
+    super(message, options);
+    this.name = 'OcpiHttpError';
+  }
+}
 
 /** A partner reply larger than this is refused (no OCPI object or page comes close). */
 export const MAX_OCPI_RESPONSE_BYTES = 10 * 1024 * 1024;
@@ -242,17 +254,23 @@ export class OcpiClient {
 
   private parseResponse<T>(response: OcpiHttpReply, url: string): OcpiResponseEnvelope<T> {
     const text = response.text;
-    let parsed: OcpiResponseEnvelope<T>;
-    try {
-      parsed = JSON.parse(text) as OcpiResponseEnvelope<T>;
-    } catch (err) {
+    const parsed = tryParseJson(text) as OcpiResponseEnvelope<T> | undefined;
+    if (parsed === undefined) {
+      // Never the answer itself, nor the parse error, which quotes it: an
+      // answer to our credentials holds the partner's token.
       logger.error(
-        { err, url, status: response.status, body: text.slice(0, 500) },
+        {
+          url,
+          status: response.status,
+          length: text.length,
+          contentType: response.headers.get('content-type'),
+        },
         'Failed to parse OCPI response',
       );
-      throw new Error(`Failed to parse OCPI response from ${url}: ${String(response.status)}`, {
-        cause: err,
-      });
+      throw new OcpiHttpError(
+        `Failed to parse OCPI response from ${url}: ${String(response.status)}`,
+        response.status,
+      );
     }
     if (response.status >= 400) {
       logger.warn(
@@ -262,7 +280,10 @@ export class OcpiClient {
       // An HTTP error is never a success, whatever the envelope says: a reply
       // without an OCPI error code is an error of the HTTP status.
       if (typeof parsed.status_code !== 'number' || parsed.status_code === OcpiStatusCode.SUCCESS) {
-        throw new Error(`OCPI request to ${url} failed with HTTP ${String(response.status)}`);
+        throw new OcpiHttpError(
+          `OCPI request to ${url} failed with HTTP ${String(response.status)}`,
+          response.status,
+        );
       }
     }
     return parsed;

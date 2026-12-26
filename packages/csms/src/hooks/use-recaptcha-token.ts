@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useCallback, useEffect } from 'react';
@@ -46,7 +46,7 @@ export function useRecaptchaToken(): RecaptchaToken {
       if (config == null) {
         try {
           // Joins the request in flight, or asks again after a failed one.
-          config = await queryClient.fetchQuery({
+          config = await queryClient.query({
             queryKey: SECURITY_PUBLIC_QUERY_KEY,
             queryFn: fetchConfig,
           });

@@ -1,6 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { standingPaymentSql } from '@evtivity/database';
 import { sql, type SQL } from 'drizzle-orm';
 import {
   db,
@@ -20,6 +21,7 @@ import {
   zonedMidnight,
   applyInvoiceDiscount,
   parseInvoiceDiscountRule,
+  zonedDay,
 } from '@evtivity/lib';
 import type { InvoiceDiscountRule } from '@evtivity/lib';
 import {
@@ -142,18 +144,6 @@ export function previousPeriod(now: Date, timeZone: string): string {
   const year = Number(current.slice(0, 4));
   const month = Number(current.slice(5, 7));
   return month === 1 ? `${String(year - 1)}-12` : `${String(year)}-${pad2(month - 1)}`;
-}
-
-/** The calendar date (`YYYY-MM-DD`) of an instant in a timezone. */
-export function dateIn(at: Date, timeZone: string): string {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: periodZone(timeZone),
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(at);
-  const value = (type: string): string => parts.find((p) => p.type === type)?.value ?? '';
-  return `${value('year')}-${value('month')}-${value('day')}`;
 }
 
 /** The fleet fields a fleet invoice reads. */
@@ -352,7 +342,7 @@ export function planFleetInvoice(
       costBreakdown: session.costBreakdown,
     };
     const sessionEnergy = session.energyDeliveredWh != null ? Number(session.energyDeliveredWh) : 0;
-    const sessionDate = session.endedAt != null ? dateIn(session.endedAt, timeZone) : 'unknown';
+    const sessionDate = session.endedAt != null ? zonedDay(session.endedAt, timeZone) : 'unknown';
     const place =
       session.siteName != null && session.siteName !== ''
         ? `${session.siteName} ${session.stationName}`
@@ -361,7 +351,7 @@ export function planFleetInvoice(
     // A fleet card session names no person and never the card's label.
     const who = fleetCard ? 'Fleet RFID card' : session.driverName;
     const description = `Charging session ${sessionDate}, ${place}, ${who} (${(sessionEnergy / 1000).toFixed(2)} kWh)`;
-    const sessionLines = fleetSessionLines(forInvoice).map(
+    const sessionLines = fleetSessionLines(forInvoice, timeZone).map(
       (line): LineDraft => ({
         ...line,
         description:
@@ -557,13 +547,19 @@ async function loadFleet(
  * `lock` takes the selected session rows (`FOR UPDATE OF cs`)
  * in the caller's transaction, so nothing can bill or change them before the
  * invoice claims them. With `startsAt` (the scheduled run), only sessions
- * ended in the month itself: earlier months get their own invoice.
+ * ended in the month itself, and late ones of an earlier month (in `timeZone`)
+ * whose invoice was issued without them: the other months get their own invoice.
  */
 export async function loadFleetInvoiceCandidates(
   executor: Executor,
   fleetId: string,
   endsAt: Date,
-  options: { lock?: boolean; startsAt?: Date; scope?: AccountSessionScope } = {},
+  options: {
+    lock?: boolean;
+    startsAt?: Date;
+    timeZone?: string;
+    scope?: AccountSessionScope;
+  } = {},
 ): Promise<FleetSessionCandidate[]> {
   const scope = options.scope ?? { kind: 'fleet' };
   const recipient =
@@ -575,7 +571,14 @@ export async function loadFleetInvoiceCandidates(
   const lowerBound =
     options.startsAt == null
       ? sql``
-      : sql`AND cs.ended_at >= ${options.startsAt.toISOString()}::timestamptz`;
+      : sql`AND (cs.ended_at >= ${options.startsAt.toISOString()}::timestamptz
+          OR EXISTS (
+            SELECT 1 FROM invoices li
+            WHERE li.fleet_id = cs.billing_fleet_id AND li.kind = 'invoice'
+              AND li.status NOT IN ('void', 'credited')
+              AND li.member_billed = ${scope.kind !== 'fleet'}
+              AND (NOT li.member_billed OR li.driver_id = cs.driver_id)
+              AND li.period_start = date_trunc('month', cs.ended_at AT TIME ZONE ${options.timeZone ?? 'UTC'})::date))`;
   const rows = (await executor.execute(sql`
     SELECT cs.id, cs.driver_id, d.first_name, d.last_name, st.station_id AS station_name,
            (cs.driver_id IS NULL AND cs.token_id IS NOT NULL) AS fleet_card,
@@ -594,7 +597,7 @@ export async function loadFleetInvoiceCandidates(
       AND cs.invoice_id IS NULL
       AND cs.ended_at < ${endsAt.toISOString()}::timestamptz
       ${lowerBound}
-      AND NOT EXISTS (SELECT 1 FROM payment_records pr WHERE pr.session_id = cs.id)
+      AND NOT EXISTS (SELECT 1 FROM payment_records pr WHERE pr.session_id = cs.id AND ${sql.raw(standingPaymentSql('pr'))})
     ORDER BY cs.ended_at, cs.id
     ${options.lock === true ? sql`FOR UPDATE OF cs` : sql``}
   `)) as unknown as Array<Record<string, unknown>>;
@@ -799,7 +802,7 @@ function accountClaimGuard(target: AccountInvoiceTarget): SQL {
   return sql`${chargingSessions.billingMode} = 'account'
     AND ${chargingSessions.billingFleetId} = ${target.fleetId}
     ${recipient}
-    AND NOT EXISTS (SELECT 1 FROM payment_records fpr WHERE fpr.session_id = ${chargingSessions.id})`;
+    AND NOT EXISTS (SELECT 1 FROM payment_records fpr WHERE fpr.session_id = ${chargingSessions.id} AND ${sql.raw(standingPaymentSql('fpr'))})`;
 }
 
 /**
@@ -823,6 +826,8 @@ export interface FleetInvoiceMemberTotal {
   netCents: number;
   taxCents: number;
   totalCents: number;
+  /** The total the member invoice is issued over: after the discount of the fleet. */
+  issueTotalCents: number;
   /** The driver's live member invoice of the period; generating again is refused while it exists. */
   existingInvoice: FleetPeriodInvoice | null;
   /** The driver has an email: the invoice can be emailed. */
@@ -843,6 +848,8 @@ export interface FleetInvoicePreview {
   netCents: number;
   taxCents: number;
   totalCents: number;
+  /** The part of the totals above that ended before the month and is on no invoice yet. */
+  earlier: { sessionCount: number; totalCents: number };
   drivers: FleetInvoiceDriverTotal[];
   /** Unbilled account sessions left off (other currency, no cost, zero cost), at most FLEET_INVOICE_EXCLUDED_LIMIT. */
   excluded: FleetInvoiceExcludedSession[];
@@ -854,6 +861,10 @@ export interface FleetInvoicePreview {
    * amounts before the discount, which the invoice applies when it is issued.
    */
   beforeDiscount: boolean;
+  /** The total the invoice is issued over: after the fleet discount, tax included. */
+  issueTotalCents: number;
+  /** The fleet's bill-to block lacks the street or the city an invoice asks for. */
+  recipientAddressMissing: boolean;
   /**
    * True for a reverse charge fleet: the amounts above and per driver are
    * billed at 0 % on their net, as the issued invoice bills them (OD-14).
@@ -889,6 +900,11 @@ export async function previewFleetInvoice(
     findMemberPeriodInvoices(db, fleetId, bounds.periodStart),
   ]);
   const plan = planFleetInvoice(candidates, currency, timeZone);
+  const earlier = planFleetInvoice(
+    candidates.filter((c) => c.endedAt != null && c.endedAt < bounds.startsAt),
+    currency,
+    timeZone,
+  );
   // The fleet's own invoice of a reverse charge fleet bills each net at 0 % (OD-14)
   // when the supply is cross-border, the rule the issue applies.
   const { applies: reverseCharge } = await reverseChargeAtIssue(
@@ -904,9 +920,18 @@ export async function previewFleetInvoice(
     taxCents: plan.taxCents,
     totalCents: plan.totalCents,
   });
+  const discounted = discountedLines(plan.lines, fleet.discount ?? null);
+  const issueLines = reverseCharge ? reverseChargeLines(discounted) : discounted;
+  const billTo = billToFromFleet(fleet);
+  const memberPlan = planFleetInvoice(memberCandidates, currency, timeZone);
   const members = await previewMembers(
-    planFleetInvoice(memberCandidates, currency, timeZone).drivers,
+    memberPlan.drivers,
     memberInvoices,
+    // What each member invoice is issued over: after the discount of the fleet.
+    driverTotalsOfLines(
+      memberPlan.drivers,
+      discountedLines(memberPlan.lines, fleet.discount ?? null),
+    ),
   );
   return {
     fleetId,
@@ -917,11 +942,14 @@ export async function previewFleetInvoice(
     sessionCount: plan.sessions.length,
     energyWh: plan.energyWh,
     ...totals,
+    earlier: { sessionCount: earlier.sessions.length, totalCents: atZeroTax(earlier).totalCents },
     drivers: plan.drivers.map(atZeroTax),
     excluded: plan.excluded.slice(0, FLEET_INVOICE_EXCLUDED_LIMIT),
     excludedCount: plan.excluded.length,
     existingInvoice,
     beforeDiscount: fleet.discount != null,
+    issueTotalCents: issueLines.reduce((sum, l) => sum + l.netCents + l.taxCents, 0),
+    recipientAddressMissing: blankToNull(billTo.street) == null || blankToNull(billTo.city) == null,
     reverseCharge,
     members,
   };
@@ -931,7 +959,9 @@ export async function previewFleetInvoice(
 async function previewMembers(
   totals: FleetInvoiceDriverTotal[],
   invoices: Map<string, FleetPeriodInvoice>,
+  issued: FleetInvoiceDriverTotal[],
 ): Promise<FleetInvoiceMemberTotal[]> {
+  const issueTotals = new Map(issued.map((d) => [d.driverId, d.totalCents]));
   const byDriver = new Map<string, FleetInvoiceDriverTotal>();
   // A member-billed session always has a driver (charging_sessions_member_billed_check).
   for (const total of totals) if (total.driverId != null) byDriver.set(total.driverId, total);
@@ -948,6 +978,7 @@ async function previewMembers(
       netCents: total?.netCents ?? 0,
       taxCents: total?.taxCents ?? 0,
       totalCents: total?.totalCents ?? 0,
+      issueTotalCents: issueTotals.get(driverId) ?? 0,
       existingInvoice: invoices.get(driverId) ?? null,
       hasEmail: driver != null && blankToNull(driver.email) != null,
       hasAddress: driver != null && driverHasBillingAddress(driver),
@@ -957,16 +988,16 @@ async function previewMembers(
 }
 
 /**
- * The lines of one session on a fleet invoice (owner decision 2026-10-08):
+ * The lines of one session on a fleet invoice:
  * per tax rate, a 'session' line with the session's amount without its idle
  * fee, then an 'idleFee' line with the idle fee and the idle minutes billed,
  * both from the stored cost breakdown. The lines of a rate add up to the
  * breakdown's tax line of that rate, so totals and tax are unchanged. A
  * breakdown without components (no itemized cost) gives the session lines only.
  */
-export function fleetSessionLines(session: SessionForInvoice): LineDraft[] {
+export function fleetSessionLines(session: SessionForInvoice, timeZone: string): LineDraft[] {
   const breakdown = sessionCostBreakdown(session);
-  const summary = sessionSummaryLines(session, breakdown.taxLines);
+  const summary = sessionSummaryLines(session, breakdown.taxLines, timeZone);
   const idleByRate = new Map<
     number,
     { netCents: number; taxCents: number; minutes: number; minutesKnown: boolean }
@@ -1029,6 +1060,14 @@ export interface FleetInvoiceResult extends InvoiceWithLineItems {
   excludedCount: number;
 }
 
+/** How an account invoice is issued. */
+export interface AccountInvoiceOptions {
+  /** Only sessions ended in the month (the scheduled run). */
+  periodOnly?: boolean | undefined;
+  /** The total the caller was shown: another one refuses the invoice (INVOICE_TOTAL_CHANGED). */
+  expectedTotalCents?: number | undefined;
+}
+
 /**
  * Issues the fleet invoice of a calendar month (system timezone): every
  * account session of the fleet that no invoice billed, ended before the end of
@@ -1063,7 +1102,7 @@ export async function createFleetInvoice(
   fleetId: string,
   period: string,
   now: Date = new Date(),
-  options: { periodOnly?: boolean } = {},
+  options: AccountInvoiceOptions = {},
 ): Promise<FleetInvoiceResult> {
   return issueAccountInvoice({ kind: 'fleet', fleetId }, period, now, options);
 }
@@ -1094,7 +1133,7 @@ export async function createMemberInvoice(
   driverId: string,
   period: string,
   now: Date = new Date(),
-  options: { periodOnly?: boolean } = {},
+  options: AccountInvoiceOptions = {},
 ): Promise<FleetInvoiceResult> {
   return issueAccountInvoice({ kind: 'member', fleetId, driverId }, period, now, options);
 }
@@ -1131,7 +1170,7 @@ export async function listMemberInvoiceDrivers(
       AND cs.ended_at < ${bounds.endsAt.toISOString()}::timestamptz
       AND cs.final_cost_cents > 0
       AND upper(cs.currency) = ${currency.toUpperCase()}
-      AND NOT EXISTS (SELECT 1 FROM payment_records pr WHERE pr.session_id = cs.id)
+      AND NOT EXISTS (SELECT 1 FROM payment_records pr WHERE pr.session_id = cs.id AND ${sql.raw(standingPaymentSql('pr'))})
       AND NOT EXISTS (
         SELECT 1 FROM invoices i
         WHERE i.fleet_id = cs.billing_fleet_id AND i.driver_id = cs.driver_id
@@ -1147,7 +1186,7 @@ async function issueAccountInvoice(
   target: AccountInvoiceTarget,
   period: string,
   now: Date,
-  options: { periodOnly?: boolean },
+  options: AccountInvoiceOptions,
 ): Promise<FleetInvoiceResult> {
   const { fleetId } = target;
   const timeZone = await getSystemTimezone();
@@ -1181,7 +1220,7 @@ async function issueAccountInvoice(
           target.kind === 'fleet'
             ? { kind: 'fleet' }
             : { kind: 'member', driverId: target.driverId },
-        ...(options.periodOnly === true ? { startsAt: bounds.startsAt } : {}),
+        ...(options.periodOnly === true ? { startsAt: bounds.startsAt, timeZone } : {}),
       });
       const plan = planFleetInvoice(candidates, currency, timeZone);
       if (plan.sessions.length === 0) throw nothingToBillError(target);
@@ -1218,6 +1257,7 @@ async function issueAccountInvoice(
                 : null,
           },
           sessionClaimGuard,
+          expectedTotalCents: options.expectedTotalCents,
         },
       );
       const result: FleetInvoiceResult = {

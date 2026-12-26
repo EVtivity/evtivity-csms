@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
@@ -326,13 +326,20 @@ describe('SIM provider settings routes', () => {
     });
 
     describe('cached lookup misses (owner decision 2026-12-15)', () => {
-      const auditAfter = (key: string): Record<string, unknown> | undefined =>
+      const audited = (
+        key: string,
+        side: 'after' | 'facts' = 'after',
+      ): Record<string, unknown> | undefined =>
         mockWriteAudit.mock.calls
           .map(
             (call) =>
-              (call as unknown[])[1] as { entityId: string; after: Record<string, unknown> },
+              (call as unknown[])[1] as {
+                entityId: string;
+                after: Record<string, unknown>;
+                facts?: Record<string, unknown>;
+              },
           )
-          .find((args) => args.entityId === key)?.after;
+          .find((args) => args.entityId === key)?.[side];
 
       beforeEach(() => {
         mockClearMisses.mockClear();
@@ -343,11 +350,8 @@ describe('SIM provider settings routes', () => {
         stored.rows = [{ key: 'sim.1nce.enabled', value: false }];
         expect((await put({ '1nce': { enabled: true } })).statusCode).toBe(200);
         expect(mockClearMisses).toHaveBeenCalledTimes(1);
-        expect(auditAfter('sim.1nce.enabled')).toEqual({
-          key: 'sim.1nce.enabled',
-          value: true,
-          lookupMissesCleared: 3,
-        });
+        expect(audited('sim.1nce.enabled')).toEqual({ key: 'sim.1nce.enabled', value: true });
+        expect(audited('sim.1nce.enabled', 'facts')).toEqual({ lookupMissesCleared: 3 });
       });
 
       it('clears them when the credentials of a provider that is on change', async () => {
@@ -357,7 +361,7 @@ describe('SIM provider settings routes', () => {
         ];
         expect((await put({ hologram: { apiKey: 'new-key' } })).statusCode).toBe(200);
         expect(mockClearMisses).toHaveBeenCalledTimes(1);
-        expect(auditAfter('sim.hologram.apiKeyEnc')).toMatchObject({ lookupMissesCleared: 3 });
+        expect(audited('sim.hologram.apiKeyEnc', 'facts')).toEqual({ lookupMissesCleared: 3 });
       });
 
       it('keeps them on a switch off, a save that changes nothing and credentials of a provider that is off', async () => {
@@ -367,7 +371,7 @@ describe('SIM provider settings routes', () => {
           { key: 'sim.hologram.enabled', value: false },
         ];
         expect((await put({ '1nce': { enabled: false } })).statusCode).toBe(200);
-        expect(auditAfter('sim.1nce.enabled')).not.toHaveProperty('lookupMissesCleared');
+        expect(audited('sim.1nce.enabled', 'facts')).toBeUndefined();
         stored.rows = [
           { key: 'sim.1nce.enabled', value: true },
           { key: 'sim.1nce.clientId', value: 'client-1' },

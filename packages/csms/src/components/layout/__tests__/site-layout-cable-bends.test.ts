@@ -1,10 +1,11 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-// The natural bend of every idle charger cable (owner decision 2026-11-09):
+// The natural bend of every idle charger cable:
 // no kink anywhere from its gland to its handle, every charger type.
 
 import { describe, expect, it } from 'vitest';
+import { regionProfile } from '../regions';
 import {
   circumradius,
   dubinsJoin,
@@ -25,7 +26,7 @@ import {
   holsterSlots,
   type ConnectorKind,
 } from '../site-layout-connectors';
-import { acGlandX, acHookSides } from '../site-layout-model-ac-pedestal';
+import { acGlandX, acHookSides } from '../regions/generic/site-layout-model-ac-pedestal';
 import { satelliteHolsterCable } from '../site-layout-satellite-cables';
 import { dispenserHolsters } from '../site-layout-grid';
 import { wallBoxDockEntry, wallBoxIdleCable } from '../site-layout-wall-box-cable';
@@ -52,17 +53,22 @@ describe('cable bends', () => {
     for (const evse of [[1], [2], [3], [4], [1, 1], [2, 2]]) {
       for (const kind of ['ccs1', 'ccs2', 'chademo', 'nacs'] as ConnectorKind[]) {
         const d = CONNECTOR_SPECS[kind].cableDiameterM;
-        for (const h of holsterSlots(evse)) {
-          const route = dcHolsterCable(
-            h.side,
-            h.backM,
-            kind,
-            undefined,
-            dcDispenserCableM(evse.length),
-          );
-          expect(routeBend(route), `${JSON.stringify(evse)} ${kind}`).toBeGreaterThan(
-            NO_KINK_RATIO * d,
-          );
+        // Every region's holster height (the US 1.1 m, Germany and the EU 1.05 m).
+        for (const holsterY of [1.1, regionProfile('de').dcHolsterYM]) {
+          for (const h of holsterSlots(evse)) {
+            const route = dcHolsterCable(
+              h.side,
+              h.backM,
+              kind,
+              undefined,
+              dcDispenserCableM(evse.length),
+              holsterY,
+            );
+            expect(
+              routeBend(route),
+              `${JSON.stringify(evse)} ${kind} ${String(holsterY)}`,
+            ).toBeGreaterThan(NO_KINK_RATIO * d);
+          }
         }
       }
     }
@@ -98,10 +104,13 @@ describe('cable bends', () => {
       for (const count of [1, 2]) {
         const holsters = dispenserHolsters(count);
         holsters.forEach((h, k) => {
-          const route = satelliteHolsterCable(h.side, kind, h.backM);
-          expect(routeBend(route), `${kind} ${String(count)} ${String(k)}`).toBeGreaterThan(
-            NO_KINK_RATIO * dd,
-          );
+          for (const holsterY of [1.12, regionProfile('de').satelliteHolsterYM]) {
+            const route = satelliteHolsterCable(h.side, kind, h.backM, undefined, holsterY);
+            expect(
+              routeBend(route),
+              `${kind} ${String(count)} ${String(k)} ${String(holsterY)}`,
+            ).toBeGreaterThan(NO_KINK_RATIO * dd);
+          }
         });
       }
     }

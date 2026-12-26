@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { createServer } from 'node:http';
@@ -9,6 +9,7 @@ import { ChaosOrchestrator } from './chaos-orchestrator.js';
 import { SiteSimulationDriver } from './site-simulation-driver.js';
 import { config } from './lib/config.js';
 import { logger } from './lib/logger.js';
+import { displayQrReply } from './lib/display-qr.js';
 import { createCssShutdown } from './lib/shutdown.js';
 
 const databaseUrl = config.DATABASE_URL;
@@ -87,7 +88,15 @@ async function main(): Promise<void> {
   }
 
   // Health endpoint for liveness/readiness probes
-  const healthServer = createServer((_req, res) => {
+  const healthServer = createServer((req, res) => {
+    const display = displayQrReply(req.url, (stationId, evseId, atMs) =>
+      manager.displayQrUrl(stationId, evseId, atMs),
+    );
+    if (display != null) {
+      res.writeHead(display.status, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(display.body));
+      return;
+    }
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ status: 'ok', mode, simulators: manager.simulatorCount }));
   });

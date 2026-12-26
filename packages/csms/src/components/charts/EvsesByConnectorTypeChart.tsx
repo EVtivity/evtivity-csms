@@ -1,8 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useMemo } from 'react';
-import ReactApexChart from 'react-apexcharts';
+import { ApexChart } from '@/components/ui/apex-chart';
 import type { ApexOptions } from 'apexcharts';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '@/lib/auth';
@@ -100,7 +100,8 @@ export function EvsesByConnectorTypeChart({
   return (
     <ChartCard title={t('dashboard.evsesByConnectorType')} info={info}>
       <ChartBody state={state} isEmpty={data.length === 0} emptyText={t('dashboard.noEvses')}>
-        <ReactApexChart
+        <ApexChart
+          label={t('dashboard.evsesByConnectorType')}
           options={options}
           series={series}
           type="bar"

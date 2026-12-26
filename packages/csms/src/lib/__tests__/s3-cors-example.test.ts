@@ -1,9 +1,12 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it } from 'vitest';
+import docsPassages from '../../../../../docs-passages.json?raw';
 import {
   PORTAL_ORIGIN_PLACEHOLDER,
+  R2_SETUP_DOCS_URL,
+  S3_COMPATIBLE_SETUP_DOCS_URL,
   STORAGE_ACCESS_ACTIONS,
   buildS3CorsExample,
   originOrPlaceholder,
@@ -96,4 +99,20 @@ describe('STORAGE_ACCESS_ACTIONS', () => {
       's3:ListBucket',
     ]);
   });
+});
+
+describe('storage setup docs links', () => {
+  // docs-passages.json is synced from the website docs, so a page or heading that moves fails here.
+  const { languages } = JSON.parse(docsPassages) as {
+    languages: { en: Array<{ path: string; sections: Array<{ anchor: string }> }> };
+  };
+
+  it.each([S3_COMPATIBLE_SETUP_DOCS_URL, R2_SETUP_DOCS_URL])(
+    '%s names a page and heading of the docs',
+    (link) => {
+      const url = new URL(link);
+      const page = languages.en.find((entry) => entry.path === url.pathname);
+      expect(page?.sections.map((section) => section.anchor)).toContain(url.hash.slice(1));
+    },
+  );
 });

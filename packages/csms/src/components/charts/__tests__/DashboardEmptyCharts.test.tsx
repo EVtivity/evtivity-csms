@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Dashboard chart cards without data: donuts draw an empty ring with a total
@@ -8,8 +8,8 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, cleanup, screen } from '@testing-library/react';
 
-vi.mock('react-apexcharts', () => ({
-  default: () => <div data-testid="apex" />,
+vi.mock('@/components/ui/apex-chart', () => ({
+  ApexChart: () => <div data-testid="apex" />,
 }));
 
 vi.mock('react-i18next', () => ({

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The certificate type selects of the station certificate install dialog and the CA certificate
@@ -14,6 +14,7 @@ const TYPES = [
   'MORootCertificate',
   'CSMSRootCertificate',
   'ManufacturerRootCertificate',
+  'OEMRootCertificate',
 ];
 
 const SOURCES: Record<string, string> = {
@@ -25,13 +26,15 @@ describe('Certificate type labels', () => {
   for (const [file, source] of Object.entries(SOURCES)) {
     it(`${file} labels every certificate type option with its translation key`, () => {
       for (const type of TYPES) {
+        // `Ocpp201Option` takes the same key as its label (a type OCPP 2.0.1 does not have).
         expect(source, `${file} ${type}`).toMatch(
           new RegExp(
-            `<option value="${type}">\\s*\\{t\\('pnc\\.certificateTypes\\.${type}'\\)\\}\\s*</option>`,
+            `<option value="${type}">\\s*\\{t\\('pnc\\.certificateTypes\\.${type}'\\)\\}\\s*</option>` +
+              `|value="${type}"\\s*label=\\{t\\('pnc\\.certificateTypes\\.${type}'\\)\\}`,
           ),
         );
       }
-      expect(source, file).not.toMatch(/>\s*(V2G|MO|CSMS|Manufacturer) Root Certificate\s*</);
+      expect(source, file).not.toMatch(/>\s*(V2G|MO|CSMS|Manufacturer|OEM) Root Certificate\s*</);
     });
   }
 

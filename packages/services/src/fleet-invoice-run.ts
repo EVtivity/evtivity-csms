@@ -1,6 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { standingPaymentSql } from '@evtivity/database';
 import {
   client,
   db,
@@ -11,12 +12,11 @@ import {
   writeAudit,
   announceInvoiceChange,
 } from '@evtivity/database';
-import { AppError, dispatchSystemNotification, isValidTimezone } from '@evtivity/lib';
+import { AppError, dispatchSystemNotification, isValidTimezone, zonedDay } from '@evtivity/lib';
 import type { EmailAttachment, NotificationDelivery, ServiceLogger } from '@evtivity/lib';
 import {
   createFleetInvoice,
   createMemberInvoice,
-  dateIn,
   findMemberPeriodInvoice,
   findPeriodInvoice,
   fleetInvoicePeriod,
@@ -68,7 +68,7 @@ export interface FleetInvoiceRunDeps {
  * day reached means the previous month has ended everywhere in the timezone.
  */
 export function scheduledRunPeriod(now: Date, timeZone: string, runDay: number): string | null {
-  const day = Number(dateIn(now, timeZone).slice(8, 10));
+  const day = Number(zonedDay(now, timeZone).slice(8, 10));
   if (!Number.isInteger(day) || day < runDay) return null;
   return previousPeriod(now, timeZone);
 }
@@ -96,7 +96,9 @@ export interface FleetPeriodToInvoice {
  * currency), that has no fleet invoice in any status and no recorded run
  * failure. So a month the run missed (the worker was down for the whole run
  * window) is billed first, on its own invoice, and the next month on a later
- * run. A month with a credited invoice or a recorded failure is left to the
+ * run. A session that reached the CSMS after its month was invoiced (a station
+ * that was offline) is billed with the newest month. A month with a credited
+ * invoice or a recorded failure is left to the
  * operator. Account billing turned off does not leave a fleet out: its
  * unbilled sessions are still invoiced.
  */
@@ -105,12 +107,20 @@ export async function loadFleetsToInvoice(
   timeZone: string,
   currency: string,
 ): Promise<FleetPeriodToInvoice[]> {
-  const { endsAt } = fleetInvoicePeriod(latestPeriod, timeZone);
+  const { endsAt, periodStart } = fleetInvoicePeriod(latestPeriod, timeZone);
   const zone = isValidTimezone(timeZone) ? timeZone : 'UTC';
   const rows = await client<Array<{ fleet_id: string; period: string }>>`
     WITH unbilled AS (
+      -- A month that has its invoice gets no second one: a session that arrived
+      -- later is billed with the newest month.
       SELECT cs.billing_fleet_id AS fleet_id,
-             date_trunc('month', cs.ended_at AT TIME ZONE ${zone})::date AS period_start
+             CASE WHEN EXISTS (
+               SELECT 1 FROM invoices li
+               WHERE li.fleet_id = cs.billing_fleet_id AND li.kind = 'invoice' AND NOT li.member_billed
+                 AND li.status NOT IN ('void', 'credited')
+                 AND li.period_start = date_trunc('month', cs.ended_at AT TIME ZONE ${zone})::date)
+             THEN ${periodStart}::date
+             ELSE date_trunc('month', cs.ended_at AT TIME ZONE ${zone})::date END AS period_start
       FROM charging_sessions cs
       JOIN fleets f ON f.id = cs.billing_fleet_id AND f.auto_invoice
       WHERE cs.billing_mode = 'account'
@@ -120,7 +130,7 @@ export async function loadFleetsToInvoice(
         AND cs.ended_at < ${endsAt.toISOString()}::timestamptz
         AND cs.final_cost_cents > 0
         AND upper(cs.currency) = ${currency.toUpperCase()}
-        AND NOT EXISTS (SELECT 1 FROM payment_records pr WHERE pr.session_id = cs.id)
+        AND NOT EXISTS (SELECT 1 FROM payment_records pr WHERE pr.session_id = cs.id AND ${client.unsafe(standingPaymentSql('pr'))})
     )
     SELECT u.fleet_id, to_char(min(u.period_start), 'YYYY-MM') AS period
     FROM unbilled u
@@ -158,8 +168,9 @@ function appErrorCode(err: unknown): string | null {
  * invoice if it never was (`sendAccountInvoiceEmail` mode `once`). Nothing to
  * bill and an unknown fleet are results, not failures. Any other error
  * throws, so the job retries; an email failure throws too, and the retry
- * sends it through `exists`. Only sessions ended in the month are billed
- * (`periodOnly`): every month gets its own invoice.
+ * sends it through `exists`. Only sessions ended in the month are billed, and
+ * late ones of months that have their invoice (`periodOnly`): every month gets
+ * its own invoice.
  */
 export async function runScheduledFleetInvoice(
   fleetId: string,
@@ -316,12 +327,19 @@ export async function loadMembersToInvoice(
   timeZone: string,
   currency: string,
 ): Promise<MemberPeriodToInvoice[]> {
-  const { endsAt } = fleetInvoicePeriod(latestPeriod, timeZone);
+  const { endsAt, periodStart } = fleetInvoicePeriod(latestPeriod, timeZone);
   const zone = isValidTimezone(timeZone) ? timeZone : 'UTC';
   const rows = await client<Array<{ fleet_id: string; driver_id: string; period: string }>>`
     WITH unbilled AS (
       SELECT cs.billing_fleet_id AS fleet_id, cs.driver_id,
-             date_trunc('month', cs.ended_at AT TIME ZONE ${zone})::date AS period_start
+             CASE WHEN EXISTS (
+               SELECT 1 FROM invoices li
+               WHERE li.fleet_id = cs.billing_fleet_id AND li.driver_id = cs.driver_id
+                 AND li.kind = 'invoice' AND li.member_billed
+                 AND li.status NOT IN ('void', 'credited')
+                 AND li.period_start = date_trunc('month', cs.ended_at AT TIME ZONE ${zone})::date)
+             THEN ${periodStart}::date
+             ELSE date_trunc('month', cs.ended_at AT TIME ZONE ${zone})::date END AS period_start
       FROM charging_sessions cs
       JOIN fleets f ON f.id = cs.billing_fleet_id AND f.auto_invoice
       WHERE cs.billing_mode = 'account'
@@ -332,7 +350,7 @@ export async function loadMembersToInvoice(
         AND cs.ended_at < ${endsAt.toISOString()}::timestamptz
         AND cs.final_cost_cents > 0
         AND upper(cs.currency) = ${currency.toUpperCase()}
-        AND NOT EXISTS (SELECT 1 FROM payment_records pr WHERE pr.session_id = cs.id)
+        AND NOT EXISTS (SELECT 1 FROM payment_records pr WHERE pr.session_id = cs.id AND ${client.unsafe(standingPaymentSql('pr'))})
     )
     SELECT u.fleet_id, u.driver_id, to_char(min(u.period_start), 'YYYY-MM') AS period
     FROM unbilled u

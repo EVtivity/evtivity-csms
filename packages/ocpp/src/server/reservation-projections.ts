@@ -1,9 +1,9 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { OCPP_VERSION_MISMATCH } from '@evtivity/lib';
 import type { DomainEvent } from '@evtivity/lib';
-import { toDate, toDateOrNull, writeReservationAudit } from '@evtivity/database';
+import { toDateOrNull, writeReservationAudit } from '@evtivity/database';
 import type { RawTimestamp } from '@evtivity/database';
 import { withPaymentActor } from '@evtivity/payments';
 import { refreshFleetReservationStatuses } from '@evtivity/services/fleet-reservation-status';
@@ -19,6 +19,7 @@ import {
   notifyReservationDriver,
 } from '@evtivity/services/reservation-notify';
 import {
+  publishCancelReservation,
   reserveNowMatchesStoredHold,
   resendStoredHold,
 } from '@evtivity/services/reservation.service';
@@ -63,8 +64,6 @@ function reserveNowOcppId(request: Record<string, unknown>): number | null {
 type UnackedHoldRow = {
   id: string;
   driver_id: string | null;
-  starts_at: RawTimestamp;
-  created_at: RawTimestamp;
   expires_at: RawTimestamp;
 };
 
@@ -133,7 +132,7 @@ export async function projectReserveNowResult(
   }
 
   const [row] = await sql<UnackedHoldRow[]>`
-    SELECT id, driver_id, starts_at, created_at, expires_at FROM reservations
+    SELECT id, driver_id, expires_at FROM reservations
     WHERE station_id = ${stationUuid} AND reservation_id = ${reservationOcppId}
       AND status IN ('active', 'scheduled') AND station_ack_at IS NULL
     LIMIT 1
@@ -141,13 +140,10 @@ export async function projectReserveNowResult(
   if (row == null) return;
   const reason: ReservationCancelReason =
     status === 'Occupied' ? 'station_rejected_occupied' : 'station_rejected_other';
-  const createdAt = toDate(row.created_at as Date | string);
   const result = await applyReservationCancellation({
     reservationDbId: row.id,
     siteId: await lookups.resolveSiteId(stationUuid),
     driverId: row.driver_id,
-    startsAt: toDateOrNull(row.starts_at) ?? createdAt,
-    createdAt,
     actor: 'system',
     reason,
     auditAction: 'station_rejected',
@@ -200,19 +196,16 @@ export async function projectReservationStatusUpdate(
   }
 
   const [row] = await sql<UnackedHoldRow[]>`
-    SELECT id, driver_id, starts_at, created_at, expires_at FROM reservations
+    SELECT id, driver_id, expires_at FROM reservations
     WHERE station_id = ${stationUuid} AND reservation_id = ${reservationOcppId}
       AND status IN ('active', 'scheduled')
     LIMIT 1
   `;
   if (row == null) return;
-  const createdAt = toDate(row.created_at as Date | string);
   const result = await applyReservationCancellation({
     reservationDbId: row.id,
     siteId: await lookups.resolveSiteId(stationUuid),
     driverId: row.driver_id,
-    startsAt: toDateOrNull(row.starts_at) ?? createdAt,
-    createdAt,
     actor: 'system',
     reason: 'system_cleanup',
     note: 'station-reported removal',
@@ -230,7 +223,7 @@ export async function projectReservationStatusUpdate(
       driverId: row.driver_id,
       expiresAt: toDateOrNull(row.expires_at),
     },
-    { cancellationFeeFormatted: '' },
+    { cancellationFeeFormatted: '', ...cancelReasonNoticeFlags('system_cleanup') },
     noticeOptions(deps),
   );
 }
@@ -306,6 +299,11 @@ export interface StartedReservationInput {
   ocppReservationId: number | null;
   /** The idToken that started the session, if any. */
   idToken: string | null;
+  /**
+   * Nobody presented a token yet (cable plugged in first): the starter may be
+   * the holder, so a hold of the EVSE is neither linked nor taken by another.
+   */
+  awaitingToken: boolean;
   /**
    * The Started projection's run, when it is retried on a lost connection: the
    * hold's status write keeps its first result (`memo`) and its audit row,
@@ -474,6 +472,7 @@ export async function linkStartedReservation(
     await linkReservation(deps, input, held);
     return held.id;
   }
+  if (input.awaitingToken) return null;
   for (const row of candidates) {
     if (row.evse_id != null && row.evse_id === row.session_evse_id && isNonHolder(row)) {
       await markTakenByOther(deps, input, row);
@@ -531,6 +530,18 @@ async function linkReservation(
         logger,
       ),
     );
+    // A station that ended the reservation says so with its id (OCPP 2.1
+    // H01.FR.15, 1.6 section 5.13). Without it, a hold that is not bound to this
+    // EVSE may still keep another connector Reserved until it expires, so the
+    // station is told to release it. One that no longer has it answers Rejected.
+    if (
+      input.ocppReservationId == null &&
+      (row.evse_id == null || row.evse_id !== row.session_evse_id)
+    ) {
+      await onceStep(attempt, 'started:reservation-release', () =>
+        publishCancelReservation(deps.pubsub, input.stationOcppId, row.reservation_id, logger),
+      );
+    }
     const siteId = await lookups.resolveSiteId(stationUuid);
     await onceStep(attempt, 'started:reservation-used-changed', () =>
       notify.notifyChange('reservation.changed', stationUuid, siteId, sessionId),

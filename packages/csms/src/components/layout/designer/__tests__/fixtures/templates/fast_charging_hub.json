@@ -1,0 +1,650 @@
+{
+  "name": "Fast Charging Hub",
+  "designType": "fast_charging_hub",
+  "counts": {
+    "spaces": 22,
+    "bays": 4
+  },
+  "stations": [
+    {
+      "id": "sta_fch01",
+      "stationId": "FCH-01",
+      "model": "Terra 184",
+      "status": "available",
+      "statusReason": null,
+      "isOnline": true,
+      "securityProfile": 1,
+      "positionX": 0,
+      "positionY": 0,
+      "placed": false,
+      "freePosition": null,
+      "boardPosition": null,
+      "chargingKind": "dc",
+      "cellular": false,
+      "connectionType": "wifi_or_wired",
+      "ocppVersion": "2.1",
+      "networkType": null,
+      "signal": null,
+      "inMaintenance": false,
+      "isSimulator": true,
+      "displayMessage": null,
+      "screenMessage": {
+        "text": "EVtivity\nCS-3001\nEnergy: $0.18/kWh | Session: $0.50\nexcl. 8.25% tax\nPlug in to start",
+        "source": "station_message_template"
+      },
+      "evses": [
+        {
+          "evseId": 1,
+          "unitId": null,
+          "retired": false,
+          "connectors": [
+            {
+              "connectorId": 1,
+              "retired": false,
+              "connectorType": "CCS1",
+              "maxPowerKw": 150,
+              "status": "available",
+              "isPluggedIn": false,
+              "energyDeliveredWh": null
+            }
+          ],
+          "status": "available"
+        },
+        {
+          "evseId": 2,
+          "unitId": null,
+          "retired": false,
+          "connectors": [
+            {
+              "connectorId": 1,
+              "retired": false,
+              "connectorType": "CCS1",
+              "maxPowerKw": 150,
+              "status": "available",
+              "isPluggedIn": false,
+              "energyDeliveredWh": null
+            }
+          ],
+          "status": "available"
+        }
+      ],
+      "units": []
+    },
+    {
+      "id": "sta_fch02",
+      "stationId": "FCH-02",
+      "model": "Terra 184",
+      "status": "available",
+      "statusReason": null,
+      "isOnline": true,
+      "securityProfile": 1,
+      "positionX": 0,
+      "positionY": 0,
+      "placed": false,
+      "freePosition": null,
+      "boardPosition": null,
+      "chargingKind": "dc",
+      "cellular": false,
+      "connectionType": "wifi_or_wired",
+      "ocppVersion": "2.1",
+      "networkType": null,
+      "signal": null,
+      "inMaintenance": false,
+      "isSimulator": true,
+      "displayMessage": null,
+      "screenMessage": {
+        "text": "EVtivity\nCS-3001\nEnergy: $0.18/kWh | Session: $0.50\nexcl. 8.25% tax\nPlug in to start",
+        "source": "station_message_template"
+      },
+      "evses": [
+        {
+          "evseId": 1,
+          "unitId": null,
+          "retired": false,
+          "connectors": [
+            {
+              "connectorId": 1,
+              "retired": false,
+              "connectorType": "CCS1",
+              "maxPowerKw": 150,
+              "status": "available",
+              "isPluggedIn": false,
+              "energyDeliveredWh": null
+            }
+          ],
+          "status": "available"
+        },
+        {
+          "evseId": 2,
+          "unitId": null,
+          "retired": false,
+          "connectors": [
+            {
+              "connectorId": 1,
+              "retired": false,
+              "connectorType": "CCS1",
+              "maxPowerKw": 150,
+              "status": "available",
+              "isPluggedIn": false,
+              "energyDeliveredWh": null
+            }
+          ],
+          "status": "available"
+        }
+      ],
+      "units": []
+    },
+    {
+      "id": "sta_fch03",
+      "stationId": "FCH-03",
+      "model": "Terra 184",
+      "status": "available",
+      "statusReason": null,
+      "isOnline": true,
+      "securityProfile": 1,
+      "positionX": 0,
+      "positionY": 0,
+      "placed": false,
+      "freePosition": null,
+      "boardPosition": null,
+      "chargingKind": "dc",
+      "cellular": false,
+      "connectionType": "wifi_or_wired",
+      "ocppVersion": "2.1",
+      "networkType": null,
+      "signal": null,
+      "inMaintenance": false,
+      "isSimulator": true,
+      "displayMessage": null,
+      "screenMessage": {
+        "text": "EVtivity\nCS-3001\nEnergy: $0.18/kWh | Session: $0.50\nexcl. 8.25% tax\nPlug in to start",
+        "source": "station_message_template"
+      },
+      "evses": [
+        {
+          "evseId": 1,
+          "unitId": null,
+          "retired": false,
+          "connectors": [
+            {
+              "connectorId": 1,
+              "retired": false,
+              "connectorType": "CCS1",
+              "maxPowerKw": 150,
+              "status": "available",
+              "isPluggedIn": false,
+              "energyDeliveredWh": null
+            }
+          ],
+          "status": "available"
+        },
+        {
+          "evseId": 2,
+          "unitId": null,
+          "retired": false,
+          "connectors": [
+            {
+              "connectorId": 1,
+              "retired": false,
+              "connectorType": "CCS1",
+              "maxPowerKw": 150,
+              "status": "available",
+              "isPluggedIn": false,
+              "energyDeliveredWh": null
+            }
+          ],
+          "status": "available"
+        }
+      ],
+      "units": []
+    },
+    {
+      "id": "sta_fch04",
+      "stationId": "FCH-04",
+      "model": "Terra 184",
+      "status": "available",
+      "statusReason": null,
+      "isOnline": true,
+      "securityProfile": 1,
+      "positionX": 0,
+      "positionY": 0,
+      "placed": false,
+      "freePosition": null,
+      "boardPosition": null,
+      "chargingKind": "dc",
+      "cellular": false,
+      "connectionType": "wifi_or_wired",
+      "ocppVersion": "2.1",
+      "networkType": null,
+      "signal": null,
+      "inMaintenance": false,
+      "isSimulator": true,
+      "displayMessage": null,
+      "screenMessage": {
+        "text": "EVtivity\nCS-3001\nEnergy: $0.18/kWh | Session: $0.50\nexcl. 8.25% tax\nPlug in to start",
+        "source": "station_message_template"
+      },
+      "evses": [
+        {
+          "evseId": 1,
+          "unitId": null,
+          "retired": false,
+          "connectors": [
+            {
+              "connectorId": 1,
+              "retired": false,
+              "connectorType": "CCS1",
+              "maxPowerKw": 150,
+              "status": "available",
+              "isPluggedIn": false,
+              "energyDeliveredWh": null
+            }
+          ],
+          "status": "available"
+        },
+        {
+          "evseId": 2,
+          "unitId": null,
+          "retired": false,
+          "connectors": [
+            {
+              "connectorId": 1,
+              "retired": false,
+              "connectorType": "CCS1",
+              "maxPowerKw": 150,
+              "status": "available",
+              "isPluggedIn": false,
+              "energyDeliveredWh": null
+            }
+          ],
+          "status": "available"
+        }
+      ],
+      "units": []
+    },
+    {
+      "id": "sta_fch05",
+      "stationId": "FCH-05",
+      "model": "Terra 184",
+      "status": "available",
+      "statusReason": null,
+      "isOnline": true,
+      "securityProfile": 1,
+      "positionX": 0,
+      "positionY": 0,
+      "placed": false,
+      "freePosition": null,
+      "boardPosition": null,
+      "chargingKind": "dc",
+      "cellular": false,
+      "connectionType": "wifi_or_wired",
+      "ocppVersion": "2.1",
+      "networkType": null,
+      "signal": null,
+      "inMaintenance": false,
+      "isSimulator": true,
+      "displayMessage": null,
+      "screenMessage": {
+        "text": "EVtivity\nCS-3001\nEnergy: $0.18/kWh | Session: $0.50\nexcl. 8.25% tax\nPlug in to start",
+        "source": "station_message_template"
+      },
+      "evses": [
+        {
+          "evseId": 1,
+          "unitId": null,
+          "retired": false,
+          "connectors": [
+            {
+              "connectorId": 1,
+              "retired": false,
+              "connectorType": "CCS1",
+              "maxPowerKw": 150,
+              "status": "available",
+              "isPluggedIn": false,
+              "energyDeliveredWh": null
+            }
+          ],
+          "status": "available"
+        },
+        {
+          "evseId": 2,
+          "unitId": null,
+          "retired": false,
+          "connectors": [
+            {
+              "connectorId": 1,
+              "retired": false,
+              "connectorType": "CCS1",
+              "maxPowerKw": 150,
+              "status": "available",
+              "isPluggedIn": false,
+              "energyDeliveredWh": null
+            }
+          ],
+          "status": "available"
+        }
+      ],
+      "units": []
+    },
+    {
+      "id": "sta_fch06",
+      "stationId": "FCH-06",
+      "model": "Terra 184",
+      "status": "available",
+      "statusReason": null,
+      "isOnline": true,
+      "securityProfile": 1,
+      "positionX": 0,
+      "positionY": 0,
+      "placed": false,
+      "freePosition": null,
+      "boardPosition": null,
+      "chargingKind": "dc",
+      "cellular": false,
+      "connectionType": "wifi_or_wired",
+      "ocppVersion": "2.1",
+      "networkType": null,
+      "signal": null,
+      "inMaintenance": false,
+      "isSimulator": true,
+      "displayMessage": null,
+      "screenMessage": {
+        "text": "EVtivity\nCS-3001\nEnergy: $0.18/kWh | Session: $0.50\nexcl. 8.25% tax\nPlug in to start",
+        "source": "station_message_template"
+      },
+      "evses": [
+        {
+          "evseId": 1,
+          "unitId": null,
+          "retired": false,
+          "connectors": [
+            {
+              "connectorId": 1,
+              "retired": false,
+              "connectorType": "CCS1",
+              "maxPowerKw": 150,
+              "status": "available",
+              "isPluggedIn": false,
+              "energyDeliveredWh": null
+            }
+          ],
+          "status": "available"
+        },
+        {
+          "evseId": 2,
+          "unitId": null,
+          "retired": false,
+          "connectors": [
+            {
+              "connectorId": 1,
+              "retired": false,
+              "connectorType": "CCS1",
+              "maxPowerKw": 150,
+              "status": "available",
+              "isPluggedIn": false,
+              "energyDeliveredWh": null
+            }
+          ],
+          "status": "available"
+        }
+      ],
+      "units": []
+    },
+    {
+      "id": "sta_fch07",
+      "stationId": "FCH-07",
+      "model": "Terra 184",
+      "status": "available",
+      "statusReason": null,
+      "isOnline": true,
+      "securityProfile": 1,
+      "positionX": 0,
+      "positionY": 0,
+      "placed": false,
+      "freePosition": null,
+      "boardPosition": null,
+      "chargingKind": "dc",
+      "cellular": false,
+      "connectionType": "wifi_or_wired",
+      "ocppVersion": "2.1",
+      "networkType": null,
+      "signal": null,
+      "inMaintenance": false,
+      "isSimulator": true,
+      "displayMessage": null,
+      "screenMessage": {
+        "text": "EVtivity\nCS-3001\nEnergy: $0.18/kWh | Session: $0.50\nexcl. 8.25% tax\nPlug in to start",
+        "source": "station_message_template"
+      },
+      "evses": [
+        {
+          "evseId": 1,
+          "unitId": null,
+          "retired": false,
+          "connectors": [
+            {
+              "connectorId": 1,
+              "retired": false,
+              "connectorType": "CCS1",
+              "maxPowerKw": 150,
+              "status": "available",
+              "isPluggedIn": false,
+              "energyDeliveredWh": null
+            }
+          ],
+          "status": "available"
+        },
+        {
+          "evseId": 2,
+          "unitId": null,
+          "retired": false,
+          "connectors": [
+            {
+              "connectorId": 1,
+              "retired": false,
+              "connectorType": "CCS1",
+              "maxPowerKw": 150,
+              "status": "available",
+              "isPluggedIn": false,
+              "energyDeliveredWh": null
+            }
+          ],
+          "status": "available"
+        }
+      ],
+      "units": []
+    },
+    {
+      "id": "sta_fch08",
+      "stationId": "FCH-08",
+      "model": "Terra 184",
+      "status": "available",
+      "statusReason": null,
+      "isOnline": true,
+      "securityProfile": 1,
+      "positionX": 0,
+      "positionY": 0,
+      "placed": false,
+      "freePosition": null,
+      "boardPosition": null,
+      "chargingKind": "dc",
+      "cellular": false,
+      "connectionType": "wifi_or_wired",
+      "ocppVersion": "2.1",
+      "networkType": null,
+      "signal": null,
+      "inMaintenance": false,
+      "isSimulator": true,
+      "displayMessage": null,
+      "screenMessage": {
+        "text": "EVtivity\nCS-3001\nEnergy: $0.18/kWh | Session: $0.50\nexcl. 8.25% tax\nPlug in to start",
+        "source": "station_message_template"
+      },
+      "evses": [
+        {
+          "evseId": 1,
+          "unitId": null,
+          "retired": false,
+          "connectors": [
+            {
+              "connectorId": 1,
+              "retired": false,
+              "connectorType": "CCS1",
+              "maxPowerKw": 150,
+              "status": "available",
+              "isPluggedIn": false,
+              "energyDeliveredWh": null
+            }
+          ],
+          "status": "available"
+        },
+        {
+          "evseId": 2,
+          "unitId": null,
+          "retired": false,
+          "connectors": [
+            {
+              "connectorId": 1,
+              "retired": false,
+              "connectorType": "CCS1",
+              "maxPowerKw": 150,
+              "status": "available",
+              "isPluggedIn": false,
+              "energyDeliveredWh": null
+            }
+          ],
+          "status": "available"
+        }
+      ],
+      "units": []
+    },
+    {
+      "id": "sta_fch09",
+      "stationId": "FCH-09",
+      "model": "Terra 184",
+      "status": "available",
+      "statusReason": null,
+      "isOnline": true,
+      "securityProfile": 1,
+      "positionX": 0,
+      "positionY": 0,
+      "placed": false,
+      "freePosition": null,
+      "boardPosition": null,
+      "chargingKind": "dc",
+      "cellular": false,
+      "connectionType": "wifi_or_wired",
+      "ocppVersion": "2.1",
+      "networkType": null,
+      "signal": null,
+      "inMaintenance": false,
+      "isSimulator": true,
+      "displayMessage": null,
+      "screenMessage": {
+        "text": "EVtivity\nCS-3001\nEnergy: $0.18/kWh | Session: $0.50\nexcl. 8.25% tax\nPlug in to start",
+        "source": "station_message_template"
+      },
+      "evses": [
+        {
+          "evseId": 1,
+          "unitId": null,
+          "retired": false,
+          "connectors": [
+            {
+              "connectorId": 1,
+              "retired": false,
+              "connectorType": "CCS1",
+              "maxPowerKw": 150,
+              "status": "available",
+              "isPluggedIn": false,
+              "energyDeliveredWh": null
+            }
+          ],
+          "status": "available"
+        },
+        {
+          "evseId": 2,
+          "unitId": null,
+          "retired": false,
+          "connectors": [
+            {
+              "connectorId": 1,
+              "retired": false,
+              "connectorType": "CCS1",
+              "maxPowerKw": 150,
+              "status": "available",
+              "isPluggedIn": false,
+              "energyDeliveredWh": null
+            }
+          ],
+          "status": "available"
+        }
+      ],
+      "units": []
+    },
+    {
+      "id": "sta_fch10",
+      "stationId": "FCH-10",
+      "model": "Terra 184",
+      "status": "available",
+      "statusReason": null,
+      "isOnline": true,
+      "securityProfile": 1,
+      "positionX": 0,
+      "positionY": 0,
+      "placed": false,
+      "freePosition": null,
+      "boardPosition": null,
+      "chargingKind": "dc",
+      "cellular": false,
+      "connectionType": "wifi_or_wired",
+      "ocppVersion": "2.1",
+      "networkType": null,
+      "signal": null,
+      "inMaintenance": false,
+      "isSimulator": true,
+      "displayMessage": null,
+      "screenMessage": {
+        "text": "EVtivity\nCS-3001\nEnergy: $0.18/kWh | Session: $0.50\nexcl. 8.25% tax\nPlug in to start",
+        "source": "station_message_template"
+      },
+      "evses": [
+        {
+          "evseId": 1,
+          "unitId": null,
+          "retired": false,
+          "connectors": [
+            {
+              "connectorId": 1,
+              "retired": false,
+              "connectorType": "CCS1",
+              "maxPowerKw": 150,
+              "status": "available",
+              "isPluggedIn": false,
+              "energyDeliveredWh": null
+            }
+          ],
+          "status": "available"
+        },
+        {
+          "evseId": 2,
+          "unitId": null,
+          "retired": false,
+          "connectors": [
+            {
+              "connectorId": 1,
+              "retired": false,
+              "connectorType": "CCS1",
+              "maxPowerKw": 150,
+              "status": "available",
+              "isPluggedIn": false,
+              "energyDeliveredWh": null
+            }
+          ],
+          "status": "available"
+        }
+      ],
+      "units": []
+    }
+  ]
+}

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -47,6 +47,8 @@ const UNBILLED: SessionRebillCardProps['session'] = {
   currency: 'USD',
   rebillable: true,
   rebillBlockedReason: null,
+  rebillAmountCents: 720,
+  rebillPassesLimit: false,
 };
 
 function renderCard(overrides: Partial<SessionRebillCardProps['session']> = {}): void {
@@ -70,6 +72,17 @@ afterEach(() => {
 });
 
 describe('SessionRebillCard', () => {
+  it('shows the amount before it is billed, and says when it passes a limit', () => {
+    renderCard();
+    fireEvent.click(billButton());
+    expect(screen.queryByText('sessions.rebill.confirmAmount')).not.toBeNull();
+    expect(screen.queryByText('sessions.rebill.confirmPassesLimit')).toBeNull();
+    cleanup();
+    renderCard({ rebillPassesLimit: true });
+    fireEvent.click(billButton());
+    expect(screen.queryByText('sessions.rebill.confirmPassesLimit')).not.toBeNull();
+  });
+
   it('renders nothing for a session the CSMS ended normally', () => {
     renderCard({ status: 'completed', stoppedReason: 'EVDisconnected' });
     expect(screen.queryByTestId('session-rebill')).toBeNull();

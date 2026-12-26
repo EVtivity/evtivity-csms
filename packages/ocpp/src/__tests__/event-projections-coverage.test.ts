@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach, type Mock } from 'vitest';
@@ -39,14 +39,19 @@ function createSqlMock() {
     if (strings.join('?').includes("te.event_type = 'ended'")) {
       return Promise.resolve(Object.assign([], { count: 0 }));
     }
+    // One statement stores every sample of a message; the queued results hold one each.
+    const samples = storedSamples(strings, values);
     const idx = sqlCallIndex;
-    sqlCallIndex++;
+    sqlCallIndex += samples?.length ?? 1;
     const error = sqlErrors.get(idx);
     if (error != null) {
       return Promise.reject(error);
     }
     const result = sqlResults[idx] ?? [];
     const isEmptyInsert = (result as unknown as { __emptyInsert?: boolean }).__emptyInsert === true;
+    if (samples != null && !isEmptyInsert && sqlCountOverrides.get(idx) !== 0) {
+      return Promise.resolve(samples.map((sample) => ({ ...sample })));
+    }
     const count =
       sqlCountOverrides.get(idx) ?? (isEmptyInsert ? 0 : result.length > 0 ? result.length : 1);
     const resultWithCount = Object.assign([...result], { count });
@@ -158,7 +163,7 @@ const SETTLE_OPTIONS = { rethrowConnectionErrors: true, resumeAdjustment: false 
 vi.mock('../lib/payments.js', () => ({
   paymentRegistry: {},
   paymentContext: () => mockPaymentContext,
-  activePaymentProvider: () => Promise.resolve({ id: 'stripe' }),
+  driverPayment: () => Promise.resolve({ kind: 'ready' }),
 }));
 
 /**
@@ -264,10 +269,7 @@ vi.mock('@evtivity/database', async () => ({
   ...(await vi.importActual<Record<string, unknown>>(
     '../../../database/src/lib/session-pricing.js',
   )),
-  // The real register energy rule (session-energy), on the mocked client.
-  ...(await vi.importActual<Record<string, unknown>>(
-    '../../../database/src/lib/session-energy.js',
-  )),
+  ...(await import('./helpers/session-measurement-fake.js')).sessionMeasurementFake(),
   // The session meter summary UPDATE (tested on a real database, integration v21 64).
   applySessionMeterSummary: vi.fn().mockResolvedValue(false),
   // The session phase writes (tested in database session-phases.test.ts).
@@ -347,7 +349,7 @@ vi.mock('@evtivity/lib', async () => {
 
 const mockHandleCsrSigned = vi.fn().mockResolvedValue(undefined);
 const mockHandleInstallCertificateResult = vi.fn().mockResolvedValue(undefined);
-const mockHandleCertificateSignedResult = vi.fn().mockResolvedValue(undefined);
+const mockRecordCertificateSignedAnswer = vi.fn().mockResolvedValue(undefined);
 
 const mockAutoSignLcCertificate = vi.fn().mockResolvedValue('signed');
 vi.mock('../services/pki/lc-auto-sign.js', () => ({
@@ -357,7 +359,9 @@ vi.mock('../services/pki/lc-auto-sign.js', () => ({
 vi.mock('../services/pki/certificate-projections.js', () => ({
   handleCsrSigned: mockHandleCsrSigned,
   handleInstallCertificateResult: mockHandleInstallCertificateResult,
-  handleCertificateSignedResult: mockHandleCertificateSignedResult,
+}));
+vi.mock('../services/pki/station-certificate-signing.js', () => ({
+  recordCertificateSignedAnswer: mockRecordCertificateSignedAnswer,
 }));
 
 const mockComputeAndSendChargingProfile = vi.fn().mockResolvedValue(undefined);
@@ -2398,7 +2402,15 @@ describe('Event projections - coverage expansion', () => {
         }),
       );
 
-      expect(sqlCalls.length).toBeGreaterThanOrEqual(4);
+      const inserts = sqlCalls.filter((c) => c.strings.join('').includes('INTO meter_values'));
+      expect(inserts).toHaveLength(1);
+      expect(
+        storedSamples(inserts[0]!.strings, inserts[0]!.values)?.map((s) => [s.measurand, s.value]),
+      ).toEqual([
+        ['Voltage', 230],
+        ['Energy.Active.Import.Register', 5000],
+        ['Power.Active.Import', 7200],
+      ]);
     });
   });
 
@@ -2872,7 +2884,7 @@ describe('Event projections - coverage expansion', () => {
   // ---- pnc.CertificateSignedResult ----
 
   describe('pnc.CertificateSignedResult', () => {
-    it('stores the station answer through handleCertificateSignedResult', async () => {
+    it('stores the station answer through recordCertificateSignedAnswer', async () => {
       await setup();
       setupSqlResults([{ site_id: 'site-signed' }]);
 
@@ -2882,16 +2894,17 @@ describe('Event projections - coverage expansion', () => {
           stationDbId: 'sta_signed00001',
           certificateChain: 'chain',
           certificateType: 'V2GCertificate',
-          status: 'Accepted',
+          status: 'Rejected',
+          reason: 'InvalidCertificate',
         }),
       );
 
-      expect(mockHandleCertificateSignedResult).toHaveBeenCalledWith(
+      expect(mockRecordCertificateSignedAnswer).toHaveBeenCalledWith(
         expect.anything(),
         'sta_signed00001',
         'chain',
         'V2GCertificate',
-        'Accepted',
+        { status: 'Rejected', reason: 'InvalidCertificate' },
       );
     });
   });
@@ -3878,7 +3891,6 @@ describe('Event projections - coverage expansion', () => {
         driverId: 'driver-capture',
         capturedCents: 2350,
         shortfallCents: 0,
-        recorded: true,
       });
       await setup();
       setupSqlResults(...endedResults(settlementRow(2350, 'EUR'), [{ name: 'Site Cap' }]));
@@ -3903,15 +3915,12 @@ describe('Event projections - coverage expansion', () => {
       ]);
     });
 
-    it('sends no receipt when the provider charged but the record was not updated', async () => {
+    it('says nothing about a payment whose outcome is not known yet', async () => {
       mockSettleSessionPayment.mockResolvedValueOnce({
         mode: 'card',
-        status: 'captured',
+        status: 'unconfirmed',
         paymentRecordId: 11,
         driverId: 'driver-capture',
-        capturedCents: 2000,
-        shortfallCents: 0,
-        recorded: false,
       });
       await setup();
       setupSqlResults(...endedResults(settlementRow(2000)));
@@ -3977,7 +3986,6 @@ describe('Event projections - coverage expansion', () => {
         mode: 'card',
         status: 'cancelled',
         paymentRecordId: 11,
-        recorded: true,
       });
       await setup();
       setupSqlResults(...endedResults(settlementRow(0)));
@@ -5179,3 +5187,12 @@ describe('Event projections - coverage expansion', () => {
     });
   });
 });
+
+/** The samples an INSERT INTO meter_values stores, null for any other statement. */
+function storedSamples(
+  strings: TemplateStringsArray | string[],
+  values: unknown[],
+): Record<string, unknown>[] | null {
+  if (!strings.join('?').includes('INSERT INTO meter_values')) return null;
+  return values.find((value) => Array.isArray(value)) as Record<string, unknown>[];
+}

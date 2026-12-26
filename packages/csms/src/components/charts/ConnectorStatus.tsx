@@ -1,12 +1,24 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { MaxPowerKindHint } from '@/components/station/MaxPowerKindHint';
 import { useState } from 'react';
-import { Trash2, Info } from 'lucide-react';
+import {
+  AlertCircle,
+  Archive,
+  ArchiveRestore,
+  ExternalLink,
+  Info,
+  SquarePen,
+  Plus,
+  Trash2,
+} from 'lucide-react';
 import { ConnectorStatusBadge } from '@/components/ConnectorStatusBadge';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { TabPanel } from '@/components/ui/tab-panel';
+import { useStationFaults } from '@/hooks/use-station-faults';
+import { stationFaultText } from '@/lib/station-fault-text';
+import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { EmptyState } from '@/components/ui/content-state';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
@@ -34,9 +46,7 @@ import {
 } from '@/components/ui/dialog';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { useTranslation } from 'react-i18next';
-import { AddIconButton } from '@/components/add-icon-button';
-import { EditIconButton } from '@/components/edit-icon-button';
-import { LinkIconButton } from '@/components/link-icon-button';
+import { ActionMenu, type ActionMenuItem } from '@/components/ui/action-menu';
 import { PlugInIconButton } from '@/components/plug-in-icon-button';
 import { RefreshIconButton } from '@/components/refresh-icon-button';
 import { RemoveIconButton } from '@/components/remove-icon-button';
@@ -208,6 +218,7 @@ export function ConnectorStatus({
   });
 
   const refreshStatusMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: (evseId: number) =>
       api.post<{ status: string | null; error?: string }>(
         `/v1/stations/${stationId}/evses/${String(evseId)}/refresh-status`,
@@ -298,17 +309,15 @@ export function ConnectorStatus({
   } | null>(null);
 
   // A refused EVSE or connector change (duplicate number, a plug in use, an
-  // EVSE with charging history) is shown, not swallowed.
+  // EVSE with charging history) is shown by `meta: { errorToast: true }`.
   const invalidateConnectors = {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['stations', stationId, 'connectors'] });
     },
-    onError: (err: unknown) => {
-      toast({ variant: 'destructive', title: getErrorMessage(err, t) });
-    },
   };
 
   const createEvseMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: (body: {
       evseId: number;
       connectors: {
@@ -340,6 +349,7 @@ export function ConnectorStatus({
   });
 
   const updateEvseMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: ({
       evseId,
       connectors,
@@ -356,6 +366,7 @@ export function ConnectorStatus({
   });
 
   const addConnectorMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: ({
       evseId,
       ...body
@@ -370,6 +381,7 @@ export function ConnectorStatus({
   });
 
   const deleteEvseMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: (evseId: number) => api.delete(`/v1/stations/${stationId}/evses/${String(evseId)}`),
     ...invalidateConnectors,
   });
@@ -382,18 +394,21 @@ export function ConnectorStatus({
   }
 
   const retireMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: (target: { evseId: number; connectorId?: number }) =>
       api.post(`${retirePath(target)}/retire`, {}),
     ...invalidateConnectors,
   });
 
   const restoreMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: (target: { evseId: number; connectorId?: number }) =>
       api.post(`${retirePath(target)}/restore`, {}),
     ...invalidateConnectors,
   });
 
   const deleteConnectorMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: ({ evseId, connectorId }: { evseId: number; connectorId: number }) =>
       api.delete(
         `/v1/stations/${stationId}/evses/${String(evseId)}/connectors/${String(connectorId)}`,
@@ -517,6 +532,76 @@ export function ConnectorStatus({
     return evse.connectors.some((c) => IN_USE_STATUSES.includes(c.status));
   }
 
+  // The rare actions of an EVSE: they are in its menu, by name.
+  function evseMenuItems(evse: Evse): ActionMenuItem[] {
+    const inUse = hasInUseConnector(evse);
+    const items: ActionMenuItem[] = [
+      {
+        key: 'guest',
+        label: t('stations.openGuestCharger'),
+        icon: ExternalLink,
+        href: guestChargeUrl(portalBaseUrl, stationOcppId, evse.evseId),
+      },
+    ];
+    if (!canWriteStations) return items;
+    if (ocppProtocol !== 'ocpp1.6') {
+      items.push({
+        key: 'add-connector',
+        label: t('stations.addConnector'),
+        icon: Plus,
+        onSelect: () => {
+          openAddConnector(evse.evseId);
+        },
+      });
+    }
+    items.push({
+      key: 'edit',
+      label: t('stations.editEvse'),
+      icon: SquarePen,
+      onSelect: () => {
+        openEditEvse(evse);
+      },
+    });
+    items.push(
+      evse.retiredAt != null
+        ? {
+            key: 'restore',
+            label: t('stations.restoreEvse'),
+            icon: ArchiveRestore,
+            disabled: restoreMutation.isPending,
+            onSelect: () => {
+              restoreMutation.mutate({ evseId: evse.evseId });
+            },
+          }
+        : {
+            key: 'retire',
+            label: t('stations.retireEvse'),
+            icon: Archive,
+            disabled: inUse,
+            reason: t('stations.cannotRetireOccupied'),
+            onSelect: () => {
+              setRetireTarget({ evseId: evse.evseId });
+            },
+          },
+      {
+        key: 'delete',
+        label: t('stations.deleteEvse'),
+        icon: Trash2,
+        tone: 'destructive',
+        disabled: inUse,
+        reason: t('stations.cannotDeleteOccupied'),
+        onSelect: () => {
+          setDeleteEvseId(evse.evseId);
+          setDeleteEvseOpen(true);
+        },
+      },
+    );
+    return items;
+  }
+
+  const faults = useStationFaults(stationId);
+  const timezone = useUserTimezone();
+
   // One EVSE card, shown in the plain grid or under its unit.
   const renderEvseCard = (evse: Evse): React.JSX.Element => (
     <CardSection key={evse.evseId} className="space-y-3">
@@ -598,66 +683,28 @@ export function ConnectorStatus({
               }
             />
           )}
-          <LinkIconButton
-            href={guestChargeUrl(portalBaseUrl, stationOcppId, evse.evseId)}
-            title={t('stations.openGuestCharger')}
-          />
-          {ocppProtocol !== 'ocpp1.6' && (
-            <AddIconButton
-              access="stations:write"
-              onClick={() => {
-                openAddConnector(evse.evseId);
-              }}
-              title={t('stations.addConnector')}
-            />
-          )}
-          <EditIconButton
-            access="stations:write"
-            onClick={() => {
-              openEditEvse(evse);
-            }}
-            title={t('stations.editEvse')}
-          />
-          {evse.retiredAt != null ? (
-            <RestoreIconButton
-              access="stations:write"
-              onClick={() => {
-                restoreMutation.mutate({ evseId: evse.evseId });
-              }}
-              disabled={restoreMutation.isPending}
-              title={t('stations.restoreEvse')}
-            />
-          ) : (
-            <RetireIconButton
-              access="stations:write"
-              disabled={hasInUseConnector(evse)}
-              onClick={() => {
-                setRetireTarget({ evseId: evse.evseId });
-              }}
-              title={
-                hasInUseConnector(evse)
-                  ? t('stations.cannotRetireOccupied')
-                  : t('stations.retireEvse')
-              }
-            />
-          )}
-          <RemoveIconButton
-            access="stations:write"
-            disabled={hasInUseConnector(evse)}
-            onClick={() => {
-              setDeleteEvseId(evse.evseId);
-              setDeleteEvseOpen(true);
-            }}
-            title={
-              hasInUseConnector(evse)
-                ? t('stations.cannotDeleteOccupied')
-                : t('stations.deleteEvse')
-            }
+          <ActionMenu
+            label={t('stations.evseActions', { id: evse.evseId })}
+            testId={`evse-actions-${String(evse.evseId)}`}
+            items={evseMenuItems(evse)}
           />
         </div>
       </div>
       {evse.connectors.length > 0 ? (
         <div className="space-y-2">
+          {evse.connectors.some((c) => c.status === 'faulted') &&
+            faults
+              .filter((fault) => fault.evseId === evse.evseId)
+              .map((fault) => (
+                <Alert key={fault.evseId} variant="destructive">
+                  <AlertCircle className="h-4 w-4" aria-hidden="true" />
+                  <AlertDescription data-testid="evse-fault">
+                    {stationFaultText(fault, t)}
+                    {', '}
+                    {formatDateTime(fault.faultedAt, timezone)}
+                  </AlertDescription>
+                </Alert>
+              ))}
           {evse.connectors.map((conn) => (
             <div
               key={conn.connectorId}

@@ -1,7 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { client } from '@evtivity/database';
+import { parseMajorInputToCents } from '@evtivity/lib/currency';
 import { isOcpp21 } from '@evtivity/lib/ocpp-version';
 import { vehicleIdFromTypedToken } from '@evtivity/lib/vehicle-id';
 import type { HandlerContext } from '../../server/middleware/pipeline.js';
@@ -27,21 +28,25 @@ import { findAdHocTransactionLimit } from '../ad-hoc-payment-limit.js';
 import {
   accountSessionCeilingCents,
   cardLimitedSessionCeilingCents,
-  markAccountCeilingSent,
+  markCeilingSent,
   prepaidSessionCeilingCents,
-  raiseAccountCeilingAtCostLimit,
-  takeGrownAccountCeiling,
+  raiseCeilingAtCostLimit,
+  takeChangedCeiling,
 } from '../prepaid-session-limit.js';
 import { limitToSupported, stationSupportedLimits } from '../supported-limits.js';
 import type { TransactionLimitType } from '@evtivity/ocpp-protocol/generated/v2_1/types/common/TransactionLimitType';
-import { energyRegisterWh } from '../../server/meter-units.js';
+import { eventRegisters } from '../../server/meter-units.js';
+import type { TimedRegister } from '../../server/meter-units.js';
+import { arrivalOfEvent, transactionArrival } from '../../server/station-queue.js';
+import type { ArrivalPayload } from '../../server/station-queue.js';
 import {
   projectionQueueFor,
   sessionGatedKey,
+  sessionBilledKey,
   sessionPricedKey,
   transactionKey,
 } from '../../server/projection-queue.js';
-import { transactionCostAt } from '../../server/session-cost.js';
+import { finalTransactionCost, transactionCostAt } from '../../server/session-cost.js';
 import type { TransactionCost } from '../../server/session-cost.js';
 
 export async function handleTransactionEvent(
@@ -68,23 +73,32 @@ export async function handleTransactionEvent(
   // A transactionId is unique per station only: the projection lane of this
   // transaction is keyed by both.
   const transactionLane = transactionKey(ctx.stationId, transactionId);
-  // The energy register reading of this event, in whole Wh (meter_stop is an
-  // integer column). The Ended reading is the session's final meter value, as
-  // the 1.6 StopTransaction meterStop is.
-  const register = energyRegisterWh(request.meterValue);
-  const registerWh = register != null ? Math.round(register) : null;
-  const meterStopWh = request.eventType === 'Ended' ? registerWh : null;
+  const arrived = transactionArrival(ctx, {
+    stationAt: request.timestamp,
+    offline: request.offline,
+    ordered: true,
+  });
+  // The energy register readings of this event. The last one of an Ended is the
+  // session's final meter value, as the 1.6 StopTransaction meterStop is
+  // (meter_stop is an integer column).
+  const registers = eventRegisters(request.meterValue);
+  const numbers = registers.filter((r) => Number.isFinite(r.registerWh));
+  const lastRegister =
+    (numbers.find((r) => r.context === 'end') ?? numbers.filter((r) => r.context == null).at(-1))
+      ?.registerWh ?? null;
+  const startRegister =
+    (numbers.find((r) => r.context === 'begin') ?? numbers.at(0))?.registerWh ?? null;
 
   // Central cost calculation: the response carries the running cost for
   // Updated (I02 alternative scenario) and the final cost for Ended
   // (I03.FR.02). A station that sends costDetails calculates the cost itself,
-  // and the CSMS then omits totalCost (OCTT TC_E_108_CSMS). Updated and Ended
-  // wait for the projections already queued for the transaction and the
-  // station (the station sends each event right after the previous response).
+  // and the CSMS then omits totalCost (OCTT TC_E_108_CSMS). Updated waits for the
+  // projections already queued for the transaction and the station (the station
+  // sends each event right after the previous response).
   const centralCost = request.costDetails == null;
   let cost: TransactionCost | null = null;
-  if (centralCost && request.eventType !== 'Started') {
-    cost = await costForTransaction(ctx, request, registerWh, () =>
+  if (centralCost && request.eventType === 'Updated') {
+    cost = await costForTransaction(ctx, request, arrived.arrival, registers, () =>
       queue.settled([transactionLane, ctx.stationId], PROJECTION_SETTLE_TIMEOUT_MS),
     );
   }
@@ -96,9 +110,14 @@ export async function handleTransactionEvent(
   // grown ceiling below) and the projection does not claim the session at
   // the ceiling while the fleet has credit. An Ended transaction (E16.FR.06)
   // is over: it is claimed as before.
+  // What the station stands at: the total it just compared, its own or the CSMS's.
+  const localCost = request.costDetails?.totalCost.total.inclTax;
+  const costAtLimitCents =
+    cost?.totalCostCents ??
+    (localCost != null ? parseMajorInputToCents(localCost.toFixed(2)) : null);
   const accountCeilingRaised =
     request.eventType === 'Updated' && request.triggerReason === 'CostLimitReached'
-      ? await raiseCeilingAtCostLimit(ctx, transactionId)
+      ? await ceilingRaisedAtCostLimit(ctx, transactionId, costAtLimitCents)
       : false;
 
   // Answered only once stored: the station deletes its copy on the answer. A
@@ -134,20 +153,26 @@ export async function handleTransactionEvent(
         // The reading at the start is stored with the event: the readings go out
         // as their own event, which a database outage may lose.
         // Rounded down, never above the reading itself (that looks like a new meter).
-        ...(request.eventType === 'Started' && register != null
-          ? { meterStart: Math.floor(register) }
+        ...(request.eventType === 'Started' && startRegister != null
+          ? { meterStart: Math.floor(startRegister) }
           : {}),
-        ...(meterStopWh != null ? { meterStop: meterStopWh } : {}),
+        ...(request.eventType === 'Ended'
+          ? {
+              ...(lastRegister != null ? { meterStop: Math.round(lastRegister) } : {}),
+              // Part of the end: projected with it, before the session is priced.
+              ...(request.meterValue != null ? { meterValues: request.meterValue } : {}),
+            }
+          : {}),
+        // How long it can have waited (station-queue.ts), judged with its time.
+        ...arrived,
         // Queued while offline (E04.FR.03): history that never sets the live
         // connector status.
         ...(request.offline === true ? { offline: true } : {}),
         ...(request.numberOfPhasesUsed != null
           ? { numberOfPhasesUsed: request.numberOfPhasesUsed }
           : {}),
-        ...(request.eventType === 'Ended' && cost?.calculated === true
-          ? { finalCostCents: cost.totalCostCents }
-          : {}),
         ...(accountCeilingRaised ? { accountCeilingRaised: true } : {}),
+        ...(request.triggerReason === 'CostLimitReached' ? { costAtLimitCents } : {}),
         // Local cost calculation (I08.FR.22, I11.FR.07, I12): the tariff the
         // station applies and the cost it calculated, recorded on the session
         // and compared with the CSMS cost (station-cost.ts).
@@ -165,7 +190,11 @@ export async function handleTransactionEvent(
     { requirePersisted: true },
   );
 
-  if (request.meterValue != null && request.meterValue.length > 0) {
+  if (
+    request.eventType !== 'Ended' &&
+    request.meterValue != null &&
+    request.meterValue.length > 0
+  ) {
     await ctx.eventBus.publish({
       eventType: 'ocpp.MeterValues',
       aggregateType: 'EVSE',
@@ -175,9 +204,13 @@ export async function handleTransactionEvent(
         stationDbId: ctx.stationDbId,
         evseId: request.evse?.id ?? 0,
         meterValues: request.meterValue,
+        // The time of the message: its samples are judged at their distance to it.
+        messageAt: request.timestamp,
+        seqNo: request.seqNo,
         // Stations send evse only in the first event of a transaction, so later
         // readings are matched to their session by transactionId.
         transactionId: request.transactionInfo.transactionId,
+        ...arrived,
         // The charging state the station reported with these readings: when
         // present it decides idle, not the meter fallbacks (finding JB-1).
         ...(request.transactionInfo.chargingState != null
@@ -203,7 +236,18 @@ export async function handleTransactionEvent(
       queue.settled([transactionLane], PROJECTION_SETTLE_TIMEOUT_MS),
     ]);
   if (centralCost && request.eventType === 'Started') {
-    cost = await costForTransaction(ctx, request, registerWh, startedSessionReady);
+    cost = await costForTransaction(ctx, request, arrived.arrival, registers, startedSessionReady);
+  }
+  // Ended: the final cost is the one the projection stored, so the station shows
+  // what is billed. Without it in time, the answer has no totalCost.
+  if (centralCost && request.eventType === 'Ended') {
+    const waitMs = finalCostWaitMs(request.meterValue?.length ?? 0);
+    cost = await costForTransaction(ctx, request, arrived.arrival, registers, () =>
+      Promise.race([
+        queue.waitForSignal(sessionBilledKey(ctx.stationId, transactionId), waitMs),
+        queue.settled([transactionLane], waitMs),
+      ]),
+    );
   }
   // Updated: an idToken first presented here (cable plugged in first, E02) is
   // linked by this event's projection, which reserves a prepaid token's credit
@@ -380,26 +424,27 @@ export async function handleTransactionEvent(
       }
     }
 
-    let accountLimitCents: number | null = null;
+    let sentCeilingCents: number | null = null;
     if (transactionLimit == null && decision.status === 'accepted' && accountCeilingCents != null) {
       transactionLimit = { maxCost: prepaidMaxCost(accountCeilingCents) };
-      accountLimitCents = accountCeilingCents;
+      sentCeilingCents = accountCeilingCents;
     } else if (
       transactionLimit == null &&
       decision.status === 'accepted' &&
       cardCeilingCents != null
     ) {
       transactionLimit = { maxCost: prepaidMaxCost(cardCeilingCents) };
+      sentCeilingCents = cardCeilingCents;
     }
 
     // transactionLimit is OCPP 2.1 only: a 2.0.1 station gets none, so nothing is recorded as sent.
     if (transactionLimit != null && isOcpp21(ctx.protocolVersion)) {
       const sent = await supportedTransactionLimit(ctx, request, transactionLimit);
       if (sent != null) response.transactionLimit = sent;
-      // The station got the account ceiling: a grown ceiling follows on a
-      // later response (plan S8).
-      if (accountLimitCents != null && sent?.maxCost != null) {
-        await recordAccountCeilingSent(ctx, transactionId, accountLimitCents);
+      // The station got the ceiling: a changed one follows on a later
+      // response (plan S8).
+      if (sentCeilingCents != null && sent?.maxCost != null) {
+        await recordCeilingSent(ctx, transactionId, sentCeilingCents);
       }
     }
 
@@ -416,7 +461,7 @@ export async function handleTransactionEvent(
     // A refused token in an event the station queued offline, or that a Local
     // Controller answered for its member while the CSMS was unreachable: the
     // station never sees this reply, so the CSMS stops the transaction once
-    // (controller review M2, after the response, in the background).
+    // (after the response, in the background).
     if (
       await mayNeedRefusedTokenStop(
         request,
@@ -451,15 +496,19 @@ export async function handleTransactionEvent(
   }
 
   // Charge on account with a fleet credit limit (plan S8): the session's cost
-  // ceiling grows while the fleet has credit. A station that got the first
-  // ceiling as transactionLimit.maxCost gets the grown one once, on the next
-  // response (E16.FR.02), so it does not suspend at the old limit, or resumes
-  // when it reported CostLimitReached (raised above).
-  if (request.eventType === 'Updated' && response.transactionLimit == null) {
-    const grown = await grownAccountCeiling(ctx, transactionId);
-    if (grown != null) {
+  // ceiling grows while the fleet has credit, and a limit saved during the
+  // session sets or lowers it. An OCPP 2.1 station gets the changed one once,
+  // on the next response (E16.FR.02), so it suspends at the limit that holds
+  // now, or resumes when it reported CostLimitReached (raised above).
+  if (
+    request.eventType === 'Updated' &&
+    response.transactionLimit == null &&
+    isOcpp21(ctx.protocolVersion)
+  ) {
+    const changed = await changedCeiling(ctx, transactionId, request.timestamp);
+    if (changed != null) {
       const sent = await supportedTransactionLimit(ctx, request, {
-        maxCost: prepaidMaxCost(grown),
+        maxCost: prepaidMaxCost(changed),
       });
       if (sent != null) response.transactionLimit = sent;
     }
@@ -604,37 +653,35 @@ async function reservedAccountCredit(
 }
 
 /**
- * markAccountCeilingSent, fail-open (P9): without the record the station only
- * misses a grown limit; the CSMS still stops the transaction at the ceiling
- * when the fleet has no credit left.
+ * markCeilingSent, fail-open (P9): without the record the next
+ * response sends the same limit again.
  */
-async function recordAccountCeilingSent(
+async function recordCeilingSent(
   ctx: HandlerContext,
   transactionId: string,
   ceilingCents: number,
 ): Promise<void> {
   try {
-    await markAccountCeilingSent(ctx.stationId, transactionId, ceilingCents);
+    await markCeilingSent(ctx.stationId, transactionId, ceilingCents);
   } catch (err) {
     ctx.logger.warn(
       { err, stationId: ctx.stationId, transactionId },
-      'Recording the account ceiling sent to the station failed; grown limits will not be sent',
+      'Recording the account ceiling sent to the station failed; the next response sends it again',
     );
   }
 }
 
 /**
- * raiseAccountCeilingAtCostLimit. A failure is logged at warn and answers
- * false: the projection then claims the session at its ceiling as for a fleet
- * without credit (the station stays suspended at the limit it reached), so a
- * database failure never lets a session past the fleet limit.
+ * raiseCeilingAtCostLimit. A failure is logged at warn and answers false: the
+ * station stays suspended, and the projection of the event decides again.
  */
-async function raiseCeilingAtCostLimit(
+async function ceilingRaisedAtCostLimit(
   ctx: HandlerContext,
   transactionId: string,
+  costCents: number | null,
 ): Promise<boolean> {
   try {
-    const raised = await raiseAccountCeilingAtCostLimit(ctx.stationId, transactionId);
+    const raised = await raiseCeilingAtCostLimit(ctx.stationId, transactionId, costCents);
     if (raised) {
       ctx.logger.info(
         { stationId: ctx.stationId, transactionId },
@@ -652,19 +699,20 @@ async function raiseCeilingAtCostLimit(
 }
 
 /**
- * takeGrownAccountCeiling, fail-open (P9): a failed lookup sends no new
+ * takeChangedCeiling, fail-open (P9): a failed lookup sends no new
  * limit on this response; the next one tries again.
  */
-async function grownAccountCeiling(
+async function changedCeiling(
   ctx: HandlerContext,
   transactionId: string,
+  at: string,
 ): Promise<number | null> {
   try {
-    return await takeGrownAccountCeiling(ctx.stationId, transactionId);
+    return await takeChangedCeiling(ctx.stationId, transactionId, at);
   } catch (err) {
     ctx.logger.warn(
       { err, stationId: ctx.stationId, transactionId },
-      'Grown account ceiling lookup failed; responding without a new transactionLimit',
+      'Changed account ceiling lookup failed; responding without a new transactionLimit',
     );
     return null;
   }
@@ -672,6 +720,14 @@ async function grownAccountCeiling(
 
 /** Bound on waiting for the projections a TransactionEvent response depends on. */
 const PROJECTION_SETTLE_TIMEOUT_MS = 5000;
+
+/**
+ * Bound on waiting for the final cost of an end. Each reading it lists is measured
+ * before the price is made: a long list gets more time, but no station waits forever.
+ */
+function finalCostWaitMs(readings: number): number {
+  return Math.min(PROJECTION_SETTLE_TIMEOUT_MS + readings * 50, 15_000);
+}
 
 /**
  * Cost of the transaction at this event, or null when it is not known. Waits
@@ -682,7 +738,8 @@ const PROJECTION_SETTLE_TIMEOUT_MS = 5000;
 async function costForTransaction(
   ctx: HandlerContext,
   request: TransactionEventRequest,
-  registerWh: number | null,
+  arrival: ArrivalPayload | undefined,
+  readings: readonly TimedRegister[],
   waitForSession: () => Promise<boolean>,
 ): Promise<TransactionCost | null> {
   const transactionId = request.transactionInfo.transactionId;
@@ -694,19 +751,15 @@ async function costForTransaction(
       );
       return null;
     }
+    if (request.eventType === 'Ended') {
+      return await finalTransactionCost(client, ctx.stationId, transactionId);
+    }
     return await transactionCostAt(client, {
       stationId: ctx.stationId,
       transactionId,
-      at: new Date(request.timestamp),
-      meterRegisterWh: registerWh,
-      ...(request.eventType === 'Ended'
-        ? {
-            end: {
-              triggerReason: request.triggerReason,
-              stoppedReason: request.transactionInfo.stoppedReason,
-            },
-          }
-        : {}),
+      stationAt: new Date(request.timestamp),
+      arrival: arrivalOfEvent(arrival, undefined),
+      readings,
     });
   } catch (err) {
     ctx.logger.warn(

@@ -1,9 +1,11 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { create } from 'zustand';
 import { api, ApiError } from './api';
+import { pageAccount } from './page-account';
 import { queryClient } from './query';
+import { forgetReturnPath } from './return-path';
 import { loadLanguage } from '../i18n/index';
 import {
   adoptUiTheme,
@@ -40,6 +42,8 @@ export interface Driver {
   priceDisplay: PriceDisplay | null;
   isActive: boolean;
   emailVerified: boolean;
+  /** The corrected address that waits for its link, null without one. */
+  pendingEmail?: string | null;
   /** From /me: the legal documents still to accept or acknowledge. */
   legalOwed?: {
     key: string;
@@ -89,6 +93,8 @@ interface AuthState {
   endLocalSession: () => void;
   hydrate: () => void;
   retryConnection: () => void;
+  /** Loads the signed-in driver again (after the email was verified). Nothing while signed out. */
+  refreshDriver: () => Promise<void>;
   setLanguage: (lang: string) => Promise<void>;
   setTimezone: (tz: string) => Promise<void>;
   setTheme: (theme: Theme) => Promise<void>;
@@ -204,6 +210,8 @@ export const useAuth = create<AuthState>((set, get) => ({
     localStorage.removeItem('portal_theme');
     localStorage.removeItem('portal_ui_theme');
     localStorage.removeItem('portal_distance_unit');
+    // The keys of a guest start stay: this browser may still have to ask what became of it.
+    forgetReturnPath();
     set({ driver: null, isAuthenticated: false });
     // Drop every cached driver query (billing, sessions, payment methods), so
     // the next driver to sign in on this browser never sees this driver's data.
@@ -235,6 +243,15 @@ export const useAuth = create<AuthState>((set, get) => ({
         }
         set({ driver: null, isAuthenticated: false, isHydrating: false });
       });
+  },
+
+  refreshDriver: async () => {
+    if (get().driver == null) return;
+    try {
+      set({ driver: await api.get<Driver>('/v1/portal/auth/me') });
+    } catch (err) {
+      console.warn('The driver could not be loaded again', err);
+    }
   },
 
   retryConnection: () => {
@@ -329,3 +346,8 @@ export const useAuth = create<AuthState>((set, get) => ({
     if (driver != null) set({ driver: { ...driver, distanceUnit: unit } });
   },
 }));
+
+// Requests name the account of this tab, and other tabs learn of a sign-in or sign-out.
+useAuth.subscribe((state) => {
+  pageAccount.set(state.driver?.id ?? null);
+});

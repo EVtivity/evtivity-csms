@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect } from 'vitest';
@@ -7,11 +7,11 @@ import { describe, it, expect } from 'vitest';
  * Every search picker of one record reads through `EntityCombobox`
  * (`components/entity-combobox.tsx`), which keys each search in TanStack Query,
  * so a slow earlier reply never overwrites the results of a newer search, shows
- * the first results on focus and handles a failed search (owner decision
- * 2026-12-12). This guard fails on a file outside it that imports the base
+ * the first results on focus and handles a failed search.
+ * This guard fails on a file outside it that imports the base
  * `SearchCombobox`, and on a `*-combobox.tsx` or `*Combobox.tsx` that fetches by
  * hand (`api.get`, or a `setTimeout` debounce), unless the file is in `ALLOWED`
- * with a reason. A pick list (owner decision 16) is the combobox with an Add
+ * with a reason. A pick list is the combobox with an Add
  * button (`EntityPickForm`): the guard also fails on a `.map()` of raw button
  * rows in a file that renders a `SearchInput`, unless it is in `PICK_ROWS_ALLOWED`.
  */

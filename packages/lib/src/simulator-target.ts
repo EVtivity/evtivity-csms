@@ -1,5 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
+
+import { trimTrailingSlashes } from './trailing-slashes.js';
 
 /**
  * Whether a station simulator may connect to `url`: a ws or wss URL on the origin (scheme, host and port) of one of the
@@ -17,7 +19,7 @@ export function isAllowedSimulatorTarget(
   if (target.protocol !== 'ws:' && target.protocol !== 'wss:') return false;
   if (target.username !== '' || target.password !== '') return false;
   if (target.search !== '' || target.hash !== '') return false;
-  const path = (u: URL): string => u.pathname.replace(/\/+$/, '');
+  const path = (u: URL): string => trimTrailingSlashes(u.pathname);
   return serverUrls.some((server) => {
     if (server == null || server === '') return false;
     const allowed = URL.parse(server);

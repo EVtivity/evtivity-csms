@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useQuery } from '@tanstack/react-query';
@@ -11,7 +11,8 @@ export interface SnapshotData {
   totalStations: number;
   onlineStations: number;
   onlinePercent: number;
-  uptimePercent: number;
+  /** Null when no port had a recorded status. */
+  uptimePercent: number | null;
   activeSessions: number;
   totalEnergyWh: number;
   dayEnergyWh: number;

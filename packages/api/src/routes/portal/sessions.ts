@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance } from 'fastify';
@@ -6,6 +6,8 @@ import { z } from 'zod';
 import { eq, sql, desc, and, asc } from 'drizzle-orm';
 import type { SQL } from 'drizzle-orm';
 import {
+  latestSessionPowerW,
+  sessionPowerReadings,
   db,
   getCompanyCurrency,
   inOperatorStation,
@@ -31,7 +33,27 @@ import {
   vehicleClaimBody,
 } from '../../lib/vehicle-response.js';
 import { inCompanyCurrency, sessionCurrencySql } from '@evtivity/services/company-currency';
-import { isValidTimezone, storedSessionCostTax } from '@evtivity/lib';
+import {
+  isTariffFree,
+  isValidTimezone,
+  sessionCostLines,
+  storedSessionCostTax,
+} from '@evtivity/lib';
+import { idleFeeStartsAt } from '../../lib/idle-fee-start.js';
+import { costLinesField } from '../../lib/session-cost-lines.js';
+import {
+  reservationChargeItem,
+  reservationChargesInMonth,
+  reservationChargesTotal,
+} from '../../lib/reservation-charges.js';
+import { currentPriceField, sessionCurrentPriceSql } from '../../lib/session-current-price.js';
+import {
+  pausedByField,
+  sessionPausedBySql,
+  sessionPaymentField,
+  sessionPaymentSql,
+  sessionRefundedCentsSql,
+} from '../../lib/session-list-state.js';
 import { sessionLimitReached } from '../../lib/session-limit.js';
 import { ID_PARAMS } from '../../lib/id-validation.js';
 import {
@@ -79,6 +101,13 @@ const portalSessionListItem = z
       .min(0)
       .nullable()
       .describe('Final session cost in cents, including tax'),
+    currentCostCents: z
+      .number()
+      .int()
+      .min(0)
+      .nullable()
+      .optional()
+      .describe('Cost so far of a running session in cents, including tax (session list)'),
     taxCents: z
       .number()
       .int()
@@ -103,6 +132,14 @@ const portalSessionListItem = z
       .describe(
         'Set when the session is billed to a fleet (charge on account): the billing state and the fleet. Null for a session paid by card or not billed',
       ),
+    stoppedReason: z
+      .string()
+      .max(100)
+      .nullable()
+      .describe('Reason the session ended (Local, Remote, EVDisconnected, etc.)'),
+    currentPrice: currentPriceField,
+    pausedBy: pausedByField,
+    payment: sessionPaymentField,
   })
   .loose();
 
@@ -165,19 +202,24 @@ const portalSessionDetail = portalSessionListItem
       .describe(
         'Tax rate of taxCents as a decimal (e.g. 0.19). Null without taxCents or when tariffs with different tax rates applied',
       ),
+    costLines: costLinesField,
+    isFree: z
+      .boolean()
+      .describe(
+        'Free charging: the site had free vend on, or the tariff of the session has no price, no card is held and no fleet is billed. False for a paid session that has cost nothing yet',
+      ),
     meterStart: z.string().nullable().describe('Meter reading at session start in Wh'),
     meterStop: z.string().nullable().describe('Meter reading at session end in Wh'),
-    stoppedReason: z
-      .string()
-      .max(100)
-      .nullable()
-      .describe('Reason the session ended (Local, Remote, EVDisconnected, etc.)'),
     driverId: z.string().nullable().describe('Driver ID that owns the session'),
     updatedAt: z.coerce.date().describe('Last time the session row was updated'),
     idleStartedAt: z.coerce
       .date()
       .nullable()
       .describe('Timestamp the EV stopped drawing power, used to bill idle fees'),
+    idleFeeStartsAt: z.coerce
+      .date()
+      .nullable()
+      .describe('When the idle fee starts or started, null while the car charges or without a fee'),
     limitReached: z
       .enum(['cost', 'energy', 'time'])
       .nullable()
@@ -265,6 +307,12 @@ const monthlySummaryQuery = z.object({
   month: monthString.describe("Month in YYYY-MM format, in the driver's timezone"),
 });
 
+const refundedOfMonth = z
+  .number()
+  .int()
+  .min(0)
+  .describe('What was refunded of the sessions in totalCostCents, in cents');
+
 const monthlySummaryResponse = z
   .object({
     totalCostCents: z
@@ -276,6 +324,22 @@ const monthlySummaryResponse = z
       ),
     totalEnergyWh: z.number().min(0).describe('Total energy delivered across the month in Wh'),
     totalCo2AvoidedKg: z.number().describe('Total CO2 avoided across the month in kg'),
+    reservationFeeCents: z
+      .number()
+      .int()
+      .describe(
+        'Reservation charges of the month in cents (cancellation fees and reservations nobody came to), refunds taken off',
+      ),
+    totalChargedCents: z
+      .number()
+      .int()
+      .describe(
+        'totalCostCents plus reservationFeeCents less refundedCents: what the driver pays for the month',
+      ),
+    refundedCents: refundedOfMonth,
+    reservationCharges: z
+      .array(reservationChargeItem)
+      .describe('The reservation charges of the month, newest first'),
     sessionCount: z.number().int().min(0).describe('Number of completed sessions in the month'),
     currency: z.string().length(3).describe('Company currency (ISO 4217) of totalCostCents'),
   })
@@ -309,6 +373,7 @@ const monthlyStatementSessionItem = z
       .nullable()
       .describe('Name of the site the session happened at (else the station site)'),
     siteCity: z.string().max(100).nullable().describe('Site city'),
+    payment: sessionPaymentField,
     accountBilling: sessionAccountBillingSchema
       .nullable()
       .describe(
@@ -327,6 +392,17 @@ const monthlyStatementTotals = z
         'Total cost of the statement sessions the driver pays, in cents. Sums only sessions billed in the company currency, and leaves out sessions invoiced to a fleet.',
       ),
     currency: z.string().length(3).describe('Company currency (ISO 4217) of totalCostCents'),
+    reservationFeeCents: z
+      .number()
+      .int()
+      .describe('Reservation charges of the month in cents, refunds taken off'),
+    totalChargedCents: z
+      .number()
+      .int()
+      .describe(
+        'totalCostCents plus reservationFeeCents less refundedCents: what the driver pays for the month',
+      ),
+    refundedCents: refundedOfMonth,
     totalEnergyWh: z.number().min(0).describe('Total energy delivered across the statement in Wh'),
     totalCo2AvoidedKg: z.number().describe('Total CO2 avoided across the statement in kg'),
     sessionCount: z.number().int().min(0).describe('Number of completed sessions in the statement'),
@@ -350,13 +426,16 @@ const monthlyStatementResponse = z
     month: z.string().describe('Statement month in YYYY-MM format'),
     driverName: z.string().describe('Driver display name'),
     sessions: z.array(monthlyStatementSessionItem).describe('Itemized session list for the month'),
+    reservationCharges: z
+      .array(reservationChargeItem)
+      .describe('The reservation charges of the month, newest first'),
     totals: monthlyStatementTotals.describe('Aggregated totals for the statement'),
   })
   .loose();
 
 /**
- * The driver's timezone, in which a month starts and ends for the driver
- * (owner decision 2026-10-14). The column is required; a value Postgres would
+ * The driver's timezone, in which a month starts and ends for the driver.
+ * The column is required; a value Postgres would
  * not know falls back to UTC.
  */
 async function driverTimezone(driverId: string): Promise<string> {
@@ -423,6 +502,7 @@ export function portalSessionRoutes(app: FastifyInstance): void {
             energyDeliveredWh: chargingSessions.energyDeliveredWh,
             co2AvoidedKg: chargingSessions.co2AvoidedKg,
             finalCostCents: chargingSessions.finalCostCents,
+            currentCostCents: chargingSessions.currentCostCents,
             taxCents: chargingSessions.taxCents,
             currency: sessionCurrencySql(),
             stationName: chargingStations.stationId,
@@ -432,6 +512,10 @@ export function portalSessionRoutes(app: FastifyInstance): void {
             siteCity: sites.city,
             siteState: sites.state,
             reservationId: chargingSessions.reservationId,
+            stoppedReason: chargingSessions.stoppedReason,
+            currentPrice: sessionCurrentPriceSql(),
+            pausedBy: sessionPausedBySql(),
+            payment: sessionPaymentSql(),
             ...sessionAccountBillingColumns(),
           })
           .from(chargingSessions)
@@ -479,9 +563,10 @@ export function portalSessionRoutes(app: FastifyInstance): void {
       const currency = await getCompanyCurrency();
       const [totals] = await db
         .select({
-          // A session billed to a fleet is not the driver's to pay (owner
-          // decision 2026-10-14), so its cost stays out of the driver's total.
+          // A session billed to a fleet is not the driver's to pay,
+          // so its cost stays out of the driver's total.
           totalCostCents: sql<number>`COALESCE(SUM(${chargingSessions.finalCostCents}) FILTER (WHERE ${inCompanyCurrency(chargingSessions.currency, currency)} AND NOT ${billedToFleetSql()}), 0)::int`,
+          refundedCents: sql<number>`COALESCE(SUM(${sessionRefundedCentsSql()}) FILTER (WHERE ${inCompanyCurrency(chargingSessions.currency, currency)} AND NOT ${billedToFleetSql()}), 0)::int`,
           totalEnergyWh: sql<string>`COALESCE(SUM(${chargingSessions.energyDeliveredWh}::numeric), 0)::numeric`,
           totalCo2AvoidedKg: sql<string>`COALESCE(SUM(${chargingSessions.co2AvoidedKg}::numeric), 0)::numeric`,
           sessionCount: sql<number>`count(*)::int`,
@@ -491,8 +576,15 @@ export function portalSessionRoutes(app: FastifyInstance): void {
           sql`${chargingSessions.driverId} = ${driverId} AND ${chargingSessions.status} = 'completed' AND ${startedInMonth(month, timezone)} AND ${inOperatorStation(chargingSessions.stationId)}`,
         );
 
+      const charges = await reservationChargesInMonth(driverId, month, timezone);
+      const reservationFeeCents = reservationChargesTotal(charges, currency);
       return {
         totalCostCents: totals?.totalCostCents ?? 0,
+        reservationFeeCents,
+        totalChargedCents:
+          (totals?.totalCostCents ?? 0) + reservationFeeCents - (totals?.refundedCents ?? 0),
+        refundedCents: totals?.refundedCents ?? 0,
+        reservationCharges: charges,
         totalEnergyWh: parseFloat(totals?.totalEnergyWh ?? '0'),
         totalCo2AvoidedKg: parseFloat(totals?.totalCo2AvoidedKg ?? '0'),
         sessionCount: totals?.sessionCount ?? 0,
@@ -542,6 +634,7 @@ export function portalSessionRoutes(app: FastifyInstance): void {
           currency: sessionCurrencySql(),
           siteName: sites.name,
           siteCity: sites.city,
+          payment: sessionPaymentSql(),
           ...sessionAccountBillingColumns(),
         })
         .from(chargingSessions)
@@ -553,12 +646,13 @@ export function portalSessionRoutes(app: FastifyInstance): void {
         .orderBy(desc(chargingSessions.startedAt), desc(chargingSessions.id));
 
       // The cost total holds what the driver pays in the company currency. A
-      // session billed to a fleet is listed as billed to it and left out
-      // (owner decision 2026-10-14); a session billed in an earlier currency
+      // session billed to a fleet is listed as billed to it and left out;
+      // a session billed in an earlier currency
       // is left out and counted, so the statement can say so (currency.md).
       const fleetOn = await isFleetEnabled({ failClosed: true });
       const items = sessions.map((row) => withAccountBilling(row, fleetOn));
       let totalCostCents = 0;
+      let refundedCents = 0;
       let totalEnergyWh = 0;
       let totalCo2AvoidedKg = 0;
       let otherCurrencySessionCount = 0;
@@ -566,17 +660,26 @@ export function portalSessionRoutes(app: FastifyInstance): void {
       for (const s of items) {
         if (s.accountBilling?.invoicedTo === 'fleet') fleetBilledSessionCount += 1;
         else if (s.currency !== companyCurrency) otherCurrencySessionCount += 1;
-        else totalCostCents += s.finalCostCents ?? 0;
+        else {
+          totalCostCents += s.finalCostCents ?? 0;
+          refundedCents += s.payment?.refundedCents ?? 0;
+        }
         totalEnergyWh += Number(s.energyDeliveredWh ?? 0);
         totalCo2AvoidedKg += Number(s.co2AvoidedKg ?? 0);
       }
 
+      const reservationCharges = await reservationChargesInMonth(driverId, month, timezone);
+      const reservationFeeCents = reservationChargesTotal(reservationCharges, companyCurrency);
       return {
         month,
+        reservationCharges,
         driverName: driver != null ? `${driver.firstName} ${driver.lastName}` : '--',
         sessions: items,
         totals: {
           totalCostCents,
+          reservationFeeCents,
+          totalChargedCents: totalCostCents + reservationFeeCents - refundedCents,
+          refundedCents,
           currency: companyCurrency,
           totalEnergyWh,
           totalCo2AvoidedKg,
@@ -651,6 +754,13 @@ export function portalSessionRoutes(app: FastifyInstance): void {
           ocppStationId: chargingStations.stationId,
           // The newest state of charge, kept on the session past the meter_values retention.
           lastSocPercent: chargingSessions.lastSocPercent,
+          pricePerKwh: chargingSessions.tariffPricePerKwh,
+          pricePerMinute: chargingSessions.tariffPricePerMinute,
+          pricePerSession: chargingSessions.tariffPricePerSession,
+          idleFeePricePerMinute: chargingSessions.tariffIdleFeePricePerMinute,
+          freeVend: chargingSessions.freeVend,
+          currentPrice: sessionCurrentPriceSql(),
+          pausedBy: sessionPausedBySql(),
           ...sessionAccountBillingColumns(),
         })
         .from(chargingSessions)
@@ -700,15 +810,7 @@ export function portalSessionRoutes(app: FastifyInstance): void {
           .from(paymentRecords)
           .where(eq(paymentRecords.sessionId, id))
           .then((r) => r[0]),
-        db
-          .select({ value: meterValues.value, unit: meterValues.unit })
-          .from(meterValues)
-          .where(
-            and(eq(meterValues.sessionId, id), eq(meterValues.measurand, 'Power.Active.Import')),
-          )
-          .orderBy(desc(meterValues.timestamp))
-          .limit(1)
-          .then((r) => r[0]),
+        latestSessionPowerW(id),
         session.vehicleId != null && session.vehicleMake != null && session.vehicleModel != null
           ? db
               .select({ efficiencyMiPerKwh: vehicleEfficiencyLookup.efficiencyMiPerKwh })
@@ -742,6 +844,11 @@ export function portalSessionRoutes(app: FastifyInstance): void {
         autocharge,
         costBreakdown,
         lastSocPercent,
+        pricePerKwh,
+        pricePerMinute,
+        pricePerSession,
+        idleFeePricePerMinute,
+        freeVend,
         ...sessionRest
       } = withAccountBilling(session, await isFleetEnabled({ failClosed: true }));
       const vehicleCapture =
@@ -759,16 +866,22 @@ export function portalSessionRoutes(app: FastifyInstance): void {
       return {
         ...sessionRest,
         limitReached: await sessionLimitReached(id),
-        // A kW reading is converted, so the field is always W.
-        currentPowerW:
-          latestPower != null
-            ? parseFloat(latestPower.value) * (latestPower.unit === 'kW' ? 1000 : 1)
-            : null,
+        idleFeeStartsAt: session.idleStartedAt != null ? await idleFeeStartsAt(id) : null,
+        currentPowerW: latestPower,
         batteryPercent: lastSocPercent != null ? parseFloat(lastSocPercent) : null,
         payment: payment ?? null,
         netCents: costTax?.netCents ?? null,
         taxCents: costTax?.taxCents ?? null,
         taxRate: costTax?.taxRate ?? null,
+        costLines: sessionCostLines({
+          costCents: session.finalCostCents ?? session.currentCostCents,
+          costBreakdown,
+        }),
+        isFree:
+          freeVend ||
+          (payment == null &&
+            session.billingMode !== 'account' &&
+            isTariffFree({ pricePerKwh, pricePerMinute, pricePerSession, idleFeePricePerMinute })),
         token: tokenIdToken != null ? { idToken: tokenIdToken, tokenType: tokenType ?? '' } : null,
         vehicle:
           vehicleId != null
@@ -976,14 +1089,7 @@ export function portalSessionRoutes(app: FastifyInstance): void {
         return;
       }
 
-      const rows = await db
-        .select({
-          timestamp: meterValues.timestamp,
-          powerW: sql<number>`${meterValues.value}::double precision`,
-        })
-        .from(meterValues)
-        .where(and(eq(meterValues.sessionId, id), eq(meterValues.measurand, 'Power.Active.Import')))
-        .orderBy(asc(meterValues.timestamp));
+      const rows = await sessionPowerReadings(id);
 
       // Prepend a synthetic 0-point at session start so the chart renders as
       // soon as the first MeterValue arrives (one real + one synthetic = 2

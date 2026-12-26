@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Station definitions the demo seed (seed.ts) and the dev fixture seed
@@ -33,12 +33,24 @@ export interface DevStationDef {
   connector: { type: string; power: string; amps: number };
 }
 
+/** The site of the dev seed. */
+export const DEV_SITE_NAME = 'Dev Site';
+
+/** The sites an install starts with: migration 0001 and the dev seed. Any other is the operator's. */
+export const STARTER_SITE_NAMES = ['Main Office', DEV_SITE_NAME];
+
 /** Station id of the dev 2.0.1 simulator, outside the demo range CS-0003..CS-2002. */
 export const DEV_OCPP201_STATION_ID = 'CS-9001';
 
 /**
- * The dev fixture stations: two real IoCharger stations and one simulator per
- * OCPP version (CS-0001 1.6, CS-0002 2.1, CS-9001 2.0.1). CS-0001 and CS-0002
+ * EVtivity AC chargers on the bench: real hardware, no simulator runs them. The
+ * charger connects with this id, so its letter case must match the firmware.
+ */
+export const DEV_EVTIVITY_CHARGER_IDS = [1, 2, 3, 4, 5].map((n) => `evtivity-00${String(n)}`);
+
+/**
+ * The dev fixture stations: two real IoCharger stations, five real EVtivity AC
+ * chargers and one simulator per OCPP version (CS-0001 1.6, CS-0002 2.1, CS-9001 2.0.1). CS-0001 and CS-0002
  * also come from migration 0001. Not CS-0003: it is the first demo station, and
  * the demo seed skips its data when CS-0003 exists.
  */
@@ -65,6 +77,15 @@ export function devStationDefs(vendorIds: {
       isSimulator: false,
       connector: { type: 'Type1', power: '7.68', amps: 32 },
     },
+    ...DEV_EVTIVITY_CHARGER_IDS.map((stationId) => ({
+      stationId,
+      vendorId: vendorIds.evtivity,
+      model: 'EVtivity AC Charger',
+      serialNumber: stationId,
+      ocppProtocol: 'ocpp2.1' as const,
+      isSimulator: false,
+      connector: { type: 'Type1', power: '11.52', amps: 48 },
+    })),
     {
       stationId: 'CS-0001',
       vendorId: vendorIds.evtivity,

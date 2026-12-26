@@ -1,6 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { waitForConnectorStatus } from '../../../cs-test-helpers.js';
 import type { CsTestCase, StepResult } from '../../../cs-types.js';
 
 export const TC_001_CS: CsTestCase = {
@@ -54,8 +55,7 @@ export const TC_001_CS: CsTestCase = {
     });
 
     // Step 5: StatusNotification Available
-    const sn = await ctx.server.waitForMessage('StatusNotification', 10_000);
-    const snStatus = sn['status'] as string | undefined;
+    const snStatus = await waitForConnectorStatus(ctx.server, 'Available');
     steps.push({
       step: 5,
       description: 'Charge Point sends StatusNotification.req with status Available',
@@ -138,8 +138,7 @@ export const TC_002_CS: CsTestCase = {
     });
 
     // Step 9: StatusNotification Available
-    const sn = await ctx.server.waitForMessage('StatusNotification', 10_000);
-    const snStatus = sn['status'] as string | undefined;
+    const snStatus = await waitForConnectorStatus(ctx.server, 'Available');
     steps.push({
       step: 9,
       description: 'Charge Point sends StatusNotification.req with status Available',

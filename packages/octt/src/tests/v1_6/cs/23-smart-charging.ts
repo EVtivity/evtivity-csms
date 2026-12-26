@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { CsTestCase, StepResult } from '../../../cs-types.js';
@@ -33,6 +33,7 @@ export const TC_056_CS: CsTestCase = {
         chargingProfilePurpose: 'TxDefaultProfile',
         chargingProfileKind: 'Absolute',
         chargingSchedule: {
+          startSchedule: new Date().toISOString(),
           chargingRateUnit: 'W',
           chargingSchedulePeriod: [{ startPeriod: 0, limit: 6000 }],
         },
@@ -94,6 +95,7 @@ export const TC_057_CS: CsTestCase = {
         chargingProfilePurpose: 'TxProfile',
         chargingProfileKind: 'Absolute',
         chargingSchedule: {
+          startSchedule: new Date().toISOString(),
           chargingRateUnit: 'W',
           chargingSchedulePeriod: [{ startPeriod: 0, limit: 6000 }],
         },
@@ -143,6 +145,7 @@ export const TC_058_1_CS: CsTestCase = {
         chargingProfilePurpose: 'TxProfile',
         chargingProfileKind: 'Absolute',
         chargingSchedule: {
+          startSchedule: new Date().toISOString(),
           chargingRateUnit: 'W',
           chargingSchedulePeriod: [{ startPeriod: 0, limit: 6000 }],
         },
@@ -192,6 +195,7 @@ export const TC_058_2_CS: CsTestCase = {
         chargingProfilePurpose: 'TxProfile',
         chargingProfileKind: 'Absolute',
         chargingSchedule: {
+          startSchedule: new Date().toISOString(),
           chargingRateUnit: 'W',
           chargingSchedulePeriod: [{ startPeriod: 0, limit: 6000 }],
         },
@@ -241,6 +245,7 @@ export const TC_082_CS: CsTestCase = {
         chargingProfilePurpose: 'TxDefaultProfile',
         chargingProfileKind: 'Absolute',
         chargingSchedule: {
+          startSchedule: new Date().toISOString(),
           chargingRateUnit: 'W',
           chargingSchedulePeriod: [{ startPeriod: 0, limit: 6000 }],
         },
@@ -516,6 +521,7 @@ export const TC_060_CS: CsTestCase = {
         chargingProfilePurpose: 'ChargePointMaxProfile',
         chargingProfileKind: 'Absolute',
         chargingSchedule: {
+          startSchedule: new Date().toISOString(),
           chargingRateUnit: 'W',
           chargingSchedulePeriod: [{ startPeriod: 0, limit: 6000 }],
         },

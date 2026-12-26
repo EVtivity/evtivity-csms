@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { z } from 'zod';
@@ -25,6 +25,13 @@ export const portalDriverItem = z
       ),
     isActive: z.boolean(),
     emailVerified: z.boolean(),
+    pendingEmail: z
+      .string()
+      .nullable()
+      .optional()
+      .describe(
+        'Email address the driver corrected an unverified one to; it replaces it when its link is opened',
+      ),
     createdAt: z.coerce.date(),
   })
   .loose();

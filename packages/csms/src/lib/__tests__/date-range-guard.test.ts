@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect } from 'vitest';
@@ -6,15 +6,15 @@ import { describe, it, expect } from 'vitest';
 /**
  * Every From and To pair of days renders through the shared `DateRangeControl`
  * (`components/DateRangeControl.tsx`), never two `DateInput` fields side by
- * side (owner instruction 2026-12-11: every date range in the CSMS and the
+ * side (every date range in the CSMS and the
  * portal uses the shared component). This guard scans both apps and fails on a
  * file outside the shared component that renders `DateInput` twice or more,
  * unless the file is listed in `ALLOWED` with a reason.
  *
  * The same holds for date-time windows: every start and end pair of
  * `DateTimeInput` fields renders through the shared `DateTimeRangeControl`
- * (`components/ui/date-time-range-control.tsx` in each app, owner decision
- * 2026-12-12), so the end-after-start check is the same everywhere. A file
+ * (`components/ui/date-time-range-control.tsx` in each app), so the end-after-start check is the
+ * same everywhere. A file
  * outside it that renders `DateTimeInput` twice or more fails, unless listed in
  * `ALLOWED_DATE_TIME`.
  */

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
@@ -776,7 +776,6 @@ describe('station-initiated messages', () => {
       'GetCertificateChainStatus',
       { certificateStatusRequests: [] },
     ],
-    ['sendNotifyPeriodicEventStream', [{ id: 1 }], 'NotifyPeriodicEventStream', { id: 1 }],
     [
       'sendNotifyDERAlarm',
       [{ controlType: 'FreqDroop' }],
@@ -795,6 +794,18 @@ describe('station-initiated messages', () => {
     if (fn == null) throw new Error(`no method ${method}`);
     await fn.apply(h.sim, [...args]);
     expect(h.sendCall).toHaveBeenLastCalledWith(action, payload);
+  });
+
+  it('sends a periodic event stream as a SEND, which the CSMS never answers', async () => {
+    const h = await makeHarness();
+    const client = (h.sim as unknown as { client: { sendSend: (...a: unknown[]) => boolean } })
+      .client;
+    const send = vi.spyOn(client, 'sendSend').mockReturnValue(true);
+    await expect(h.sim.sendNotifyPeriodicEventStream({ id: 1 })).resolves.toEqual({});
+    expect(send).toHaveBeenCalledWith('NotifyPeriodicEventStream', { id: 1 });
+    expect(h.sendCall).not.toHaveBeenCalledWith('NotifyPeriodicEventStream', expect.anything());
+    send.mockReturnValue(false);
+    await expect(h.sim.sendNotifyPeriodicEventStream({ id: 1 })).rejects.toThrow('connected 2.1');
   });
 
   it('1.6 sendStopTransaction includes the idTag only when given', async () => {

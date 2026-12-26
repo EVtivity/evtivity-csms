@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -138,7 +138,7 @@ describe('factorProofKindsOf', () => {
   });
 
   it('asks an SSO account while SSO is enabled for a fresh SSO sign-in, not its password', async () => {
-    // Security review L4: a session alone no longer adds a first factor to such an account.
+    // A session alone no longer adds a first factor to such an account.
     vi.mocked(passwordAuthBlocked).mockResolvedValueOnce(true);
     h.user = user({ authSource: 'sso' });
     expect(await factorProofKinds(ACCOUNT)).toEqual(['sso']);
@@ -149,7 +149,7 @@ describe('factorProofKindsOf', () => {
 
 describe('lastFactorProofKindsOf', () => {
   it('takes a factor or a recovery code, never the password, while the account holds a factor', () => {
-    // Security review 2 M2: a stolen session with a phished password must not strip the factors.
+    // A stolen session with a phished password must not strip the factors.
     const base = { mfaEnabled: false, mfaMethod: null, passkeyCount: 1, hasPassword: true };
     expect(lastFactorProofKindsOf(base)).toEqual(['passkey']);
     expect(lastFactorProofKindsOf({ ...base, recoveryCodeCount: 3 })).toEqual([
@@ -306,7 +306,7 @@ describe('checkFactorProof', () => {
   });
 
   it('refuses an account without a password, a factor or an SSO sign-in (fail closed)', async () => {
-    // Security review 2 Info: an SSO account after SSO was turned off has nothing to prove.
+    // An SSO account after SSO was turned off has nothing to prove.
     h.user = user({ passwordHash: '', authSource: 'sso' });
     for (const purpose of ['add', 'remove'] as const) {
       const refused = await checkFactorProof(request, ACCOUNT, undefined, purpose);

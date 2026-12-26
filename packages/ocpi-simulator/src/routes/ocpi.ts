@@ -1,7 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
+import { simLocation } from '../cpo-objects.js';
 import { state, pushBounded } from '../state.js';
 import { outboundUrl } from '../target-url.js';
 
@@ -263,39 +264,7 @@ function registerEmspRoutes(app: FastifyInstance): void {
 function registerCpoRoutes(app: FastifyInstance): void {
   // CPO SENDER: serve a simulated location to eMSP
   const locationHandler = (): Record<string, unknown> => {
-    const location = {
-      country_code: state.countryCode,
-      party_id: state.partyId,
-      id: `${state.countryCode}-${state.partyId}-LOC001`,
-      publish: true,
-      name: `${state.name} Test Station`,
-      address: '1 Simulator Street',
-      city: 'Simville',
-      country: state.countryCode,
-      coordinates: { latitude: '52.3676', longitude: '4.9041' },
-      time_zone: 'Europe/Amsterdam',
-      evses: [
-        {
-          uid: `${state.countryCode}-${state.partyId}-LOC001-EVSE1`,
-          evse_id: `${state.countryCode}*${state.partyId}*E001`,
-          status: 'AVAILABLE',
-          connectors: [
-            {
-              id: '1',
-              standard: 'IEC_62196_T2_COMBO',
-              format: 'CABLE',
-              power_type: 'DC',
-              max_voltage: 400,
-              max_amperage: 125,
-              last_updated: new Date().toISOString(),
-            },
-          ],
-          last_updated: new Date().toISOString(),
-        },
-      ],
-      last_updated: new Date().toISOString(),
-    };
-    return ocpiOk([location]);
+    return ocpiOk([simLocation()]);
   };
 
   app.get('/ocpi/2.2.1/cpo/locations', { onRequest: [simAuthenticate] }, locationHandler);

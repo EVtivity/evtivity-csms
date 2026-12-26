@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it } from 'vitest';
@@ -15,8 +15,8 @@ import {
   wallBoxRings,
   wallBoxWidth,
   type WallBoxSlot,
-} from '../site-layout-model-wall-box';
-import { EVSE_PLATE, wallBoxEvsePlate } from '../site-layout-model-evse-plate';
+} from '../regions/generic/site-layout-model-wall-box';
+import { EVSE_PLATE, wallBoxEvsePlate } from '../regions/generic/site-layout-model-evse-plate';
 import {
   WALL_BOX_CABLE_M,
   WALL_BOX_HOOK,
@@ -300,8 +300,8 @@ describe('per-port status lights', () => {
       );
       expect(lights, model).toHaveLength(2);
       const [left, right] = lights.map((m) => m.material as THREE.MeshStandardMaterial);
-      expect(left?.color.getHexString(), model).toBe(new THREE.Color(charging).getHexString());
-      expect(right?.color.getHexString(), model).toBe(new THREE.Color(faulted).getHexString());
+      expect(left?.emissive.getHexString(), model).toBe(new THREE.Color(charging).getHexString());
+      expect(right?.emissive.getHexString(), model).toBe(new THREE.Color(faulted).getHexString());
       // The same material as its EVSE's plate light, so they pulse and blink together.
       const plates = plateLights(built.group);
       expect(plates.includes(left as THREE.MeshStandardMaterial), model).toBe(true);

@@ -1,10 +1,10 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { sql, type SQL } from 'drizzle-orm';
 import { db, operatorStationSql, toDate } from '@evtivity/database';
 import { maskStationCredentials } from '@evtivity/ocpp-protocol/secret-config';
-import { readStationSiteWindows } from './site-layout-replay.js';
+import { readStationSiteWindows } from '@evtivity/services/station-site-windows';
 import { visibleActionCondition } from './ocpp-log-visibility.js';
 import {
   NO_OCPP_REDACTION,

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useCallback, useMemo } from 'react';
@@ -19,7 +19,8 @@ import { CheckboxField } from '@/components/ui/checkbox-field';
 import { CreateButton } from '@/components/create-button';
 import { DateRangeControl } from '@/components/DateRangeControl';
 import { receivedPaymentPath } from '@/components/invoices/InvoicePaymentsCard';
-import { paymentMethodLabel, RECEIVED_PAYMENT_METHODS } from '@/components/invoices/payment-labels';
+import type { PaymentAttentionReason } from '@/components/session/SessionPaymentAttention';
+import { paymentMethodLabel } from '@/components/invoices/payment-labels';
 import {
   paymentSourceBadge,
   paymentSourceLabel,
@@ -31,12 +32,14 @@ import { useUrlSearch } from '@/hooks/use-url-search';
 import { useListSort } from '@/hooks/use-list-sort';
 import { useHasCompanyWidePermission } from '@/lib/auth';
 import { formatCents } from '@/lib/formatting';
-import { formatDateTime, useUserTimezone } from '@/lib/timezone';
+import { useCompanyTimezone } from '@/hooks/use-company-timezone';
+import { formatDateTime } from '@/lib/timezone';
 import {
   PAYMENT_FILTER_KEYS,
   PAYMENT_SOURCES,
   paymentListApiParams,
   readPaymentFilters,
+  PAYMENT_LIST_METHODS,
   statusesForSource,
   type PaymentSource,
 } from '@/lib/payment-list-filters';
@@ -60,6 +63,12 @@ export interface PaymentListRow {
   source: PaymentSource;
   occurredAt: string;
   amountCents: number;
+  /** What the driver of a session still owes, null for other rows. */
+  owedCents?: number | null;
+  /** The part of the cost the payment provider has not answered for: not owed until it is known. */
+  waitingCents?: number | null;
+  /** Why an operator has to act on the payment, null when nothing is to do. */
+  attentionReason?: PaymentAttentionReason | null;
   currency: string;
   status: string;
   method: string;
@@ -89,13 +98,17 @@ export function paymentRowTarget(
     row.reservationId != null ? `/reservations/${encodeURIComponent(row.reservationId)}` : null,
     row.invoiceId != null ? `/invoices/${encodeURIComponent(row.invoiceId)}` : null,
   ];
-  return candidates.find((path): path is string => path != null && canOpen(path)) ?? null;
+  const target = candidates.find((path): path is string => path != null && canOpen(path)) ?? null;
+  // A payment that needs an operator opens where the operator can act.
+  const act = row.attentionReason != null && target?.startsWith('/sessions/') === true;
+  return act ? `${target}?tab=payment` : target;
 }
 
 export function Payments(): React.JSX.Element {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const timezone = useUserTimezone();
+  // A payment day is a day of the company time zone, in the list and its date filter.
+  const timezone = useCompanyTimezone();
   const canRecord = useHasCompanyWidePermission('payments:write');
   const canOpen = useCanOpenPath();
 
@@ -122,8 +135,8 @@ export function Payments(): React.JSX.Element {
 
   const listSort = useListSort(PAYMENTS_SORT_KEYS);
   const extraParams = useMemo(
-    () => ({ ...paymentListApiParams(filters), ...listSort.params }),
-    [filters, listSort.params],
+    () => ({ ...paymentListApiParams(filters, timezone), ...listSort.params }),
+    [filters, timezone, listSort.params],
   );
   const listSearch = useUrlSearch();
   const {
@@ -190,7 +203,7 @@ export function Payments(): React.JSX.Element {
           }}
         >
           <option value="">{t('common.all')}</option>
-          {RECEIVED_PAYMENT_METHODS.map((method) => (
+          {PAYMENT_LIST_METHODS.map((method) => (
             <option key={method} value={method}>
               {paymentMethodLabel(t, method)}
             </option>
@@ -237,6 +250,26 @@ export function Payments(): React.JSX.Element {
         checked={filters.unassigned === true}
         onChange={(e) => {
           setFilters({ unassigned: e.target.checked ? 'true' : '' });
+        }}
+      />
+      <CheckboxField
+        id="payments-filter-needs-attention"
+        label={t('finance.payments.filters.needsAttention')}
+        help={t('finance.payments.filters.needsAttentionHelp')}
+        helpId="payments-filter-needs-attention-help"
+        checked={filters.needsAttention === true}
+        onChange={(e) => {
+          setFilters({ needsAttention: e.target.checked ? 'true' : '' });
+        }}
+      />
+      <CheckboxField
+        id="payments-filter-assignments"
+        label={t('finance.payments.filters.assignments')}
+        help={t('finance.payments.filters.assignmentsHelp')}
+        helpId="payments-filter-assignments-help"
+        checked={filters.assignments === true}
+        onChange={(e) => {
+          setFilters({ assignments: e.target.checked ? 'true' : '' });
         }}
       />
     </>
@@ -346,11 +379,27 @@ export function Payments(): React.JSX.Element {
                           {formatDateTime(row.occurredAt, timezone)}
                         </TableCell>
                         <TableCell className="whitespace-nowrap">
-                          <Badge variant="outline">{paymentSourceBadge(t, row.source)}</Badge>
+                          <Badge variant="outline">
+                            {paymentSourceBadge(t, row.source, row.method)}
+                          </Badge>
                         </TableCell>
                         <TableCell>{row.payerName ?? t('common.na')}</TableCell>
                         <TableCell className="whitespace-nowrap text-right">
                           {formatCents(amount, row.currency)}
+                          {(row.owedCents ?? 0) > 0 && (
+                            <div className="text-xs text-muted-foreground">
+                              {t('sessions.stillOwed', {
+                                amount: formatCents(row.owedCents ?? 0, row.currency),
+                              })}
+                            </div>
+                          )}
+                          {(row.waitingCents ?? 0) > 0 && (
+                            <div className="text-xs text-muted-foreground">
+                              {t('finance.payments.waiting', {
+                                amount: formatCents(row.waitingCents ?? 0, row.currency),
+                              })}
+                            </div>
+                          )}
                         </TableCell>
                         <TableCell className="whitespace-nowrap">
                           {paymentMethodLabel(t, row.method)}
@@ -359,6 +408,11 @@ export function Payments(): React.JSX.Element {
                           <Badge variant={paymentStatusTone(row.status)}>
                             {paymentStatusLabel(t, row.source, row.status)}
                           </Badge>
+                          {row.attentionReason != null && (
+                            <div className="mt-1 text-xs text-warning-text">
+                              {t(`finance.payments.attention.${row.attentionReason}`)}
+                            </div>
+                          )}
                         </TableCell>
                         <TableCell className="wrap-anywhere">
                           {row.reference ?? t('common.na')}

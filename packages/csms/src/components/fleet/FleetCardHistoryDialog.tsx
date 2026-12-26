@@ -1,9 +1,9 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import type { TFunction } from 'i18next';
+import type { ParseKeys, TFunction } from 'i18next';
 import { Button } from '@/components/ui/button';
 import { Pagination } from '@/components/ui/pagination';
 import {
@@ -18,6 +18,8 @@ import {
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-state';
 import { api } from '@/lib/api';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
+import { formatCents, formatNumber } from '@/lib/formatting';
+import { useCompanyCurrency } from '@/hooks/use-company-currency';
 import { useListPage } from '@/hooks/use-list-page';
 
 export type FleetCardChange =
@@ -50,12 +52,21 @@ export interface FleetCardHistoryEntry {
   memberAfter: HistoryMember | null;
   labelBefore: string | null;
   labelAfter: string | null;
+  /** With limit_changed: each changed limit and its new value. */
+  limits?: Array<{ limit: string; to: number | null }>;
   actor: {
     kind: 'fleet_user' | 'operator' | 'driver' | 'system';
     name: string | null;
     viaApiKey: boolean;
   };
 }
+
+const LIMIT_LABELS: Record<string, ParseKeys | undefined> = {
+  monthlyLimitCents: 'fleets.cards.monthlyLimit.label',
+  dailySessionLimit: 'fleets.cards.usageLimits.daily',
+  concurrentSessionLimit: 'fleets.cards.usageLimits.concurrent',
+  monthlyEnergyLimitKwh: 'fleets.cards.usageLimits.energy',
+};
 
 function memberText(member: HistoryMember | null, t: TFunction): string {
   if (member == null) return t('fleets.cards.history.someMember');
@@ -64,9 +75,27 @@ function memberText(member: HistoryMember | null, t: TFunction): string {
 }
 
 /** One readable line per change of a history entry. */
-export function historyChangeLines(entry: FleetCardHistoryEntry, t: TFunction): string[] {
-  return entry.changes.map((change) => {
+export function historyChangeLines(
+  entry: FleetCardHistoryEntry,
+  t: TFunction,
+  currency = '',
+): string[] {
+  return entry.changes.flatMap((change) => {
     switch (change) {
+      case 'limit_changed':
+        if (entry.limits == null || entry.limits.length === 0) break;
+        return entry.limits.map(({ limit, to }) => {
+          const name = LIMIT_LABELS[limit];
+          return t('fleets.cards.history.limitTo', {
+            limit: name == null ? limit : t(name),
+            value:
+              to == null
+                ? t('fleets.cards.history.noLimit')
+                : limit === 'monthlyLimitCents'
+                  ? formatCents(to, currency)
+                  : formatNumber(to, 0),
+          });
+        });
       case 'given':
         return t('fleets.cards.history.change.given', {
           member: memberText(entry.memberAfter, t),
@@ -81,8 +110,9 @@ export function historyChangeLines(entry: FleetCardHistoryEntry, t: TFunction): 
           to: entry.labelAfter ?? t('fleets.cards.history.noLabel'),
         });
       default:
-        return t(`fleets.cards.history.change.${change}`);
+        break;
     }
+    return t(`fleets.cards.history.change.${change}`);
   });
 }
 
@@ -106,6 +136,7 @@ export function FleetCardHistoryDialog({
 }: FleetCardHistoryDialogProps): React.JSX.Element {
   const { t } = useTranslation();
   const timezone = useUserTimezone();
+  const currency = useCompanyCurrency().currency ?? '';
   const { page, setPage, pageSize, pageCount } = useListPage();
   const query = new URLSearchParams({ page: String(page), limit: String(pageSize) });
 
@@ -152,7 +183,7 @@ export function FleetCardHistoryDialog({
                   <p className="text-xs text-muted-foreground">
                     {formatDateTime(entry.createdAt, timezone)}
                   </p>
-                  {historyChangeLines(entry, t).map((line) => (
+                  {historyChangeLines(entry, t, currency).map((line) => (
                     <p key={line} className="text-sm font-medium wrap-anywhere">
                       {line}
                     </p>

@@ -1,17 +1,18 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // The figures of a period from its revenue totals. The SQL sums against real rows are
 // covered by integration 216-finance-permissions.
-const { select, queryRevenueTotal } = vi.hoisted(() => ({
+const { select, execute, queryRevenueTotal } = vi.hoisted(() => ({
   select: vi.fn(),
+  execute: vi.fn().mockResolvedValue([{ cents: '2016', n: '1' }]),
   queryRevenueTotal: vi.fn(),
 }));
 
 vi.mock('@evtivity/database', () => ({
-  db: { select },
+  db: { select, execute },
   paymentRecords: {},
   operatorStationIdSql: vi.fn(() => ({})),
 }));
@@ -48,7 +49,11 @@ beforeEach(() => {
 
 describe('sessionRevenueFigures', () => {
   it('builds the totals of the period', () => {
-    const figures = sessionRevenueFigures({ revenue: REVENUE, currency: 'EUR' });
+    const figures = sessionRevenueFigures({
+      revenue: REVENUE,
+      open: { owed: { cents: 2_016, count: 1 }, waiting: { cents: 700, count: 2 } },
+      currency: 'EUR',
+    });
     expect(figures).toEqual({
       currency: 'EUR',
       revenueCents: 30_000,
@@ -61,11 +66,21 @@ describe('sessionRevenueFigures', () => {
       profitCents: 18_000,
       costMissingSessionCount: 1,
       costMissingRevenueCents: 1_200,
+      uncollectedCents: 0,
+      uncollectedSessionCount: 0,
+      owedCents: 2_016,
+      owedSessionCount: 1,
+      waitingCents: 700,
+      waitingSessionCount: 2,
     });
   });
 
   it('answers 0 per session without billed sessions', () => {
-    const figures = sessionRevenueFigures({ revenue: EMPTY_REVENUE, currency: 'USD' });
+    const figures = sessionRevenueFigures({
+      revenue: EMPTY_REVENUE,
+      open: { owed: { cents: 0, count: 0 }, waiting: { cents: 0, count: 0 } },
+      currency: 'USD',
+    });
     expect(figures.revenuePerSessionCents).toBe(0);
     expect(figures.profitCents).toBe(0);
   });

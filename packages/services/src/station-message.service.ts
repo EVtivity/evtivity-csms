@@ -1,9 +1,10 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { eq, and, gt, inArray, desc, sql } from 'drizzle-orm';
+import { eq, and, gt, inArray, sql } from 'drizzle-orm';
 import crypto from 'node:crypto';
 import {
+  latestSessionPowerW,
   db,
   client,
   chargingStations,
@@ -13,7 +14,6 @@ import {
   reservations,
   drivers,
   chargingSessions,
-  meterValues,
   stationMessagePushes,
   getStationMessagePricingFormat,
   getStationMessageLanguage,
@@ -128,7 +128,7 @@ export function ocpp201DisplayState(state: DispatchState): DispatchState {
  * - `not_implemented`: an OCPP 2.x station answered SetDisplayMessage or
  *   ClearDisplayMessage with CALLERROR NotImplemented. It has no display
  *   messages: the station gets no station message until its next boot
- *   (owner decision 2026-12-19, `recordDisplayNotImplemented`), and no retry.
+ *   (`recordDisplayNotImplemented`), and no retry.
  * - `failed`: any other status (Rejected, NotSupportedState, ...), another
  *   CallError, no answer in time, or the connection closed while the CALL was out.
  */
@@ -255,8 +255,8 @@ function deliveryOf(
 }
 
 /**
- * How long a display delivery waits for the station's answer (security review
- * OO-1): a station that never answers SetDisplayMessage, ClearDisplayMessage
+ * How long a display delivery waits for the station's answer:
+ * a station that never answers SetDisplayMessage, ClearDisplayMessage
  * or the 1.6 DataTransfer holds its render and a worker slot for this long,
  * not the 35 s command default. A timed-out delivery is `failed` and retries
  * like any other (retryStationRefresh).
@@ -795,23 +795,8 @@ function mapChargingState(chargingState: string | null): TransactionMapping | nu
 }
 
 async function getLatestPowerKw(sessionId: string): Promise<number | null> {
-  const rows = await db
-    .select({ value: meterValues.value, unit: meterValues.unit })
-    .from(meterValues)
-    .where(
-      and(eq(meterValues.sessionId, sessionId), eq(meterValues.measurand, 'Power.Active.Import')),
-    )
-    .orderBy(desc(meterValues.timestamp))
-    .limit(1);
-
-  const row = rows[0];
-  if (row == null) return null;
-  let kw = Number(row.value);
-  if (!Number.isFinite(kw)) return null;
-  if (row.unit == null || row.unit === 'W') {
-    kw = kw / 1000;
-  }
-  return kw;
+  const powerW = await latestSessionPowerW(sessionId);
+  return powerW == null || !Number.isFinite(powerW) ? null : powerW / 1000;
 }
 
 async function getDriverFirstName(driverId: string | null): Promise<string | undefined> {

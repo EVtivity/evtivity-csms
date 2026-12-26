@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -12,6 +12,7 @@ import {
   settleTransactionEnded,
 } from '../../server/session-lifecycle/settlement.js';
 
+const mockNoteUnrecorded = vi.hoisted(() => vi.fn());
 const {
   mockSettleSessionPayment,
   mockRecordTerminalSettlement,
@@ -24,6 +25,12 @@ const {
   mockLowCreditNotice: vi.fn(),
 }));
 
+// Decided by the database alone: integration v21 108.
+vi.mock('../../server/session-lifecycle/reused-transaction.js', () => ({
+  REUSED_TRANSACTION_ID_EVENT: 'TransactionIdReused',
+  reusedTransaction: () => Promise.resolve(null),
+  noteUnrecordedSettlement: (...args: unknown[]) => mockNoteUnrecorded(...args) as unknown,
+}));
 vi.mock('@evtivity/payments', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@evtivity/payments')>()),
   settleSessionPayment: mockSettleSessionPayment,
@@ -62,7 +69,8 @@ function endedEvent(eventType = 'Ended'): DomainEvent {
   return {
     eventType: 'ocpp.TransactionEvent',
     aggregateType: 'ChargingStation',
-    aggregateId: 'CS-1',
+    // A transaction event is named by its transaction, as the servers publish it.
+    aggregateId: 'tx-1',
     payload: { eventType, transactionId: 'tx-1', stationId: 'CS-1' },
     occurredAt: new Date('2026-10-06T11:00:00.000Z'),
   };
@@ -76,6 +84,7 @@ let publish: ReturnType<typeof vi.fn>;
 let notifyChange: ReturnType<typeof vi.fn>;
 let logger: {
   warn: ReturnType<typeof vi.fn>;
+  error: ReturnType<typeof vi.fn>;
   info: ReturnType<typeof vi.fn>;
   debug: ReturnType<typeof vi.fn>;
 };
@@ -102,14 +111,17 @@ beforeEach(() => {
   notifyChange = vi.fn(() => Promise.resolve());
   mockDispatchDriverNotification.mockResolvedValue(undefined);
   mockLowCreditNotice.mockResolvedValue(true);
-  logger = { warn: vi.fn(), info: vi.fn(), debug: vi.fn() };
+  logger = { warn: vi.fn(), error: vi.fn(), info: vi.fn(), debug: vi.fn() };
   deps = {
     sql,
     eventBus: { track: vi.fn((p: Promise<unknown>) => p) },
     pubsub: { publish },
     logger,
     payments: { registry: {}, logger },
-    lookups: { resolveSiteName: vi.fn(() => Promise.resolve('Main Site')) },
+    lookups: {
+      resolveSiteName: vi.fn(() => Promise.resolve('Main Site')),
+      resolveStationUuid: vi.fn(() => Promise.resolve('station-uuid')),
+    },
     notify: { notifyChange },
   } as unknown as ProjectionDeps;
 });
@@ -302,7 +314,6 @@ describe('settleTransactionEnded', () => {
       driverId: 'drv-1',
       capturedCents: 1234,
       shortfallCents: 0,
-      recorded: true,
     };
     sqlResults = [
       [sessionRow],
@@ -404,21 +415,24 @@ describe('settleTransactionEnded', () => {
     expect(variablesOf('session.Completed')).toMatchObject({ billingMode: 'card', billedTo: '' });
   });
 
-  it('card captured but not recorded: no session.PaymentReceived', async () => {
-    sqlResults = [[sessionRow], [endedSessionRow('completed')], []];
+  it('card not confirmed yet: says nothing about the payment and holds the receipt back', async () => {
+    sqlResults = [
+      [sessionRow],
+      [endedSessionRow('completed')],
+      [{ status: 'pre_authorized', failure_reason: null, outcome_open: true }],
+    ];
     mockSettleSessionPayment.mockResolvedValue({
       mode: 'card',
-      status: 'captured',
+      status: 'unconfirmed',
       paymentRecordId: 7,
       driverId: 'drv-1',
-      capturedCents: 1234,
-      shortfallCents: 0,
-      recorded: false,
     });
 
     await settleTransactionEnded(deps, endedEvent(), attempt);
 
-    expect(sentEvents()).toEqual(['session.Completed', 'session.Receipt']);
+    // The settlement job tells the driver once the provider answered.
+    expect(sentEvents()).toEqual(['session.Completed']);
+    expect(claimedNotices.has('receipt_notified_at')).toBe(false);
   });
 
   // Finding JB-3: an async provider confirms the capture later by webhook;
@@ -438,12 +452,11 @@ describe('settleTransactionEnded', () => {
         driverId: 'drv-1',
         capturedCents: 1234,
         shortfallCents: 0,
-        recorded: false,
       });
 
       await settleTransactionEnded(deps, endedEvent(), attempt);
 
-      expect(sentEvents()).toEqual(['session.Completed']);
+      expect(sentEvents()).toEqual(['session.Completed', 'session.PaymentReceived']);
       expect(claimedNotices.has('receipt_notified_at')).toBe(false);
     },
   );
@@ -462,7 +475,12 @@ describe('settleTransactionEnded', () => {
       reason: 'x'.repeat(300),
     });
 
-    await settleTransactionEnded(deps, endedEvent(), attempt);
+    // The event is keyed by the internal id; the driver reads the name of the charger.
+    await settleTransactionEnded(
+      deps,
+      { ...endedEvent(), aggregateId: 'a06484db-internal' },
+      attempt,
+    );
 
     // No receipt after a failed capture (JC-3): there is no payment to confirm.
     expect(sentEvents()).toEqual(['session.Completed', 'payment.CaptureFailed']);
@@ -511,7 +529,6 @@ describe('settleTransactionEnded', () => {
       mode: 'card',
       status: 'cancelled',
       paymentRecordId: 7,
-      recorded: true,
     });
 
     await settleTransactionEnded(deps, endedEvent(), attempt);
@@ -585,7 +602,7 @@ function settlementEvent(payload: Record<string, unknown>): DomainEvent {
 
 describe('projectNotifySettlement', () => {
   it('logs and writes nothing when a required field is missing', async () => {
-    await projectNotifySettlement(deps, settlementEvent({ transactionId: 'tx-1' }));
+    await projectNotifySettlement(deps, settlementEvent({ transactionId: 'tx-1' }), attempt);
 
     expect(logger.warn).toHaveBeenCalledWith(
       { stationId: 'CS-1', transactionId: 'tx-1', settlementAmount: undefined },
@@ -595,14 +612,28 @@ describe('projectNotifySettlement', () => {
     expect(mockRecordTerminalSettlement).not.toHaveBeenCalled();
   });
 
-  it('writes nothing for an unknown transaction', async () => {
-    sqlResults = [[]];
+  it('records no payment for an unknown transaction, and notes it for the operator', async () => {
+    sqlResults = [[], []];
     await projectNotifySettlement(
       deps,
       settlementEvent({ transactionId: 'tx-unknown', settlementAmount: 12.34 }),
+      attempt,
     );
 
-    expect(sql).toHaveBeenCalledTimes(1);
+    // Read again once the transaction's own events are projected.
+    expect(sql).toHaveBeenCalledTimes(2);
+    expect(logger.error).toHaveBeenCalledWith(
+      { stationId: 'CS-1', transactionId: 'tx-unknown', settlementAmount: 12.34, reused: false },
+      'NotifySettlement belongs to no session; payment not recorded, record it by hand',
+    );
+    expect(mockNoteUnrecorded).toHaveBeenCalledWith(
+      sql,
+      expect.objectContaining({
+        stationUuid: 'station-uuid',
+        transactionId: 'tx-unknown',
+        amount: 12.34,
+      }),
+    );
     expect(mockRecordTerminalSettlement).not.toHaveBeenCalled();
     expect(notifyChange).not.toHaveBeenCalled();
     expect(mockDispatchDriverNotification).not.toHaveBeenCalled();
@@ -612,11 +643,12 @@ describe('projectNotifySettlement', () => {
     sqlResults = [
       [{ id: 'sess-1', driver_id: 'drv-1', station_id: 'station-uuid', currency: 'USD' }],
     ];
-    mockRecordTerminalSettlement.mockResolvedValue(false);
+    mockRecordTerminalSettlement.mockResolvedValue('duplicate');
 
     await projectNotifySettlement(
       deps,
       settlementEvent({ transactionId: 'tx-1', settlementAmount: 12.34 }),
+      attempt,
     );
 
     expect(logger.warn).toHaveBeenCalledWith(
@@ -625,6 +657,55 @@ describe('projectNotifySettlement', () => {
     );
     expect(notifyChange).not.toHaveBeenCalled();
     expect(mockDispatchDriverNotification).not.toHaveBeenCalled();
+  });
+
+  it('the same settlement sent again tells the driver nothing', async () => {
+    sqlResults = [
+      [{ id: 'sess-1', driver_id: 'drv-1', station_id: 'station-uuid', currency: 'USD' }],
+    ];
+    mockRecordTerminalSettlement.mockResolvedValue('repeated');
+    await projectNotifySettlement(
+      deps,
+      settlementEvent({ transactionId: 'tx-1', settlementAmount: 12.34 }),
+      attempt,
+    );
+    expect(mockDispatchDriverNotification).not.toHaveBeenCalled();
+  });
+
+  it('a rerun sends no notice the run before sent', async () => {
+    sqlResults = [
+      [{ id: 'sess-1', driver_id: 'drv-1', station_id: 'station-uuid', currency: 'USD' }],
+    ];
+    mockRecordTerminalSettlement.mockResolvedValue('recorded');
+    const skipped: string[] = [];
+    await projectNotifySettlement(
+      deps,
+      settlementEvent({ transactionId: 'tx-1', settlementAmount: 12.34 }),
+      {
+        ...attempt,
+        number: 2,
+        once: (key) => {
+          skipped.push(key);
+          return Promise.resolve(undefined as never);
+        },
+      },
+    );
+    expect(skipped).toContain('settlement:payment-received');
+    expect(skipped).toContain('settlement:payment-complete');
+    expect(mockDispatchDriverNotification).not.toHaveBeenCalled();
+  });
+
+  it('a rerun after the record was written still tells the driver', async () => {
+    sqlResults = [
+      [{ id: 'sess-1', driver_id: 'drv-1', station_id: 'station-uuid', currency: 'USD' }],
+    ];
+    mockRecordTerminalSettlement.mockResolvedValue('repeated');
+    await projectNotifySettlement(
+      deps,
+      settlementEvent({ transactionId: 'tx-1', settlementAmount: 12.34 }),
+      { ...attempt, number: 2 },
+    );
+    expect(sentEvents()).toEqual(['session.PaymentReceived', 'payment.Complete']);
   });
 
   it('records the settlement in cents and notifies the driver', async () => {
@@ -639,11 +720,12 @@ describe('projectNotifySettlement', () => {
         },
       ],
     ];
-    mockRecordTerminalSettlement.mockResolvedValue(true);
+    mockRecordTerminalSettlement.mockResolvedValue('recorded');
 
     await projectNotifySettlement(
       deps,
       settlementEvent({ transactionId: 'tx-1', settlementAmount: 12.34 }),
+      attempt,
     );
 
     expect(mockRecordTerminalSettlement).toHaveBeenCalledWith(
@@ -654,6 +736,7 @@ describe('projectNotifySettlement', () => {
         capturedCents: 1234,
         status: undefined,
         statusInfo: null,
+        pspRef: null,
       },
       expect.objectContaining({ actor: { actor: 'ocpp', actorLabel: 'NotifySettlement' } }),
     );
@@ -682,7 +765,7 @@ describe('projectNotifySettlement', () => {
         },
       ],
     ];
-    mockRecordTerminalSettlement.mockResolvedValue(true);
+    mockRecordTerminalSettlement.mockResolvedValue('recorded');
 
     await projectNotifySettlement(
       deps,
@@ -692,6 +775,7 @@ describe('projectNotifySettlement', () => {
         status: 'Rejected',
         statusInfo: 'Declined',
       }),
+      attempt,
     );
 
     expect(mockRecordTerminalSettlement).toHaveBeenCalledWith(
@@ -703,10 +787,11 @@ describe('projectNotifySettlement', () => {
 
   it('ignores an unknown status value', async () => {
     sqlResults = [[{ ...sessionRow, currency: 'USD' }]];
-    mockRecordTerminalSettlement.mockResolvedValue(true);
+    mockRecordTerminalSettlement.mockResolvedValue('recorded');
     await projectNotifySettlement(
       deps,
       settlementEvent({ transactionId: 'tx-1', settlementAmount: 1, status: 'Bogus' }),
+      attempt,
     );
     expect(mockRecordTerminalSettlement).toHaveBeenCalledWith(
       expect.objectContaining({ status: undefined }),

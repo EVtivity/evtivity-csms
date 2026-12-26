@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect } from 'vitest';
@@ -210,7 +210,7 @@ describe('built-in permission catalog', () => {
     expect(viewer).not.toContain('fleetBilling:read');
     // Operators manage fleet members through fleets:read and fleets:write.
     expect(viewer).not.toContain('fleetMembers:read');
-    // Owner decision OD-6: viewers read the legal documents and a driver's acceptances.
+    // Viewers read the legal documents and a driver's acceptances.
     expect(viewer).toContain('legalDocuments:read');
     expect(viewer).not.toContain('legalDocuments:write');
     // Discussion 80: viewers read invoices and the RFID card page, write nothing.
@@ -390,7 +390,7 @@ describe('fleet user permissions', () => {
 
 describe('finance manager role (discussion 80)', () => {
   const expected = [
-    // Site and station search only (D28, owner decision 2026-12-13).
+    // Site and station search only (D28).
     'sites:search',
     'stations:search',
     'invoices:read',
@@ -441,7 +441,7 @@ describe('finance manager role (discussion 80)', () => {
 
   it('I8: refuses every exclusion the discussion names', () => {
     const named = [
-      // Sites, Stations and Station Units: no read either (owner correction 2026-12-12)
+      // Sites, Stations and Station Units: no read either
       'sites:read',
       'sites:write',
       'stations:read',
@@ -499,7 +499,6 @@ describe('user access scopes', () => {
 
 describe('station data reports and the role ceiling', () => {
   const stationTypes = [
-    'revenue',
     'utilization',
     'energy',
     'stationHealth',
@@ -551,6 +550,16 @@ describe('station data reports and the role ceiling', () => {
     expect(ceilingsReachStationWrites([['stations:read']])).toBe(false);
     expect(ceilingsReachStationWrites([FINANCE_ALLOWED])).toBe(false);
     expect(ceilingsReachStationWrites([FLEET_USER_PERMISSIONS])).toBe(false);
+  });
+
+  it('gives the revenue report to a Finance Manager, never to a fleet user', () => {
+    const finance = roleCeilings({ fleetUser: false, financeRole: true });
+    const fleet = roleCeilings({ fleetUser: true, financeRole: false });
+    const both = roleCeilings({ fleetUser: true, financeRole: true });
+    expect(reportTypeWithinCeilings('revenue', [])).toBe(true);
+    expect(reportTypeWithinCeilings('revenue', finance)).toBe(true);
+    expect(reportTypeWithinCeilings('revenue', fleet)).toBe(false);
+    expect(reportTypeWithinCeilings('revenue', both)).toBe(false);
   });
 
   it('refuses a station data report type only under a ceiling without station data', () => {

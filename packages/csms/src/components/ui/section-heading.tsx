@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { cn } from '@/lib/utils';
@@ -17,8 +17,7 @@ interface SectionHeadingProps {
 }
 
 /**
- * A sub-section heading inside a card, tab or dialog (owner decision 11 of the UI
- * consolidation: `text-sm font-semibold`). Without a description or actions it renders
+ * A sub-section heading inside a card, tab or dialog (`text-sm font-semibold`). Without a description or actions it renders
  * the heading element alone, so it fits inline rows.
  */
 export function SectionHeading({

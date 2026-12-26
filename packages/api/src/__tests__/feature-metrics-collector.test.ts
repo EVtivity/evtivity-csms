@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -385,6 +385,7 @@ describe('collectFeatureMetrics', () => {
     expect(await series(m.loadManagementStationsByLimitStatus, 'status')).toEqual({
       in_force: 1,
       over_limit: 1,
+      above_limit: 0,
       refused_retrying: 1,
       no_reply_retrying: 0,
       session_stop_refused: 0,

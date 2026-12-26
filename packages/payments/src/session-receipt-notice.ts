@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { client } from '@evtivity/database';
@@ -24,7 +24,8 @@ export interface SessionReceiptNoticeDeps {
  * is capture or adjust); the webhook that confirms the capture then calls
  * this. The receipt is due only for an ended session (not active, faulted or
  * failed) of a driver whose first payment record is neither failed (no
- * receipt after a failed capture) nor waiting for a capture or adjustment.
+ * receipt after a failed capture) nor waiting for a capture or adjustment, nor
+ * asked for something whose outcome is not known yet (`open_call`).
  * The claim (`receipt_notified_at`, set WHERE IS NULL) is the one the
  * settlement takes, so the receipt goes out once whichever path sends it.
  * Returns whether this call claimed and sent it. The dispatch is fail-open
@@ -41,12 +42,13 @@ export async function dispatchSessionReceiptIfDue(
       AND cs.status NOT IN ('active', 'faulted', 'failed')
       AND NOT EXISTS (
         SELECT 1 FROM (
-          SELECT pr.status, pr.pending_operation FROM payment_records pr
+          SELECT pr.status, pr.pending_operation, pr.open_call FROM payment_records pr
           WHERE pr.session_id = cs.id
           ORDER BY pr.id LIMIT 1
         ) first_record
         WHERE first_record.status = 'failed'
           OR first_record.pending_operation IN ('capture', 'adjust')
+          OR first_record.open_call IS NOT NULL
       )
     RETURNING cs.id`;
   if (claimed == null) return false;

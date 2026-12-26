@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Intl.DurationFormat (formatStationElapsed) ships in Node 24 and later but not in the ES2022 lib.
@@ -398,7 +398,7 @@ export async function renderStationMessage(
   return finishStationMessage(template(renderContext));
 }
 
-/** Longest driver first name a station display shows (security review AF-L2). */
+/** Longest driver first name a station display shows. */
 export const DISPLAY_DRIVER_NAME_MAX = 20;
 
 /**

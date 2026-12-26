@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -6,7 +6,7 @@ import { render, screen, cleanup } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
 
-const { perms } = vi.hoisted(() => {
+const { perms, getMock } = vi.hoisted(() => {
   // jsdom has no matchMedia; the theme store reads it on import.
   window.matchMedia = (query: string) =>
     ({
@@ -15,7 +15,10 @@ const { perms } = vi.hoisted(() => {
       addEventListener: () => undefined,
       removeEventListener: () => undefined,
     }) as unknown as MediaQueryList;
-  return { perms: { list: ['settings.system:read', 'settings.system:write'] as string[] } };
+  return {
+    getMock: vi.fn().mockResolvedValue({}),
+    perms: { list: ['settings.system:read', 'settings.system:write'] as string[] },
+  };
 });
 
 vi.mock('react-i18next', () => ({
@@ -25,7 +28,7 @@ vi.mock('react-i18next', () => ({
 
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api')>();
-  return { ...actual, api: { get: vi.fn().mockResolvedValue({}) } };
+  return { ...actual, api: { get: getMock } };
 });
 
 vi.mock('@/lib/auth', async (importOriginal) => {
@@ -86,22 +89,40 @@ function renderAt(url: string): void {
 }
 
 describe('Settings System tab', () => {
-  it('shows the Update Check card on the System tab', () => {
-    renderAt('/settings?tab=system');
-    expect(screen.getByRole('tab', { name: 'settings.systemTab' })).toBeTruthy();
-    expect(screen.getByTestId('update-check-panel').getAttribute('data-can-write')).toBe('true');
+  it('shows no form with default values before the stored ones arrive', async () => {
+    let answer: (value: unknown) => void = () => undefined;
+    getMock.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    renderAt('/settings?tab=company');
+    expect(screen.queryByTestId('company-panel')).toBeNull();
+    answer({});
+    expect(await screen.findByTestId('company-panel')).toBeTruthy();
+    getMock.mockResolvedValue({});
   });
 
-  it('no longer shows the Update Check card on Company Info', () => {
+  it('shows the Update Check card on the System tab', async () => {
+    renderAt('/settings?tab=system');
+    expect(screen.getByRole('tab', { name: 'settings.systemTab' })).toBeTruthy();
+    expect((await screen.findByTestId('update-check-panel')).getAttribute('data-can-write')).toBe(
+      'true',
+    );
+  });
+
+  it('no longer shows the Update Check card on Company Info', async () => {
     renderAt('/settings?tab=company');
-    expect(screen.getByTestId('company-panel')).toBeTruthy();
+    expect(await screen.findByTestId('company-panel')).toBeTruthy();
     expect(screen.queryByTestId('update-check-panel')).toBeNull();
   });
 
-  it('opens it read-only without settings.system:write', () => {
+  it('opens it read-only without settings.system:write', async () => {
     perms.list = ['settings.system:read'];
     renderAt('/settings?tab=system');
-    expect(screen.getByTestId('update-check-panel').getAttribute('data-can-write')).toBe('false');
+    expect((await screen.findByTestId('update-check-panel')).getAttribute('data-can-write')).toBe(
+      'false',
+    );
   });
 
   it('hides the System tab without settings.system:read', () => {
@@ -113,9 +134,9 @@ describe('Settings System tab', () => {
 });
 
 describe('Settings Company tab', () => {
-  it('keeps PDF Branding and leaves the invoice seller and payment cards to Payment', () => {
+  it('keeps PDF Branding and leaves the invoice seller and payment cards to Payment', async () => {
     renderAt('/settings?tab=company');
-    expect(screen.getByTestId('company-panel')).toBeTruthy();
+    expect(await screen.findByTestId('company-panel')).toBeTruthy();
     expect(screen.getByTestId('pdf-branding-panel')).toBeTruthy();
     expect(screen.queryByTestId('invoice-seller-panel')).toBeNull();
     expect(screen.queryByTestId('invoice-payment-panel')).toBeNull();

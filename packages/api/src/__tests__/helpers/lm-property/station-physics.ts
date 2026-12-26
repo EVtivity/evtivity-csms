@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The independent station model of the load management property test: what a
@@ -113,7 +113,7 @@ export interface ModelStation {
   minPowerKw: number;
   /** Refuses every ChargingStationMaxProfile, as a master with extenders does (discussion 64). */
   refusesStationMax?: boolean;
-  /** Refuses every credit profile (a station max profile at stack level 2), accepts the rest (review L2). */
+  /** Refuses every credit profile (a station max profile at stack level 2), accepts the rest. */
   refusesCredit?: boolean;
   /** An OCPP 2.x station that reports MaxExternalConstraintsId: the CSMS knows its profile ids. */
   reportsProfileId?: boolean;
@@ -139,10 +139,10 @@ export interface ModelStation {
   climbsAfterMs?: number | null;
   /**
    * Firmware that drops the limit it holds when a cut never answered fails to
-   * install (review L1): the station runs above its old limit, up to its rating.
+   * install: the station runs above its old limit, up to its rating.
    */
   dropsOnLostCut?: boolean;
-  /** How many held limits the station dropped on an unanswered cut (review L1). */
+  /** How many held limits the station dropped on an unanswered cut. */
   lostCutDrops?: number;
   /** How many times a car of the station kept its earlier default (I13). */
   keptDefaults?: number;

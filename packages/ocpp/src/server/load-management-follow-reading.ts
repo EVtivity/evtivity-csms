@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import crypto from 'node:crypto';
@@ -30,7 +30,7 @@ export const FOLLOW_READING_ASKS_PER_SEND = 2;
 /**
  * The wait before the second ask, ms. IEC 61851-1 lets an EV take several seconds
  * to come down after the station lowers its pilot signal, so a reading taken at
- * the acceptance can still show the old draw (owner decision D9, 2026-12-08).
+ * the acceptance can still show the old draw.
  */
 export const FOLLOW_READING_RETRY_MS = 6_000;
 

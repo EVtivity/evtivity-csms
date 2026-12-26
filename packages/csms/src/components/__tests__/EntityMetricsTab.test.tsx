@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Revenue, tax, cost and profit need payments:read, as the API (which answers
@@ -16,8 +16,13 @@ const { perms, getMock } = vi.hoisted(() => ({
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
 }));
-vi.mock('@/lib/auth', () => ({ useHasPermission: (p: string) => perms.has(p) }));
+vi.mock('@/lib/auth', () => ({
+  useHasPermission: (p: string) => perms.has(p),
+  useAuth: <T,>(select: (s: { permissions: string[] }) => T): T =>
+    select({ permissions: [...perms] }),
+}));
 vi.mock('@/lib/api', () => ({ api: { get: getMock } }));
+vi.mock('@/lib/timezone', () => ({ useUserTimezone: () => 'America/New_York' }));
 vi.mock('@/components/ui/tabs', () => ({
   TabsContent: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
 }));
@@ -41,6 +46,7 @@ const METRICS = {
   utilizationPercent: 10,
   totalSessions: 3,
   completedSessions: 3,
+  endedSessions: 3,
   faultedSessions: 0,
   sessionSuccessPercent: 100,
   totalEnergyWh: 1000,
@@ -90,6 +96,16 @@ describe('EntityMetricsTab', () => {
     expect(screen.getByText('3/3').className).toContain('text-xs');
   });
 
+  it('shows no uptime for a station without a recorded status', async () => {
+    getMock.mockImplementation((url: string) =>
+      Promise.resolve(url.endsWith('/metrics') ? { ...METRICS, uptimePercent: null } : []),
+    );
+    renderTab();
+    const tile = (await screen.findByText('metrics.uptime')).closest('.bg-card');
+    expect(tile?.textContent).toContain('common.na');
+    expect(tile?.textContent).not.toContain('%');
+  });
+
   it('reads the site routes with the chosen energy range and no uptime history', async () => {
     renderTab('site');
     await screen.findByText('metrics.uptime');
@@ -122,7 +138,9 @@ describe('EntityMetricsTab', () => {
     expect(await screen.findByText('uptime-chart')).toBeDefined();
     const urls = getMock.mock.calls.map(([url]) => url);
     expect(urls).toContain('/v1/stations/sta_1/metrics');
-    expect(urls).toContain('/v1/stations/sta_1/meter-values?hours=24');
+    expect(urls).toContain(
+      '/v1/stations/sta_1/meter-values?hours=24&measurand=Power.Active.Import',
+    );
   });
 
   it('hides revenue, cost and profit and the revenue chart without payments:read', async () => {

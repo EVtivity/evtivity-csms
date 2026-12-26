@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { TariffRestrictions } from './tariff-restrictions.js';
@@ -89,7 +89,7 @@ export function validateNoOverlap(
   /**
    * The new tariff's charging type and sites. Two tariffs of one priority
    * are compared only when their scopes conflict (overlap and neither is more
-   * specific, owner decision D-A): AC never meets DC, and an AC or Selected
+   * specific): AC never meets DC, and an AC or Selected
    * Sites tariff wins over a Both or All Sites one instead of conflicting.
    */
   newScope: TariffScope = {},

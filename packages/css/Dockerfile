@@ -73,6 +73,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends openssl && rm -
     && bash scripts/generate-test-certs.sh packages/css/test-certs \
     && chown -R node:node packages/css/test-certs
 
+# The licences of what the image carries, libvips (LGPL-3.0) among them.
+COPY LICENSE.md THIRD_PARTY_NOTICES.md ./
+COPY licenses/ licenses/
+
 LABEL org.opencontainers.image.source="https://github.com/EVtivity/evtivity-csms"
 LABEL org.opencontainers.image.licenses="BUSL-1.1"
 LABEL org.opencontainers.image.vendor="EVtivity"

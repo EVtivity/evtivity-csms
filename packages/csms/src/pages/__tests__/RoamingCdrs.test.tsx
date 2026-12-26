@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -6,8 +6,9 @@ import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/re
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
 
-const { postMock, canWrite, rows, paginatedQuery } = vi.hoisted(() => ({
+const { postMock, getMock, canWrite, rows, paginatedQuery } = vi.hoisted(() => ({
   postMock: vi.fn(),
+  getMock: vi.fn<(path: string) => Promise<unknown>>(() => Promise.resolve([])),
   paginatedQuery: vi.fn(),
   canWrite: { value: true },
   rows: { value: [] as Array<Record<string, unknown>> },
@@ -17,11 +18,13 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 vi.mock('@/lib/api', () => ({
-  api: { get: vi.fn(), post: postMock, patch: vi.fn(), delete: vi.fn() },
+  api: { get: getMock, post: postMock, patch: vi.fn(), delete: vi.fn() },
 }));
-vi.mock('@/lib/auth', () => ({
-  useHasPermission: () => canWrite.value,
-}));
+vi.mock('@/lib/auth', async () => {
+  const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
+  const mocked = { useHasPermission: () => canWrite.value };
+  return { ...mocked, useAuth: mockUseAuth(mocked) };
+});
 vi.mock('@/lib/timezone', () => ({
   formatDateTime: (v: string) => v,
   useUserTimezone: () => 'UTC',
@@ -54,6 +57,8 @@ function cdr(over: Record<string, unknown>): Record<string, unknown> {
     hasCredit: false,
     supersededAt: null,
     pushStatus: 'sent',
+    waitReason: null,
+    pushError: null,
     createdAt: '2026-10-01T00:00:00Z',
     partnerName: 'Peer',
     ...over,
@@ -72,10 +77,38 @@ function renderPage(): void {
 }
 
 afterEach(() => {
+  getMock.mockImplementation(() => Promise.resolve([]));
   cleanup();
   vi.clearAllMocks();
   canWrite.value = true;
   rows.value = [];
+});
+
+describe('sessions without a final cost', () => {
+  it('are named with a link, since their partner got no CDR', async () => {
+    getMock.mockImplementation((path) =>
+      Promise.resolve(
+        path === '/v1/ocpi/cdrs/missing-costs'
+          ? {
+              total: 1,
+              sessions: [
+                {
+                  chargingSessionId: 'ses_9',
+                  partnerName: 'Peer',
+                  endedAt: '2026-12-01T00:00:00Z',
+                },
+              ],
+            }
+          : [],
+      ),
+    );
+    renderPage();
+    const note = await screen.findByTestId('missing-costs');
+    expect(note.textContent).toContain('roaming.cdrs.missingCostLine');
+    expect(screen.getByRole('link', { name: 'ses_9' }).getAttribute('href')).toBe(
+      '/sessions/ses_9',
+    );
+  });
 });
 
 describe('Roaming CDRs actions', () => {
@@ -111,6 +144,59 @@ describe('Roaming CDRs actions', () => {
     await waitFor(() => {
       expect(postMock).toHaveBeenCalledWith('/v1/ocpi/cdrs/CDR-9/reissue', {
         reason: 'Corrected tariff',
+      });
+    });
+  });
+
+  it('says why a CDR waits or failed, and settles a credit outside with a reason', async () => {
+    postMock.mockResolvedValue({ pushStatus: 'settled_outside' });
+    rows.value = [
+      cdr({
+        id: 1,
+        ocpiCdrId: 'CR-1',
+        isCredit: true,
+        pushStatus: 'failed',
+        pushError: 'Partner rejected CDR: 2001 No credits',
+      }),
+      cdr({ id: 2, ocpiCdrId: 'CDR-2', pushStatus: 'pending', waitReason: 'waiting_for_credit' }),
+    ];
+    renderPage();
+    expect(screen.getByText('Partner rejected CDR: 2001 No credits')).toBeDefined();
+    expect(screen.getByText('roaming.cdrs.waiting_for_credit')).toBeDefined();
+
+    fireEvent.click(screen.getByText('roaming.cdrs.settleAction'));
+    fireEvent.change(screen.getByLabelText('roaming.cdrs.reason'), {
+      target: { value: 'Bank transfer' },
+    });
+    fireEvent.click(screen.getAllByText('roaming.cdrs.settleAction').at(-1) as HTMLElement);
+    await waitFor(() => {
+      expect(postMock).toHaveBeenCalledWith('/v1/ocpi/cdrs/CR-1/settle', {
+        reason: 'Bank transfer',
+      });
+    });
+  });
+
+  it('counts the held credits of a partner and sends all of them', async () => {
+    getMock.mockImplementation((path) =>
+      Promise.resolve(
+        path === '/v1/ocpi/cdrs/held-credits'
+          ? [{ partnerId: 'opr_1', partnerName: 'Peer', count: 3 }]
+          : null,
+      ),
+    );
+    postMock.mockResolvedValue({ count: 3 });
+    rows.value = [
+      cdr({ ocpiCdrId: 'CR-2', isCredit: true, pushStatus: 'pending', waitReason: 'held' }),
+    ];
+    renderPage();
+    expect(await screen.findByText('roaming.cdrs.heldLine')).toBeDefined();
+    expect(screen.getByText('roaming.cdrs.sendAction')).toBeDefined();
+    fireEvent.click(screen.getByText('roaming.cdrs.sendAllAction'));
+    fireEvent.click(screen.getAllByText('roaming.cdrs.sendAllAction').at(-1) as HTMLElement);
+    await waitFor(() => {
+      expect(postMock).toHaveBeenCalledWith('/v1/ocpi/cdrs/held-credits', {
+        partnerId: 'opr_1',
+        action: 'send',
       });
     });
   });

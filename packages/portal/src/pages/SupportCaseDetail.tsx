@@ -1,6 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { supportSystemMessageLabel } from '@/lib/support-system-message';
 import { PageHeader } from '@/components/PageHeader';
 import { useRef, useState } from 'react';
 import { useParams } from 'react-router';
@@ -26,6 +27,7 @@ import type { PortalCaseAi } from '@/components/support/driver-ai';
 import { Pagination } from '@/components/ui/pagination';
 import { FieldError } from '@/components/ui/field-error';
 import { useListPage } from '@/hooks/use-list-page';
+import { PressArea } from '@/components/ui/press-area';
 
 interface Attachment {
   id: number;
@@ -245,7 +247,9 @@ export function SupportCaseDetail(): React.JSX.Element {
             }`}
           >
             {msg.senderType === 'system' ? (
-              <div className="text-xs text-muted-foreground italic py-1">{msg.body}</div>
+              <div className="text-xs text-muted-foreground italic py-1">
+                {supportSystemMessageLabel(t, msg.body)}
+              </div>
             ) : msg.senderType === 'assistant' ? (
               <div
                 data-testid="ai-answer"
@@ -281,9 +285,8 @@ export function SupportCaseDetail(): React.JSX.Element {
                 {msg.attachments.length > 0 && (
                   <div className="mt-2 space-y-1">
                     {msg.attachments.map((att) => (
-                      <button
+                      <PressArea
                         key={att.id}
-                        type="button"
                         onClick={() => {
                           void handleDownload(att);
                         }}
@@ -291,7 +294,7 @@ export function SupportCaseDetail(): React.JSX.Element {
                       >
                         <Download className="h-3 w-3" />
                         {att.fileName}
-                      </button>
+                      </PressArea>
                     ))}
                   </div>
                 )}

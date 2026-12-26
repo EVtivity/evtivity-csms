@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
@@ -274,6 +274,7 @@ describe('GET /fleets/:id/billing/unbilled', () => {
     netCents: 2000,
     taxCents: 380,
     totalCents: 2380,
+    earlier: { sessionCount: 1, totalCents: 1190 },
     drivers: [driverTotal],
     excluded: [
       {
@@ -290,6 +291,8 @@ describe('GET /fleets/:id/billing/unbilled', () => {
     excludedCount: 1,
     existingInvoice: null,
     beforeDiscount: false,
+    issueTotalCents: 2380,
+    recipientAddressMissing: false,
     reverseCharge: false,
     members: [
       {
@@ -300,6 +303,7 @@ describe('GET /fleets/:id/billing/unbilled', () => {
         netCents: 1000,
         taxCents: 190,
         totalCents: 1190,
+        issueTotalCents: 1190,
         existingInvoice: null,
         hasEmail: true,
         hasAddress: false,
@@ -357,7 +361,9 @@ describe('POST /fleets/:id/invoices', () => {
     const res = await generate();
 
     expect(res.statusCode).toBe(201);
-    expect(createFleetInvoice).toHaveBeenCalledWith(FLEET_ID, '2026-09');
+    expect(createFleetInvoice).toHaveBeenCalledWith(FLEET_ID, '2026-09', expect.any(Date), {
+      expectedTotalCents: undefined,
+    });
     expect(res.json()).toMatchObject({
       invoice: { id: INVOICE_ID, fleetId: FLEET_ID, periodStart: '2026-09-01' },
       fleet: { name: 'Acme Logistics' },
@@ -465,7 +471,15 @@ describe('POST /fleets/:id/member-invoices', () => {
     const res = await generateMember();
 
     expect(res.statusCode).toBe(201);
-    expect(createMemberInvoice).toHaveBeenCalledWith(FLEET_ID, DRIVER_ID, '2026-09');
+    expect(createMemberInvoice).toHaveBeenCalledWith(
+      FLEET_ID,
+      DRIVER_ID,
+      '2026-09',
+      expect.any(Date),
+      {
+        expectedTotalCents: undefined,
+      },
+    );
     expect(res.json()).toMatchObject({ emailed: true, drivers: [{ driverName: 'Anna Berg' }] });
     expect(writeAudit).toHaveBeenCalledWith(
       expect.anything(),
@@ -899,6 +913,7 @@ describe('fleet users (access scope fleets)', () => {
       netCents: 2000,
       taxCents: 380,
       totalCents: 2380,
+      earlier: { sessionCount: 0, totalCents: 0 },
       drivers: [driverTotal],
       excluded: [
         {
@@ -915,6 +930,8 @@ describe('fleet users (access scope fleets)', () => {
       excludedCount: 1,
       existingInvoice: null,
       beforeDiscount: false,
+      issueTotalCents: 2380,
+      recipientAddressMissing: false,
       reverseCharge: false,
       members: [
         {
@@ -925,6 +942,7 @@ describe('fleet users (access scope fleets)', () => {
           netCents: 1000,
           taxCents: 190,
           totalCents: 1190,
+          issueTotalCents: 1190,
           existingInvoice: null,
           hasEmail: true,
           hasAddress: false,

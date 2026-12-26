@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { JobsOptions } from 'bullmq';
@@ -53,7 +53,7 @@ export async function fetchLatestCsmsVersion(
 }
 
 /**
- * Cron `csms-update-check` (daily, security review case 385): while
+ * Cron `csms-update-check` (daily): while
  * `system.updateCheckEnabled` is on, reads the version file at most once a
  * day (a hand run within 23 hours of the last try is skipped) and stores it
  * for `GET /v1/system/update-check`. Off: nothing is fetched. A failed read is
@@ -101,8 +101,8 @@ export const CSMS_UPDATE_CHECK_STARTUP_JOB_ID = 'csms-update-check-startup';
 export type CsmsUpdateCheckStartupOutcome = 'off' | 'not_due' | 'queued' | 'failed';
 
 /**
- * Runs the update check once when the worker starts (owner decision
- * 2026-11-10), with the cron rules: nothing while `system.updateCheckEnabled`
+ * Runs the update check once when the worker starts,
+ * with the cron rules: nothing while `system.updateCheckEnabled`
  * is off, nothing within 23 hours of the stored last try (also across
  * restarts). It adds one `csms-update-check` job to the cron queue under a
  * fixed job id, so replicas that start together queue a single job; the cron

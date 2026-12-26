@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { sql, and, gte, lt, eq, count, type SQL } from 'drizzle-orm';
@@ -80,8 +80,8 @@ async function queryDriverActivity(filters: Filters, currency: string): Promise<
       sessionCount: count(),
       totalKwh: sql<number>`coalesce(sum(${chargingSessions.energyDeliveredWh}::numeric / 1000), 0)`,
       avgDurationMinutes: sql<number>`coalesce(avg(extract(epoch from (coalesce(${chargingSessions.endedAt}, now()) - ${chargingSessions.startedAt})) / 60), 0)`,
-      firstSession: sql<string>`min(${chargingSessions.startedAt})::text`,
-      lastSession: sql<string>`max(${chargingSessions.startedAt})::text`,
+      firstSession: sql<string>`to_char(min(${chargingSessions.startedAt}) AT TIME ZONE ${filters.timeZone}, 'YYYY-MM-DD HH24:MI')`,
+      lastSession: sql<string>`to_char(max(${chargingSessions.startedAt}) AT TIME ZONE ${filters.timeZone}, 'YYYY-MM-DD HH24:MI')`,
     })
     .from(chargingSessions)
     .innerJoin(drivers, eq(chargingSessions.driverId, drivers.id))

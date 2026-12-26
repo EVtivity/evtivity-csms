@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -12,6 +12,7 @@ const { apiMock, perms, toastMock } = vi.hoisted(() => ({
   toastMock: vi.fn(),
 }));
 
+vi.mock('@/components/station/StationFaultList', () => ({ StationFaultList: () => null }));
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
 }));
@@ -220,7 +221,7 @@ describe('StationInfoTab model and serial number the station reported', () => {
   });
 });
 
-// Security review OO-I3: marking a real station as a simulator asks first.
+// Marking a real station as a simulator asks first.
 describe('StationInfoTab simulator checkbox', () => {
   it('asks before marking a real station as a simulator, and saves only on confirm', async () => {
     perms.add('stations:write');

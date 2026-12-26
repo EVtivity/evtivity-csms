@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useEffect, useRef, useState } from 'react';
@@ -14,15 +14,22 @@ import { DriverAvatar } from '@/components/account/DriverAvatar';
 import { api } from '@/lib/api';
 import { usePortalFeatures, PORTAL_FEATURES_QUERY_KEY } from '@/hooks/use-portal-features';
 import { getErrorMessage } from '@/lib/error-message';
-import { cn } from '@/lib/utils';
+import { RemoveButton } from '@/components/remove-button';
 import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
-import { AVATAR_QUERY_KEY, uploadAvatarImage, type DriverAvatar as Avatar } from '@/lib/avatar';
-import { LoadingState } from '@/components/ui/content-state';
+import {
+  AVATAR_QUERY_KEY,
+  uploadAvatarImage,
+  useDriverAvatar,
+  type DriverAvatar as Avatar,
+} from '@/lib/avatar';
+import { ErrorState, LoadingState } from '@/components/ui/content-state';
 import { CancelButton } from '@/components/cancel-button';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { UploadButton } from '@/components/upload-button';
 import { Label } from '@/components/ui/label';
 import { SaveError } from '@/components/ui/field-error';
+import { ColorSwatch } from '@/components/ui/color-swatch';
+import { FileInput } from '@/components/ui/file-input';
 
 type AvatarLib = typeof import('@evtivity/lib/account-avatar');
 type Generated = Extract<Avatar, { kind: 'generated' }>;
@@ -46,7 +53,10 @@ function useAvatarLib(): AvatarLib | null {
 }
 
 export interface AvatarEditorProps {
-  /** The saved avatar (live) or the current choice (deferred): the editor starts from it. */
+  /**
+   * The saved avatar (live) or the current choice (deferred): the editor starts from it.
+   * Live and undefined: not loaded yet, the editor waits for it.
+   */
   current: Avatar | null | undefined;
   firstName: string | null | undefined;
   lastName: string | null | undefined;
@@ -91,11 +101,16 @@ export function AvatarEditor({
   const fileInput = useRef<HTMLInputElement>(null);
   const storage = useStorageGuard();
 
+  // The saved avatar is not known yet (null is known: the driver has none). A start now
+  // would offer a random avatar, and Save would replace the saved one.
+  const waiting = live && current === undefined;
+  const saved = useDriverAvatar(waiting);
+
   // Start from the saved generated avatar, else a random one (also for one off the allow-list).
   useEffect(() => {
-    if (draft != null || lib == null) return;
+    if (draft != null || lib == null || waiting) return;
     setDraft({ kind: 'generated', updatedAt: null, ...lib.editableGeneratedAvatar(current) });
-  }, [lib, current, draft]);
+  }, [lib, current, draft, waiting]);
 
   function stored(avatar: Avatar | null): void {
     queryClient.setQueryData(AVATAR_QUERY_KEY, avatar);
@@ -148,8 +163,8 @@ export function AvatarEditor({
     });
   }
 
-  function onFile(file: File | undefined): void {
-    if (file == null || lib == null) return;
+  function onFile(file: File): void {
+    if (lib == null) return;
     const problem = lib.avatarFileProblem(file);
     if (problem != null) {
       setError(t(problem === 'too_large' ? 'account.avatarTooLarge' : 'account.avatarWrongType'));
@@ -200,7 +215,13 @@ export function AvatarEditor({
       </div>
 
       {tab === 'create' &&
-        (lib == null || draft == null ? (
+        (waiting && saved.isError ? (
+          <ErrorState
+            onRetry={() => {
+              void saved.refetch();
+            }}
+          />
+        ) : lib == null || draft == null ? (
           <LoadingState />
         ) : (
           <div className="space-y-4">
@@ -244,18 +265,11 @@ export function AvatarEditor({
                     {choice.values.map((color) => {
                       const selected = draft.options[choice.key] === color;
                       return (
-                        <button
+                        <ColorSwatch
                           key={color}
-                          type="button"
-                          role="radio"
-                          aria-checked={selected}
-                          aria-label={`#${color}`}
-                          className={cn(
-                            'h-8 w-8 rounded-full border',
-                            selected && 'ring-2 ring-ring ring-offset-2',
-                          )}
-                          style={{ backgroundColor: `#${color}` }}
-                          onClick={() => {
+                          color={color}
+                          selected={selected}
+                          onSelect={() => {
                             setOption(choice.key, color);
                           }}
                         />
@@ -270,16 +284,11 @@ export function AvatarEditor({
       {tab === 'upload' && uploadEnabled && (
         <div className="space-y-3">
           <p className="text-sm text-muted-foreground">{t('account.avatarUploadHint')}</p>
-          <input
+          <FileInput
             ref={fileInput}
-            type="file"
             accept={lib?.AVATAR_MIME_TYPES.join(',')}
-            className="hidden"
-            data-testid="avatar-file"
-            onChange={(e) => {
-              onFile(e.target.files?.[0]);
-              e.target.value = '';
-            }}
+            testId="avatar-file"
+            onFile={onFile}
           />
           <UploadButton
             variant="default"
@@ -303,18 +312,16 @@ export function AvatarEditor({
       */}
       <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
         {current != null && (
-          <Button
-            type="button"
+          <RemoveButton
             variant="outline"
-            className="text-destructive sm:mr-auto"
+            className="sm:mr-auto"
+            label={t('account.avatarRemove')}
             disabled={busy}
             onClick={() => {
               if (live) setRemoveOpen(true);
               else void remove();
             }}
-          >
-            {t('account.avatarRemove')}
-          </Button>
+          />
         )}
         <CancelButton className="sm:order-2" disabled={busy} onClick={onDone} />
         {tab === 'create' && lib != null && draft != null && (

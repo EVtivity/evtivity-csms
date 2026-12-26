@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -154,5 +154,17 @@ describe('MfaSetupForm', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: 'profile.mfaSetUp' }));
     expect(await screen.findByRole('button', { name: 'common.copy' })).toBeTruthy();
+  });
+
+  it('says where the code went and sends another one', async () => {
+    const setup = renderForm({
+      availableMethods: ['email'],
+      setup: vi.fn(() => Promise.resolve({ challengeId: 3, sentTo: 'a***@example.com' })),
+    });
+    expect(setup).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'profile.mfaSetUp' }));
+    expect(await screen.findByText('auth.mfaCodeSent')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'auth.mfaResend' }));
+    expect(await screen.findByText('auth.mfaCodeResentTo')).toBeTruthy();
   });
 });

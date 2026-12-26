@@ -26,8 +26,23 @@
     "./local-controller-update": {
       "import": "./src/local-controller-update.ts"
     },
+    "./local-controller-setup-code": {
+      "import": "./src/local-controller-setup-code.ts"
+    },
     "./fleet-usage-limits": {
       "import": "./src/fleet-usage-limits.ts"
+    },
+    "./text-settings": {
+      "import": "./src/text-settings.ts"
+    },
+    "./sso-settings": {
+      "import": "./src/sso-settings.ts"
+    },
+    "./company-image": {
+      "import": "./src/company-image.ts"
+    },
+    "./number-settings": {
+      "import": "./src/number-settings.ts"
     },
     "./sessions-at-once": {
       "import": "./src/sessions-at-once.ts"
@@ -80,6 +95,9 @@
     "./site-layout-schema": {
       "import": "./src/site-layout-schema.ts"
     },
+    "./site-region": {
+      "import": "./src/site-region.ts"
+    },
     "./phone": {
       "import": "./src/phone.ts"
     },
@@ -112,6 +130,15 @@
     },
     "./number": {
       "import": "./src/number.ts"
+    },
+    "./google-analytics": {
+      "import": "./src/google-analytics.ts"
+    },
+    "./page-account": {
+      "import": "./src/page-account.ts"
+    },
+    "./session-end-reason": {
+      "import": "./src/session-end-reason.ts"
     },
     "./price-display": {
       "import": "./src/price-display.ts"
@@ -149,6 +176,12 @@
     "./invoice-rules": {
       "import": "./src/invoice-rules/index.ts"
     },
+    "./site-layout-design": {
+      "import": "./src/site-layout-design/index.ts"
+    },
+    "./site-layout-generate": {
+      "import": "./src/site-layout-generate/index.ts"
+    },
     "./invoice-rich-text": {
       "import": "./src/invoice-rich-text.ts"
     },
@@ -173,14 +206,29 @@
     "./payment-helpers": {
       "import": "./src/payment-helpers.ts"
     },
+    "./api-field-errors": {
+      "import": "./src/api-field-errors.ts"
+    },
     "./timezone": {
       "import": "./src/timezone.ts"
+    },
+    "./timezone-names": {
+      "import": "./src/timezone-names.ts"
+    },
+    "./carbon": {
+      "import": "./src/carbon.ts"
     },
     "./station-password": {
       "import": "./src/station-password.ts"
     },
     "./id-token-types": {
       "import": "./src/id-token-types.ts"
+    },
+    "./session-judge": {
+      "import": "./src/session-judge.ts"
+    },
+    "./reservation-cancel-cause": {
+      "import": "./src/reservation-cancel-cause.ts"
     },
     "./session-cost": {
       "import": "./src/session-cost.ts"
@@ -206,8 +254,17 @@
     "./geo-position": {
       "import": "./src/geo-position.ts"
     },
+    "./support-system-message": {
+      "import": "./src/support-system-message.ts"
+    },
+    "./station-identity": {
+      "import": "./src/station-identity.ts"
+    },
     "./evse-status": {
       "import": "./src/evse-status.ts"
+    },
+    "./session-export": {
+      "import": "./src/session-export.ts"
     },
     "./security-severity": {
       "import": "./src/security-severity.ts"
@@ -274,6 +331,9 @@
     },
     "./legal-placeholders": {
       "import": "./src/legal-placeholders.ts"
+    },
+    "./chart-table": {
+      "import": "./src/chart-table.ts"
     },
     "./legal-html": {
       "import": "./src/legal-html.ts"
@@ -392,29 +452,29 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@dicebear/core": "10.7.0",
+    "@dicebear/core": "11.2.0",
     "@dicebear/styles": "10.6.0",
     "@evtivity/load-rules": "*",
-    "@sentry/node": "^10.57.0",
+    "@sentry/node": "^10.78.0",
     "@xmldom/xmldom": "^0.9.12",
-    "bullmq": "^6.7.10",
+    "bullmq": "^6.7.13",
     "handlebars": "^4.7.10",
     "html-to-text": "^10.0.1",
-    "htmlparser2": "^10.1.0",
-    "ioredis": "^5.9.3",
-    "libphonenumber-js": "^1.13.15",
-    "nanoid": "^6.0.1",
-    "nodemailer": "^10.0.11",
-    "otpauth": "^9.5.0",
-    "pino": "^9.6.0",
-    "postgres": "^4.1.1",
-    "undici": "^8.11.2",
+    "htmlparser2": "^12.0.0",
+    "ioredis": "^6.1.1",
+    "libphonenumber-js": "^1.13.18",
+    "nanoid": "^6.0.2",
+    "nodemailer": "^10.6.11",
+    "otpauth": "^9.6.0",
+    "pino": "^10.4.0",
+    "postgres": "^4.3.0",
+    "undici": "^8.14.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/html-to-text": "^9.0.4",
     "@types/node": "^26.6.12",
-    "fast-check": "^4.10.2",
+    "fast-check": "^4.11.0",
     "vitest": "^5.1.2"
   }
 }

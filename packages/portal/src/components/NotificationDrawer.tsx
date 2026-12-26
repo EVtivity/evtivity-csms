@@ -1,8 +1,9 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useEffect } from 'react';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { api } from '@/lib/api';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-state';
@@ -20,6 +21,14 @@ interface Notification {
   id: number;
   channel: string;
   subject: string | null;
+  /** The message itself, codes and links with a token removed. */
+  body?: string | null;
+  // What the notification is about.
+  reservationId?: string | null;
+  sessionId?: string | null;
+  supportCaseId?: string | null;
+  invoiceId?: string | null;
+  stationId?: string | null;
   eventType: string | null;
   createdAt: string;
 }
@@ -27,6 +36,23 @@ interface Notification {
 interface NotificationsResponse {
   data: Notification[];
   total: number;
+}
+
+/** The page of what a notification is about, null when there is none. */
+function subjectLink(n: Notification): { to: string; label: string } | null {
+  if (n.reservationId != null)
+    return { to: `/reservations/${n.reservationId}`, label: 'notifications.openReservation' };
+  if (n.supportCaseId != null)
+    return { to: `/support/${n.supportCaseId}`, label: 'notifications.openSupportCase' };
+  if (n.invoiceId != null)
+    return { to: `/account/invoices/${n.invoiceId}`, label: 'notifications.openInvoice' };
+  if (n.sessionId != null)
+    return { to: `/sessions/${n.sessionId}`, label: 'notifications.openSession' };
+  if (n.stationId != null)
+    return { to: `/start/${encodeURIComponent(n.stationId)}`, label: 'notifications.openCharger' };
+  if (n.eventType === 'fleet.InvitationExistingDriver')
+    return { to: '/fleet-invitations', label: 'notifications.openInvitations' };
+  return null;
 }
 
 function relativeTime(dateStr: string, locale: string): string {
@@ -106,14 +132,29 @@ export function NotificationDrawer({ open, onClose }: NotificationDrawerProps): 
             <EmptyState>{t('notifications.noNotifications')}</EmptyState>
           )}
           <div className="space-y-3">
-            {notifications.map((n) => (
-              <div key={n.id} className="border-b pb-3 last:border-b-0">
-                <p className="text-sm">{n.subject ?? 'n/a'}</p>
-                <p className="text-xs text-muted-foreground">
-                  {relativeTime(n.createdAt, i18n.language)}
-                </p>
-              </div>
-            ))}
+            {notifications.map((n) => {
+              const link = subjectLink(n);
+              return (
+                <div key={n.id} className="border-b pb-3 last:border-b-0">
+                  <p className="text-sm font-medium">{n.subject ?? '-'}</p>
+                  {n.body != null && n.body !== '' && n.body !== n.subject && (
+                    <p className="text-sm text-muted-foreground wrap-anywhere">{n.body}</p>
+                  )}
+                  {link != null && (
+                    <Link
+                      to={link.to}
+                      className="text-sm text-link hover:underline"
+                      onClick={onClose}
+                    >
+                      {t(link.label)}
+                    </Link>
+                  )}
+                  <p className="text-xs text-muted-foreground">
+                    {relativeTime(n.createdAt, i18n.language)}
+                  </p>
+                </div>
+              );
+            })}
           </div>
           <div className="mt-4">
             <Pagination page={page} totalPages={totalPages} onPageChange={setPage} />

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -108,7 +108,7 @@ describe('invoice email branding', () => {
     expect(on.attachments.map((a) => a.filename)).toEqual(['logo.png', 'INV-202612-0001.pdf']);
   });
 
-  // Security review PP-I1: a driver who opted in gets the e-invoice by email too.
+  // A driver who opted in gets the e-invoice by email too.
   it('attaches the e-invoice of an opted-in driver, with or without the PDF setting', async () => {
     const zugferd = await driverInvoiceEmailExtras(detail('zugferd'), {}, log);
     expect(zugferd.attachments.map((a) => a.filename)).toEqual([

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The model site of the property test: a service transformer with a solar
@@ -10,6 +10,7 @@
 import {
   chargingRateUnitFor,
   hasKnownAcEvse,
+  hasOnlyDcEvses,
   supportedRateUnits,
 } from '@evtivity/load-rules/load-management-rate-units';
 import { circuitPhaseShare } from '@evtivity/load-rules/load-management-rules';
@@ -83,7 +84,7 @@ export function stationStatus(model: ModelStation, nowMs: number): StationPowerI
     evseDbId: `${model.id}_e${String(evse.number)}`,
     evseNumber: evse.number,
     unitId: evse.unitId,
-    // 1.6 reports no connector types: the harness leaves a 1.6 DC charger's untyped (review M1).
+    // 1.6 reports no connector types: the harness leaves a 1.6 DC charger's untyped.
     connectorType: evse.kind === 'dc' ? (ocpp2x ? 'CCS2' : null) : 'Type2',
     maxPowerKw: evse.reportedKw != null ? String(evse.reportedKw) : null,
     maxCurrentAmps: evse.kind === 'ac' ? evse.ratingA : null,
@@ -146,7 +147,11 @@ export function stationStatus(model: ModelStation, nowMs: number): StationPowerI
     // The CSMS rule: on a mixed station the minimum holds only while a DC session charges.
     minPowerKw:
       sessions.length > 0 && !sessions.some((x) => x.kind === 'dc') ? 0 : model.minPowerKw,
-    rateUnit: chargingRateUnitFor(reported, hasKnownAcEvse({ stationEvses })),
+    rateUnit: chargingRateUnitFor(
+      reported,
+      hasKnownAcEvse({ stationEvses }),
+      hasOnlyDcEvses({ stationEvses }),
+    ),
     supportedRateUnits: supportedRateUnits(reported),
     profileId: loadManagementProfileId(null),
     profileIdReported: ocpp2x && model.reportsProfileId === true,
@@ -173,7 +178,7 @@ export function stationStatus(model: ModelStation, nowMs: number): StationPowerI
     stationEvses,
     limitMethod: model.limitMethod ?? null,
     provenRateUnits: [],
-    // A profile of another sender the station reports, read by the real rule (review L2).
+    // A profile of another sender the station reports, read by the real rule.
     ...(foreignProfileUnbinds(
       model.profiles.map((p) => ({ id: p.id, purpose: p.purpose, stackLevel: p.stackLevel })),
       model.limitMethod ?? null,
@@ -201,7 +206,11 @@ function circuitNode(
     const singleOnThree = station.supplyPhases === 1 && conductors === 3;
     const stationPhases = singleOnThree ? 1 : conductors;
     if (station.supportedRateUnits != null && station.supportedRateUnits.length > 0) {
-      station.rateUnit = chargingRateUnitFor(station.supportedRateUnits);
+      station.rateUnit = chargingRateUnitFor(
+        station.supportedRateUnits,
+        false,
+        hasOnlyDcEvses(station),
+      );
     }
     station.circuitVoltageV = voltage;
     station.circuitPhases = stationPhases;

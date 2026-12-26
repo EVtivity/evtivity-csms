@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance, FastifyReply } from 'fastify';
@@ -225,7 +225,10 @@ export function portalTokenRoutes(app: FastifyInstance): void {
         body: zodSchema(createTokenBody),
         response: {
           201: itemResponse(tokenItem),
-          400: errorWith('Validation error', [ERROR_CODES.VALIDATION_ERROR]),
+          400: errorWith('Validation error, or the number has the shape of a vehicle id', [
+            ERROR_CODES.VALIDATION_ERROR,
+            ERROR_CODES.TOKEN_IS_VEHICLE_ID,
+          ]),
           403: errorWith('The operator deactivated this card, or manages the cards', [
             ERROR_CODES.TOKEN_BLOCKED_BY_OPERATOR,
             ERROR_CODES.RFID_SELF_SERVICE_DISABLED,
@@ -284,7 +287,7 @@ export function portalTokenRoutes(app: FastifyInstance): void {
         if (err instanceof tokenService.VehicleShapedCardError) {
           await reply.status(400).send({
             error: 'A vehicle id is added on the Vehicles page, not as a card',
-            code: 'VALIDATION_ERROR',
+            code: 'TOKEN_IS_VEHICLE_ID',
           });
           return;
         }

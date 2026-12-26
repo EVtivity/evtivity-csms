@@ -1,11 +1,11 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Charging requests of a bus depot system (VDV 463 ProvideChargingRequests),
 // applied to departures. The list holds every request the depot system knows:
 // a known request id is an update, a missing unstarted request is cancelled,
 // a started one stays until Terminate. Requests for vehicles other than buses
-// are refused (owner decision 2026-11-03): the bus depot interface is for
+// are refused: the bus depot interface is for
 // buses; other fleets plan through the CSMS. Writes go through the departure
 // writer (@evtivity/database lib/vehicle-departures.ts), audited here.
 
@@ -728,8 +728,8 @@ async function storeRefusals(
     const unique = new Map<string, Refusal>();
     for (const r of refused)
       if (!unique.has(r.externalRequestId)) unique.set(r.externalRequestId, r);
-    // At most one refusal notice an hour per depot system (security review
-    // L5): a list with new ids every minute would mail the depot users each
+    // At most one refusal notice an hour per depot system:
+    // a list with new ids every minute would mail the depot users each
     // time. The page lists every refusal; the later ones are marked as told.
     const lastNotice = await lastDepotSystemRefusalNoticeAt(system.id);
     const fresh = await replaceDepotSystemRefusals(system.id, [...unique.values()]);

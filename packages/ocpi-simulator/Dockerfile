@@ -64,6 +64,10 @@ COPY --from=manifests /real/ ./
 COPY --from=build /app/dist/ocpi-simulator.mjs dist/ocpi-simulator.mjs
 COPY --from=build /app/dist/ocpi-simulator.mjs.map dist/ocpi-simulator.mjs.map
 
+# The licences of what the image carries, libvips (LGPL-3.0) among them.
+COPY LICENSE.md THIRD_PARTY_NOTICES.md ./
+COPY licenses/ licenses/
+
 LABEL org.opencontainers.image.source="https://github.com/EVtivity/evtivity-csms"
 LABEL org.opencontainers.image.licenses="BUSL-1.1"
 LABEL org.opencontainers.image.vendor="EVtivity"

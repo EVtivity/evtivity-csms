@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -90,14 +90,14 @@ describe('Settings security sub-tabs', () => {
     expect(screen.queryByTestId('recaptcha-panel')).toBeNull();
   });
 
-  it('keeps the existing sub-tab ids', () => {
+  it('keeps the existing sub-tab ids', async () => {
     renderAt('/settings?tab=security&sub=sso');
-    expect(screen.getByTestId('sso-panel')).toBeTruthy();
+    expect(await screen.findByTestId('sso-panel')).toBeTruthy();
   });
 
-  it('falls back to the first sub-tab for an unknown id', () => {
+  it('falls back to the first sub-tab for an unknown id', async () => {
     renderAt('/settings?tab=security&sub=nope');
-    expect(screen.getByTestId('recaptcha-panel')).toBeTruthy();
+    expect(await screen.findByTestId('recaptcha-panel')).toBeTruthy();
   });
 
   it('opens it read-only without the write permission', () => {

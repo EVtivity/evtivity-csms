@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -8,6 +8,8 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/components/ui/toast';
 import { api } from '@/lib/api';
+import { zonedInputToIso } from '@evtivity/lib/timezone';
+import { useUserTimezone } from '@/lib/timezone';
 import { getErrorMessage } from '@/lib/error-message';
 import { AI_INSIGHTS_KEY } from './insight-api';
 import { DateTimeInput } from '@/components/ui/date-time-input';
@@ -52,6 +54,7 @@ export function AiInsightsSuppressDialog({
   onOpenChange: (open: boolean) => void;
 }): React.JSX.Element {
   const { t } = useTranslation();
+  const timezone = useUserTimezone();
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [reason, setReason] = useState('');
@@ -64,7 +67,7 @@ export function AiInsightsSuppressDialog({
     mutationFn: () =>
       api.post(`/v1/${path}/${encodeURIComponent(id)}/ai-insights/suppress`, {
         reason: reason.trim(),
-        ...(until !== '' ? { until: new Date(until).toISOString() } : {}),
+        ...(until !== '' ? { until: zonedInputToIso(until, timezone) } : {}),
       }),
     onSuccess: () => {
       onOpenChange(false);

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
@@ -431,6 +431,18 @@ describe('config template routes, uncovered paths', () => {
       expect(processConfigPush).not.toHaveBeenCalled();
     });
 
+    it('sends the template to the one station the caller names', async () => {
+      setupDbResults([template()], [{ id: 'sta_2', stationId: 'CS-2' }], [{ id: 'push_1' }]);
+      const res = await app.inject({
+        method: 'POST',
+        url: '/v1/config-templates/tpl_1/push',
+        headers: auth,
+        payload: { stationId: 'sta_000000000002' },
+      });
+      expect(res.statusCode).toBe(200);
+      expect(JSON.stringify(allWheres())).toContain('{"eq":["cs.id","sta_000000000002"]}');
+    });
+
     it('pushes a station template to its station only, whatever its filter says', async () => {
       vi.mocked(getUserSiteIds).mockResolvedValue(['sit_1']);
       const targets = [{ id: 'sta_1', stationId: 'CS-1' }];
@@ -687,6 +699,8 @@ describe('config template routes, uncovered paths', () => {
       expect(res.statusCode).toBe(200);
       expect(res.json()).toEqual([
         {
+          templateId: 'tpl_1',
+          templateName: 'Heartbeat',
           component: 'OCPPCommCtrlr',
           variable: 'WebSocketPingInterval',
           variableInstance: null,

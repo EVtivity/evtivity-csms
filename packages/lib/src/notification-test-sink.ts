@@ -1,6 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { trimTrailingSlashes } from './trailing-slashes.js';
 import { createLogger } from './logger.js';
 
 const logger = createLogger('notification-test-sink');
@@ -52,14 +53,6 @@ export function resolveNotificationTestSinkUrl(env: NotificationTestSinkEnv): st
     throw new Error('NOTIFICATIONS_TEST_SINK_URL must be an http or https URL');
   }
   return trimTrailingSlashes(url);
-}
-
-// A backwards scan, linear in the length. The regex form /\/+$/ is quadratic
-// on a value with many slashes that do not end it.
-function trimTrailingSlashes(value: string): string {
-  let end = value.length;
-  while (end > 0 && value.charCodeAt(end - 1) === 47) end--;
-  return value.slice(0, end);
 }
 
 let cached: { url: string | null } | undefined;

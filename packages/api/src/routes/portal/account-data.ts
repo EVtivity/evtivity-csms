@@ -1,7 +1,11 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { eq } from 'drizzle-orm';
+import { client, db, drivers } from '@evtivity/database';
+import { dispatchSystemNotification } from '@evtivity/lib';
+import { ALL_TEMPLATES_DIRS } from '@evtivity/services/template-dirs';
 import { z } from 'zod';
 import { zodSchema } from '../../lib/zod-schema.js';
 import { badRequestWith, errorWith, itemResponse } from '../../lib/response-schemas.js';
@@ -177,6 +181,16 @@ export function portalAccountDataRoutes(app: FastifyInstance): void {
         return;
       }
 
+      // Read before the erasure takes it: the confirmation goes to this address.
+      const [leaving] = await db
+        .select({
+          email: drivers.email,
+          firstName: drivers.firstName,
+          language: drivers.language,
+        })
+        .from(drivers)
+        .where(eq(drivers.id, driverId));
+
       // The blockers are checked again in the erasure's transaction, so a hold or
       // an invoice created since the check above still refuses (LA-L5).
       const result = await eraseDriver(driverId, {
@@ -184,6 +198,18 @@ export function portalAccountDataRoutes(app: FastifyInstance): void {
         log: request.log,
         refuseInTransaction: (tx) => selfErasureRefusal(driverId, tx),
       });
+      if (leaving?.email != null && leaving.email !== '') {
+        void dispatchSystemNotification(
+          client,
+          'driver.AccountDeleted',
+          { email: leaving.email, firstName: leaving.firstName, language: leaving.language },
+          { firstName: leaving.firstName },
+          ALL_TEMPLATES_DIRS,
+        ).catch((err: unknown) => {
+          // fail-open: the account is deleted either way (P9).
+          request.log.warn({ err, driverId }, 'Account deletion confirmation failed');
+        });
+      }
       if (!isMobileSession(request)) clearAuthCookies('portal', reply, isSecureRequest(request));
       return { erasedAt: result.erasedAt.toISOString() };
     },
@@ -271,8 +297,7 @@ export function portalAccountDataRoutes(app: FastifyInstance): void {
  * The export has side effects (an audit row, a security notice, the rate
  * limit), and a GET is never under the CSRF check, while a link on another
  * site sends the portal cookie with a top-level navigation. So the GET serves
- * bearer tokens only; the portal posts the export with its CSRF token
- * (security review AUTH-I1 of beta.23).
+ * bearer tokens only; the portal posts the export with its CSRF token.
  */
 async function refuseCookieExportGet(request: FastifyRequest, reply: FastifyReply): Promise<void> {
   if (request.driverAuthSource === 'bearer') return;

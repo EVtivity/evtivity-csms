@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { eq, sql } from 'drizzle-orm';
@@ -7,6 +7,9 @@ import { dispatchDriverNotification, notificationMoney } from '@evtivity/lib';
 import type { PubSubClient } from '@evtivity/lib';
 import type { PaymentLogger } from './context.js';
 import { dispatchFeeRefundNotification } from './fee-refund-notice.js';
+import { notifyPaymentAttention } from './payment-attention-notice.js';
+import { NOTHING_TO_TELL } from './payment-settlement.js';
+import { claimPaidAndInvoiced } from './payment-watch.js';
 import { sendGuestReceiptForSession } from './guest-payments.js';
 import { dispatchSessionReceiptIfDue } from './session-receipt-notice.js';
 import type { PaymentWebhookNotice } from './webhooks.js';
@@ -14,6 +17,8 @@ import type { PaymentWebhookNotice } from './webhooks.js';
 export interface WebhookNoticeDeps {
   /** Notification template directories of the calling process. */
   templatesDirs: string[];
+  /** The address of the CSMS dashboard (`CSMS_URL`), for the links to operators. */
+  csmsUrl: string;
   /** The process's pub/sub client, for the operator UI refresh (`csms_events`). */
   pubsub: PubSubClient | null;
   logger: PaymentLogger;
@@ -25,6 +30,7 @@ interface SessionRef {
   stationUuid: string | null;
   siteId: string | null;
   siteName: string | null;
+  finalCostCents: number | null;
 }
 
 const NO_SESSION: SessionRef = {
@@ -33,6 +39,7 @@ const NO_SESSION: SessionRef = {
   stationUuid: null,
   siteId: null,
   siteName: null,
+  finalCostCents: null,
 };
 
 async function sessionRef(sessionId: string | null): Promise<SessionRef> {
@@ -46,6 +53,7 @@ async function sessionRef(sessionId: string | null): Promise<SessionRef> {
       // for a row without one (inserted by an older release).
       siteId: sql<string | null>`COALESCE(${chargingSessions.siteId}, ${chargingStations.siteId})`,
       siteName: sites.name,
+      finalCostCents: chargingSessions.finalCostCents,
     })
     .from(chargingSessions)
     .innerJoin(chargingStations, eq(chargingStations.id, chargingSessions.stationId))
@@ -79,6 +87,22 @@ export async function dispatchPaymentWebhookNotices(
     const record = notice.record;
     try {
       const session = await sessionRef(record.sessionId);
+      if (notice.kind === 'unknown_refund' || notice.kind === 'paid_twice') {
+        const list = notice.kind === 'paid_twice' ? 'found' : 'unknown';
+        // Told now: the settlement job does not tell the same payment and invoice again.
+        if (notice.kind === 'paid_twice') await claimPaidAndInvoiced(new Date(0), record.id);
+        await notifyPaymentAttention(
+          { ...NOTHING_TO_TELL, [list]: [record.id], differences: 0 },
+          deps,
+        );
+        continue;
+      }
+      if (notice.kind === 'taken_refused') {
+        await notifyPaymentAttention(
+          { ...NOTHING_TO_TELL, failed: [record.id], differences: 0 },
+          deps,
+        );
+      }
       if (notice.kind === 'capture_failed' && record.driverId != null) {
         await dispatchDriverNotification(
           client,
@@ -87,7 +111,11 @@ export async function dispatchPaymentWebhookNotices(
           {
             stationId: session.stationOcppId ?? '',
             transactionId: session.transactionId ?? '',
-            amountFormatted: notificationMoney(record.capturedAmountCents ?? 0, record.currency),
+            // A hold that was never captured has no captured amount: the cost it was for.
+            amountFormatted: notificationMoney(
+              notice.amountCents ?? record.capturedAmountCents ?? session.finalCostCents ?? 0,
+              record.currency,
+            ),
             reason: (notice.reason ?? 'Capture failed').slice(0, 200),
           },
           deps.templatesDirs,

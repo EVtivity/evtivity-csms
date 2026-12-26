@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { randomUUID } from 'node:crypto';
@@ -45,7 +45,7 @@ export interface AppliedEvseLimit {
    * still arrive and back it off (R7), so its accepted clear keeps the record.
    */
   answerDueUntilMs?: number;
-  /** The command of that send: only its answer backs the record off, once (review L2). */
+  /** The command of that send: only its answer backs the record off, once. */
   answerCommandId?: string;
 }
 
@@ -128,7 +128,7 @@ export function buildEvseLimitProfile(
 /**
  * The periods of a TxProfile at one limit: with the depot plan's preconditioning
  * window (OCPP 2.1 only; the caller sets it for 2.1 stations), the periods of the
- * window carry `preconditioningRequest` (review M4), the limit unchanged.
+ * window carry `preconditioningRequest`, the limit unchanged.
  */
 function preconditioningPeriods(
   base: Record<string, unknown>,

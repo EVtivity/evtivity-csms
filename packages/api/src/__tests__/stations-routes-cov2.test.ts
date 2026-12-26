@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
@@ -512,7 +512,7 @@ describe('Station routes - cov2', () => {
       queue([{ ...stationRow, siteId: SITE_A }]);
       const res = await inject('DELETE', `/stations/${STATION}`);
       expect(res.statusCode).toBe(404);
-      expect(res.json()).toEqual({ error: 'Station not found', code: 'STATION_NOT_FOUND' });
+      expect(res.json().code).toBe('STATION_NOT_FOUND');
       expect(chainsOf('update')).toHaveLength(0);
       expect(mocks.disableCssPair).not.toHaveBeenCalled();
     });
@@ -530,7 +530,7 @@ describe('Station routes - cov2', () => {
       queue([stationRow], [], []);
       const res = await inject('DELETE', `/stations/${STATION}`);
       expect(res.statusCode).toBe(404);
-      expect(res.json()).toEqual({ error: 'Station not found', code: 'STATION_NOT_FOUND' });
+      expect(res.json().code).toBe('STATION_NOT_FOUND');
       expect(mocks.disableCssPair).not.toHaveBeenCalled();
       expect(mocks.writeAudit).not.toHaveBeenCalled();
     });
@@ -876,7 +876,7 @@ describe('Station routes - cov2', () => {
         expect.objectContaining({
           entityId: 'ses_1',
           action: 'stopped_by_csms',
-          after: expect.objectContaining({ outcome: 'Accepted', ghostRecovered: false }),
+          facts: expect.objectContaining({ outcome: 'Accepted', ghostRecovered: false }),
         }),
       ]);
     });
@@ -968,8 +968,9 @@ describe('Station routes - cov2', () => {
       const res = await inject('DELETE', `/stations/${STATION}/monitoring-rules/5`);
       expect(res.statusCode).toBe(204);
       expect(auditCalls('monitoring_changed')[0]).toMatchObject({
-        before: { ruleId: 5, status: 'error' },
-        after: { ruleId: 5, status: 'cleared' },
+        before: { status: 'error' },
+        after: { status: 'cleared' },
+        facts: { ruleId: 5, component: 'EVSE' },
       });
     });
 

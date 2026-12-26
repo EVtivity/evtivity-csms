@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
@@ -75,6 +75,8 @@ vi.mock('@evtivity/database', () => ({
   ocpiLocationPublish: { id: 'olp.id', siteId: 'olp.siteId', ocpiLocationId: 'olp.ocpiLocationId' },
   ocpiLocationPublishPartners: {},
   ocpiLocationAudience: vi.fn().mockResolvedValue([]),
+  loadCdrChains: vi.fn(() => Promise.resolve(new Map())),
+  nextCdrStep: vi.fn(() => 'done'),
   ocpiCdrs: { id: 'cdr.id', ocpiCdrId: 'cdr.ocpiCdrId', chargingSessionId: 'cdr.sessionId' },
   ocpiRoamingSessions: { chargingSessionId: 'ors.sessionId' },
   ocpiPartners: { id: 'op.id' },

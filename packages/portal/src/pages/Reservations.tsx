@@ -1,9 +1,9 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query';
+import { useQuery, keepPreviousData } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { CardContent } from '@/components/ui/card';
 import { LinkCard } from '@/components/ui/link-card';
@@ -11,24 +11,27 @@ import { Button } from '@/components/ui/button';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { CreateButton } from '@/components/create-button';
 import { Badge } from '@/components/ui/badge';
-import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Pagination } from '@/components/ui/pagination';
-import { useToast } from '@/components/ui/toast';
 import { api } from '@/lib/api';
-import { usePortalFeatures } from '@/hooks/use-portal-features';
-import { DEFAULT_CURRENCY } from '@evtivity/lib/currency';
-import { getErrorMessage } from '@/lib/error-message';
+import { useReservationCancel } from '@/hooks/use-reservation-cancel';
 import { formatDate } from '@/lib/utils';
-import { cancellationFeeApplies, cancellationFeeWarning } from '@/lib/reservation-fee';
 import type { ReservationFee } from '@/lib/reservation-fee';
+import {
+  reservationChargeAmount,
+  reservationChargeLabel,
+  type ReservationCharge,
+} from '@/lib/reservation-charges';
 import { useDriverTimezone } from '@/lib/timezone';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-state';
 import { useListPage } from '@/hooks/use-list-page';
 
 interface Reservation {
+  charges?: ReservationCharge[];
   id: string;
   reservationId: number;
   stationOcppId: string;
+  /** The times of the reservation count at the site. */
+  siteTimezone?: string | null;
   status: string;
   startsAt: string | null;
   expiresAt: string;
@@ -50,6 +53,8 @@ function statusVariant(
       return 'info';
     case 'active':
       return 'default';
+    case 'in_use':
+      return 'default';
     case 'used':
       return 'secondary';
     case 'cancelled':
@@ -65,12 +70,6 @@ export function Reservations(): React.JSX.Element {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const timezone = useDriverTimezone();
-  const queryClient = useQueryClient();
-  const { toast } = useToast();
-  // Holds the reservation pending cancel confirmation; null means dialog
-  // closed. Storing the whole reservation rather than just id so the dialog
-  // can render the station/time in the body without a re-lookup.
-  const [pendingCancel, setPendingCancel] = useState<Reservation | null>(null);
   const [tab, setTab] = useState<'upcoming' | 'past'>('upcoming');
   const { page, setPage, pageSize, pageCount } = useListPage();
 
@@ -90,33 +89,7 @@ export function Reservations(): React.JSX.Element {
     if (page > totalPages) setPage(totalPages);
   }, [page, totalPages]);
 
-  // Cancellation policy lives on /v1/portal/features so the cancel dialog can
-  // warn the holder about a potential fee before they confirm.
-  const { data: features } = usePortalFeatures();
-
-  // The fee amount comes with each reservation (gross, on the terms
-  // snapshotted when it was made); the window comes from the features.
-  function feeWillApply(reservation: Reservation): boolean {
-    return (
-      features != null &&
-      cancellationFeeApplies(reservation, features.reservationCancellationWindowMinutes ?? 0)
-    );
-  }
-
-  const cancelMutation = useMutation({
-    mutationFn: (id: string) => api.delete(`/v1/portal/reservations/${id}`),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['portal-reservations'] });
-      setPendingCancel(null);
-    },
-    onError: (err: unknown) => {
-      toast({
-        variant: 'destructive',
-        title: getErrorMessage(err, t, 'reservations.cancelFailed'),
-      });
-      setPendingCancel(null);
-    },
-  });
+  const cancel = useReservationCancel(timezone);
 
   const items = data?.data ?? [];
 
@@ -175,9 +148,9 @@ export function Reservations(): React.JSX.Element {
                 <Button
                   variant="outline"
                   size="sm"
-                  disabled={cancelMutation.isPending}
+                  disabled={cancel.isPending}
                   onClick={() => {
-                    setPendingCancel(reservation);
+                    cancel.ask(reservation.id);
                   }}
                 >
                   {t('reservations.cancel')}
@@ -197,12 +170,19 @@ export function Reservations(): React.JSX.Element {
               <div className="space-y-0.5">
                 {reservation.startsAt != null && (
                   <p className="text-sm text-muted-foreground">
-                    {t('reservations.startsAt')}: {formatDate(reservation.startsAt, timezone)}
+                    {t('reservations.startsAt')}:{' '}
+                    {formatDate(reservation.startsAt, reservation.siteTimezone ?? timezone)}
                   </p>
                 )}
                 <p className="text-sm text-muted-foreground">
-                  {t('reservations.expiresAt')}: {formatDate(reservation.expiresAt, timezone)}
+                  {t('reservations.expiresAt')}:{' '}
+                  {formatDate(reservation.expiresAt, reservation.siteTimezone ?? timezone)}
                 </p>
+                {(reservation.charges ?? []).map((charge) => (
+                  <p key={charge.id} className="text-sm font-medium">
+                    {reservationChargeLabel(charge, t)}: {reservationChargeAmount(charge, t)}
+                  </p>
+                ))}
               </div>
             </CardContent>
           </LinkCard>
@@ -211,53 +191,7 @@ export function Reservations(): React.JSX.Element {
 
       <Pagination page={page} totalPages={totalPages} onPageChange={setPage} />
 
-      <ConfirmDialog
-        open={pendingCancel != null}
-        onOpenChange={(open) => {
-          if (!open) setPendingCancel(null);
-        }}
-        title={t('reservations.confirmCancelTitle')}
-        description={
-          pendingCancel != null
-            ? [
-                pendingCancel.status === 'scheduled' && pendingCancel.startsAt != null
-                  ? t('reservations.confirmCancelScheduledDescription', {
-                      station: pendingCancel.stationOcppId,
-                      startsTime: formatDate(pendingCancel.startsAt, timezone),
-                      expiresTime: formatDate(pendingCancel.expiresAt, timezone),
-                    })
-                  : t('reservations.confirmCancelDescription', {
-                      station: pendingCancel.stationOcppId,
-                      time: formatDate(pendingCancel.expiresAt, timezone),
-                    }),
-                feeWillApply(pendingCancel) &&
-                features != null &&
-                pendingCancel.cancellationFee != null
-                  ? cancellationFeeWarning(
-                      t,
-                      pendingCancel.cancellationFee,
-                      features.currency ?? DEFAULT_CURRENCY,
-                    )
-                  : '',
-              ]
-                .filter(Boolean)
-                .join(' ')
-            : ''
-        }
-        confirmLabel={t('reservations.cancel')}
-        cancelLabel={t('common.keep')}
-        variant="destructive"
-        isPending={cancelMutation.isPending}
-        onConfirm={() => {
-          if (pendingCancel != null) {
-            cancelMutation.mutate(pendingCancel.id);
-          }
-          // Returning false keeps the dialog open until onSuccess closes it
-          // -- prevents a flash where the dialog closes before the button's
-          // pending spinner is visible.
-          return false;
-        }}
-      />
+      {cancel.dialog}
     </div>
   );
 }

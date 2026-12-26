@@ -1,11 +1,9 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ShieldOff } from 'lucide-react';
-import { Button } from '@/components/ui/button';
 import { RemoveIconButton } from '@/components/remove-icon-button';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-state';
@@ -18,14 +16,8 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import { MfaResetPanel } from '@/components/user/MfaResetPanel';
 import { useToast } from '@/components/ui/toast';
-import {
-  FactorProofField,
-  proofRejection,
-  type FactorProof,
-  type ProofRejection,
-} from '@/components/FactorProofField';
-import { useMfaStatus } from '@/components/profile/mfa-status';
 import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
@@ -44,6 +36,7 @@ export interface UserAccessCardsProps {
   userId: string;
   mfaEnabled: boolean;
   mfaMethod: string | null;
+  passkeyCount: number;
 }
 
 /**
@@ -56,23 +49,14 @@ export function UserAccessCards({
   userId,
   mfaEnabled,
   mfaMethod,
+  passkeyCount,
 }: UserAccessCardsProps): React.JSX.Element {
   const { t } = useTranslation();
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const timezone = useUserTimezone();
   const canWrite = useHasPermission('users:write');
-  const [confirmMfaReset, setConfirmMfaReset] = useState(false);
   const [revokeKeyId, setRevokeKeyId] = useState<number | null>(null);
-  // Turning off another user's MFA takes a fresh proof of the signed-in account.
-  const { data: mfaStatus } = useMfaStatus();
-  const proofKinds = mfaStatus?.factorProofKinds ?? [];
-  const [proof, setProof] = useState<FactorProof | null>(null);
-  const [proofFailure, setProofFailure] = useState<ProofRejection | null>(null);
-  const [proofAsked, setProofAsked] = useState(false);
-  // Remounts the proof field for each dialog, so a proof never carries over.
-  const [proofRound, setProofRound] = useState(0);
-
   const {
     data: keys,
     isLoading: keysLoading,
@@ -83,42 +67,6 @@ export function UserAccessCards({
     queryFn: () => api.get<UserApiKey[]>(`/v1/users/${userId}/api-keys`),
     staleTime: 30_000,
   });
-
-  const mfaResetMutation = useMutation({
-    mutationFn: (resetProof: FactorProof | null) =>
-      api.post<{ success: boolean }>(
-        `/v1/users/${userId}/mfa/reset`,
-        resetProof != null ? { proof: resetProof } : {},
-      ),
-    onSuccess: () => {
-      setConfirmMfaReset(false);
-      void queryClient.invalidateQueries({ queryKey: ['users', userId] });
-      toast({ title: t('users.mfaResetSuccess'), variant: 'success' });
-    },
-    onError: (err: unknown) => {
-      setProofFailure(proofRejection(err));
-      toast({ title: getErrorMessage(err, t), variant: 'destructive' });
-    },
-  });
-
-  function openMfaReset(): void {
-    mfaResetMutation.reset();
-    setProof(null);
-    setProofFailure(null);
-    setProofAsked(false);
-    setProofRound((n) => n + 1);
-    setConfirmMfaReset(true);
-  }
-
-  function confirmMfaResetWithProof(): boolean {
-    if (proofKinds.length > 0 && proof == null) {
-      setProofAsked(true);
-      return false;
-    }
-    mfaResetMutation.mutate(proof);
-    // The dialog stays open until the reply: a refused proof is shown in it.
-    return false;
-  }
 
   const revokeMutation = useMutation({
     mutationFn: (keyId: number) =>
@@ -135,19 +83,15 @@ export function UserAccessCards({
 
   return (
     <>
-      <TabPanel title={t('users.mfaTitle')} bodyClassName="space-y-4">
-        <p className="text-sm text-muted-foreground">
-          {mfaEnabled
-            ? t('users.mfaOnDescription', { method: mfaMethod ?? '' })
-            : t('users.mfaOffDescription')}
-        </p>
-        {mfaEnabled && canWrite && (
-          <Button type="button" variant="outline" className="w-fit" onClick={openMfaReset}>
-            <ShieldOff className="h-4 w-4" />
-            {t('users.mfaReset')}
-          </Button>
-        )}
-      </TabPanel>
+      <MfaResetPanel
+        subject="user"
+        resetPath={`/v1/users/${userId}/mfa/reset`}
+        queryKey={['users', userId]}
+        mfaEnabled={mfaEnabled}
+        mfaMethod={mfaMethod}
+        passkeyCount={passkeyCount}
+        canWrite={canWrite}
+      />
 
       <TabPanel
         title={t('settings.apiKeys')}
@@ -182,7 +126,7 @@ export function UserAccessCards({
                   <TableRow key={key.id}>
                     <TableCell className="font-medium">{key.name ?? ''}</TableCell>
                     <TableCell className="text-muted-foreground">
-                      {key.tokenSuffix != null ? `...${key.tokenSuffix}` : 'n/a'}
+                      {key.tokenSuffix != null ? `...${key.tokenSuffix}` : '-'}
                     </TableCell>
                     <TableCell>{formatDate(key.createdAt, timezone)}</TableCell>
                     <TableCell>
@@ -213,31 +157,6 @@ export function UserAccessCards({
           </div>
         )}
       </TabPanel>
-
-      <ConfirmDialog
-        open={confirmMfaReset}
-        onOpenChange={setConfirmMfaReset}
-        title={t('users.mfaReset')}
-        description={t('users.mfaResetConfirm')}
-        confirmLabel={t('users.mfaReset')}
-        variant="destructive"
-        isPending={mfaResetMutation.isPending}
-        asForm
-        onConfirm={confirmMfaResetWithProof}
-      >
-        {proofKinds.length > 0 && (
-          <FactorProofField
-            key={`mfa-reset-${String(proofRound)}`}
-            idPrefix="user-mfa-reset-proof"
-            kinds={proofKinds}
-            codeMethod={mfaStatus?.mfaMethod ?? null}
-            description={t('users.mfaResetProofHint')}
-            onChange={setProof}
-            rejection={proofFailure}
-            showMissing={proofAsked}
-          />
-        )}
-      </ConfirmDialog>
 
       <ConfirmDialog
         open={revokeKeyId != null}

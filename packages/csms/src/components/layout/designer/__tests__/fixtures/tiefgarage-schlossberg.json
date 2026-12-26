@@ -1,0 +1,1362 @@
+{
+  "name": "Tiefgarage Schlossberg",
+  "site": {
+    "id": "sit_demoem4site1",
+    "name": "Tiefgarage Schlossberg",
+    "address": "Schlossbergring 5",
+    "city": "Freiburg im Breisgau",
+    "state": null,
+    "postalCode": "79098",
+    "country": "DE",
+    "latitude": "47.993600",
+    "longitude": "7.857400",
+    "timezone": "Europe/Berlin",
+    "contactIsPublic": false,
+    "hoursOfOperation": "24/7",
+    "metadata": null,
+    "createdAt": "2026-10-06T15:50:10.392Z",
+    "updatedAt": "2026-12-05T15:50:39.688Z",
+    "stationCount": 1,
+    "loadManagementEnabled": true,
+    "underMaintenance": false,
+    "maxPowerKw": null,
+    "totalDrawKw": 0,
+    "stationMessageLanguage": null,
+    "aiInsightsEnabled": false,
+    "dataPlan": null,
+    "layoutSettings": {
+      "spotsPerRow": 18,
+      "rows": 2,
+      "facingDeg": 0,
+      "transformers": [],
+      "siteType": "parking_lot",
+      "chargerPlacement": "islands",
+      "energyAssets": []
+    },
+    "aiMonthlyTokenBudget": null,
+    "aiInsightsSuppressed": false,
+    "aiInsightsSuppressedSources": [],
+    "aiInsightsSuppressedAt": null,
+    "aiInsightsSuppressedUntil": null,
+    "aiInsightsSuppressedBy": null,
+    "aiInsightsSuppressedByName": null,
+    "aiInsightsSuppressedReason": null,
+    "aiInsightsScope": {
+      "enabled": false,
+      "reason": "site_not_selected"
+    },
+    "powerEquipment": {
+      "transformers": [],
+      "energyAssets": []
+    },
+    "reservationsEnabled": true,
+    "autochargeEnabled": null,
+    "freeVendEnabled": false,
+    "freeVendTemplateId21": null,
+    "freeVendTemplateId16": null,
+    "freeVendRestoreTemplateId21": null,
+    "freeVendRestoreTemplateId16": null
+  },
+  "layout": [
+    {
+      "id": "sta_demoem4sta01",
+      "stationId": "EM4-MASTER-02",
+      "model": "Master w/ Extenders",
+      "status": "available",
+      "statusReason": null,
+      "isOnline": true,
+      "securityProfile": 1,
+      "positionX": 20,
+      "positionY": 20,
+      "placed": true,
+      "freePosition": null,
+      "boardPosition": null,
+      "chargingKind": "ac",
+      "cellular": false,
+      "connectionType": "wifi_or_wired",
+      "ocppVersion": "1.6",
+      "networkType": null,
+      "signal": null,
+      "inMaintenance": false,
+      "isSimulator": true,
+      "displayMessage": null,
+      "screenMessage": {
+        "text": "EVtivity\nEM4-MASTER-02\nEnergy: $0.18/kWh | Session: $0.50\nexcl. 8.25% tax\nPlug in to start",
+        "source": "station_message_template"
+      },
+      "evses": [
+        {
+          "evseId": 1,
+          "unitId": "unt_zrt7g544tj9m",
+          "retired": false,
+          "connectors": [
+            {
+              "connectorId": 1,
+              "retired": false,
+              "connectorType": "Type2",
+              "maxPowerKw": 22,
+              "status": "available",
+              "isPluggedIn": false,
+              "energyDeliveredWh": null
+            }
+          ]
+        },
+        {
+          "evseId": 3,
+          "unitId": "unt_24b7r89fbmnp",
+          "retired": false,
+          "connectors": [
+            {
+              "connectorId": 3,
+              "retired": false,
+              "connectorType": "Type2",
+              "maxPowerKw": 22,
+              "status": "available",
+              "isPluggedIn": false,
+              "energyDeliveredWh": null
+            }
+          ]
+        },
+        {
+          "evseId": 4,
+          "unitId": "unt_24b7r89fbmnp",
+          "retired": false,
+          "connectors": [
+            {
+              "connectorId": 4,
+              "retired": false,
+              "connectorType": "Type2",
+              "maxPowerKw": 22,
+              "status": "available",
+              "isPluggedIn": false,
+              "energyDeliveredWh": null
+            }
+          ]
+        },
+        {
+          "evseId": 5,
+          "unitId": "unt_ju7a3jp8iey1",
+          "retired": false,
+          "connectors": [
+            {
+              "connectorId": 5,
+              "retired": false,
+              "connectorType": "Type2",
+              "maxPowerKw": 22,
+              "status": "available",
+              "isPluggedIn": false,
+              "energyDeliveredWh": null
+            }
+          ]
+        },
+        {
+          "evseId": 7,
+          "unitId": "unt_rd88obtdte0a",
+          "retired": false,
+          "connectors": [
+            {
+              "connectorId": 7,
+              "retired": false,
+              "connectorType": "Type2",
+              "maxPowerKw": 22,
+              "status": "available",
+              "isPluggedIn": false,
+              "energyDeliveredWh": null
+            }
+          ]
+        },
+        {
+          "evseId": 8,
+          "unitId": "unt_rd88obtdte0a",
+          "retired": false,
+          "connectors": [
+            {
+              "connectorId": 8,
+              "retired": false,
+              "connectorType": "Type2",
+              "maxPowerKw": 22,
+              "status": "available",
+              "isPluggedIn": false,
+              "energyDeliveredWh": null
+            }
+          ]
+        },
+        {
+          "evseId": 9,
+          "unitId": "unt_voucw1fe4wmh",
+          "retired": false,
+          "connectors": [
+            {
+              "connectorId": 9,
+              "retired": false,
+              "connectorType": "Type2",
+              "maxPowerKw": 22,
+              "status": "available",
+              "isPluggedIn": false,
+              "energyDeliveredWh": null
+            }
+          ]
+        },
+        {
+          "evseId": 2,
+          "unitId": "unt_zrt7g544tj9m",
+          "retired": false,
+          "connectors": [
+            {
+              "connectorId": 2,
+              "retired": false,
+              "connectorType": "Type2",
+              "maxPowerKw": 22,
+              "status": "available",
+              "isPluggedIn": false,
+              "energyDeliveredWh": null
+            }
+          ]
+        },
+        {
+          "evseId": 6,
+          "unitId": "unt_ju7a3jp8iey1",
+          "retired": false,
+          "connectors": [
+            {
+              "connectorId": 6,
+              "retired": false,
+              "connectorType": "Type2",
+              "maxPowerKw": 22,
+              "status": "available",
+              "isPluggedIn": false,
+              "energyDeliveredWh": null
+            }
+          ]
+        },
+        {
+          "evseId": 10,
+          "unitId": "unt_voucw1fe4wmh",
+          "retired": false,
+          "connectors": [
+            {
+              "connectorId": 10,
+              "retired": false,
+              "connectorType": "Type2",
+              "maxPowerKw": 22,
+              "status": "available",
+              "isPluggedIn": false,
+              "energyDeliveredWh": null
+            }
+          ]
+        },
+        {
+          "evseId": 11,
+          "unitId": "unt_litnzktmv8mi",
+          "retired": false,
+          "connectors": [
+            {
+              "connectorId": 11,
+              "retired": false,
+              "connectorType": "Type2",
+              "maxPowerKw": 22,
+              "status": "available",
+              "isPluggedIn": false,
+              "energyDeliveredWh": null
+            }
+          ]
+        },
+        {
+          "evseId": 12,
+          "unitId": "unt_litnzktmv8mi",
+          "retired": false,
+          "connectors": [
+            {
+              "connectorId": 12,
+              "retired": false,
+              "connectorType": "Type2",
+              "maxPowerKw": 22,
+              "status": "available",
+              "isPluggedIn": false,
+              "energyDeliveredWh": null
+            }
+          ]
+        },
+        {
+          "evseId": 13,
+          "unitId": "unt_41kxz8e74xde",
+          "retired": false,
+          "connectors": [
+            {
+              "connectorId": 13,
+              "retired": false,
+              "connectorType": "Type2",
+              "maxPowerKw": 22,
+              "status": "available",
+              "isPluggedIn": false,
+              "energyDeliveredWh": null
+            }
+          ]
+        },
+        {
+          "evseId": 14,
+          "unitId": "unt_41kxz8e74xde",
+          "retired": false,
+          "connectors": [
+            {
+              "connectorId": 14,
+              "retired": false,
+              "connectorType": "Type2",
+              "maxPowerKw": 22,
+              "status": "available",
+              "isPluggedIn": false,
+              "energyDeliveredWh": null
+            }
+          ]
+        },
+        {
+          "evseId": 15,
+          "unitId": "unt_3i6r5jo6o8o5",
+          "retired": false,
+          "connectors": [
+            {
+              "connectorId": 15,
+              "retired": false,
+              "connectorType": "Type2",
+              "maxPowerKw": 22,
+              "status": "available",
+              "isPluggedIn": false,
+              "energyDeliveredWh": null
+            }
+          ]
+        },
+        {
+          "evseId": 16,
+          "unitId": "unt_3i6r5jo6o8o5",
+          "retired": false,
+          "connectors": [
+            {
+              "connectorId": 16,
+              "retired": false,
+              "connectorType": "Type2",
+              "maxPowerKw": 22,
+              "status": "available",
+              "isPluggedIn": false,
+              "energyDeliveredWh": null
+            }
+          ]
+        }
+      ],
+      "units": [
+        {
+          "id": "unt_zrt7g544tj9m",
+          "name": "Box 1",
+          "evseIds": [1, 2],
+          "boardPosition": null
+        },
+        {
+          "id": "unt_24b7r89fbmnp",
+          "name": "Box 2",
+          "evseIds": [3, 4],
+          "boardPosition": null
+        },
+        {
+          "id": "unt_ju7a3jp8iey1",
+          "name": "Box 3",
+          "evseIds": [5, 6],
+          "boardPosition": null
+        },
+        {
+          "id": "unt_rd88obtdte0a",
+          "name": "Box 4",
+          "evseIds": [7, 8],
+          "boardPosition": null
+        },
+        {
+          "id": "unt_voucw1fe4wmh",
+          "name": "Box 5",
+          "evseIds": [9, 10],
+          "boardPosition": null
+        },
+        {
+          "id": "unt_litnzktmv8mi",
+          "name": "Box 6",
+          "evseIds": [11, 12],
+          "boardPosition": null
+        },
+        {
+          "id": "unt_41kxz8e74xde",
+          "name": "Box 7",
+          "evseIds": [13, 14],
+          "boardPosition": null
+        },
+        {
+          "id": "unt_3i6r5jo6o8o5",
+          "name": "Box 8",
+          "evseIds": [15, 16],
+          "boardPosition": null
+        }
+      ]
+    }
+  ],
+  "loadManagement": {
+    "config": {
+      "strategy": "equal_share",
+      "isEnabled": true,
+      "departureBufferMinutes": 30
+    },
+    "hierarchy": [
+      {
+        "type": "panel",
+        "id": "pnl_demoem4pnl01",
+        "name": "Main Distribution Board",
+        "maxContinuousKw": 86.25,
+        "continuousLoad": {
+          "percent": 100,
+          "source": "country"
+        },
+        "safetyMarginKw": 0,
+        "unmanagedLoadKw": 0,
+        "availableKw": 86.25,
+        "capacityKw": 86.25,
+        "ownFixedKw": 0,
+        "utilization": 0,
+        "totalConnectedKw": 176.64,
+        "phaseConnections": null,
+        "circuits": [
+          {
+            "id": "cir_demoem4cir01",
+            "name": "EM4-MASTER-02",
+            "maxContinuousKw": 79.35,
+            "totalConnectedKw": 176.64,
+            "continuousLoad": {
+              "percent": 100,
+              "source": "country"
+            },
+            "availableKw": 79.35,
+            "voltageV": null,
+            "phaseRotation": null,
+            "stations": [
+              {
+                "id": "sta_demoem4sta01",
+                "stationId": "EM4-MASTER-02",
+                "allocatedLimitKw": null,
+                "maxPowerKw": 352,
+                "isOnline": true,
+                "hasActiveSession": false
+              }
+            ],
+            "unmanagedLoads": [],
+            "breakerRatingAmps": 115,
+            "phaseConnections": null
+          }
+        ],
+        "childPanels": [],
+        "unmanagedLoads": [],
+        "phases": 3,
+        "breakerRatingAmps": 125,
+        "voltageV": 230,
+        "oversubscriptionRatio": 3,
+        "phaseLoad": {
+          "L1": 0,
+          "L2": 0,
+          "L3": 0
+        },
+        "perPhaseCapacityKw": 28.75,
+        "supplyCreditKw": 0,
+        "supplyLoadKw": 0,
+        "energyAssets": []
+      }
+    ],
+    "stations": [
+      {
+        "id": "sta_demoem4sta01",
+        "stationId": "EM4-MASTER-02",
+        "chargingKind": "ac",
+        "limitAppliedAt": "2026-12-10T04:26:09.496Z",
+        "stationLimit": null,
+        "limitRecords": {
+          "kind": "evse_defaults",
+          "records": [
+            {
+              "evseNumber": 1,
+              "status": "accepted"
+            },
+            {
+              "evseNumber": 2,
+              "status": "accepted"
+            },
+            {
+              "evseNumber": 3,
+              "status": "accepted"
+            },
+            {
+              "evseNumber": 4,
+              "status": "accepted"
+            },
+            {
+              "evseNumber": 5,
+              "status": "accepted"
+            },
+            {
+              "evseNumber": 6,
+              "status": "accepted"
+            },
+            {
+              "evseNumber": 7,
+              "status": "accepted"
+            },
+            {
+              "evseNumber": 8,
+              "status": "accepted"
+            },
+            {
+              "evseNumber": 9,
+              "status": "accepted"
+            },
+            {
+              "evseNumber": 10,
+              "status": "accepted"
+            },
+            {
+              "evseNumber": 11,
+              "status": "accepted"
+            },
+            {
+              "evseNumber": 12,
+              "status": "accepted"
+            },
+            {
+              "evseNumber": 13,
+              "status": "accepted"
+            },
+            {
+              "evseNumber": 14,
+              "status": "accepted"
+            },
+            {
+              "evseNumber": 15,
+              "status": "accepted"
+            },
+            {
+              "evseNumber": 16,
+              "status": "accepted"
+            }
+          ]
+        },
+        "maxPowerKw": 352,
+        "stationMaxKw": 176.64,
+        "maxPowerParts": {
+          "evses": [
+            {
+              "evseNumber": 1,
+              "unitId": "unt_zrt7g544tj9m",
+              "kw": 22
+            },
+            {
+              "evseNumber": 3,
+              "unitId": "unt_24b7r89fbmnp",
+              "kw": 22
+            },
+            {
+              "evseNumber": 4,
+              "unitId": "unt_24b7r89fbmnp",
+              "kw": 22
+            },
+            {
+              "evseNumber": 5,
+              "unitId": "unt_ju7a3jp8iey1",
+              "kw": 22
+            },
+            {
+              "evseNumber": 7,
+              "unitId": "unt_rd88obtdte0a",
+              "kw": 22
+            },
+            {
+              "evseNumber": 8,
+              "unitId": "unt_rd88obtdte0a",
+              "kw": 22
+            },
+            {
+              "evseNumber": 9,
+              "unitId": "unt_voucw1fe4wmh",
+              "kw": 22
+            },
+            {
+              "evseNumber": 2,
+              "unitId": "unt_zrt7g544tj9m",
+              "kw": 22
+            },
+            {
+              "evseNumber": 6,
+              "unitId": "unt_ju7a3jp8iey1",
+              "kw": 22
+            },
+            {
+              "evseNumber": 10,
+              "unitId": "unt_voucw1fe4wmh",
+              "kw": 22
+            },
+            {
+              "evseNumber": 11,
+              "unitId": "unt_litnzktmv8mi",
+              "kw": 22
+            },
+            {
+              "evseNumber": 12,
+              "unitId": "unt_litnzktmv8mi",
+              "kw": 22
+            },
+            {
+              "evseNumber": 13,
+              "unitId": "unt_41kxz8e74xde",
+              "kw": 22
+            },
+            {
+              "evseNumber": 14,
+              "unitId": "unt_41kxz8e74xde",
+              "kw": 22
+            },
+            {
+              "evseNumber": 15,
+              "unitId": "unt_3i6r5jo6o8o5",
+              "kw": 22
+            },
+            {
+              "evseNumber": 16,
+              "unitId": "unt_3i6r5jo6o8o5",
+              "kw": 22
+            }
+          ],
+          "units": [
+            {
+              "unitId": "unt_zrt7g544tj9m",
+              "evseKw": 44,
+              "capKw": 22.08,
+              "unitName": "Box 1",
+              "kind": "ac",
+              "ratingA": 32,
+              "ratingKw": null,
+              "continuousFactor": 1,
+              "continuousPercent": 100,
+              "continuousSource": "country",
+              "voltageV": 230,
+              "phaseFactor": 3
+            },
+            {
+              "unitId": "unt_24b7r89fbmnp",
+              "evseKw": 44,
+              "capKw": 22.08,
+              "unitName": "Box 2",
+              "kind": "ac",
+              "ratingA": 32,
+              "ratingKw": null,
+              "continuousFactor": 1,
+              "continuousPercent": 100,
+              "continuousSource": "country",
+              "voltageV": 230,
+              "phaseFactor": 3
+            },
+            {
+              "unitId": "unt_ju7a3jp8iey1",
+              "evseKw": 44,
+              "capKw": 22.08,
+              "unitName": "Box 3",
+              "kind": "ac",
+              "ratingA": 32,
+              "ratingKw": null,
+              "continuousFactor": 1,
+              "continuousPercent": 100,
+              "continuousSource": "country",
+              "voltageV": 230,
+              "phaseFactor": 3
+            },
+            {
+              "unitId": "unt_rd88obtdte0a",
+              "evseKw": 44,
+              "capKw": 22.08,
+              "unitName": "Box 4",
+              "kind": "ac",
+              "ratingA": 32,
+              "ratingKw": null,
+              "continuousFactor": 1,
+              "continuousPercent": 100,
+              "continuousSource": "country",
+              "voltageV": 230,
+              "phaseFactor": 3
+            },
+            {
+              "unitId": "unt_voucw1fe4wmh",
+              "evseKw": 44,
+              "capKw": 22.08,
+              "unitName": "Box 5",
+              "kind": "ac",
+              "ratingA": 32,
+              "ratingKw": null,
+              "continuousFactor": 1,
+              "continuousPercent": 100,
+              "continuousSource": "country",
+              "voltageV": 230,
+              "phaseFactor": 3
+            },
+            {
+              "unitId": "unt_litnzktmv8mi",
+              "evseKw": 44,
+              "capKw": 22.08,
+              "unitName": "Box 6",
+              "kind": "ac",
+              "ratingA": 32,
+              "ratingKw": null,
+              "continuousFactor": 1,
+              "continuousPercent": 100,
+              "continuousSource": "country",
+              "voltageV": 230,
+              "phaseFactor": 3
+            },
+            {
+              "unitId": "unt_41kxz8e74xde",
+              "evseKw": 44,
+              "capKw": 22.08,
+              "unitName": "Box 7",
+              "kind": "ac",
+              "ratingA": 32,
+              "ratingKw": null,
+              "continuousFactor": 1,
+              "continuousPercent": 100,
+              "continuousSource": "country",
+              "voltageV": 230,
+              "phaseFactor": 3
+            },
+            {
+              "unitId": "unt_3i6r5jo6o8o5",
+              "evseKw": 44,
+              "capKw": 22.08,
+              "unitName": "Box 8",
+              "kind": "ac",
+              "ratingA": 32,
+              "ratingKw": null,
+              "continuousFactor": 1,
+              "continuousPercent": 100,
+              "continuousSource": "country",
+              "voltageV": 230,
+              "phaseFactor": 3
+            }
+          ]
+        },
+        "allocatedLimitKw": 0,
+        "limitReserved": false,
+        "allocationLimitedBy": "idle",
+        "loadPriority": 5,
+        "loadMinPowerKw": null,
+        "minPowerApplies": false,
+        "rateUnit": "A",
+        "isOnline": true,
+        "hasActiveSession": false,
+        "balancingMode": "evse",
+        "effectiveBalancingMode": "station",
+        "loadLimitMethod": "evse_defaults_l0",
+        "provenRateUnits": ["A"],
+        "limitCheckStatus": "not_checked",
+        "limitCheckPassedMethod": null,
+        "limitRefusalBackoff": false,
+        "ocppProtocol": "ocpp1.6",
+        "evseLimits": [
+          {
+            "evseNumber": 1,
+            "unitId": "unt_zrt7g544tj9m",
+            "kind": "ac",
+            "limitA": 0,
+            "limitKw": 0,
+            "phases": null,
+            "reason": "evse_default",
+            "paused": false,
+            "phaseSwitchingSupported": false,
+            "phaseToUse": null,
+            "idle": true,
+            "limitAt": "2026-12-10T04:26:09.777Z",
+            "profileId": 1000000002,
+            "profile": {
+              "evseId": 1,
+              "chargingProfile": {
+                "id": 1000000002,
+                "stackLevel": 0,
+                "chargingProfilePurpose": "TxDefaultProfile",
+                "chargingProfileKind": "Relative",
+                "chargingSchedule": [
+                  {
+                    "id": 1,
+                    "chargingRateUnit": "A",
+                    "chargingSchedulePeriod": [
+                      {
+                        "startPeriod": 0,
+                        "limit": 0
+                      }
+                    ]
+                  }
+                ]
+              }
+            },
+            "rateUnit": "A"
+          },
+          {
+            "evseNumber": 2,
+            "unitId": "unt_zrt7g544tj9m",
+            "kind": "ac",
+            "limitA": 0,
+            "limitKw": 0,
+            "phases": null,
+            "reason": "evse_default",
+            "paused": false,
+            "phaseSwitchingSupported": false,
+            "phaseToUse": null,
+            "idle": true,
+            "limitAt": "2026-12-10T04:26:09.777Z",
+            "profileId": 1000000003,
+            "profile": {
+              "evseId": 2,
+              "chargingProfile": {
+                "id": 1000000003,
+                "stackLevel": 0,
+                "chargingProfilePurpose": "TxDefaultProfile",
+                "chargingProfileKind": "Relative",
+                "chargingSchedule": [
+                  {
+                    "id": 1,
+                    "chargingRateUnit": "A",
+                    "chargingSchedulePeriod": [
+                      {
+                        "startPeriod": 0,
+                        "limit": 0
+                      }
+                    ]
+                  }
+                ]
+              }
+            },
+            "rateUnit": "A"
+          },
+          {
+            "evseNumber": 3,
+            "unitId": "unt_24b7r89fbmnp",
+            "kind": "ac",
+            "limitA": 0,
+            "limitKw": 0,
+            "phases": null,
+            "reason": "evse_default",
+            "paused": false,
+            "phaseSwitchingSupported": false,
+            "phaseToUse": null,
+            "idle": true,
+            "limitAt": "2026-12-10T04:26:09.777Z",
+            "profileId": 1000000004,
+            "profile": {
+              "evseId": 3,
+              "chargingProfile": {
+                "id": 1000000004,
+                "stackLevel": 0,
+                "chargingProfilePurpose": "TxDefaultProfile",
+                "chargingProfileKind": "Relative",
+                "chargingSchedule": [
+                  {
+                    "id": 1,
+                    "chargingRateUnit": "A",
+                    "chargingSchedulePeriod": [
+                      {
+                        "startPeriod": 0,
+                        "limit": 0
+                      }
+                    ]
+                  }
+                ]
+              }
+            },
+            "rateUnit": "A"
+          },
+          {
+            "evseNumber": 4,
+            "unitId": "unt_24b7r89fbmnp",
+            "kind": "ac",
+            "limitA": 0,
+            "limitKw": 0,
+            "phases": null,
+            "reason": "evse_default",
+            "paused": false,
+            "phaseSwitchingSupported": false,
+            "phaseToUse": null,
+            "idle": true,
+            "limitAt": "2026-12-10T04:26:09.777Z",
+            "profileId": 1000000005,
+            "profile": {
+              "evseId": 4,
+              "chargingProfile": {
+                "id": 1000000005,
+                "stackLevel": 0,
+                "chargingProfilePurpose": "TxDefaultProfile",
+                "chargingProfileKind": "Relative",
+                "chargingSchedule": [
+                  {
+                    "id": 1,
+                    "chargingRateUnit": "A",
+                    "chargingSchedulePeriod": [
+                      {
+                        "startPeriod": 0,
+                        "limit": 0
+                      }
+                    ]
+                  }
+                ]
+              }
+            },
+            "rateUnit": "A"
+          },
+          {
+            "evseNumber": 5,
+            "unitId": "unt_ju7a3jp8iey1",
+            "kind": "ac",
+            "limitA": 0,
+            "limitKw": 0,
+            "phases": null,
+            "reason": "evse_default",
+            "paused": false,
+            "phaseSwitchingSupported": false,
+            "phaseToUse": null,
+            "idle": true,
+            "limitAt": "2026-12-10T04:26:09.777Z",
+            "profileId": 1000000006,
+            "profile": {
+              "evseId": 5,
+              "chargingProfile": {
+                "id": 1000000006,
+                "stackLevel": 0,
+                "chargingProfilePurpose": "TxDefaultProfile",
+                "chargingProfileKind": "Relative",
+                "chargingSchedule": [
+                  {
+                    "id": 1,
+                    "chargingRateUnit": "A",
+                    "chargingSchedulePeriod": [
+                      {
+                        "startPeriod": 0,
+                        "limit": 0
+                      }
+                    ]
+                  }
+                ]
+              }
+            },
+            "rateUnit": "A"
+          },
+          {
+            "evseNumber": 6,
+            "unitId": "unt_ju7a3jp8iey1",
+            "kind": "ac",
+            "limitA": 0,
+            "limitKw": 0,
+            "phases": null,
+            "reason": "evse_default",
+            "paused": false,
+            "phaseSwitchingSupported": false,
+            "phaseToUse": null,
+            "idle": true,
+            "limitAt": "2026-12-10T04:26:09.777Z",
+            "profileId": 1000000007,
+            "profile": {
+              "evseId": 6,
+              "chargingProfile": {
+                "id": 1000000007,
+                "stackLevel": 0,
+                "chargingProfilePurpose": "TxDefaultProfile",
+                "chargingProfileKind": "Relative",
+                "chargingSchedule": [
+                  {
+                    "id": 1,
+                    "chargingRateUnit": "A",
+                    "chargingSchedulePeriod": [
+                      {
+                        "startPeriod": 0,
+                        "limit": 0
+                      }
+                    ]
+                  }
+                ]
+              }
+            },
+            "rateUnit": "A"
+          },
+          {
+            "evseNumber": 7,
+            "unitId": "unt_rd88obtdte0a",
+            "kind": "ac",
+            "limitA": 0,
+            "limitKw": 0,
+            "phases": null,
+            "reason": "evse_default",
+            "paused": false,
+            "phaseSwitchingSupported": false,
+            "phaseToUse": null,
+            "idle": true,
+            "limitAt": "2026-12-10T04:26:09.777Z",
+            "profileId": 1000000008,
+            "profile": {
+              "evseId": 7,
+              "chargingProfile": {
+                "id": 1000000008,
+                "stackLevel": 0,
+                "chargingProfilePurpose": "TxDefaultProfile",
+                "chargingProfileKind": "Relative",
+                "chargingSchedule": [
+                  {
+                    "id": 1,
+                    "chargingRateUnit": "A",
+                    "chargingSchedulePeriod": [
+                      {
+                        "startPeriod": 0,
+                        "limit": 0
+                      }
+                    ]
+                  }
+                ]
+              }
+            },
+            "rateUnit": "A"
+          },
+          {
+            "evseNumber": 8,
+            "unitId": "unt_rd88obtdte0a",
+            "kind": "ac",
+            "limitA": 0,
+            "limitKw": 0,
+            "phases": null,
+            "reason": "evse_default",
+            "paused": false,
+            "phaseSwitchingSupported": false,
+            "phaseToUse": null,
+            "idle": true,
+            "limitAt": "2026-12-10T04:26:09.777Z",
+            "profileId": 1000000009,
+            "profile": {
+              "evseId": 8,
+              "chargingProfile": {
+                "id": 1000000009,
+                "stackLevel": 0,
+                "chargingProfilePurpose": "TxDefaultProfile",
+                "chargingProfileKind": "Relative",
+                "chargingSchedule": [
+                  {
+                    "id": 1,
+                    "chargingRateUnit": "A",
+                    "chargingSchedulePeriod": [
+                      {
+                        "startPeriod": 0,
+                        "limit": 0
+                      }
+                    ]
+                  }
+                ]
+              }
+            },
+            "rateUnit": "A"
+          },
+          {
+            "evseNumber": 9,
+            "unitId": "unt_voucw1fe4wmh",
+            "kind": "ac",
+            "limitA": 0,
+            "limitKw": 0,
+            "phases": null,
+            "reason": "evse_default",
+            "paused": false,
+            "phaseSwitchingSupported": false,
+            "phaseToUse": null,
+            "idle": true,
+            "limitAt": "2026-12-10T04:26:09.777Z",
+            "profileId": 1000000010,
+            "profile": {
+              "evseId": 9,
+              "chargingProfile": {
+                "id": 1000000010,
+                "stackLevel": 0,
+                "chargingProfilePurpose": "TxDefaultProfile",
+                "chargingProfileKind": "Relative",
+                "chargingSchedule": [
+                  {
+                    "id": 1,
+                    "chargingRateUnit": "A",
+                    "chargingSchedulePeriod": [
+                      {
+                        "startPeriod": 0,
+                        "limit": 0
+                      }
+                    ]
+                  }
+                ]
+              }
+            },
+            "rateUnit": "A"
+          },
+          {
+            "evseNumber": 10,
+            "unitId": "unt_voucw1fe4wmh",
+            "kind": "ac",
+            "limitA": 0,
+            "limitKw": 0,
+            "phases": null,
+            "reason": "evse_default",
+            "paused": false,
+            "phaseSwitchingSupported": false,
+            "phaseToUse": null,
+            "idle": true,
+            "limitAt": "2026-12-10T04:26:09.777Z",
+            "profileId": 1000000011,
+            "profile": {
+              "evseId": 10,
+              "chargingProfile": {
+                "id": 1000000011,
+                "stackLevel": 0,
+                "chargingProfilePurpose": "TxDefaultProfile",
+                "chargingProfileKind": "Relative",
+                "chargingSchedule": [
+                  {
+                    "id": 1,
+                    "chargingRateUnit": "A",
+                    "chargingSchedulePeriod": [
+                      {
+                        "startPeriod": 0,
+                        "limit": 0
+                      }
+                    ]
+                  }
+                ]
+              }
+            },
+            "rateUnit": "A"
+          },
+          {
+            "evseNumber": 11,
+            "unitId": "unt_litnzktmv8mi",
+            "kind": "ac",
+            "limitA": 0,
+            "limitKw": 0,
+            "phases": null,
+            "reason": "evse_default",
+            "paused": false,
+            "phaseSwitchingSupported": false,
+            "phaseToUse": null,
+            "idle": true,
+            "limitAt": "2026-12-10T04:26:09.777Z",
+            "profileId": 1000000012,
+            "profile": {
+              "evseId": 11,
+              "chargingProfile": {
+                "id": 1000000012,
+                "stackLevel": 0,
+                "chargingProfilePurpose": "TxDefaultProfile",
+                "chargingProfileKind": "Relative",
+                "chargingSchedule": [
+                  {
+                    "id": 1,
+                    "chargingRateUnit": "A",
+                    "chargingSchedulePeriod": [
+                      {
+                        "startPeriod": 0,
+                        "limit": 0
+                      }
+                    ]
+                  }
+                ]
+              }
+            },
+            "rateUnit": "A"
+          },
+          {
+            "evseNumber": 12,
+            "unitId": "unt_litnzktmv8mi",
+            "kind": "ac",
+            "limitA": 0,
+            "limitKw": 0,
+            "phases": null,
+            "reason": "evse_default",
+            "paused": false,
+            "phaseSwitchingSupported": false,
+            "phaseToUse": null,
+            "idle": true,
+            "limitAt": "2026-12-10T04:26:09.777Z",
+            "profileId": 1000000013,
+            "profile": {
+              "evseId": 12,
+              "chargingProfile": {
+                "id": 1000000013,
+                "stackLevel": 0,
+                "chargingProfilePurpose": "TxDefaultProfile",
+                "chargingProfileKind": "Relative",
+                "chargingSchedule": [
+                  {
+                    "id": 1,
+                    "chargingRateUnit": "A",
+                    "chargingSchedulePeriod": [
+                      {
+                        "startPeriod": 0,
+                        "limit": 0
+                      }
+                    ]
+                  }
+                ]
+              }
+            },
+            "rateUnit": "A"
+          },
+          {
+            "evseNumber": 13,
+            "unitId": "unt_41kxz8e74xde",
+            "kind": "ac",
+            "limitA": 0,
+            "limitKw": 0,
+            "phases": null,
+            "reason": "evse_default",
+            "paused": false,
+            "phaseSwitchingSupported": false,
+            "phaseToUse": null,
+            "idle": true,
+            "limitAt": "2026-12-10T04:26:09.777Z",
+            "profileId": 1000000014,
+            "profile": {
+              "evseId": 13,
+              "chargingProfile": {
+                "id": 1000000014,
+                "stackLevel": 0,
+                "chargingProfilePurpose": "TxDefaultProfile",
+                "chargingProfileKind": "Relative",
+                "chargingSchedule": [
+                  {
+                    "id": 1,
+                    "chargingRateUnit": "A",
+                    "chargingSchedulePeriod": [
+                      {
+                        "startPeriod": 0,
+                        "limit": 0
+                      }
+                    ]
+                  }
+                ]
+              }
+            },
+            "rateUnit": "A"
+          },
+          {
+            "evseNumber": 14,
+            "unitId": "unt_41kxz8e74xde",
+            "kind": "ac",
+            "limitA": 0,
+            "limitKw": 0,
+            "phases": null,
+            "reason": "evse_default",
+            "paused": false,
+            "phaseSwitchingSupported": false,
+            "phaseToUse": null,
+            "idle": true,
+            "limitAt": "2026-12-10T04:26:09.777Z",
+            "profileId": 1000000015,
+            "profile": {
+              "evseId": 14,
+              "chargingProfile": {
+                "id": 1000000015,
+                "stackLevel": 0,
+                "chargingProfilePurpose": "TxDefaultProfile",
+                "chargingProfileKind": "Relative",
+                "chargingSchedule": [
+                  {
+                    "id": 1,
+                    "chargingRateUnit": "A",
+                    "chargingSchedulePeriod": [
+                      {
+                        "startPeriod": 0,
+                        "limit": 0
+                      }
+                    ]
+                  }
+                ]
+              }
+            },
+            "rateUnit": "A"
+          },
+          {
+            "evseNumber": 15,
+            "unitId": "unt_3i6r5jo6o8o5",
+            "kind": "ac",
+            "limitA": 0,
+            "limitKw": 0,
+            "phases": null,
+            "reason": "evse_default",
+            "paused": false,
+            "phaseSwitchingSupported": false,
+            "phaseToUse": null,
+            "idle": true,
+            "limitAt": "2026-12-10T04:26:09.777Z",
+            "profileId": 1000000016,
+            "profile": {
+              "evseId": 15,
+              "chargingProfile": {
+                "id": 1000000016,
+                "stackLevel": 0,
+                "chargingProfilePurpose": "TxDefaultProfile",
+                "chargingProfileKind": "Relative",
+                "chargingSchedule": [
+                  {
+                    "id": 1,
+                    "chargingRateUnit": "A",
+                    "chargingSchedulePeriod": [
+                      {
+                        "startPeriod": 0,
+                        "limit": 0
+                      }
+                    ]
+                  }
+                ]
+              }
+            },
+            "rateUnit": "A"
+          },
+          {
+            "evseNumber": 16,
+            "unitId": "unt_3i6r5jo6o8o5",
+            "kind": "ac",
+            "limitA": 0,
+            "limitKw": 0,
+            "phases": null,
+            "reason": "evse_default",
+            "paused": false,
+            "phaseSwitchingSupported": false,
+            "phaseToUse": null,
+            "idle": true,
+            "limitAt": "2026-12-10T04:26:09.777Z",
+            "profileId": 1000000017,
+            "profile": {
+              "evseId": 16,
+              "chargingProfile": {
+                "id": 1000000017,
+                "stackLevel": 0,
+                "chargingProfilePurpose": "TxDefaultProfile",
+                "chargingProfileKind": "Relative",
+                "chargingSchedule": [
+                  {
+                    "id": 1,
+                    "chargingRateUnit": "A",
+                    "chargingSchedulePeriod": [
+                      {
+                        "startPeriod": 0,
+                        "limit": 0
+                      }
+                    ]
+                  }
+                ]
+              }
+            },
+            "rateUnit": "A"
+          }
+        ],
+        "unitBoxBudgets": true,
+        "usesUnits": true,
+        "tariffLimitsNotEnforced": false,
+        "sessions": []
+      }
+    ],
+    "unboundBreach": null,
+    "simulatedEnergyAssetsAllowed": true
+  }
+}

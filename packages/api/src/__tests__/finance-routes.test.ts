@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The finance routes against a mocked service: permissions, all-site access, the range
@@ -36,10 +36,6 @@ vi.mock('@evtivity/services/finance-payments.service', async (importOriginal) =>
 
 vi.mock('@evtivity/services/finance-session-revenue.service', () => ({
   financeSessionRevenue: service.financeSessionRevenue,
-}));
-
-vi.mock('../lib/payment-site-scope.js', () => ({
-  paymentRecordsOfOperatorStations: () => 'operator-stations-scope',
 }));
 
 vi.mock('@evtivity/database', () => ({
@@ -88,12 +84,21 @@ const SUMMARY = {
   issuedCount: 2,
   invoiced: { netCents: 100, taxCents: 19, grossCents: 119 },
   creditNotes: { count: 0, grossCents: 0 },
-  received: { totalCents: 50, allocatedCents: 50, unallocatedCents: 0, heldCents: 0 },
+  received: {
+    arrivedCents: 60,
+    refundedCents: 10,
+    totalCents: 50,
+    allocatedCents: 50,
+    unallocatedCents: 0,
+    heldCents: 0,
+    otherCurrencyCount: 0,
+  },
   outstandingCents: 69,
   overdue: { cents: 0, count: 0 },
   unpaidCount: 1,
   partiallyPaid: { count: 1, cents: 19 },
   refunds: null,
+  notInvoiced: null,
 };
 
 const SESSION_REVENUE = {
@@ -107,6 +112,12 @@ const SESSION_REVENUE = {
   profitCents: 18_000,
   costMissingSessionCount: 1,
   costMissingRevenueCents: 1_200,
+  uncollectedCents: 440,
+  uncollectedSessionCount: 2,
+  owedCents: 0,
+  owedSessionCount: 0,
+  waitingCents: 0,
+  waitingSessionCount: 0,
 };
 
 describe('finance routes', () => {
@@ -135,12 +146,14 @@ describe('finance routes', () => {
       buckets: [],
       totalCents: 0,
       totalCount: 0,
+      customers: [],
     });
     service.paymentsToAssign.mockResolvedValue({
       currency: 'EUR',
       data: [],
       total: 0,
       totalUnassignedCents: 0,
+      otherCurrencyCount: 0,
     });
     service.listRefunds.mockResolvedValue({ data: [], total: 0 });
     service.listFinancePayments.mockResolvedValue({ data: [], total: 0 });
@@ -361,7 +374,6 @@ describe('finance routes', () => {
           unassigned: false,
           page: 1,
           limit: 10,
-          providerScope: 'operator-stations-scope',
         }),
       );
       const input = service.listFinancePayments.mock.calls[0]?.[0] as { orderBy: unknown };

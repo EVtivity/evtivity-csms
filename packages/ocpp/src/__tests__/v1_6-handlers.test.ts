@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi } from 'vitest';
@@ -12,6 +12,8 @@ vi.mock('@evtivity/database', () => {
   const leftJoin = vi.fn().mockReturnValue({ where, limit });
   const from = vi.fn().mockReturnValue({ where, innerJoin, leftJoin, limit });
   return {
+    // The lookups these mocks do not cover count as an unreachable database.
+    isPgUnreachable: () => true,
     db: {
       select: vi.fn().mockReturnValue({ from }),
       execute: vi.fn().mockResolvedValue([{ nextval: '12345' }]),
@@ -383,40 +385,31 @@ describe('OCPP 1.6 Heartbeat handler', () => {
 });
 
 describe('OCPP 1.6 StopTransaction handler - transactionData', () => {
-  it('emits MeterValues when transactionData is present', async () => {
+  it('carries the transactionData in the end, so they are priced with it', async () => {
+    const transactionData = [
+      { timestamp: '2026-02-15T10:30:00Z', sampledValue: [{ value: '3000' }] },
+    ];
     const { ctx, publishMock } = makeCtx('StopTransaction', {
       transactionId: 42,
       timestamp: '2026-02-15T11:00:00Z',
       meterStop: 5000,
-      transactionData: [{ timestamp: '2026-02-15T10:30:00Z', sampledValue: [{ value: '3000' }] }],
+      transactionData,
     });
 
     await handleStopTransaction(ctx);
 
-    expect(publishMock).toHaveBeenCalledTimes(2);
+    expect(publishMock).toHaveBeenCalledTimes(1);
     expect(publishMock).toHaveBeenCalledWith(
-      expect.objectContaining({ eventType: 'ocpp.TransactionEvent' }),
+      expect.objectContaining({
+        eventType: 'ocpp.TransactionEvent',
+        payload: expect.objectContaining({
+          eventType: 'Ended',
+          meterStop: 5000,
+          meterValues: transactionData,
+        }) as unknown,
+      }),
       { requirePersisted: true },
     );
-    expect(publishMock).toHaveBeenCalledWith(
-      expect.objectContaining({ eventType: 'ocpp.MeterValues' }),
-    );
-  });
-
-  it('publishes the transactionData readings before the Ended, so they reach the active session', async () => {
-    const { ctx, publishMock } = makeCtx('StopTransaction', {
-      transactionId: 42,
-      timestamp: '2026-02-15T11:00:00Z',
-      meterStop: 5000,
-      transactionData: [{ timestamp: '2026-02-15T10:30:00Z', sampledValue: [{ value: '3000' }] }],
-    });
-
-    await handleStopTransaction(ctx);
-
-    const order = publishMock.mock.calls.map(
-      (call) => (call[0] as { eventType: string }).eventType,
-    );
-    expect(order).toEqual(['ocpp.MeterValues', 'ocpp.TransactionEvent']);
   });
 });
 

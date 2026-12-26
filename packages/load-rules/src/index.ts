@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The load management rules R1 to R11, their state model and the allocation
@@ -214,6 +214,7 @@ export {
   limitReservations,
   expireWaits,
   hasUnconfirmedLimit,
+  stationUnitDue,
   limitSettlesOnReplies,
 } from './load-limit-reservations.js';
 export {
@@ -248,16 +249,23 @@ export {
   followReadingDue,
   followReadingDueAfter,
   EVSE_FOLLOW_TOLERANCE_KW,
+  ABOVE_LIMIT_AFTER_MS,
+  ABOVE_LIMIT_VOLTAGE_SHARE,
+  heldLimitOf,
+  readingAboveHeld,
   limitTransition,
   parseLimitRecord,
 } from './load-limit-state.js';
-export type { LimitRecord, EvseReading, LimitEvent } from './load-limit-state.js';
+export type { LimitRecord, EvseReading, HeldLimit, LimitEvent } from './load-limit-state.js';
 export {
   limitRecordStatus,
   stationLimitRecordView,
+  evsesAboveLimit,
   evsesAwaitingReading,
   siteEvsesAwaitingReading,
   awaitingReadingSinceMs,
+  drawsAboveStationLimit,
+  stationLimitHeldSinceMs,
   siteStationLimitStatuses,
   siteLimitHealth,
   stationRaisePending,
@@ -279,6 +287,8 @@ export type {
 export { EPSILON_KW, LOAD_MANAGEMENT_CYCLE_MS } from './load-management-model.js';
 export type {
   PhaseLoad,
+  ZoneCount,
+  ZoneLoad,
   LoadBalancingMode,
   EvseSessionInfo,
   StationEvseInfo,
@@ -331,6 +341,7 @@ export {
   PROFILE_STACK_LEVEL_VARIABLES,
   supportedRateUnits,
   hasKnownAcEvse,
+  hasOnlyDcEvses,
   chargingRateUnitFor,
   provenRateUnit,
   sendRateUnit,
@@ -403,6 +414,9 @@ export {
   wattLimitPhaseLoad,
   withPendingPhases,
   fixedPhaseLoad,
+  measuredPhaseLoad,
+  zoneLoad,
+  pauseHeldUntilMs,
   stationSplitWeights,
   withSendRateUnits,
   weightedFixedKw,
@@ -518,3 +532,20 @@ export type {
   SiteLimitHealthStation,
   SiteLimitHealth,
 } from './station-limit-status.js';
+export {
+  isZone,
+  ownSessionDecisions,
+  aboveBudget,
+  aboveBudgetKw,
+  evenLoad,
+  highestLoad,
+  loadWithin,
+  loadsWithin,
+  reserveAtLeast,
+  zoneAboveBudget,
+  zonesBelowLeast,
+  zoneWithinBudget,
+  STACK_LEVEL_UNKNOWN,
+  ZONE_SCHEMA_VERSION,
+} from './load-management-zone.js';
+export type { ZoneStatus } from './load-management-zone.js';

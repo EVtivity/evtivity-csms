@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
@@ -34,6 +34,7 @@ import { EmptyState, ErrorState, LoadingState, TableStateRow } from '@/component
 import { useConnectorTypeLabel } from '@/hooks/use-connector-type-label';
 import { RemoveIconButton } from '@/components/remove-icon-button';
 
+/** The state of a station first: it shows at 1440 px and on a phone without scrolling. */
 export const STATIONS_COLUMNS: ColumnMeta[] = [
   {
     key: 'stationId',
@@ -42,21 +43,6 @@ export const STATIONS_COLUMNS: ColumnMeta[] = [
     defaultVisibleMobile: true,
     alwaysVisible: true,
   },
-  { key: 'site', label: 'sites.siteName', defaultVisible: true, defaultVisibleMobile: true },
-  { key: 'vendor', label: 'stations.vendor', defaultVisible: false, defaultVisibleMobile: false },
-  { key: 'model', label: 'stations.model', defaultVisible: true, defaultVisibleMobile: false },
-  {
-    key: 'securityProfile',
-    label: 'stations.securityProfile',
-    defaultVisible: true,
-    defaultVisibleMobile: false,
-  },
-  {
-    key: 'ocppProtocol',
-    label: 'stations.ocppProtocol',
-    defaultVisible: true,
-    defaultVisibleMobile: false,
-  },
   {
     key: 'evseStatus',
     label: 'stations.evseStatus',
@@ -64,13 +50,16 @@ export const STATIONS_COLUMNS: ColumnMeta[] = [
     defaultVisibleMobile: true,
     alwaysVisible: true,
   },
+  { key: 'online', label: 'status.online', defaultVisible: true, defaultVisibleMobile: true },
+  { key: 'site', label: 'sites.siteName', defaultVisible: true, defaultVisibleMobile: true },
   {
     key: 'connectors',
     label: 'stations.connectors',
     defaultVisible: true,
     defaultVisibleMobile: false,
   },
-  { key: 'online', label: 'status.online', defaultVisible: true, defaultVisibleMobile: true },
+  { key: 'model', label: 'stations.model', defaultVisible: true, defaultVisibleMobile: false },
+  { key: 'vendor', label: 'stations.vendor', defaultVisible: false, defaultVisibleMobile: false },
   {
     key: 'lastHeartbeat',
     label: 'stations.lastHeartbeat',
@@ -80,7 +69,19 @@ export const STATIONS_COLUMNS: ColumnMeta[] = [
   {
     key: 'createdAt',
     label: 'common.created',
-    defaultVisible: true,
+    defaultVisible: false,
+    defaultVisibleMobile: false,
+  },
+  {
+    key: 'securityProfile',
+    label: 'stations.securityProfile',
+    defaultVisible: false,
+    defaultVisibleMobile: false,
+  },
+  {
+    key: 'ocppProtocol',
+    label: 'stations.ocppProtocol',
+    defaultVisible: false,
     defaultVisibleMobile: false,
   },
 ];
@@ -109,6 +110,8 @@ export interface Station {
   stationId: string;
   siteId?: string | null;
   siteName?: string | null;
+  /** IANA time zone of the site. */
+  siteTimezone?: string | null;
   vendorName?: string | null;
   model: string | null;
   securityProfile?: number | undefined;
@@ -127,6 +130,7 @@ export interface Station {
   isSimulator?: boolean;
   siteFreeVendEnabled?: boolean;
   underMaintenance?: boolean;
+  onboardingStatus?: string;
   aiInsightsSuppressed?: boolean;
   lastHeartbeat: string | null;
   createdAt: string | null;
@@ -268,31 +272,6 @@ export function StationsTable({
                 {t('stations.id')}
               </SortableTableHead>
             )}
-            {showSiteColumn && isVisible('site') && (
-              <SortableTableHead sortKey="site" sort={sort}>
-                {t('sites.siteName')}
-              </SortableTableHead>
-            )}
-            {isVisible('vendor') && (
-              <SortableTableHead sortKey="vendor" sort={sort}>
-                {t('stations.vendor')}
-              </SortableTableHead>
-            )}
-            {isVisible('model') && (
-              <SortableTableHead sortKey="model" sort={sort}>
-                {t('stations.model')}
-              </SortableTableHead>
-            )}
-            {isVisible('securityProfile') && (
-              <SortableTableHead sortKey="securityProfile" sort={sort}>
-                {t('stations.securityProfile')}
-              </SortableTableHead>
-            )}
-            {isVisible('ocppProtocol') && (
-              <SortableTableHead sortKey="ocppProtocol" sort={sort}>
-                {t('stations.ocppProtocol')}
-              </SortableTableHead>
-            )}
             {isVisible('evseStatus') && (
               <SortableTableHead sortKey="status" sort={sort}>
                 <span className="inline-flex items-center gap-1">
@@ -307,6 +286,16 @@ export function StationsTable({
                     }
                   />
                 </span>
+              </SortableTableHead>
+            )}
+            {isVisible('online') && (
+              <SortableTableHead sortKey="online" sort={sort}>
+                {t('status.online')}
+              </SortableTableHead>
+            )}
+            {showSiteColumn && isVisible('site') && (
+              <SortableTableHead sortKey="site" sort={sort}>
+                {t('sites.siteName')}
               </SortableTableHead>
             )}
             {isVisible('connectors') && (
@@ -350,9 +339,14 @@ export function StationsTable({
                 </span>
               </SortableTableHead>
             )}
-            {isVisible('online') && (
-              <SortableTableHead sortKey="online" sort={sort}>
-                {t('status.online')}
+            {isVisible('model') && (
+              <SortableTableHead sortKey="model" sort={sort}>
+                {t('stations.model')}
+              </SortableTableHead>
+            )}
+            {isVisible('vendor') && (
+              <SortableTableHead sortKey="vendor" sort={sort}>
+                {t('stations.vendor')}
               </SortableTableHead>
             )}
             {isVisible('lastHeartbeat') && (
@@ -363,6 +357,16 @@ export function StationsTable({
             {isVisible('createdAt') && (
               <SortableTableHead sortKey="createdAt" sort={sort}>
                 {t('common.created')}
+              </SortableTableHead>
+            )}
+            {isVisible('securityProfile') && (
+              <SortableTableHead sortKey="securityProfile" sort={sort}>
+                {t('stations.securityProfile')}
+              </SortableTableHead>
+            )}
+            {isVisible('ocppProtocol') && (
+              <SortableTableHead sortKey="ocppProtocol" sort={sort}>
+                {t('stations.ocppProtocol')}
               </SortableTableHead>
             )}
             {hasActions && <TableHead />}
@@ -409,6 +413,16 @@ export function StationsTable({
                         {t('stations.freeVend')}
                       </Badge>
                     )}
+                    {station.onboardingStatus === 'blocked' && (
+                      <Badge variant="destructive" className="text-[10px] px-1.5 py-0">
+                        {t('status.blocked')}
+                      </Badge>
+                    )}
+                    {station.onboardingStatus === 'pending' && (
+                      <Badge variant="warning" className="text-[10px] px-1.5 py-0">
+                        {t('status.pending')}
+                      </Badge>
+                    )}
                     {station.underMaintenance === true && (
                       <Badge variant="warning" className="text-[10px] px-1.5 py-0">
                         {t('nav.maintenance')}
@@ -424,6 +438,19 @@ export function StationsTable({
                       </Badge>
                     )}
                   </span>
+                </TableCell>
+              )}
+              {isVisible('evseStatus') && (
+                <TableCell>
+                  <StationStatusBadge status={station.status} statusReason={station.statusReason} />
+                </TableCell>
+              )}
+              {isVisible('online') && (
+                <TableCell>
+                  <StationOnlineBadge
+                    isOnline={station.isOnline}
+                    viaLocalController={station.offlineViaLocalController === true}
+                  />
                 </TableCell>
               )}
               {showSiteColumn && isVisible('site') && (
@@ -443,37 +470,6 @@ export function StationsTable({
                   )}
                 </TableCell>
               )}
-              {isVisible('vendor') && (
-                <TableCell className="whitespace-nowrap">{station.vendorName ?? '-'}</TableCell>
-              )}
-              {isVisible('model') && (
-                <TableCell className="whitespace-nowrap">
-                  {station.model ?? '-'}
-                  {(station.unitCount ?? 0) > 0 && (
-                    <div className="text-xs text-muted-foreground" data-testid="station-unit-count">
-                      {t('stationUnits.unitCount', { count: station.unitCount })}
-                    </div>
-                  )}
-                </TableCell>
-              )}
-              {isVisible('securityProfile') && (
-                <TableCell className="whitespace-nowrap">
-                  {station.securityProfile != null ? (
-                    <SecurityProfileBadge
-                      profile={station.securityProfile}
-                      ocppProtocol={station.ocppProtocol}
-                    />
-                  ) : (
-                    '-'
-                  )}
-                </TableCell>
-              )}
-              {isVisible('ocppProtocol') && <TableCell>{station.ocppProtocol ?? '-'}</TableCell>}
-              {isVisible('evseStatus') && (
-                <TableCell>
-                  <StationStatusBadge status={station.status} statusReason={station.statusReason} />
-                </TableCell>
-              )}
               {isVisible('connectors') && (
                 <TableCell>
                   {station.units != null && station.units.length > 0 ? (
@@ -490,19 +486,34 @@ export function StationsTable({
                   )}
                 </TableCell>
               )}
-              {isVisible('online') && (
-                <TableCell>
-                  <StationOnlineBadge
-                    isOnline={station.isOnline}
-                    viaLocalController={station.offlineViaLocalController === true}
-                  />
+              {isVisible('model') && (
+                <TableCell className="whitespace-nowrap">
+                  {station.model ?? '-'}
+                  {(station.unitCount ?? 0) > 0 && (
+                    <div className="text-xs text-muted-foreground" data-testid="station-unit-count">
+                      {t('stationUnits.unitCount', { count: station.unitCount })}
+                    </div>
+                  )}
                 </TableCell>
+              )}
+              {isVisible('vendor') && (
+                <TableCell className="whitespace-nowrap">{station.vendorName ?? '-'}</TableCell>
               )}
               {isVisible('lastHeartbeat') && (
                 <TableCell>
                   {station.lastHeartbeat != null ? (
-                    <Tooltip content={formatDateTime(station.lastHeartbeat, timezone)}>
-                      <span>{formatRelativeTime(station.lastHeartbeat, timezone)}</span>
+                    <Tooltip
+                      content={formatDateTime(
+                        station.lastHeartbeat,
+                        station.siteTimezone ?? timezone,
+                      )}
+                    >
+                      <span>
+                        {formatRelativeTime(
+                          station.lastHeartbeat,
+                          station.siteTimezone ?? timezone,
+                        )}
+                      </span>
                     </Tooltip>
                   ) : (
                     '-'
@@ -512,14 +523,31 @@ export function StationsTable({
               {isVisible('createdAt') && (
                 <TableCell>
                   {station.createdAt != null ? (
-                    <Tooltip content={formatDateTime(station.createdAt, timezone)}>
-                      <span>{formatRelativeTime(station.createdAt, timezone)}</span>
+                    <Tooltip
+                      content={formatDateTime(station.createdAt, station.siteTimezone ?? timezone)}
+                    >
+                      <span>
+                        {formatRelativeTime(station.createdAt, station.siteTimezone ?? timezone)}
+                      </span>
                     </Tooltip>
                   ) : (
                     t('common.na')
                   )}
                 </TableCell>
               )}
+              {isVisible('securityProfile') && (
+                <TableCell className="whitespace-nowrap">
+                  {station.securityProfile != null ? (
+                    <SecurityProfileBadge
+                      profile={station.securityProfile}
+                      ocppProtocol={station.ocppProtocol}
+                    />
+                  ) : (
+                    '-'
+                  )}
+                </TableCell>
+              )}
+              {isVisible('ocppProtocol') && <TableCell>{station.ocppProtocol ?? '-'}</TableCell>}
               {hasActions && (
                 <TableCell className="text-right">
                   <RemoveIconButton

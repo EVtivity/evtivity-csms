@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest';
@@ -22,6 +22,7 @@ vi.mock('@evtivity/database', async () => {
     ...(await vi.importActual<Record<string, unknown>>(
       '../../../database/src/lib/station-token-match.js',
     )),
+    ...(await vi.importActual<Record<string, unknown>>('../../../database/src/lib/pg-errors.js')),
     db: { select: selectFn },
     drivers: { id: 'id', isActive: 'is_active' },
     driverTokens: {

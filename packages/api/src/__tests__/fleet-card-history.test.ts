@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi } from 'vitest';
@@ -78,11 +78,15 @@ describe('fleetCardHistoryEntries', () => {
     expect([entry?.labelBefore, entry?.labelAfter]).toEqual(['Van 1', 'Van 2']);
   });
 
-  it('reads a changed monthly limit without its amounts', () => {
+  it('names each changed limit with its new value, never the earlier one', () => {
     const [entry] = fleetCardHistoryEntries(
       [
         row({
-          before: { ...snap({ label: 'Van 1' }), monthlyLimitCents: 10_000 },
+          before: {
+            ...snap({ label: 'Van 1' }),
+            monthlyLimitCents: 10_000,
+            dailySessionLimit: 3,
+          },
           after: { ...snap({ label: 'Van 1' }), monthlyLimitCents: 25_000 },
         }),
       ],
@@ -91,7 +95,11 @@ describe('fleetCardHistoryEntries', () => {
       members,
     );
     expect(entry?.changes).toEqual(['limit_changed']);
-    expect(JSON.stringify(entry)).not.toContain('25000');
+    expect(entry?.limits).toEqual([
+      { limit: 'monthlyLimitCents', to: 25_000 },
+      { limit: 'dailySessionLimit', to: null },
+    ]);
+    expect(JSON.stringify(entry)).not.toContain('10000');
   });
 
   it('marks a card taken back when the member left the fleet', () => {

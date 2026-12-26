@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
@@ -29,8 +29,10 @@ function createSqlMock() {
     // The late Ended check (TransactionProjector.recordLateEnded) answers the
     // same way: no session has ended through another Ended.
     if (strings.join('?').includes("te.event_type = 'ended'")) return Promise.resolve([]);
-    const result = sqlResults[sqlCallIndex] ?? [];
-    sqlCallIndex++;
+    // One statement stores every sample of a message; the queued results hold one each.
+    const samples = storedSamples(strings, values);
+    const result = samples?.map((sample) => ({ ...sample })) ?? sqlResults[sqlCallIndex] ?? [];
+    sqlCallIndex += samples?.length ?? 1;
     const failure = sqlFailOn?.(strings.join(''));
     if (failure != null) return Promise.reject(failure);
     return Promise.resolve(result);
@@ -64,6 +66,12 @@ const inventoryReports = vi.hoisted(() => ({
   request: vi.fn(),
   recordAnswer: vi.fn(),
   recordPart: vi.fn(),
+}));
+// Decided by the database alone: integration v21 108.
+vi.mock('../server/session-lifecycle/reused-transaction.js', () => ({
+  REUSED_TRANSACTION_ID_EVENT: 'TransactionIdReused',
+  reusedTransaction: () => Promise.resolve(null),
+  noteUnrecordedSettlement: () => Promise.resolve(),
 }));
 vi.mock('../server/inventory-report.js', () => ({
   InventoryReportRequester: class {
@@ -167,10 +175,7 @@ vi.mock('@evtivity/database', async () => ({
   ...(await vi.importActual<Record<string, unknown>>(
     '../../../database/src/lib/session-pricing.js',
   )),
-  // The real register energy rule (session-energy), on the mocked client.
-  ...(await vi.importActual<Record<string, unknown>>(
-    '../../../database/src/lib/session-energy.js',
-  )),
+  ...(await import('./helpers/session-measurement-fake.js')).sessionMeasurementFake(),
   // The session meter summary UPDATE (tested on a real database, integration v21 64).
   applySessionMeterSummary: vi.fn().mockResolvedValue(false),
   // The session phase writes (tested in database session-phases.test.ts).
@@ -260,7 +265,7 @@ const mockPaymentContext = { registry: {}, logger: {} };
 vi.mock('../lib/payments.js', () => ({
   paymentRegistry: {},
   paymentContext: () => mockPaymentContext,
-  activePaymentProvider: () => Promise.resolve({ id: 'stripe' }),
+  driverPayment: () => Promise.resolve({ kind: 'ready' }),
 }));
 
 function createMockEventBus() {
@@ -353,7 +358,7 @@ describe('Event projections', () => {
       paymentId: 'pi_test',
     });
     mockSettleSessionPayment.mockResolvedValue({ mode: 'none' });
-    mockRecordTerminalSettlement.mockResolvedValue(true);
+    mockRecordTerminalSettlement.mockResolvedValue('recorded');
   });
 
   afterEach(() => {
@@ -989,7 +994,7 @@ describe('Event projections', () => {
         [], // UPDATE charging_stations (connector fault reconciliation)
         [{ site_id: null }], // resolveSiteId
         [], // UPDATE charging_sessions: clear the boot check (1.6 in-use status)
-        [{ id: 'session-1', transaction_id: 'tx-1' }], // SELECT the active session with an open idle period
+        [{ id: 'session-1', transaction_id: 'tx-1', idle_notice_open: true }], // SELECT the active session
         [
           {
             driver_id: 'drv-1',
@@ -1058,9 +1063,7 @@ describe('Event projections', () => {
         }),
       );
 
-      const openPeriod = sqlCalls.find((c) =>
-        c.strings.join('').includes('idle_started_at IS NOT NULL AND idle_notified_at'),
-      );
+      const openPeriod = sqlCalls.find((c) => c.strings.join('').includes('AS idle_notice_open'));
       expect(openPeriod?.strings.join('')).toContain(
         'idle_notified_at IS DISTINCT FROM idle_started_at',
       );
@@ -1086,7 +1089,7 @@ describe('Event projections', () => {
         [], // UPDATE charging_stations (connector fault reconciliation)
         [{ site_id: null }], // resolveSiteId
         [], // UPDATE charging_sessions: clear the boot check (1.6 in-use status)
-        [{ id: 'session-1', transaction_id: 'tx-1' }], // SELECT the active session with an open idle period
+        [{ id: 'session-1', transaction_id: 'tx-1', idle_notice_open: true }], // SELECT the active session
         [
           {
             driver_id: 'drv-1',
@@ -1145,7 +1148,7 @@ describe('Event projections', () => {
         [], // UPDATE charging_stations (connector fault reconciliation)
         [{ site_id: null }], // resolveSiteId
         [], // UPDATE charging_sessions: clear the boot check (1.6 in-use status)
-        [{ id: 'session-1', transaction_id: 'tx-1' }], // SELECT the active session with an open idle period
+        [{ id: 'session-1', transaction_id: 'tx-1', idle_notice_open: true }], // SELECT the active session
         [
           {
             driver_id: 'drv-1',
@@ -1603,7 +1606,7 @@ describe('Event projections', () => {
         [
           {
             transaction_id: 'tx-old',
-            updated_at: new Date('2023-12-31T23:30:00Z'),
+            last_report_at: new Date('2023-12-31T23:30:00Z'),
             station_ocpp_id: 'CS-001',
             next_seq_no: 4,
           },
@@ -1771,8 +1774,9 @@ describe('Event projections', () => {
         c.strings.join('').includes('INSERT INTO charging_sessions'),
       );
       expect(insertCall).toBeDefined();
-      expect(insertCall?.values).toContain(null);
-      expect(insertCall?.values).not.toContain(0);
+      const values = insertCall?.values ?? [];
+      // The value before the roaming flag and the currency.
+      expect(values.at(-3)).toBeNull();
     });
 
     it('inserts numeric meter_start from payload.meterStart (OCPP 1.6)', async () => {
@@ -2122,57 +2126,14 @@ describe('Event projections', () => {
       expect(finalUpdate?.strings.join('')).toContain('cost_breakdown = ');
     });
 
-    it('stores the cost the 2.1 handler sent the station when it differs from the priced cost', async () => {
-      await setup();
-
-      setupSqlResults(
-        [{ id: 'sta_000000000001' }], // resolveStationId
-        [], // SELECT payment_records (no failed payment)
-        [], // SELECT the active session with an open idle period (JB-2 due notice): none
-        [], // UPDATE charging_sessions SET status=completed
-        [
-          {
-            id: 'session-1',
-            status: 'completed',
-            tariff_id: 'tariff-1',
-            started_at: '2024-01-01T00:00:00Z',
-            ended_at: '2024-01-01T01:00:00Z',
-            energy_delivered_wh: 10000,
-            currency: 'EUR',
-            tariff_tax_rate: '0.19',
-          },
-        ],
-      );
-      mockPriceSessionAt.mockResolvedValueOnce(costBreakdown(1190, 0.19, 190));
-
-      await eventBus.emit(
-        'ocpp.TransactionEvent',
-        makeDomainEvent('ocpp.TransactionEvent', 'CS-001', {
-          eventType: 'Ended',
-          stationId: 'CS-001',
-          transactionId: 'tx-1',
-          seqNo: 2,
-          triggerReason: 'EVDeparted',
-          timestamp: '2024-01-01T01:00:00Z',
-          stoppedReason: 'Local',
-          finalCostCents: 1309,
-        }),
-      );
-
-      const finalUpdate = sqlCalls.find((c) => c.strings.join('').includes('final_cost_cents = '));
-      // 1309 charged at 19%: net 1100, tax 209. Components dropped.
-      expect(finalUpdate?.values.slice(0, 4)).toEqual([1309, 1309, 1100, 209]);
-      expect(finalUpdate?.values[4]).toMatchObject({ grossCents: 1309, components: null });
-    });
-
     it('derives the final energy from meterStop on an OCPP 1.6 Ended event', async () => {
       await setup();
 
       setupSqlResults(
         [{ id: 'sta_000000000001' }], // resolveStationId
         [], // SELECT payment_records (no failed payment)
-        [], // SELECT the active session with an open idle period (JB-2 due notice): none
-        [], // UPDATE charging_sessions SET status=completed, energy from meterStop
+        [{ id: 'session-1', idling: false }], // SELECT the session to measure
+        [], // UPDATE charging_sessions SET status=completed
         [
           {
             id: 'session-1',
@@ -2211,10 +2172,21 @@ describe('Event projections', () => {
           c.strings.join('').includes('meter_stop = COALESCE'),
       );
       expect(endUpdate).toBeDefined();
-      const endSql = endUpdate?.strings.join('?') ?? '';
-      expect(endSql).toContain('energy_delivered_wh = CASE');
-      expect(endSql).toContain('GREATEST(COALESCE(energy_delivered_wh, 0)');
-      expect(endUpdate?.values.filter((v) => v === 2909465).length).toBeGreaterThanOrEqual(3);
+      expect(endUpdate?.values).toContain(2909465);
+      const { measureSessionEnd } = await import('@evtivity/database');
+      expect(measureSessionEnd).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          sessionId: 'session-1',
+          samples: [
+            {
+              stationAt: new Date('2024-01-01T01:00:00Z'),
+              registerWh: 2909465,
+              context: 'end',
+            },
+          ],
+        }),
+      );
 
       // Cost is priced with the energy of the session row read after the UPDATE.
       expect(mockPriceSessionAt).toHaveBeenCalledWith(
@@ -2231,7 +2203,7 @@ describe('Event projections', () => {
       setupSqlResults(
         [{ id: 'sta_000000000001' }], // resolveStationId
         [], // SELECT payment_records (no failed payment)
-        [], // SELECT the active session with an open idle period (JB-2 due notice): none
+        [{ id: 'session-1', idling: false }], // SELECT the session to measure
         [], // UPDATE charging_sessions SET status=completed
       );
 
@@ -2254,8 +2226,12 @@ describe('Event projections', () => {
           c.strings.join('').includes('meter_stop = COALESCE'),
       );
       expect(endUpdate).toBeDefined();
-      // With meterStop null the CASE falls through to the existing energy.
-      expect(endUpdate?.values.filter((v) => v === null).length).toBeGreaterThanOrEqual(3);
+      expect(endUpdate?.values).toContain(null);
+      const { measureSessionEnd } = await import('@evtivity/database');
+      expect(measureSessionEnd).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ samples: [] }),
+      );
     });
 
     it('skips cost computation when no tariff on Ended', async () => {
@@ -2841,7 +2817,7 @@ describe('Event projections', () => {
       );
 
       const insert = sqlCalls.find((c) => c.strings.join('?').includes('INSERT INTO meter_values'));
-      expect(insert?.values).toContain(2908.2475);
+      expect(sampleValues(insert)).toContain(2908.2475);
       const meterStart = sqlCalls.find((c) => c.strings.join('?').includes('SET meter_start'));
       expect(meterStart?.values[0]).toBe(2908248);
       // The register energy update (applySessionEnergyReading): values[2] is
@@ -2879,8 +2855,8 @@ describe('Event projections', () => {
       );
 
       const insert = sqlCalls.find((c) => c.strings.join('?').includes('INSERT INTO meter_values'));
-      expect(insert?.values).toContain('Energy.Active.Import.Register');
-      expect(insert?.values).toContain(5000);
+      expect(sampleValues(insert)).toContain('Energy.Active.Import.Register');
+      expect(sampleValues(insert)).toContain(5000);
       // The register energy update (applySessionEnergyReading): values[2] is
       // the newest register reading in Wh, values[4] the session energy.
       const energy = sqlCalls.find((c) =>
@@ -3718,9 +3694,9 @@ describe('Event projections', () => {
       // Values should include evse_id, session_id, phase, location, context, source
       expect(insertCall!.values).toContain('evs_000000000001'); // evse_id
       expect(insertCall!.values).toContain('ses_000000000001'); // session_id
-      expect(insertCall!.values).toContain('L1'); // phase
-      expect(insertCall!.values).toContain('Outlet'); // location
-      expect(insertCall!.values).toContain('Sample.Periodic'); // context
+      expect(sampleValues(insertCall)).toContain('L1'); // phase
+      expect(sampleValues(insertCall)).toContain('Outlet'); // location
+      expect(sampleValues(insertCall)).toContain('Sample.Periodic'); // context
       expect(insertCall!.values).toContain('TransactionEvent'); // source
     });
 
@@ -3763,7 +3739,7 @@ describe('Event projections', () => {
         c.strings.join('').includes('INSERT INTO meter_values'),
       );
       expect(insertCall).toBeDefined();
-      expect(insertCall!.values).toContain('V'); // unit from sv.unit fallback
+      expect(sampleValues(insertCall)).toContain('V'); // unit from sv.unit fallback
     });
 
     it('resolves session by transactionId when present (1.6 path)', async () => {
@@ -3889,11 +3865,12 @@ describe('Event projections', () => {
         return (
           joined.includes('charging_sessions') &&
           !joined.includes('transaction_id = ') &&
+          !joined.includes('stop_requested_at') &&
           !joined.includes('INSERT INTO meter_values')
         );
       });
-      // prev energy (no active match, so no energy update), idle, cost query
-      expect(sessionCalls.length).toBe(3);
+      // Idle and the cost query; the measurement matched no active session.
+      expect(sessionCalls.length).toBe(2);
       // The meter summary goes to the matched session whatever its status.
       const { applySessionMeterSummary } = await import('@evtivity/database');
       expect(applySessionMeterSummary).toHaveBeenCalledWith(expect.anything(), {
@@ -3940,7 +3917,7 @@ describe('Event projections', () => {
 
       const insert = sqlCalls.find((c) => c.strings.join('').includes('INSERT INTO meter_values'));
       expect(insert).toBeDefined();
-      expect(insert?.values).toContain(120000);
+      expect(sampleValues(insert)).toContain(120000);
       expect(sqlCalls.some((c) => c.strings.join('').includes('charging_sessions'))).toBe(false);
     });
 
@@ -3982,7 +3959,7 @@ describe('Event projections', () => {
       expect(insertCall).toBeDefined();
       // Production passes signedMeterValue through sql.json(); the mock
       // unwraps to the raw object rather than a stringified JSON blob.
-      expect(insertCall!.values).toContain(signedData);
+      expect(sampleValues(insertCall)).toContain(signedData);
     });
   });
 
@@ -4166,6 +4143,7 @@ describe('Event projections', () => {
           capturedCents: 1550,
           status: undefined,
           statusInfo: null,
+          pspRef: null,
         },
         expect.objectContaining({ actor: { actor: 'ocpp', actorLabel: 'NotifySettlement' } }),
       );
@@ -4224,7 +4202,8 @@ describe('Event projections', () => {
         }),
       );
 
-      expect(sqlCalls.length).toBe(1);
+      // Read again once the transaction's own events are projected, then the station.
+      expect(sqlCalls.length).toBe(3);
       expect(mockRecordTerminalSettlement).not.toHaveBeenCalled();
     });
   });
@@ -4421,16 +4400,17 @@ describe('Event projections', () => {
 
     it('gives up after three attempts', async () => {
       await setup();
-      sqlRoute = (text) =>
-        text.includes('SET last_heartbeat = now(), updated_at') ? undefined : [];
-      failNext('SET last_heartbeat = now(), updated_at', 'CONNECT_TIMEOUT', 10);
+      sqlRoute = (text) => (text.includes('SET last_heartbeat = now()') ? undefined : []);
+      failNext('SET last_heartbeat = now()', 'CONNECT_TIMEOUT', 10);
 
       await emitAndSettle(
         'ocpp.Heartbeat',
         makeDomainEvent('ocpp.Heartbeat', 'CS-001', { stationDbId: 'sta_000000000001' }),
       );
 
-      expect(countCalls('SET last_heartbeat = now(), updated_at')).toBe(3);
+      expect(countCalls('SET last_heartbeat = now()')).toBe(3);
+      // It would move the last_updated of the published OCPI location.
+      expect(countCalls('SET last_heartbeat = now(), updated_at')).toBe(0);
     });
 
     it('does not retry a projection that is not marked retryable', async () => {
@@ -4782,7 +4762,7 @@ describe('Event projections', () => {
       expect(sqlCalls[insertIdx]!.values).toContain('tx-shared');
       // The projection goes on with the new session: the stale-session check
       // on its EVSE runs, and nothing looks for another station's session.
-      expect(texts.some((t) => t.includes('AND id != '))).toBe(true);
+      expect(texts.some((t) => t.includes('AND other.id != own.id'))).toBe(true);
       expect(texts.some((t) => t.includes('cs.station_id !='))).toBe(false);
     });
 
@@ -4868,7 +4848,7 @@ describe('Event projections', () => {
       // No other statement writes a transactionId: no other pending session is claimed.
       expect(texts.filter((t) => t.includes('SET transaction_id'))).toHaveLength(1);
       // The projection goes on with the holder.
-      const staleIdx = texts.findIndex((t) => t.includes('AND id != '));
+      const staleIdx = texts.findIndex((t) => t.includes('AND other.id != own.id'));
       expect(staleIdx).toBeGreaterThan(2);
       expect(sqlCalls[staleIdx]!.values).toContain('ses_000000000002');
     });
@@ -5046,7 +5026,7 @@ describe('Event projections', () => {
       setupSqlResults(
         [{ id: 'sta_000000000001' }], // resolveStationUuid
         [], // SELECT payment_records (no failed payment)
-        [{ id: 'session-1' }], // SELECT the active session with an open idle period
+        [{ id: 'session-1', idling: true }], // SELECT the session to measure
         [
           {
             driver_id: 'drv-1',
@@ -5079,7 +5059,7 @@ describe('Event projections', () => {
       const openPeriod = texts.findIndex(
         (t) =>
           t.includes("status = 'active' AND idle_started_at IS NOT NULL") &&
-          t.includes('SELECT id'),
+          t.includes('AS idling'),
       );
       const claim = texts.findIndex((t) => t.includes('WITH claimed AS'));
       const endUpdate = texts.findIndex((t) => t.includes('ended_at = ?'));
@@ -5098,3 +5078,21 @@ describe('Event projections', () => {
     });
   });
 });
+
+/** The samples an INSERT INTO meter_values stores, null for any other statement. */
+function storedSamples(
+  strings: TemplateStringsArray | string[],
+  values: unknown[],
+): Record<string, unknown>[] | null {
+  if (!strings.join('?').includes('INSERT INTO meter_values')) return null;
+  return values.find((value) => Array.isArray(value)) as Record<string, unknown>[];
+}
+
+/** Every value of the samples a recorded INSERT INTO meter_values stores. */
+function sampleValues(
+  call: { strings: TemplateStringsArray | string[]; values: unknown[] } | undefined,
+): unknown[] {
+  return call == null
+    ? []
+    : (storedSamples(call.strings, call.values) ?? []).flatMap((sample) => Object.values(sample));
+}

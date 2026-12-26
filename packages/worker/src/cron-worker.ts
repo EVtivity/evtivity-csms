@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { Worker, type ConnectionOptions } from 'bullmq';
@@ -23,6 +23,7 @@ import { offlineCommandCleanupHandler } from './handlers/offline-command-cleanup
 import { certificateExpirationCheckHandler } from './handlers/certificate-expiration-check.js';
 import { stationMessageChargingRefreshHandler } from './handlers/station-message-charging-refresh.js';
 import { paymentCaptureRetryHandler } from './handlers/payment-capture-retry.js';
+import { paymentSettlementHandler } from './handlers/payment-settlement.js';
 import { auditRetentionPruneHandler } from './handlers/audit-retention-prune.js';
 import { logRetentionPruneHandler } from './handlers/log-retention-prune.js';
 import { mfaChallengePruneHandler } from './handlers/mfa-challenge-prune.js';
@@ -76,6 +77,8 @@ const JOB_HANDLERS = new Map<string, JobHandlerFn>([
   ['certificate-expiration-check', certificateExpirationCheckHandler],
   ['station-message-charging-refresh', stationMessageChargingRefreshHandler],
   ['payment-capture-retry', paymentCaptureRetryHandler],
+  // Payments a lost answer, a crash or an outage left open (features/payments.md).
+  ['payment-settlement', paymentSettlementHandler],
   ['audit-retention-prune', auditRetentionPruneHandler],
   ['log-retention-prune', logRetentionPruneHandler],
   ['mfa-challenge-prune', mfaChallengePruneHandler],
@@ -116,7 +119,7 @@ const JOB_HANDLERS = new Map<string, JobHandlerFn>([
       await limitCheckCleanupHandler(log);
     },
   ],
-  // The daily read of the latest CSMS release (security review case 385).
+  // The daily read of the latest CSMS release.
   [
     'csms-update-check',
     async (log) => {

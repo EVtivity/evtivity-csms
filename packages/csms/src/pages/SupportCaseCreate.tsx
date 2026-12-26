@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -15,8 +15,9 @@ import { Select } from '@/components/ui/select';
 import { UserCombobox } from '@/components/user-combobox';
 import { Card, CardContent } from '@/components/ui/card';
 import { DriverCombobox } from '@/components/driver-combobox';
-import { api, getApiErrorFieldDetails } from '@/lib/api';
-import { sessionLabel } from '@/lib/session-label';
+import { useFormErrors } from '@/hooks/use-form-errors';
+import { api } from '@/lib/api';
+import { sessionLabel, sessionSearchQuery } from '@/lib/session-label';
 import { useCreatedToast } from '@/components/saved-message';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { RemovableChip } from '@/components/ui/removable-chip';
@@ -32,6 +33,7 @@ interface SessionResult {
   transactionId: string | null;
   stationName: string | null;
   startedAt: string | null;
+  siteTimezone?: string | null;
 }
 
 const CATEGORY_OPTIONS = [
@@ -64,10 +66,10 @@ export function SupportCaseCreate(): React.JSX.Element {
   const [hasSubmitted, setHasSubmitted] = useState(false);
 
   const { data: sessionResults } = useQuery({
-    queryKey: ['session-search-create', sessionSearchText],
+    queryKey: ['session-search-create', sessionSearchText, selectedDriver?.id],
     queryFn: () =>
       api.get<{ data: SessionResult[] }>(
-        `/v1/sessions?search=${encodeURIComponent(sessionSearchText)}&limit=5`,
+        `/v1/sessions?${sessionSearchQuery(sessionSearchText, selectedDriver?.id)}`,
       ),
     enabled: sessionSearchText.length >= 2,
   });
@@ -88,12 +90,21 @@ export function SupportCaseCreate(): React.JSX.Element {
     return errors;
   }
 
-  const errors = { ...getValidationErrors(), ...getApiErrorFieldDetails(createMutation.error) };
+  const clientErrors = getValidationErrors();
+  const { errors, saveError } = useFormErrors(createMutation, clientErrors, {
+    subject,
+    description,
+    category,
+    priority,
+    driverId: selectedDriver?.id,
+    assignedTo,
+    sessionIds: selectedSessions.map((s) => s.id),
+  });
 
   function handleSubmit(e: React.SyntheticEvent): void {
     e.preventDefault();
     setHasSubmitted(true);
-    if (Object.keys(errors).length > 0) return;
+    if (Object.keys(clientErrors).length > 0) return;
     const body: Record<string, unknown> = {
       subject,
       description,
@@ -114,6 +125,7 @@ export function SupportCaseCreate(): React.JSX.Element {
             <FormField
               id="subject"
               label={t('supportCases.subject')}
+              help={t('supportCases.driverSeesText')}
               error={hasSubmitted && errors.subject}
             >
               <Input
@@ -127,6 +139,7 @@ export function SupportCaseCreate(): React.JSX.Element {
             <FormField
               id="description"
               label={t('supportCases.description')}
+              help={t('supportCases.driverSeesText')}
               error={hasSubmitted && errors.description}
             >
               <Textarea
@@ -140,7 +153,11 @@ export function SupportCaseCreate(): React.JSX.Element {
               />
             </FormField>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-              <FormField id="case-category-select" label={t('supportCases.category')}>
+              <FormField
+                id="case-category-select"
+                label={t('supportCases.category')}
+                error={hasSubmitted && errors.category}
+              >
                 <Select
                   id="case-category-select"
                   value={category}
@@ -155,7 +172,11 @@ export function SupportCaseCreate(): React.JSX.Element {
                   ))}
                 </Select>
               </FormField>
-              <FormField id="case-priority-select" label={t('supportCases.priority')}>
+              <FormField
+                id="case-priority-select"
+                label={t('supportCases.priority')}
+                error={hasSubmitted && errors.priority}
+              >
                 <Select
                   id="case-priority-select"
                   value={priority}
@@ -175,7 +196,11 @@ export function SupportCaseCreate(): React.JSX.Element {
               <DriverCombobox
                 id="support-cases-driver"
                 value={selectedDriver}
-                onSelect={setSelectedDriver}
+                onSelect={(driver) => {
+                  // A session of another driver cannot be linked to the case.
+                  if (driver?.id !== selectedDriver?.id) setSelectedSessions([]);
+                  setSelectedDriver(driver);
+                }}
               />
             </FormField>
             <FormField
@@ -193,7 +218,7 @@ export function SupportCaseCreate(): React.JSX.Element {
                         startedAt: s.startedAt,
                         transactionId: s.transactionId,
                       },
-                      timezone,
+                      s.siteTimezone ?? timezone,
                     );
                     return (
                       <RemovableChip
@@ -235,7 +260,9 @@ export function SupportCaseCreate(): React.JSX.Element {
                       : t('common.sessionFallback');
                   const station = s.stationName ?? '';
                   const startedLabel =
-                    s.startedAt != null ? formatDateTime(s.startedAt, timezone) : '';
+                    s.startedAt != null
+                      ? formatDateTime(s.startedAt, s.siteTimezone ?? timezone)
+                      : '';
                   return (
                     <div className="text-xs">
                       <div className="font-medium">{primary}</div>
@@ -247,7 +274,11 @@ export function SupportCaseCreate(): React.JSX.Element {
                 }}
               />
             </FormField>
-            <FormField id="case-assigned-to-select" label={t('supportCases.assignedTo')}>
+            <FormField
+              id="case-assigned-to-select"
+              label={t('supportCases.assignedTo')}
+              error={hasSubmitted && errors.assignedTo}
+            >
               <UserCombobox
                 id="case-assigned-to-select"
                 value={assignedTo}
@@ -256,7 +287,7 @@ export function SupportCaseCreate(): React.JSX.Element {
                 }}
               />
             </FormField>
-            {createMutation.isError && <SaveError error={createMutation.error} />}
+            {createMutation.isError && <SaveError error={saveError} />}
             <div className="flex justify-end gap-2">
               <CancelButton
                 onClick={() => {

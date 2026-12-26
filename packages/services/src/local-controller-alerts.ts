@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { client } from '@evtivity/database';
@@ -75,7 +75,7 @@ export async function notifyLocalControllerOperators(
       ORDER BY u.id
     `;
     // A stored row outside the user's role ceiling (fleet user list, Finance
-    // Manager list) counts for nothing, as in the API (security review AZ-I2).
+    // Manager list) counts for nothing, as in the API.
     const recipients = rows.filter(
       (user) =>
         withinRoleCeilings(

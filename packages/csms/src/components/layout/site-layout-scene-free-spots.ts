@@ -1,7 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-// Custom site spots, their rotation handle and the alignment guides of the 3D site scene.
+// Custom site spots of the 3D site scene.
 
 import {
   FREE_LAYOUT,
@@ -10,14 +10,15 @@ import {
   freeSpotsExtent,
 } from '@evtivity/lib/site-layout';
 import * as THREE from 'three';
-import { type AlignmentGuide } from './site-layout-grid';
+import { regionProfile } from './regions';
+import { freeChargingStalls, stallMarkingStyle } from './site-layout-stall-marking';
 
 import type { SceneSlice } from './site-layout-scene-context';
 import { type Palette, type SceneStation } from './site-layout-scene-types';
 
 type FreeSpotsCtx = SceneSlice<
-  'M' | 'box' | 'guideGroup' | 'layout' | 'pipeBollard' | 'theme' | 'track',
-  'addFreeSpots' | 'arrowGeometry' | 'freeHandle' | 'guideDash' | 'guideMaterial' | 'showGuides'
+  'M' | 'box' | 'layout' | 'pipeBollard' | 'stallMarkingMesh' | 'track',
+  'addFreeSpots' | 'arrowGeometry'
 >;
 
 export function installFreeSpots(scn: FreeSpotsCtx): void {
@@ -44,12 +45,12 @@ export function installFreeSpots(scn: FreeSpotsCtx): void {
     const back = e.back + apron;
     const paving = new THREE.Mesh(
       scn.track(new THREE.BoxGeometry(w, 0.03, back - front)),
-      scn.M(palette.asphalt, { roughness: 0.95, metalness: 0 }),
+      scn.M(palette.asphalt, { roughness: 0.95, metalness: 0, surface: 'asphalt' }),
     );
     paving.position.set(cx, 0.015, (front + back) / 2);
     paving.receiveShadow = true;
     g.add(paving);
-    const edge = scn.M(palette.curb, { roughness: 0.9 });
+    const edge = scn.M(palette.curb, { roughness: 0.9, surface: 'concrete' });
     const curbs: Array<readonly [number, number, number, number]> = [
       [cx, front, w + 0.1, 0.1],
       [cx, back, w + 0.1, 0.1],
@@ -63,7 +64,8 @@ export function installFreeSpots(scn: FreeSpotsCtx): void {
       strip.position.set(x, 0.035, z);
       g.add(strip);
     }
-    const paint = scn.M(palette.paint, { roughness: 0.6 });
+    const paint = scn.M(palette.paint, { roughness: 0.7, metalness: 0, surface: 'asphalt' });
+    const { lineWidthM } = regionProfile(scn.layout.region);
     if (!truck) {
       const lineLength = e.back - e.front - 0.3;
       const xs = new Set<number>();
@@ -73,15 +75,23 @@ export function installFreeSpots(scn: FreeSpotsCtx): void {
       }
       for (const x of xs) {
         const line = new THREE.Mesh(
-          scn.track(new THREE.BoxGeometry(0.1, 0.006, lineLength)),
+          scn.track(new THREE.BoxGeometry(lineWidthM, 0.006, lineLength)),
           paint,
         );
         line.position.set(x, 0.034, e.front + 0.15 + lineLength / 2);
         g.add(line);
       }
+      // The ground marking of its car spots by the site's region, just over the paving.
+      const style = stallMarkingStyle(scn.layout.region, 'custom');
+      if (style != null) {
+        const textures = new Map<string, THREE.CanvasTexture>();
+        for (const mark of freeChargingStalls(s.spots ?? 1, spotType)) {
+          g.add(scn.stallMarkingMesh(mark, style, palette.paint, 0.032, textures));
+        }
+      }
       return;
     }
-    const concrete = scn.M(palette.concrete, { roughness: 0.95 });
+    const concrete = scn.M(palette.concrete, { roughness: 0.95, surface: 'concrete' });
     const arrow = arrowGeometry();
     for (const r of rects) {
       for (const z of [r.minZ + 0.1, r.maxZ - 0.1]) {
@@ -131,69 +141,4 @@ export function installFreeSpots(scn: FreeSpotsCtx): void {
     return laneArrow;
   }
   scn.arrowGeometry = arrowGeometry;
-
-  // The rotation handle of a station on a custom site: a ring on the ground
-  // in front of its spots with a stem from the spots' back edge, in the edit
-  // color, shown on the selected station in Edit Layout.
-  function freeHandle(stationId: string, handleZ: number, spotsBack: number): THREE.Group {
-    const g = new THREE.Group();
-    const material = scn.track(
-      new THREE.MeshBasicMaterial({ color: scn.theme.primary, transparent: true, opacity: 0.95 }),
-    );
-    const ring = new THREE.Mesh(scn.track(new THREE.TorusGeometry(0.42, 0.07, 10, 36)), material);
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.set(0, 0.12, handleZ);
-    const knob = new THREE.Mesh(scn.track(new THREE.SphereGeometry(0.2, 16, 12)), material);
-    knob.position.set(0, 0.2, handleZ);
-    const stemLength = handleZ - 0.42 - spotsBack;
-    const stem = new THREE.Mesh(scn.track(new THREE.BoxGeometry(0.06, 0.03, stemLength)), material);
-    stem.position.set(0, 0.08, handleZ - 0.42 - stemLength / 2);
-    // A larger invisible disc makes the handle easy to grab on a touch screen.
-    const grab = new THREE.Mesh(
-      scn.track(new THREE.CylinderGeometry(0.9, 0.9, 0.3, 20)),
-      scn.track(new THREE.MeshBasicMaterial({ visible: false })),
-    );
-    grab.position.set(0, 0.15, handleZ);
-    g.add(ring, knob, stem, grab);
-    g.traverse((o) => {
-      o.userData['rotateHandle'] = stationId;
-    });
-    g.visible = false;
-    return g;
-  }
-  scn.freeHandle = freeHandle;
-
-  // Alignment guides: a dashed strip on the ground (dashes 0.6 m, gaps 0.4 m,
-  // 15 cm wide, in the edit color) to each station the moved one lines up
-  // with. The dashes share one geometry and material, kept for the scene's life.
-  const guideDash = new THREE.BoxGeometry(1, 0.02, 1);
-  scn.guideDash = guideDash;
-  const guideMaterial = new THREE.MeshBasicMaterial({
-    color: 0x2563eb,
-    transparent: true,
-    opacity: 0.9,
-    depthWrite: false,
-  });
-  scn.guideMaterial = guideMaterial;
-  function showGuides(guides: readonly AlignmentGuide[]): void {
-    scn.guideGroup.clear();
-    for (const guide of guides) {
-      const dx = guide.to.x - guide.from.x;
-      const dz = guide.to.z - guide.from.z;
-      const length = Math.hypot(dx, dz);
-      const angle = Math.atan2(dx, dz);
-      for (let d = 0; d < length; d += 1) {
-        const dash = new THREE.Mesh(guideDash, guideMaterial);
-        const run = Math.min(0.6, length - d);
-        const mid = (d + run / 2) / length;
-        dash.scale.set(0.15, 1, run);
-        dash.rotation.y = angle;
-        dash.position.set(guide.from.x + dx * mid, 0.06, guide.from.z + dz * mid);
-        dash.raycast = () => undefined;
-        dash.renderOrder = 4;
-        scn.guideGroup.add(dash);
-      }
-    }
-  }
-  scn.showGuides = showGuides;
 }

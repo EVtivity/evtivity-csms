@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -7,6 +7,7 @@ const m = vi.hoisted(() => {
   const inserts: Array<{ table: unknown; values: Record<string, unknown> }> = [];
   return {
     inserts,
+    unsettled: vi.fn(),
     db: {
       insert: vi.fn((table: unknown) => ({
         values: (values: Record<string, unknown>) => {
@@ -17,9 +18,10 @@ const m = vi.hoisted(() => {
     },
     recordsWithPayments: vi.fn(),
     recordsAwaitingConfirmation: vi.fn(),
+    recordsRefundedSince: vi.fn(),
+    readRefunds: vi.fn(),
     staleRebillCharges: vi.fn(),
     resumeStaleAdjustments: vi.fn(),
-    resumeStaleReservationFees: vi.fn(),
   };
 });
 
@@ -28,17 +30,18 @@ vi.mock('@evtivity/database', () => ({
   paymentReconciliationRuns: { __table: 'payment_reconciliation_runs' },
 }));
 
+vi.mock('../session-settler.js', () => ({ findEndedSessions: m.unsettled }));
+
 vi.mock('../session-payments.js', () => ({
   resumeStaleAdjustments: m.resumeStaleAdjustments,
 }));
 
-vi.mock('../reservation-fees.js', () => ({
-  resumeStaleReservationFees: m.resumeStaleReservationFees,
-}));
+vi.mock('../refunds.js', () => ({ readRefunds: m.readRefunds }));
 
 vi.mock('../payment-records.js', () => ({
   recordsWithPayments: m.recordsWithPayments,
   recordsAwaitingConfirmation: m.recordsAwaitingConfirmation,
+  recordsRefundedSince: m.recordsRefundedSince,
   staleRebillCharges: m.staleRebillCharges,
   REBILL_RESUME_MAX_HOURS: 23,
   rebillRequestedAt: (record: { metadata: { rebill?: { requestedAt?: string } } | null }) =>
@@ -98,12 +101,13 @@ function rec(id: number, overrides: Record<string, unknown> = {}): Record<string
 }
 
 beforeEach(() => {
+  m.unsettled.mockResolvedValue([]);
   m.inserts.length = 0;
   m.recordsWithPayments.mockResolvedValue([]);
   m.recordsAwaitingConfirmation.mockResolvedValue([]);
+  m.recordsRefundedSince.mockResolvedValue([]);
   m.staleRebillCharges.mockResolvedValue([]);
   m.resumeStaleAdjustments.mockResolvedValue({ resumed: 0, skipped: [] });
-  m.resumeStaleReservationFees.mockResolvedValue({ resumed: 0, expired: 0, errors: [] });
   registry.getPaymentProvider.mockImplementation((id: string) =>
     Promise.resolve(id === 'stripe' ? stripe : simulated),
   );
@@ -408,6 +412,39 @@ describe('reconcilePayments', () => {
   });
 });
 
+describe('reconcilePayments: refunds of the last weeks', () => {
+  const refund = (refundId: string, state = 'succeeded') => ({
+    refundId,
+    paymentId: 'pi_1',
+    amountCents: 400,
+    state,
+  });
+
+  it('reads them again, and leaves one the bank returned to the settlement job', async () => {
+    m.recordsRefundedSince.mockResolvedValue([
+      rec(1, { providerRefunds: [refund('re_1'), refund('re_2')] }),
+      rec(2, { providerRefunds: [refund('re_3')] }),
+    ]);
+    m.readRefunds.mockResolvedValueOnce({
+      changes: [{ from: 'succeeded', entry: refund('re_1', 'failed') }],
+    });
+    m.readRefunds.mockRejectedValueOnce(new Error('timeout'));
+    const result = await reconcilePayments(ctx);
+    expect(m.recordsRefundedSince.mock.calls[0]?.[0]).toBe('stripe');
+    expect(m.readRefunds).toHaveBeenNthCalledWith(1, 1, ['pi_1'], stripe, ctx);
+    expect(result.discrepancies).toEqual([]);
+    expect(result.errors).toEqual(['Failed to read the refunds of payment 2: timeout']);
+  });
+
+  it('reads nothing without the provider', async () => {
+    m.recordsRefundedSince.mockResolvedValue([rec(1, { providerRefunds: [refund('re_1')] })]);
+    registry.getPaymentProvider.mockRejectedValue(new PaymentProviderNotConfiguredError('stripe'));
+    m.readRefunds.mockClear();
+    await reconcilePayments(ctx);
+    expect(m.readRefunds).not.toHaveBeenCalled();
+  });
+});
+
 describe('reconcilePayments: pending confirmations (async providers)', () => {
   const hours = (h: number): Date => new Date(Date.now() - h * 3600_000);
 
@@ -540,26 +577,6 @@ describe('reconcilePayments: stale adjustment claims', () => {
   });
 });
 
-describe('TC-RES-15: reconcilePayments resumes stale reservation fee records', () => {
-  it('runs the resume and reports the records it could not resume', async () => {
-    m.resumeStaleReservationFees.mockResolvedValue({
-      resumed: 1,
-      expired: 1,
-      errors: ['Reservation fee record 9: reservation rsv_gone not found'],
-    });
-    const result = await reconcilePayments(ctx);
-    expect(m.resumeStaleReservationFees).toHaveBeenCalledWith(ctx);
-    expect(result.errors).toEqual(['Reservation fee record 9: reservation rsv_gone not found']);
-  });
-
-  it('keeps going when the lookup fails', async () => {
-    m.resumeStaleReservationFees.mockRejectedValue(new Error('db down'));
-    const result = await reconcilePayments(ctx);
-    expect(result.errors).toEqual(['Stale reservation fee lookup failed: db down']);
-    expect(m.recordsAwaitingConfirmation).toHaveBeenCalled();
-  });
-});
-
 describe('runPaymentReconciliation', () => {
   it('stores a clean run with errors as null', async () => {
     m.recordsWithPayments.mockResolvedValueOnce([rec(1)]);
@@ -598,5 +615,67 @@ describe('runPaymentReconciliation', () => {
       discrepancies: [expect.objectContaining({ paymentRecordId: 1, field: 'status' })],
       errors: ['Failed to retrieve pi_2: timeout'],
     });
+  });
+});
+
+describe('reconcilePayments: ended sessions nobody collected', () => {
+  beforeEach(() => {
+    m.unsettled.mockResolvedValue([]);
+    m.recordsWithPayments.mockResolvedValue([]);
+    m.recordsAwaitingConfirmation.mockResolvedValue([]);
+    m.staleRebillCharges.mockResolvedValue([]);
+    m.resumeStaleAdjustments.mockResolvedValue({ resumed: 0, skipped: [] });
+  });
+
+  it('reports each with its session and cost', async () => {
+    m.unsettled.mockResolvedValue([
+      {
+        settler: 'nobody',
+        sessionId: 's1',
+        paymentRecordId: 4,
+        provider: 'stripe',
+        providerPaymentId: 'pi_4',
+        finalCostCents: 900,
+      },
+      {
+        settler: 'waiting',
+        sessionId: 's2',
+        paymentRecordId: null,
+        provider: null,
+        providerPaymentId: null,
+        finalCostCents: null,
+      },
+    ]);
+    const { discrepancies } = await reconcilePayments(ctx);
+    expect(discrepancies).toEqual([
+      expect.objectContaining({
+        kind: 'unsettled_session',
+        paymentRecordId: 4,
+        providerPaymentId: 'pi_4',
+        localValue: 'session s1, final cost 900',
+      }),
+      expect.objectContaining({
+        kind: 'unsettled_session',
+        provider: 'prepaid',
+        localValue: 'session s2, final cost not known',
+      }),
+    ]);
+  });
+
+  it('asks a provider for ten payments at a time', async () => {
+    let running = 0;
+    let most = 0;
+    const provider = fakeProvider('stripe');
+    provider.getPaymentState.mockImplementation(async () => {
+      running++;
+      most = Math.max(most, running);
+      await Promise.resolve();
+      running--;
+      return { providerStatus: 'x', acceptableLocalStatuses: null, capturedCents: null };
+    });
+    registry.getPaymentProvider.mockResolvedValue(provider);
+    m.recordsWithPayments.mockResolvedValueOnce(Array.from({ length: 25 }, (_, i) => rec(i + 1)));
+    expect((await reconcilePayments(ctx)).checked).toBe(25);
+    expect(most).toBe(10);
   });
 });

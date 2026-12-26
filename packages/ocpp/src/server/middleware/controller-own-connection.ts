@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { OcppError } from '@evtivity/lib';
@@ -8,10 +8,10 @@ import type { HandlerContext, NextFunction } from './pipeline.js';
 
 /**
  * The only messages a Local Controller sends on its own connection (allow
- * list, security review AUTH-L3 and OO-L1). Its members' messages come on the
+ * list). Its members' messages come on the
  * members' connections; any other action on the controller's row would create
  * EVSEs, sessions or outbound calls that every list, metric and load
- * management path hides (CSMS review L2, plan 8.1). A new handler is refused
+ * management path hides (plan 8.1). A new handler is refused
  * here until it is added on purpose.
  */
 export const CONTROLLER_ALLOWED_ACTIONS: ReadonlySet<string> = new Set([

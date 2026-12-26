@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import * as React from 'react';
@@ -17,7 +17,9 @@ const openLayers: symbol[] = [];
  */
 export function useEscapeLayer(onEscape: () => void): () => boolean {
   const latest = React.useRef(onEscape);
-  React.useEffect(() => {
+  // Before the browser paints: an effect after it left a moment in which the page showed the new
+  // state (Stop of a running answer) and Escape still acted on the old one.
+  React.useLayoutEffect(() => {
     latest.current = onEscape;
   });
   const token = React.useRef<symbol | null>(null);

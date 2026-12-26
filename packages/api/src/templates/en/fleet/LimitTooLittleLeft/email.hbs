@@ -1,0 +1,3 @@
+<p style='color:#4b5563;line-height:1.6;margin:0 0 16px 0;'>{{#if firstName}}Hi {{firstName}},{{else}}Hello,{{/if}}</p>
+<p style='color:#4b5563;line-height:1.6;margin:0 0 16px 0;'>A car could not start charging: the {{limitLabel}} for {{#if isCardLimit}}the RFID card{{#if cardLabel}} {{cardLabel}}{{/if}} of your fleet{{else}}{{#if isMemberLimit}}the member {{memberName}} of your fleet{{else}}your fleet{{/if}}{{/if}} <strong>{{fleetName}}</strong> leaves {{leftFormatted}} of {{limitFormatted}}. That is too little for another car, because the cars that charge now use it too.</p>
+<p style='color:#6b7280;line-height:1.6;margin:0;font-size:14px;'>Raise the limit, or wait until it leaves room again. This message comes once a month for each limit.</p>

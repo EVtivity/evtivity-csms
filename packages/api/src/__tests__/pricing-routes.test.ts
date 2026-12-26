@@ -1,8 +1,12 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
 
+vi.mock('../lib/ocpi-location-push.js', () => ({
+  publishedSitesOfPricingGroup: vi.fn(async () => ['sit_000000000001']),
+  publishOcpiLocationPush: vi.fn(async () => undefined),
+}));
 vi.mock('../lib/site-access.js', async () =>
   (await import('./helpers/site-access-mock.js')).siteAccessMock(),
 );

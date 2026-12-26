@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -68,8 +68,15 @@ const h = vi.hoisted(() => {
     markHoldFailed: vi.fn(),
     setAdjustmentRef: vi.fn(),
     settlePrepaidSession: vi.fn(),
-    markShortfallRecovered: vi.fn(),
-    markShortfallRetryFailed: vi.fn(),
+    markShortfallReason: vi.fn(),
+    markTopUpCharged: vi.fn(),
+    markTopUpDeclined: vi.fn(),
+    openPaymentCall: vi.fn(),
+    claimOpenCall: vi.fn(),
+    dropOpenCall: vi.fn(),
+    leaveHoldToOperator: vi.fn(),
+    touchRecord: vi.fn(),
+    stopOpenCall: vi.fn(),
     staleAdjustmentClaims: vi.fn(),
     reclaimStaleAdjustment: vi.fn(),
     recordFailedHold: vi.fn(),
@@ -136,8 +143,16 @@ vi.mock('../payment-records.js', () => ({
   settlePrepaidSession: h.settlePrepaidSession,
   staleAdjustmentClaims: h.staleAdjustmentClaims,
   reclaimStaleAdjustment: h.reclaimStaleAdjustment,
-  markShortfallRecovered: h.markShortfallRecovered,
-  markShortfallRetryFailed: h.markShortfallRetryFailed,
+  markShortfallReason: h.markShortfallReason,
+  markTopUpCharged: h.markTopUpCharged,
+  markTopUpDeclined: h.markTopUpDeclined,
+  openPaymentCall: h.openPaymentCall,
+  claimOpenCall: h.claimOpenCall,
+  dropOpenCall: h.dropOpenCall,
+  leaveHoldToOperator: h.leaveHoldToOperator,
+  touchRecord: h.touchRecord,
+  stopOpenCall: h.stopOpenCall,
+  topUpTries: (row: { metadata: { topUpTries?: number } | null }) => row.metadata?.topUpTries ?? 0,
   recordFailedHold: h.recordFailedHold,
   recordHold: h.recordHold,
 }));
@@ -157,6 +172,7 @@ import {
   settleAdjustedHold,
   settleSessionPayment,
 } from '../session-payments.js';
+import { wireRecordState } from './helpers/record-state.js';
 import { fakeAdyenProvider, MODIFICATION_PSP } from '../testing/fake-adyen.js';
 import type { SessionHoldInput } from '../session-payments.js';
 import {
@@ -245,6 +261,8 @@ function record(overrides: Partial<PaymentRecord> = {}): PaymentRecord {
     pendingOperationAt: null,
     providerRefunds: [],
     providerState: null,
+    openCall: null,
+    operatorTold: null,
     createdAt: new Date(),
     updatedAt: new Date(),
     ...overrides,
@@ -274,11 +292,8 @@ beforeEach(() => {
   h.findSessionRecord.mockResolvedValue(null);
   h.recordHold.mockResolvedValue(77);
   h.recordFailedHold.mockResolvedValue(78);
-  h.markCancelled.mockResolvedValue(true);
-  h.markCaptured.mockResolvedValue(true);
-  h.markShortfallRecovered.mockResolvedValue(null);
-  h.markShortfallRetryFailed.mockResolvedValue(true);
-  h.findRecord.mockResolvedValue(null);
+  h.markShortfallReason.mockResolvedValue(true);
+  wireRecordState(h);
 });
 
 describe('holdTerms', () => {
@@ -761,6 +776,27 @@ describe('captureSessionHold', () => {
     await expect(captureSessionHold({ sessionId: 's1' }, ctx)).rejects.toThrow('x');
   });
 
+  it.each([undefined, 0])(
+    'gives the reason of a refused capture or release (%s)',
+    async (amount) => {
+      h.findSessionHold.mockResolvedValue(record({ preAuthAmountCents: 8000 }));
+      h.results.push([CHARGE]);
+      const refuse = vi.fn().mockRejectedValue(new PaymentDeclinedError('Hold expired'));
+      getPaymentProvider.mockResolvedValue({
+        capabilities: { stateLookup: false },
+        capture: refuse,
+        cancelHold: refuse,
+      });
+      expect(
+        await captureSessionHold(
+          { sessionId: 's1', ...(amount != null ? { amountCents: amount } : {}) },
+          ctx,
+        ),
+      ).toEqual({ status: 'provider_refused', reason: 'Hold expired' });
+      expect(refuse).toHaveBeenCalledOnce();
+    },
+  );
+
   it('captures the final cost by default with the fee tax and platform fee', async () => {
     h.findSessionHold.mockResolvedValue(record({ preAuthAmountCents: 8000 }));
     h.results.push([CHARGE]);
@@ -808,14 +844,15 @@ describe('captureSessionHold', () => {
     );
   });
 
-  it('captures an explicit amount without a session and warns when the record moved on', async () => {
-    const hold = record();
-    h.findSessionHold.mockResolvedValue(hold);
+  it('captures an explicit amount without a session, also when its webhook was faster', async () => {
+    h.findSessionHold.mockResolvedValue(record());
     h.results.push([]);
+    const confirmed = record({ status: 'captured', capturedAmountCents: 300 });
     h.markCaptured.mockResolvedValue(false);
+    h.findRecord.mockResolvedValue(confirmed);
     expect(await captureSessionHold({ sessionId: 's1', amountCents: 300 }, ctx)).toEqual({
       status: 'captured',
-      record: hold,
+      record: confirmed,
     });
     expect(h.sessionChargeTax).toHaveBeenCalledWith({
       finalCostCents: null,
@@ -823,10 +860,52 @@ describe('captureSessionHold', () => {
       costBreakdown: null,
     });
     expect(h.getPlatformFeePercent).toHaveBeenCalledWith(null);
-    expect(logger.warn).toHaveBeenCalledWith(
-      { paymentRecordId: 42 },
-      'Hold captured but the record had moved on',
-    );
+  });
+
+  it('keeps the hold and its call when the provider does not answer', async () => {
+    h.findSessionHold.mockResolvedValue(record({ preAuthAmountCents: 8000 }));
+    h.results.push([CHARGE]);
+    stripe.capture.mockRejectedValue(new PaymentProviderUnavailableError('timeout'));
+    expect(await captureSessionHold({ sessionId: 's1' }, ctx)).toEqual({
+      status: 'provider_unavailable',
+      reason: 'timeout',
+    });
+    expect(h.markCaptured).not.toHaveBeenCalled();
+    expect(h.dropOpenCall).not.toHaveBeenCalled();
+  });
+
+  it('asks anew after a call nobody can answer any more, once the operator asks', async () => {
+    const hold = record({ preAuthAmountCents: 8000 });
+    h.dropOpenCall.mockResolvedValue(hold);
+    h.findSessionHold.mockResolvedValue({
+      ...hold,
+      openCall: {
+        operation: 'capture',
+        key: 'capture_pi_1',
+        stoppedAt: '2026-12-01T00:00:00.000Z',
+        request: { amountCents: 7000 },
+      },
+    });
+    h.results.push([CHARGE]);
+    expect(await captureSessionHold({ sessionId: 's1', amountCents: 100 }, ctx)).toMatchObject({
+      status: 'captured',
+    });
+    expect(h.dropOpenCall).toHaveBeenCalledWith(42, 'capture_pi_1');
+    expect(stripe.capture).toHaveBeenCalledOnce();
+  });
+
+  it('refuses another amount while a capture is not confirmed', async () => {
+    const open = record({ preAuthAmountCents: 8000 });
+    h.findSessionHold.mockResolvedValue({
+      ...open,
+      openCall: { operation: 'capture', key: 'capture_pi_1', request: { amountCents: 7000 } },
+    });
+    h.results.push([CHARGE]);
+    expect(await captureSessionHold({ sessionId: 's1', amountCents: 100 }, ctx)).toEqual({
+      status: 'provider_unavailable',
+      reason: 'An earlier request for this payment is not confirmed yet',
+    });
+    expect(stripe.capture).not.toHaveBeenCalled();
   });
 
   it('cancels at 0 when there is no session cost', async () => {
@@ -845,22 +924,20 @@ describe('captureSessionHold', () => {
       idempotencyKey: 'cancel_pi_1',
     });
     expect(stripe.capture).not.toHaveBeenCalled();
-    expect(h.markCancelled).toHaveBeenCalledWith(42, { pendingRef: null }, ctx);
+    expect(h.markCancelled).toHaveBeenCalledWith(
+      42,
+      { pendingRef: null, failureReason: null },
+      ctx,
+    );
   });
 
-  it('cancels an explicit 0 and warns when the record moved on', async () => {
-    const hold = record();
-    h.findSessionHold.mockResolvedValue(hold);
+  it('cancels an explicit 0', async () => {
+    h.findSessionHold.mockResolvedValue(record());
     h.results.push([CHARGE]);
-    h.markCancelled.mockResolvedValue(false);
-    expect(await captureSessionHold({ sessionId: 's1', amountCents: 0 }, ctx)).toEqual({
+    expect(await captureSessionHold({ sessionId: 's1', amountCents: 0 }, ctx)).toMatchObject({
       status: 'cancelled',
-      record: hold,
+      record: { status: 'cancelled' },
     });
-    expect(logger.warn).toHaveBeenCalledWith(
-      { paymentRecordId: 42 },
-      'Hold cancelled but the record had moved on',
-    );
   });
 });
 
@@ -877,12 +954,16 @@ describe('cancelSessionHold', () => {
       merchantReference: 'sess_s1',
       idempotencyKey: 'cancel_pi_1',
     });
-    expect(h.markCancelled).toHaveBeenCalledWith(42, { pendingRef: null }, ctx);
+    expect(h.markCancelled).toHaveBeenCalledWith(
+      42,
+      { pendingRef: null, failureReason: null },
+      ctx,
+    );
     expect(logger.warn).not.toHaveBeenCalled();
   });
 
   it('uses the record reference without a session and warns when the record moved on', async () => {
-    h.markCancelled.mockResolvedValue(false);
+    h.findRecord.mockResolvedValue(record({ status: 'captured' }));
     await cancelSessionHold(record({ sessionId: null }), 'given up', ctx);
     expect(stripe.cancelHold).toHaveBeenCalledWith(
       expect.objectContaining({ merchantReference: 'rec_42' }),
@@ -891,6 +972,13 @@ describe('cancelSessionHold', () => {
       { paymentRecordId: 42, reason: 'given up' },
       'Hold cancelled but the record had moved on',
     );
+  });
+
+  it('throws a refusal and leaves the hold to the operator', async () => {
+    stripe.cancelHold.mockRejectedValue(new PaymentDeclinedError('not cancelable'));
+    await expect(cancelSessionHold(record(), 'given up', ctx)).rejects.toThrow('not cancelable');
+    expect(h.leaveHoldToOperator).toHaveBeenCalledWith(42, 'cancel_pi_1', 'not cancelable');
+    expect(h.markHoldFailed).not.toHaveBeenCalled();
   });
 });
 
@@ -909,7 +997,6 @@ describe('cancelOpenSessionHold', () => {
 
   it('cancels the open hold through its pinned provider, never a capture', async () => {
     h.findSessionHold.mockResolvedValue(record({ provider: 'simulated' }));
-    h.markCancelled.mockResolvedValue(true);
     expect(await cancelOpenSessionHold('s1', 'no EV', ctx)).toEqual({
       status: 'cancelled',
       paymentRecordId: 42,
@@ -921,14 +1008,28 @@ describe('cancelOpenSessionHold', () => {
       idempotencyKey: 'cancel_pi_1',
     });
     expect(simulated.capture).not.toHaveBeenCalled();
-    expect(h.markCancelled).toHaveBeenCalledWith(42, { pendingRef: null }, ctx);
+    expect(h.markCancelled).toHaveBeenCalledWith(
+      42,
+      { pendingRef: null, failureReason: null },
+      ctx,
+    );
   });
 
-  it('throws a provider error to the caller', async () => {
+  it('throws a missing answer to the caller and keeps the call open', async () => {
     h.findSessionHold.mockResolvedValue(record());
     stripe.cancelHold.mockRejectedValueOnce(new Error('provider down'));
     await expect(cancelOpenSessionHold('s1', 'no EV', ctx)).rejects.toThrow('provider down');
     expect(h.markCancelled).not.toHaveBeenCalled();
+    expect(h.dropOpenCall).not.toHaveBeenCalled();
+  });
+
+  it('leaves a hold whose capture is not confirmed to the settlement job', async () => {
+    h.findSessionHold.mockResolvedValue({
+      ...record(),
+      openCall: { operation: 'capture', key: 'capture_pi_1', request: { amountCents: 7000 } },
+    });
+    expect(await cancelOpenSessionHold('s1', 'no EV', ctx)).toEqual({ status: 'none' });
+    expect(stripe.cancelHold).not.toHaveBeenCalled();
   });
 });
 
@@ -986,22 +1087,39 @@ describe('retryShortfallForRecord', () => {
     });
   });
 
-  it('returns failed with the message cut to 400 characters', async () => {
-    h.findRecord.mockResolvedValue(shortRecord());
+  it('returns failed with the message cut to 350 characters on a refusal', async () => {
+    h.findRecord.mockResolvedValueOnce(shortRecord());
     h.results.push([CHARGE]);
-    stripe.chargeShortfall.mockRejectedValue(new Error('d'.repeat(450)));
+    stripe.chargeShortfall.mockRejectedValue(new PaymentDeclinedError('d'.repeat(450)));
     expect(await retryShortfallForRecord(input, ctx)).toEqual({
       status: 'failed',
-      reason: 'd'.repeat(400),
+      reason: 'd'.repeat(350),
     });
-    h.results.push([CHARGE]);
-    stripe.chargeShortfall.mockRejectedValue('nope');
-    expect(await retryShortfallForRecord(input, ctx)).toEqual({
-      status: 'failed',
-      reason: 'Top-up failed',
-    });
-    expect(h.markShortfallRecovered).not.toHaveBeenCalled();
+    expect(h.markTopUpCharged).not.toHaveBeenCalled();
   });
+
+  it('returns unconfirmed without an answer and keeps the top-up open', async () => {
+    h.findRecord.mockResolvedValueOnce(shortRecord());
+    h.results.push([CHARGE]);
+    stripe.chargeShortfall.mockRejectedValue(new PaymentProviderUnavailableError('timeout'));
+    expect(await retryShortfallForRecord(input, ctx)).toEqual({
+      status: 'unconfirmed',
+      reason: 'timeout',
+    });
+    expect(h.markTopUpDeclined).not.toHaveBeenCalled();
+  });
+
+  it.each(['partially_refunded', 'refunded', 'failed', 'pre_authorized'] as const)(
+    'charges nothing for a %s payment',
+    async (status) => {
+      h.findRecord.mockResolvedValue(shortRecord({ status }));
+      expect(await retryShortfallForRecord(input, ctx)).toEqual({
+        status: 'not_recoverable',
+        reason: 'Payment is not captured',
+      });
+      expect(stripe.chargeShortfall).not.toHaveBeenCalled();
+    },
+  );
 
   it('answers not_recoverable for a shortfall below the provider minimum', async () => {
     h.findRecord.mockResolvedValue(shortRecord());
@@ -1017,20 +1135,18 @@ describe('retryShortfallForRecord', () => {
   });
 
   it('charges a shortfall at exactly the provider minimum', async () => {
-    h.findRecord.mockResolvedValue(shortRecord());
+    h.findRecord.mockResolvedValueOnce(shortRecord());
     h.results.push([CHARGE]);
     stripe.minimumChargeCents = vi.fn(() => 2000);
     expect(await retryShortfallForRecord(input, ctx)).toMatchObject({ status: 'recovered' });
   });
 
   it('recovers the shortfall on the same method and records the action', async () => {
-    h.findRecord.mockResolvedValue(shortRecord());
+    h.findRecord.mockResolvedValueOnce(shortRecord());
     h.results.push([CHARGE]);
-    const updated = shortRecord({ capturedAmountCents: 7000 });
-    h.markShortfallRecovered.mockResolvedValue(updated);
-    expect(await retryShortfallForRecord(input, ctx)).toEqual({
+    expect(await retryShortfallForRecord(input, ctx)).toMatchObject({
       status: 'recovered',
-      record: updated,
+      record: { status: 'captured', capturedAmountCents: 7000, openCall: null },
       shortfallCents: 2000,
       topUpId: 'pi_top',
     });
@@ -1042,8 +1158,8 @@ describe('retryShortfallForRecord', () => {
       currency: 'EUR',
       feeTax: FEE_TAX,
       platformFeePercent: 5,
-      description: 'Retry top-up for session s1',
-      idempotencyKey: 'topup_retry_pi_1_5000',
+      description: 'Top-up for session s1',
+      idempotencyKey: 'topup_retry_pi_1_5000_1',
     });
     expect(h.sessionChargeTax).toHaveBeenCalledWith({
       finalCostCents: 7000,
@@ -1051,9 +1167,10 @@ describe('retryShortfallForRecord', () => {
       costBreakdown: { energy: 7000 },
     });
     expect(h.getPlatformFeePercent).toHaveBeenCalledWith('site1');
-    expect(h.markShortfallRecovered).toHaveBeenCalledWith(
+    expect(h.markTopUpCharged).toHaveBeenCalledWith(
       42,
       {
+        key: 'topup_retry_pi_1_5000_1',
         capturedCents: 7000,
         actorUserId: 'u1',
         actionReason: 'Operator retry top-up; recovered 2000c via pi_top',
@@ -1064,21 +1181,25 @@ describe('retryShortfallForRecord', () => {
     );
   });
 
-  it('omits the method without stored ids and falls back to the record', async () => {
-    const rec = shortRecord({ capturedAmountCents: null, providerPaymentMethodId: null });
-    h.findRecord.mockResolvedValue(rec);
+  it('omits the method without stored ids, and counts the refused tries into the key', async () => {
+    h.findRecord.mockResolvedValueOnce(
+      shortRecord({
+        capturedAmountCents: null,
+        providerPaymentMethodId: null,
+        metadata: { topUpTries: 3 },
+      }),
+    );
     h.results.push([CHARGE]);
-    expect(await retryShortfallForRecord(input, ctx)).toEqual({
+    expect(await retryShortfallForRecord(input, ctx)).toMatchObject({
       status: 'recovered',
-      record: rec,
       shortfallCents: 7000,
       topUpId: 'pi_top',
     });
     const call = stripe.chargeShortfall.mock.calls[0]?.[0] as Record<string, unknown>;
     expect(call).not.toHaveProperty('method');
-    expect(call['idempotencyKey']).toBe('topup_retry_pi_1_0');
+    expect(call['idempotencyKey']).toBe('topup_retry_pi_1_0_3');
 
-    h.findRecord.mockResolvedValue(shortRecord({ providerCustomerId: null }));
+    h.findRecord.mockResolvedValueOnce(shortRecord({ providerCustomerId: null }));
     h.results.push([CHARGE]);
     await retryShortfallForRecord(input, ctx);
     expect(stripe.chargeShortfall.mock.calls[1]?.[0]).not.toHaveProperty('method');
@@ -1086,36 +1207,34 @@ describe('retryShortfallForRecord', () => {
 });
 
 describe('retryShortfalls', () => {
-  it('retries each row, counts outcomes and records declines', async () => {
-    h.execute.mockResolvedValue([
-      { pr_id: 1, session_id: 's1' },
-      { pr_id: 2, session_id: 's2' },
-      { pr_id: 3, session_id: 's3' },
-      { pr_id: 4, session_id: 's4' },
-      { pr_id: 5, session_id: 's5' },
-      { pr_id: 6, session_id: 's6' },
-      { pr_id: 7, session_id: 's7' },
-      { pr_id: 8, session_id: 's8' },
-    ]);
-    const records: Record<number, PaymentRecord | null> = {
-      1: record({ id: 1, sessionId: 's1', status: 'captured' }),
+  const due = (id: number, overrides: Partial<PaymentRecord> = {}): PaymentRecord =>
+    record({ id, sessionId: `s${String(id)}`, status: 'captured', ...overrides });
+
+  it('retries each row and counts what became of it', async () => {
+    h.execute.mockResolvedValue([1, 2, 3, 4, 5, 6, 7, 8].map((id) => ({ pr_id: id })));
+    const rows: Record<number, PaymentRecord | null> = {
+      1: due(1),
       2: null,
-      3: record({ id: 3, providerPaymentId: null }),
-      4: record({ id: 4, sessionId: 's4' }),
-      5: record({ id: 5, sessionId: 's5', capturedAmountCents: null }),
-      6: record({ id: 6, sessionId: 's6' }),
-      7: record({ id: 7, sessionId: 's7' }),
-      8: record({ id: 8, sessionId: 's8', providerPaymentId: 'pi_sim_8', provider: 'simulated' }),
+      3: due(3, { providerPaymentId: null }),
+      4: due(4),
+      5: due(5, { capturedAmountCents: null }),
+      6: due(6),
+      7: due(7),
+      8: due(8, { providerPaymentId: 'pi_sim_8', provider: 'simulated' }),
     };
-    h.findRecord.mockImplementation((id: number) => Promise.resolve(records[id] ?? null));
+    const state = h.findRecord.getMockImplementation() as () => Promise<PaymentRecord | null>;
+    const read = new Set<number>();
+    h.findRecord.mockImplementation((id: number) => {
+      if (read.has(id)) return state();
+      read.add(id);
+      return Promise.resolve(rows[id] ?? null);
+    });
     h.results.push(
       [CHARGE], // 1: recovered
-      [CHARGE], // 2: no record
-      [CHARGE], // 3: no payment id
       [], // 4: no session charge
       [{ ...CHARGE, finalCostCents: null }], // 5: no shortfall
-      [CHARGE], // 6: declined
-      [CHARGE], // 7: declined, reason write fails
+      [CHARGE], // 6: refused
+      [CHARGE], // 7: no answer
       [CHARGE], // 8: provider not configured
     );
     getPaymentProvider.mockImplementation((id: string) =>
@@ -1125,83 +1244,75 @@ describe('retryShortfalls', () => {
     );
     stripe.chargeShortfall
       .mockResolvedValueOnce({ paymentId: 'pi_top1', amountCents: 2000, applicationFeeCents: 0 })
-      .mockRejectedValueOnce(new Error('card_declined'))
+      .mockRejectedValueOnce(new PaymentDeclinedError('card_declined'))
       .mockRejectedValueOnce('weird');
-    const updateErr = new Error('db down');
-    h.markShortfallRetryFailed.mockResolvedValueOnce(true).mockRejectedValueOnce(updateErr);
 
     expect(await retryShortfalls(ctx)).toEqual({
       total: 8,
       recovered: 1,
-      stillFailed: 2,
+      stillFailed: 1,
       notCollectable: 0,
+      notConfirmed: 1,
     });
 
     expect(stripe.chargeShortfall).toHaveBeenCalledTimes(3);
     expect(stripe.chargeShortfall).toHaveBeenNthCalledWith(
       1,
       expect.objectContaining({
-        description: 'Capture retry for session s1',
-        idempotencyKey: 'topup_retry_pi_1_5000',
+        description: 'Top-up for session s1',
+        idempotencyKey: 'topup_retry_pi_1_5000_1',
       }),
     );
-    expect(h.markShortfallRecovered).toHaveBeenCalledOnce();
-    expect(h.markShortfallRecovered).toHaveBeenCalledWith(
+    expect(h.markTopUpCharged).toHaveBeenCalledExactlyOnceWith(
       1,
-      {
-        capturedCents: 7000,
-        actorUserId: null,
+      expect.objectContaining({
         actionReason: 'Cron retry top-up; recovered 2000c via pi_top1',
         topUp: { paymentId: 'pi_top1', amountCents: 2000 },
-        previousCapturedCents: 5000,
-      },
+      }),
       ctx,
     );
-    expect(logger.info).toHaveBeenCalledWith(
-      { paymentRecordId: 1, shortfall: 2000, topUpIntentId: 'pi_top1' },
-      'Recovered capture shortfall via cron retry',
-    );
-    expect(h.markShortfallRetryFailed).toHaveBeenCalledTimes(2);
-    expect(h.markShortfallRetryFailed.mock.calls[0]?.[0]).toBe(6);
-    expect(h.markShortfallRetryFailed.mock.calls[0]?.[1]).toMatch(
-      /^Top-up declined: card_declined; shortfall 2000c \(last retry \d{4}-\d{2}-\d{2}T[\d:.]+Z\)$/,
-    );
-    expect(h.markShortfallRetryFailed.mock.calls[1]?.[1]).toMatch(
-      /^Top-up declined: Unknown error; shortfall 2000c/,
-    );
-    expect(logger.warn).toHaveBeenCalledWith(
-      { err: updateErr, paymentRecordId: 7 },
-      'Failed to record the capture retry failure reason',
+    expect(h.markTopUpDeclined).toHaveBeenCalledExactlyOnceWith(
+      6,
+      'topup_retry_pi_1_5000_1',
+      expect.stringMatching(
+        /^Top-up declined: card_declined; shortfall 2000c \(last retry \d{4}-\d{2}-\d{2}T[\d:.]+Z\)$/,
+      ),
     );
     expect(logger.warn).toHaveBeenCalledWith(
       { paymentRecordId: 8, providerId: 'simulated' },
       'Payment provider not configured; cannot retry the shortfall',
     );
-    expect(logger.warn).toHaveBeenCalledWith(
-      expect.objectContaining({ paymentRecordId: 6, shortfall: 2000 }),
-      'Capture retry failed; will try again next run',
-    );
   });
 
-  it('cuts the decline message to 350 characters', async () => {
-    h.execute.mockResolvedValue([{ pr_id: 1, session_id: 's1' }]);
-    h.findRecord.mockResolvedValue(record({ id: 1 }));
+  it('takes the least recently tried first and leaves open calls to the settlement job', async () => {
+    h.execute.mockResolvedValue([]);
+    await retryShortfalls(ctx);
+    const { text } = h.execute.mock.calls[0]?.[0] as { text: string };
+    expect(text).toContain('ORDER BY pr.updated_at ASC');
+    expect(text).toContain('pr.open_call IS NULL');
+  });
+
+  it('stops after three calls without an answer', async () => {
+    h.execute.mockResolvedValue([1, 2, 3, 4, 5].map((id) => ({ pr_id: id })));
+    h.findRecord.mockImplementation((id: number) => Promise.resolve(due(id)));
+    h.results.push([CHARGE], [CHARGE], [CHARGE], [CHARGE], [CHARGE]);
+    stripe.chargeShortfall.mockRejectedValue(new PaymentProviderUnavailableError('timeout'));
+    expect(await retryShortfalls(ctx)).toMatchObject({ total: 5, notConfirmed: 3 });
+    expect(stripe.chargeShortfall).toHaveBeenCalledTimes(3);
+  });
+
+  it('goes on after a database error on one record', async () => {
+    h.execute.mockResolvedValue([{ pr_id: 1 }]);
+    h.findRecord.mockResolvedValue(due(1));
     h.results.push([CHARGE]);
-    stripe.chargeShortfall.mockRejectedValue(new Error('m'.repeat(400)));
-    expect(await retryShortfalls(ctx)).toEqual({
-      total: 1,
-      recovered: 0,
-      stillFailed: 1,
-      notCollectable: 0,
-    });
-    expect(h.markShortfallRetryFailed.mock.calls[0]?.[1]).toContain(
-      `Top-up declined: ${'m'.repeat(350)}; shortfall`,
-    );
+    h.openPaymentCall.mockRejectedValue(new Error('db down'));
+    expect(await retryShortfalls(ctx)).toMatchObject({ notConfirmed: 1 });
+    expect(stripe.chargeShortfall).not.toHaveBeenCalled();
   });
 
   it('closes a shortfall below the provider minimum without charging it', async () => {
-    h.execute.mockResolvedValue([{ pr_id: 1, session_id: 's1' }]);
-    h.findRecord.mockResolvedValue(record({ id: 1 }));
+    h.execute.mockResolvedValue([{ pr_id: 1 }]);
+    h.findRecord.mockResolvedValue(due(1));
     h.results.push([CHARGE]);
     stripe.minimumChargeCents = vi.fn(() => 5000);
     expect(await retryShortfalls(ctx)).toEqual({
@@ -1209,9 +1320,10 @@ describe('retryShortfalls', () => {
       recovered: 0,
       stillFailed: 0,
       notCollectable: 1,
+      notConfirmed: 0,
     });
     expect(stripe.chargeShortfall).not.toHaveBeenCalled();
-    const reason = h.markShortfallRetryFailed.mock.calls[0]?.[1] as string;
+    const reason = h.markShortfallReason.mock.calls[0]?.[1] as string;
     expect(reason).toBe(
       'Top-up below the provider minimum charge (5000c EUR); shortfall 2000c not collectable',
     );
@@ -1226,6 +1338,7 @@ describe('retryShortfalls', () => {
       recovered: 0,
       stillFailed: 0,
       notCollectable: 0,
+      notConfirmed: 0,
     });
   });
 });
@@ -1337,11 +1450,17 @@ describe('settleSessionPayment', () => {
     expect(h.markHoldFailed).not.toHaveBeenCalled();
   });
 
-  it('keeps the behavior without retry by default: a lost connection fails the hold', async () => {
+  it('leaves the hold open by default: a lost connection is no refusal', async () => {
     h.results.push([SESSION]);
     h.getPlatformFeePercent.mockRejectedValueOnce(connectionError('CONNECT_TIMEOUT'));
-    expect(await settleSessionPayment('s1', ctx)).toMatchObject({ status: 'failed' });
-    expect(h.markHoldFailed).toHaveBeenCalledOnce();
+    expect(await settleSessionPayment('s1', ctx)).toEqual({
+      mode: 'card',
+      status: 'unconfirmed',
+      paymentRecordId: 42,
+      driverId: 'd1',
+    });
+    expect(h.markHoldFailed).not.toHaveBeenCalled();
+    expect(stripe.capture).not.toHaveBeenCalled();
   });
 
   it('logs a lost connection in the prepaid debit by default and falls through', async () => {
@@ -1355,35 +1474,53 @@ describe('settleSessionPayment', () => {
     );
   });
 
-  it('records a failure after the provider was asked, whatever the error', async () => {
+  it.each<[string, unknown]>([
+    ['a lost connection', connectionError('ECONNRESET')],
+    ['no answer', new PaymentProviderUnavailableError('timeout')],
+    ['refused credentials', Object.assign(new Error('401'), { type: 'StripeAuthenticationError' })],
+  ])('keeps the capture open after %s', async (_name, err) => {
     h.results.push([SESSION]);
-    stripe.capture.mockRejectedValue(connectionError('ECONNRESET'));
-    expect(await settleSessionPayment('s1', ctx)).toMatchObject({ status: 'failed' });
-    expect(h.markHoldFailed).toHaveBeenCalledOnce();
+    stripe.capture.mockRejectedValue(err);
+    expect(await settleSessionPayment('s1', ctx)).toMatchObject({ status: 'unconfirmed' });
+    expect(h.markHoldFailed).not.toHaveBeenCalled();
   });
 
-  it('never captures twice when run again after the capture record failed', async () => {
-    // First run: captured at the provider, the record update lost its connection.
+  it('stores the capture before the provider is asked', async () => {
+    h.results.push([{ ...SESSION, finalCostCents: 7000 }]);
+    stripe.capture.mockImplementation(() => {
+      expect(h.openPaymentCall).toHaveBeenCalledOnce();
+      return Promise.resolve({ state: 'succeeded', capturedCents: 0, applicationFeeCents: 0 });
+    });
+    stripe.chargeShortfall.mockImplementation(() => {
+      // Finding 5: the capture is recorded before the top-up is asked.
+      expect(h.markCaptured).toHaveBeenCalledOnce();
+      return Promise.resolve({ paymentId: 'pi_top', amountCents: 2000, applicationFeeCents: 0 });
+    });
+    expect(await settleSessionPayment('s1', ctx)).toMatchObject({ capturedCents: 7000 });
+    expect(h.openPaymentCall.mock.calls[0]?.[1]).toMatchObject({
+      operation: 'capture',
+      key: 'capture_pi_1',
+      next: { operation: 'top_up', key: 'topup_pi_1' },
+    });
+  });
+
+  it('leaves a session another process settles alone', async () => {
+    h.results.push([SESSION]);
+    h.openPaymentCall.mockResolvedValue(null);
+    expect(await settleSessionPayment('s1', ctx)).toMatchObject({ status: 'unconfirmed' });
+    expect(stripe.capture).not.toHaveBeenCalled();
+  });
+
+  it('does not ask again when run again after the capture record failed', async () => {
+    // Captured at the provider, the record update lost its connection.
     h.results.push([SESSION]);
     h.markCaptured.mockRejectedValueOnce(connectionError('ECONNRESET'));
-    expect(await settleSessionPayment('s1', ctx)).toMatchObject({
-      status: 'captured',
-      recorded: false,
-    });
-    // The update committed: the hold is no longer pre_authorized, so the
-    // rerun finds no open hold and asks the provider nothing.
+    expect(await settleSessionPayment('s1', ctx)).toMatchObject({ status: 'unconfirmed' });
+    // The call is still open: the settlement job records the replayed answer.
     h.results.push([SESSION]);
-    h.findSessionHold.mockResolvedValueOnce(null);
-    expect(await settleSessionPayment('s1', ctx)).toEqual({ mode: 'none' });
+    h.findSessionHold.mockResolvedValueOnce(await h.findRecord(42));
+    expect(await settleSessionPayment('s1', ctx)).toMatchObject({ status: 'unconfirmed' });
     expect(stripe.capture).toHaveBeenCalledOnce();
-    // The update did not commit: the rerun captures with the same key, which
-    // the provider answers from the first capture.
-    h.results.push([SESSION]);
-    await settleSessionPayment('s1', ctx);
-    const keys = stripe.capture.mock.calls.map(
-      (call) => (call[0] as { idempotencyKey: string }).idempotencyKey,
-    );
-    expect(keys).toEqual(['capture_pi_1', 'capture_pi_1']);
   });
 
   it('does not try a prepaid debit for a card session', async () => {
@@ -1432,43 +1569,34 @@ describe('settleSessionPayment', () => {
     expect(getPaymentProvider).not.toHaveBeenCalled();
   });
 
-  it('marks the hold failed when the provider is not configured', async () => {
+  it('keeps the hold when the provider is not configured', async () => {
     h.results.push([SESSION]);
     const err = new PaymentProviderNotConfiguredError('stripe');
     getPaymentProvider.mockRejectedValue(err);
     expect(await settleSessionPayment('s1', ctx)).toEqual({
       mode: 'card',
+      status: 'unconfirmed',
+      paymentRecordId: 42,
+      driverId: 'd1',
+    });
+    expect(h.markHoldFailed).not.toHaveBeenCalled();
+    expect(logger.error).toHaveBeenCalledWith(
+      { err, sessionId: 's1', paymentRecordId: 42 },
+      'Session payment not settled; the settlement job tries again',
+    );
+  });
+
+  it('marks the hold failed only on a refusal', async () => {
+    h.results.push([SESSION]);
+    stripe.capture.mockRejectedValue(new PaymentDeclinedError('Hold expired'));
+    expect(await settleSessionPayment('s1', ctx)).toEqual({
+      mode: 'card',
       status: 'failed',
       paymentRecordId: 42,
       driverId: 'd1',
-      reason: 'Payment provider stripe is not configured',
+      reason: 'Hold expired',
     });
-    expect(h.markHoldFailed).toHaveBeenCalledWith(
-      42,
-      'Payment provider stripe is not configured',
-      ctx,
-    );
-    expect(logger.error).toHaveBeenCalledWith(
-      { err, sessionId: 's1', paymentRecordId: 42 },
-      'Auto capture/cancel failed',
-    );
-    expect(h.markCaptured).not.toHaveBeenCalled();
-  });
-
-  it('marks the hold failed on a capture error and logs a failed record write', async () => {
-    h.results.push([SESSION]);
-    stripe.capture.mockRejectedValue('weird');
-    const dbErr = new Error('db down');
-    h.markHoldFailed.mockRejectedValue(dbErr);
-    expect(await settleSessionPayment('s1', ctx)).toMatchObject({
-      status: 'failed',
-      reason: 'Unknown capture error',
-    });
-    expect(h.markHoldFailed).toHaveBeenCalledWith(42, 'Unknown capture error', ctx);
-    expect(logger.error).toHaveBeenCalledWith(
-      { err: dbErr, paymentRecordId: 42 },
-      'Failed to record capture failure',
-    );
+    expect(h.markHoldFailed).toHaveBeenCalledWith(42, 'Hold expired', ctx);
   });
 
   it.each([[null], [0]])('cancels the hold for a final cost of %s', async (finalCostCents) => {
@@ -1477,7 +1605,6 @@ describe('settleSessionPayment', () => {
       mode: 'card',
       status: 'cancelled',
       paymentRecordId: 42,
-      recorded: true,
     });
     expect(stripe.cancelHold).toHaveBeenCalledWith({
       paymentId: 'pi_1',
@@ -1492,19 +1619,6 @@ describe('settleSessionPayment', () => {
     expect(stripe.capture).not.toHaveBeenCalled();
   });
 
-  it('warns when the cancelled record had moved on', async () => {
-    h.results.push([{ ...SESSION, finalCostCents: 0 }]);
-    h.markCancelled.mockResolvedValue(false);
-    expect(await settleSessionPayment('s1', ctx)).toMatchObject({
-      status: 'cancelled',
-      recorded: false,
-    });
-    expect(logger.warn).toHaveBeenCalledWith(
-      { paymentRecordId: 42, paymentId: 'pi_1' },
-      'Payment settled at the provider but the record had moved on',
-    );
-  });
-
   it('releases the hold of a final cost below the provider minimum', async () => {
     h.results.push([{ ...SESSION, finalCostCents: 22 }]);
     stripe.minimumChargeCents = vi.fn(() => 50);
@@ -1512,7 +1626,6 @@ describe('settleSessionPayment', () => {
       mode: 'card',
       status: 'cancelled',
       paymentRecordId: 42,
-      recorded: true,
     });
     expect(stripe.capture).not.toHaveBeenCalled();
     expect(stripe.cancelHold).toHaveBeenCalledWith({
@@ -1541,7 +1654,6 @@ describe('settleSessionPayment', () => {
       driverId: 'd1',
       capturedCents: 4000,
       shortfallCents: 0,
-      recorded: true,
     });
     expect(h.sessionChargeTax).toHaveBeenCalledWith({
       finalCostCents: 4000,
@@ -1565,7 +1677,6 @@ describe('settleSessionPayment', () => {
       {
         capturedCents: 4000,
         failureReason: null,
-        topUp: null,
         pendingRef: null,
       },
       ctx,
@@ -1586,7 +1697,6 @@ describe('settleSessionPayment', () => {
       status: 'captured',
       capturedCents: 7000,
       shortfallCents: 0,
-      recorded: true,
     });
     expect(stripe.capture).toHaveBeenCalledWith(expect.objectContaining({ amountCents: 5000 }));
     expect(stripe.chargeShortfall).toHaveBeenCalledWith({
@@ -1603,10 +1713,21 @@ describe('settleSessionPayment', () => {
     expect(h.markCaptured).toHaveBeenCalledWith(
       42,
       {
-        capturedCents: 7000,
+        capturedCents: 5000,
         failureReason: null,
-        topUp: { paymentId: 'pi_top', amountCents: 2000 },
         pendingRef: null,
+      },
+      ctx,
+    );
+    expect(h.markTopUpCharged).toHaveBeenCalledWith(
+      42,
+      {
+        key: 'topup_pi_1',
+        capturedCents: 7000,
+        actorUserId: null,
+        actionReason: null,
+        topUp: { paymentId: 'pi_top', amountCents: 2000 },
+        previousCapturedCents: 5000,
       },
       ctx,
     );
@@ -1624,27 +1745,22 @@ describe('settleSessionPayment', () => {
 
   it('records a declined top-up as a shortfall with the message cut to 350', async () => {
     h.results.push([{ ...SESSION, finalCostCents: 7000 }]);
-    const err = new Error('z'.repeat(400));
+    const err = new PaymentDeclinedError('z'.repeat(400));
     stripe.chargeShortfall.mockRejectedValue(err);
     expect(await settleSessionPayment('s1', ctx)).toMatchObject({
       status: 'captured',
       capturedCents: 5000,
       shortfallCents: 2000,
-      recorded: true,
     });
     expect(h.markCaptured).toHaveBeenCalledWith(
       42,
-      {
-        capturedCents: 5000,
-        failureReason: `Top-up declined: ${'z'.repeat(350)}; shortfall 2000c`,
-        topUp: null,
-        pendingRef: null,
-      },
+      { capturedCents: 5000, failureReason: null, pendingRef: null },
       ctx,
     );
-    expect(logger.warn).toHaveBeenCalledWith(
-      { err, paymentRecordId: 42, deltaCents: 2000 },
-      'Top-up failed; the hold was captured but the rest is uncollected',
+    expect(h.markTopUpDeclined).toHaveBeenCalledWith(
+      42,
+      'topup_pi_1',
+      `Top-up declined: ${'z'.repeat(350)}; shortfall 2000c`,
     );
   });
 
@@ -1657,55 +1773,12 @@ describe('settleSessionPayment', () => {
       shortfallCents: 2000,
     });
     expect(stripe.chargeShortfall).not.toHaveBeenCalled();
-    expect(h.markCaptured).toHaveBeenCalledWith(
-      42,
-      expect.objectContaining({
-        capturedCents: 5000,
-        failureReason:
-          'Top-up below the provider minimum charge (2500c EUR); shortfall 2000c not collectable',
-        topUp: null,
-      }),
-      ctx,
-    );
-  });
-
-  it('records a non-Error top-up failure', async () => {
-    h.results.push([{ ...SESSION, finalCostCents: 7000 }]);
-    stripe.chargeShortfall.mockRejectedValue('nope');
-    await settleSessionPayment('s1', ctx);
-    expect(h.markCaptured).toHaveBeenCalledWith(
-      42,
-      expect.objectContaining({ failureReason: 'Top-up failed; shortfall 2000c' }),
-      ctx,
-    );
-  });
-
-  it('warns when the captured record had moved on', async () => {
-    h.results.push([SESSION]);
-    h.markCaptured.mockResolvedValue(false);
-    expect(await settleSessionPayment('s1', ctx)).toMatchObject({
+    expect((await h.findRecord(42)) as PaymentRecord).toMatchObject({
       status: 'captured',
-      recorded: false,
+      capturedAmountCents: 5000,
+      failureReason:
+        'Top-up below the provider minimum charge (2500c EUR); shortfall 2000c not collectable',
     });
-    expect(logger.warn).toHaveBeenCalledWith(
-      { paymentRecordId: 42, paymentId: 'pi_1' },
-      'Payment settled at the provider but the record had moved on',
-    );
-  });
-
-  it('logs a failed record update after the provider settled', async () => {
-    h.results.push([SESSION]);
-    const dbErr = new Error('db down');
-    h.markCaptured.mockRejectedValue(dbErr);
-    expect(await settleSessionPayment('s1', ctx)).toMatchObject({
-      status: 'captured',
-      capturedCents: 4000,
-      recorded: false,
-    });
-    expect(logger.error).toHaveBeenCalledWith(
-      { err: dbErr, paymentRecordId: 42, paymentId: 'pi_1', capturedCents: 4000 },
-      'Payment settled at the provider but the record update failed; manual reconciliation required',
-    );
   });
 });
 
@@ -1735,14 +1808,12 @@ describe('async providers record pending captures and cancels (P10a)', () => {
       mode: 'card',
       status: 'captured',
       capturedCents: 4000,
-      recorded: true,
     });
     expect(h.markCaptured).toHaveBeenCalledWith(
       42,
       {
         capturedCents: 4000,
         failureReason: null,
-        topUp: null,
         pendingRef: 'CAP1',
       },
       ctx,
@@ -1773,12 +1844,20 @@ describe('async providers record pending captures and cancels (P10a)', () => {
     );
     h.results.push([CHARGE]);
     await captureSessionHold({ sessionId: 's1', amountCents: 0 }, ctx);
-    expect(h.markCancelled).toHaveBeenCalledWith(42, { pendingRef: 'CXL1' }, ctx);
+    expect(h.markCancelled).toHaveBeenCalledWith(
+      42,
+      { pendingRef: 'CXL1', failureReason: null },
+      ctx,
+    );
   });
 
   it('cancelSessionHold records the pending cancel', async () => {
     await cancelSessionHold(record(), 'given up', ctx);
-    expect(h.markCancelled).toHaveBeenCalledWith(42, { pendingRef: 'CXL1' }, ctx);
+    expect(h.markCancelled).toHaveBeenCalledWith(
+      42,
+      { pendingRef: 'CXL1', failureReason: null },
+      ctx,
+    );
   });
 });
 
@@ -1908,7 +1987,6 @@ describe('authorisation adjustment of a hold below the final cost (P10 Part D)',
       status: 'captured',
       capturedCents: 7000,
       shortfallCents: 0,
-      recorded: true,
     });
     expect(order).toEqual(['markAdjustmentPending', 'adjustHold']);
     expect(adjustHold).toHaveBeenCalledWith({
@@ -1927,12 +2005,11 @@ describe('authorisation adjustment of a hold below the final cost (P10 Part D)',
       {
         capturedCents: 7000,
         failureReason: null,
-        topUp: null,
         pendingRef: null,
-        authorizedCents: 7000,
       },
       ctx,
     );
+    expect(h.openPaymentCall.mock.calls[0]?.[1]).toMatchObject({ authorizedCents: 7000 });
   });
 
   it('leaves the hold open with its pending adjustment on an async answer', async () => {
@@ -2038,7 +2115,7 @@ describe('authorisation adjustment of a hold below the final cost (P10 Part D)',
           { success: true, authorizedCents: 7000 },
           ctx,
         ),
-      ).toMatchObject({ status: 'captured', capturedCents: 7000, recorded: true });
+      ).toMatchObject({ status: 'captured', capturedCents: 7000 });
       expect(adjustHold).not.toHaveBeenCalled();
       expect(stripe.capture).toHaveBeenCalledWith(
         expect.objectContaining({ amountCents: 7000, idempotencyKey: 'capture_pi_1' }),
@@ -2046,9 +2123,10 @@ describe('authorisation adjustment of a hold below the final cost (P10 Part D)',
       expect(stripe.chargeShortfall).not.toHaveBeenCalled();
       expect(h.markCaptured).toHaveBeenCalledWith(
         42,
-        expect.objectContaining({ capturedCents: 7000, authorizedCents: 7000 }),
+        expect.objectContaining({ capturedCents: 7000 }),
         ctx,
       );
+      expect(h.openPaymentCall.mock.calls[0]?.[1]).toMatchObject({ authorizedCents: 7000 });
     });
 
     it('captures the hold and tops up the rest after a refused adjustment', async () => {
@@ -2063,11 +2141,15 @@ describe('authorisation adjustment of a hold below the final cost (P10 Part D)',
       expect(h.markCaptured).toHaveBeenCalledWith(
         42,
         {
-          capturedCents: 7000,
+          capturedCents: 5000,
           failureReason: null,
-          topUp: { paymentId: 'pi_top', amountCents: 2000 },
           pendingRef: null,
         },
+        ctx,
+      );
+      expect(h.markTopUpCharged).toHaveBeenCalledWith(
+        42,
+        expect.objectContaining({ topUp: { paymentId: 'pi_top', amountCents: 2000 } }),
         ctx,
       );
     });
@@ -2080,7 +2162,7 @@ describe('authorisation adjustment of a hold below the final cost (P10 Part D)',
 
     it('marks the hold failed when the capture fails', async () => {
       h.results.push([SESSION]);
-      stripe.capture.mockRejectedValue(new Error('capture refused'));
+      stripe.capture.mockRejectedValue(new PaymentDeclinedError('capture refused'));
       expect(
         await settleAdjustedHold(hold(), { success: true, authorizedCents: 7000 }, ctx),
       ).toEqual({

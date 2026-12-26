@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { Textarea } from '@/components/ui/textarea';
@@ -16,13 +16,20 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { useToast } from '@/components/ui/toast';
 import { LANGUAGES, LanguageSelect } from '@/components/ui/language-select';
+import { getErrorMessage } from '@/lib/error-message';
 import { useLoadedValues } from '@/hooks/use-loaded-values';
+import { useSettingsSave } from '@/hooks/use-settings-save';
 import { api } from '@/lib/api';
 import { useHasCompanyWidePermission } from '@/lib/auth';
 import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
 import { SideList } from '@/components/ui/side-list';
 import { VariableChip } from '@/components/ui/variable-chip';
 import { FormField } from '@/components/ui/form-field';
+import {
+  NumberSettingField,
+  numberSettingText,
+  numberSettingTextError,
+} from './NumberSettingField';
 
 type StationMessageState =
   | 'available'
@@ -73,6 +80,9 @@ interface VariableDef {
   descriptionKey: string;
   states: ReadonlySet<StationMessageState>;
 }
+
+const REFRESH_KEY = 'stationMessage.charging.refreshSeconds';
+const EVENT_TTL_KEY = 'stationMessage.eventMessageTtlSeconds';
 
 const ALL: ReadonlySet<StationMessageState> = new Set([
   'available',
@@ -247,12 +257,6 @@ interface StationMessageValues {
   language: StationMessageLanguage;
 }
 
-function secondsText(value: unknown): string {
-  if (typeof value === 'number') return value.toString();
-  if (typeof value === 'string' && value !== '') return value;
-  return '30';
-}
-
 /** The station message form values as stored (defaults while the settings load). */
 function stationMessageValuesFrom(
   settings: Record<string, unknown> | undefined,
@@ -263,8 +267,8 @@ function stationMessageValuesFrom(
   return {
     enabled: settings?.['stationMessage.enabled'] === true,
     pricingFormat: typeof fmt === 'string' ? fmt : 'compact',
-    refreshSeconds: secondsText(settings?.['stationMessage.charging.refreshSeconds']),
-    eventMessageTtlSeconds: secondsText(settings?.['stationMessage.eventMessageTtlSeconds']),
+    refreshSeconds: numberSettingText(settings, REFRESH_KEY),
+    eventMessageTtlSeconds: numberSettingText(settings, EVENT_TTL_KEY),
     brandLine: typeof brand === 'string' ? brand : '',
     language: isStationMessageLanguage(language) ? language : 'en',
   };
@@ -286,7 +290,9 @@ export function StationMessageSettings({
 
   // Settings keys
   const loaded = useMemo(() => stationMessageValuesFrom(settings), [settings]);
-  const [form, setForm, takeNextLoad] = useLoadedValues<StationMessageValues>(loaded);
+  const [form, setForm, takeNextLoad, base] = useLoadedValues<StationMessageValues>(loaded);
+  const [numbersSubmitted, setNumbersSubmitted] = useState(false);
+  const saveSettings = useSettingsSave(base);
   const { enabled, pricingFormat, refreshSeconds, eventMessageTtlSeconds, brandLine } = form;
   const displayLanguage = form.language;
   const setField =
@@ -363,24 +369,30 @@ export function StationMessageSettings({
       brandLine: string;
       language: StationMessageLanguage;
     }) =>
-      Promise.all([
-        api.put('/v1/settings/stationMessage.enabled', { value: vals.enabled }),
-        api.put('/v1/settings/stationMessage.pricingFormat', { value: vals.pricingFormat }),
-        api.put('/v1/settings/stationMessage.charging.refreshSeconds', {
-          value: vals.refreshSeconds,
-        }),
-        api.put('/v1/settings/stationMessage.eventMessageTtlSeconds', {
-          value: vals.eventMessageTtlSeconds,
-        }),
-        api.put('/v1/settings/stationMessage.brandLine', { value: vals.brandLine }),
-        api.put('/v1/settings/stationMessage.language', { value: vals.language }),
-      ]),
+      saveSettings(
+        {
+          'stationMessage.enabled': vals.enabled,
+          'stationMessage.pricingFormat': vals.pricingFormat,
+          'stationMessage.charging.refreshSeconds': vals.refreshSeconds,
+          'stationMessage.eventMessageTtlSeconds': vals.eventMessageTtlSeconds,
+          'stationMessage.brandLine': vals.brandLine,
+          'stationMessage.language': vals.language,
+        },
+        {
+          'stationMessage.enabled': base.enabled,
+          'stationMessage.pricingFormat': base.pricingFormat,
+          'stationMessage.charging.refreshSeconds': Number(base.refreshSeconds),
+          'stationMessage.eventMessageTtlSeconds': Number(base.eventMessageTtlSeconds),
+          'stationMessage.brandLine': base.brandLine,
+          'stationMessage.language': base.language,
+        },
+      ),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['settings'] });
       toast({ title: t('messages.settingsSaved'), variant: 'success' });
     },
-    onError: () => {
-      toast({ title: t('messages.settingsSaveFailed'), variant: 'destructive' });
+    onError: (err: unknown) => {
+      toast({ title: getErrorMessage(err, t), variant: 'destructive' });
     },
   });
 
@@ -474,11 +486,6 @@ export function StationMessageSettings({
     });
   }
 
-  const refreshSecondsNumber = Number(refreshSeconds);
-  const refreshSecondsValid = Number.isFinite(refreshSecondsNumber) && refreshSecondsNumber > 0;
-  const eventMessageTtlNumber = Number(eventMessageTtlSeconds);
-  const eventMessageTtlValid = Number.isFinite(eventMessageTtlNumber) && eventMessageTtlNumber > 0;
-
   return (
     <div className="space-y-6">
       <Card>
@@ -492,14 +499,21 @@ export function StationMessageSettings({
             className="space-y-4"
             onSubmit={(e) => {
               e.preventDefault();
-              if (!refreshSecondsValid || !eventMessageTtlValid) return;
+              setNumbersSubmitted(true);
+              if (
+                numberSettingTextError(REFRESH_KEY, refreshSeconds, t) != null ||
+                numberSettingTextError(EVENT_TTL_KEY, eventMessageTtlSeconds, t) != null
+              ) {
+                settingsMutation.reset();
+                return;
+              }
               const sent = form;
               settingsMutation.mutate(
                 {
                   enabled,
                   pricingFormat,
-                  refreshSeconds: refreshSecondsNumber,
-                  eventMessageTtlSeconds: eventMessageTtlNumber,
+                  refreshSeconds: Number(refreshSeconds),
+                  eventMessageTtlSeconds: Number(eventMessageTtlSeconds),
                   brandLine,
                   language: displayLanguage,
                 },
@@ -540,37 +554,25 @@ export function StationMessageSettings({
                 </Select>
               </FormField>
 
-              <FormField
+              <NumberSettingField
+                settingKey={REFRESH_KEY}
                 id="station-message-refresh-seconds"
                 label={t('messages.refreshSeconds')}
                 help={t('messages.refreshSecondsDesc')}
-              >
-                <Input
-                  id="station-message-refresh-seconds"
-                  type="number"
-                  step={1}
-                  value={refreshSeconds}
-                  onChange={(e) => {
-                    setRefreshSeconds(e.target.value);
-                  }}
-                />
-              </FormField>
+                value={refreshSeconds}
+                onChange={setRefreshSeconds}
+                submitted={numbersSubmitted}
+              />
 
-              <FormField
+              <NumberSettingField
+                settingKey={EVENT_TTL_KEY}
                 id="station-message-event-ttl-seconds"
                 label={t('messages.eventMessageTtlSeconds')}
                 help={t('messages.eventMessageTtlSecondsDesc')}
-              >
-                <Input
-                  id="station-message-event-ttl-seconds"
-                  type="number"
-                  step={1}
-                  value={eventMessageTtlSeconds}
-                  onChange={(e) => {
-                    setEventMessageTtlSeconds(e.target.value);
-                  }}
-                />
-              </FormField>
+                value={eventMessageTtlSeconds}
+                onChange={setEventMessageTtlSeconds}
+                submitted={numbersSubmitted}
+              />
             </div>
 
             <FormField

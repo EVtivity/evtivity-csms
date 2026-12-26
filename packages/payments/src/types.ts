@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { ChargeTax } from '@evtivity/lib';
@@ -113,6 +113,15 @@ export interface AuthorizeHoldInput extends Idempotent {
   metadata?: Record<string, string>;
 }
 
+/** The result of a step the shopper made in the browser (3D Secure), for the hold that asked for it. */
+export interface ContinueHoldInput extends Idempotent {
+  paymentId: string | null;
+  /** As in `AuthorizeHoldInput`: the provider refuses the result of another payment. */
+  merchantReference: string;
+  currency: string;
+  details: unknown;
+}
+
 export type HoldResult =
   | {
       status: 'authorized';
@@ -190,6 +199,14 @@ export interface RefundResult {
   amountCents: number;
 }
 
+/**
+ * The answer to a refund. `failed`: the provider made the refund and could not
+ * carry it out. A refund it did not make at all throws.
+ */
+export type RefundAnswer =
+  | ModificationResult<RefundResult>
+  | { state: 'failed'; refundId: string; reason: string };
+
 export interface AdjustHoldInput extends Idempotent {
   paymentId: string;
   newTotalCents: number;
@@ -253,7 +270,12 @@ export type NormalizedPaymentEvent =
       merchantReference: string;
       method?: SavedMethodDetails;
     })
-  | (PaymentEventBase & { type: 'payment.failed'; reason: string | null })
+  | (PaymentEventBase & {
+      type: 'payment.failed';
+      reason: string | null;
+      /** The reference the payment was asked with, when the provider sends it (Adyen). */
+      merchantReference?: string;
+    })
   | (PaymentEventBase & { type: 'payment.captured'; amountCents: number })
   | (PaymentEventBase & { type: 'payment.capture_failed'; reason: string | null })
   | (PaymentEventBase & {
@@ -265,21 +287,22 @@ export type NormalizedPaymentEvent =
   | (PaymentEventBase & { type: 'payment.adjusted'; authorizedCents: number; success: boolean })
   | (PaymentEventBase & {
       type: 'payment.refunded';
-      /** Null when the provider reports a cumulative total only (Stripe charge.refunded). */
-      refundId: string | null;
-      /** This refund's amount, or null when only a cumulative total is known. */
-      amountCents: number | null;
-      /** Total refunded on the payment so far, when the provider sends it (Stripe). */
-      cumulativeRefundedCents: number | null;
-      /** Amount captured on the payment, when the provider sends it (Stripe). */
-      capturedCents: number | null;
+      /** The provider's reference of the refund. */
+      refundId: string;
+      amountCents: number;
+      /** The reference the refunded payment was asked with, when the provider names it. */
+      merchantReference?: string;
     })
   | (PaymentEventBase & {
       type: 'payment.refund_failed';
       refundId: string;
       amountCents: number;
+      /** As on `payment.refunded`. */
+      merchantReference?: string;
       reason: string | null;
     })
+  /** Something changed about the refunds of a payment: read them (`listRefunds`). */
+  | (PaymentEventBase & { type: 'payment.refunds_changed' })
   | (PaymentEventBase & { type: 'payment.disputed'; disputeId: string; reason: string | null })
   | {
       eventId: string;
@@ -296,6 +319,36 @@ export interface ProviderPaymentState {
   /** Local statuses consistent with the provider status, or null when it has no mapping. */
   acceptableLocalStatuses: ReadonlySet<PaymentStatus> | null;
   capturedCents: number | null;
+}
+
+/** What tells one charge of a customer apart from the others when it is looked up. */
+export interface FindChargeInput {
+  customerId: string;
+  amountCents: number;
+  currency: string;
+  /** Not before the request was sent. */
+  createdAfter: Date;
+  /** One of the descriptions the charge can have been made with. */
+  descriptions?: readonly string[];
+  /** Metadata the charge was made with. */
+  metadata?: Record<string, string>;
+}
+
+/** `none`: the provider has no such charge. `open`: made, outcome not known yet. */
+export type FoundCharge =
+  | { state: 'charged'; paymentId: string }
+  | { state: 'refused' | 'open' | 'none' };
+
+export type RefundState = 'pending' | 'succeeded' | 'failed';
+
+/** One refund of a payment, as a provider that can be asked lists it. */
+export interface ProviderRefund {
+  refundId: string;
+  amountCents: number;
+  state: RefundState;
+  /** The idempotency key it was asked with; null for one made in the provider's dashboard. */
+  key: string | null;
+  createdAt: Date;
 }
 
 export interface WebhookAck {
@@ -400,8 +453,9 @@ export interface PaymentProvider {
   submitMethodSetup(
     input: { customerId: string; payload: unknown; browser?: BrowserContext } & Idempotent,
   ): Promise<MethodSetupStep>;
+  /** `merchantReference`: the idempotency key of the submit step, which the result must name. */
   continueMethodSetup(
-    input: { customerId: string; details: unknown } & Idempotent,
+    input: { customerId: string; merchantReference: string; details: unknown } & Idempotent,
   ): Promise<MethodSetupStep>;
   /** Reads the method server-side and checks it belongs to customerId (never client-asserted). */
   verifyMethod(input: { methodId: string; customerId: string }): Promise<SavedMethodDetails>;
@@ -409,9 +463,7 @@ export interface PaymentProvider {
 
   // Money movement. Declines throw PaymentDeclinedError.
   authorizeHold(input: AuthorizeHoldInput): Promise<HoldResult>;
-  continueHold(
-    input: { paymentId: string | null; details: unknown } & Idempotent,
-  ): Promise<HoldResult>;
+  continueHold(input: ContinueHoldInput): Promise<HoldResult>;
   /** Required when capabilities.shortfall is 'adjust_hold'. */
   adjustHold?(
     input: AdjustHoldInput,
@@ -428,7 +480,7 @@ export interface PaymentProvider {
   cancelHold(
     input: { paymentId: string | null; merchantReference: string } & Idempotent,
   ): Promise<ModificationResult<object>>;
-  refund(input: RefundInput): Promise<ModificationResult<RefundResult>>;
+  refund(input: RefundInput): Promise<RefundAnswer>;
 
   // Inbound and reconciliation
   /** Throws WebhookNotConfiguredError or WebhookSignatureError. */
@@ -439,6 +491,13 @@ export interface PaymentProvider {
   webhookAck(): WebhookAck;
   /** Required when capabilities.stateLookup. */
   getPaymentState?(paymentId: string): Promise<ProviderPaymentState>;
+  /**
+   * Looks up a charge whose answer was lost and whose idempotency key the
+   * provider no longer keeps. Absent: the provider cannot be asked.
+   */
+  findCharge?(input: FindChargeInput): Promise<FoundCharge>;
+  /** Every refund of a payment. A provider without it reports each refund by webhook. */
+  listRefunds?(paymentId: string): Promise<ProviderRefund[]>;
 
   // Webhook registration
   /**

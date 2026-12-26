@@ -1,26 +1,21 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { eq, and, inArray, isNull, sql } from 'drizzle-orm';
+import { eq, and, inArray, isNull } from 'drizzle-orm';
 import type { Redis } from 'ioredis';
-import {
-  db,
-  ocpiPartners,
-  ocpiPartnerEndpoints,
-  ocpiExternalLocations,
-  ocpiExternalTariffs,
-  ocpiCdrs,
-  ocpiSyncLog,
-} from '@evtivity/database';
+import { db, ocpiPartners, ocpiPartnerEndpoints, ocpiCdrs, ocpiSyncLog } from '@evtivity/database';
 import { createInFlightTracker, createLogger, tryParseJson, withLock } from '@evtivity/lib';
 import type { PubSubClient, Subscription } from '@evtivity/lib';
 import { drainListener, trackListenerWork } from '../lib/listener-drain.js';
 import { OcpiClient } from '../lib/ocpi-client.js';
 import { getOutboundToken } from '../lib/outbound-token.js';
 import { config } from '../lib/config.js';
+import { partnerMayUse } from '../lib/partner-roles.js';
 import { resolvePartnerVersion } from '../lib/ocpi-version.js';
 import { priceExclTax } from '../lib/ocpi-price.js';
-import { fitsOcpiString, isOcpiGeoLocation } from '../lib/ocpi-fields.js';
+import { fitsOcpiString } from '../lib/ocpi-fields.js';
+import { locationProblem } from '../lib/received-location.js';
+import { storeEach, storeReceivedLocations, storeReceivedTariffs } from './received-store.js';
 import type { OcpiLocation, OcpiTariff, OcpiCdr } from '../types/ocpi.js';
 import type { OcpiModule } from '../modules.js';
 import { announceSyncLogChange } from '../lib/pubsub.js';
@@ -78,7 +73,11 @@ function chunk<T>(arr: T[], size: number): T[][] {
   return out;
 }
 
-async function getPartnerInfo(partnerId: string): Promise<{
+/** The partner we read a module from as service provider (`partnerMayUse`). */
+async function getPartnerInfo(
+  partnerId: string,
+  module: 'locations' | 'tariffs' | 'cdrs',
+): Promise<{
   countryCode: string;
   partyId: string;
   version: string | null;
@@ -92,10 +91,15 @@ async function getPartnerInfo(partnerId: string): Promise<{
       version: ocpiPartners.version,
       allowPrivateNetwork: ocpiPartners.allowPrivateNetwork,
       allowRawToken: ocpiPartners.allowRawToken,
+      status: ocpiPartners.status,
+      approvedRoles: ocpiPartners.approvedRoles,
     })
     .from(ocpiPartners)
     .where(eq(ocpiPartners.id, partnerId))
     .limit(1);
+  if (partner != null && !partnerMayUse(partner, `emsp/${module}`)) {
+    throw new Error('The partner is not connected, or no approved role covers this module');
+  }
   return partner ?? null;
 }
 
@@ -199,39 +203,24 @@ async function runLocked(
   return result;
 }
 
-interface LocationValues {
-  partnerId: string;
-  countryCode: string;
-  partyId: string;
-  locationId: string;
-  name: string | null;
-  latitude: string;
-  longitude: string;
-  evseCount: string;
-  locationData: OcpiLocation;
-}
+const isObject = (value: unknown): boolean => value != null && typeof value === 'object';
 
-async function upsertLocationBatch(rows: LocationValues[]): Promise<void> {
-  if (rows.length === 0) return;
-  await db
-    .insert(ocpiExternalLocations)
-    .values(rows)
-    .onConflictDoUpdate({
-      target: [
-        ocpiExternalLocations.partnerId,
-        ocpiExternalLocations.countryCode,
-        ocpiExternalLocations.partyId,
-        ocpiExternalLocations.locationId,
-      ],
-      set: {
-        name: sql`excluded.name`,
-        latitude: sql`excluded.latitude`,
-        longitude: sql`excluded.longitude`,
-        evseCount: sql`excluded.evse_count`,
-        locationData: sql`excluded.location_data`,
-        updatedAt: sql`now()`,
-      },
-    });
+/** Objects stored and refused of one page, in batches. */
+async function storePage<T extends { id: string }>(
+  partnerId: string,
+  page: readonly T[],
+  store: (rows: readonly T[]) => Promise<number>,
+): Promise<{ stored: number; refused: number }> {
+  const total = { stored: 0, refused: 0 };
+  for (const batch of chunk([...page], UPSERT_CHUNK)) {
+    const { stored, refused } = await storeEach(batch, store);
+    total.stored += stored;
+    total.refused += refused.length;
+    for (const { id } of refused) {
+      logger.warn({ partnerId, id }, 'Skipping an object that cannot be stored');
+    }
+  }
+  return total;
 }
 
 async function pullLocationsInner(partnerId: string): Promise<SyncResult> {
@@ -245,7 +234,7 @@ async function pullLocationsInner(partnerId: string): Promise<SyncResult> {
     const [url, token, partner] = await Promise.all([
       getPartnerEndpoint(partnerId, 'locations', 'SENDER'),
       getPartnerToken(partnerId),
-      getPartnerInfo(partnerId),
+      getPartnerInfo(partnerId, 'locations'),
     ]);
     if (url == null) {
       throw new Error('Partner has no locations SENDER endpoint');
@@ -264,7 +253,7 @@ async function pullLocationsInner(partnerId: string): Promise<SyncResult> {
     let count = 0;
     let skipped = 0;
     await client.getPaginatedEach(url, async (page) => {
-      const valid: LocationValues[] = [];
+      const valid: OcpiLocation[] = [];
       for (const item of page) {
         // Defensive validation: a malformed partner payload missing required
         // fields would otherwise crash the whole pull. Skip and log each bad
@@ -274,9 +263,6 @@ async function pullLocationsInner(partnerId: string): Promise<SyncResult> {
           continue;
         }
         const candidate = item as Record<string, unknown>;
-        const coords = candidate['coordinates'] as
-          | { latitude?: unknown; longitude?: unknown }
-          | undefined;
         // Fields checked against the column sizes and the OCPI GeoLocation
         // format (8.4.16), so one bad row is skipped instead of failing the
         // page's insert or the portal geo search.
@@ -284,8 +270,7 @@ async function pullLocationsInner(partnerId: string): Promise<SyncResult> {
           !fitsOcpiString(candidate['id'], 36) ||
           !fitsOcpiString(candidate['country_code'], 2) ||
           !fitsOcpiString(candidate['party_id'], 3) ||
-          (candidate['name'] != null && !fitsOcpiString(candidate['name'], 255)) ||
-          !isOcpiGeoLocation(coords)
+          locationProblem(candidate, isObject) != null
         ) {
           logger.warn(
             { partnerId, locationId: candidate['id'] },
@@ -294,24 +279,14 @@ async function pullLocationsInner(partnerId: string): Promise<SyncResult> {
           skipped++;
           continue;
         }
-        const location = candidate as unknown as OcpiLocation;
-        valid.push({
-          partnerId,
-          countryCode: location.country_code,
-          partyId: location.party_id,
-          locationId: location.id,
-          name: location.name ?? null,
-          latitude: location.coordinates.latitude,
-          longitude: location.coordinates.longitude,
-          evseCount: String(Array.isArray(location.evses) ? location.evses.length : 0),
-          locationData: location,
-        });
+        valid.push(candidate as unknown as OcpiLocation);
       }
-      const unique = dedupeByKey(valid, (r) => `${r.countryCode}|${r.partyId}|${r.locationId}`);
-      for (const batch of chunk(unique, UPSERT_CHUNK)) {
-        await upsertLocationBatch(batch);
-        count += batch.length;
-      }
+      const unique = dedupeByKey(valid, (l) => `${l.country_code}|${l.party_id}|${l.id}`);
+      const result = await storePage(partnerId, unique, (rows) =>
+        storeReceivedLocations(partnerId, rows),
+      );
+      count += result.stored;
+      skipped += result.refused;
     });
 
     if (skipped > 0) {
@@ -331,35 +306,6 @@ export async function pullLocations(partnerId: string, lockRedis?: Redis): Promi
   return runLocked(lockRedis, partnerId, 'locations', () => pullLocationsInner(partnerId));
 }
 
-interface TariffValues {
-  partnerId: string;
-  countryCode: string;
-  partyId: string;
-  tariffId: string;
-  currency: string;
-  tariffData: OcpiTariff;
-}
-
-async function upsertTariffBatch(rows: TariffValues[]): Promise<void> {
-  if (rows.length === 0) return;
-  await db
-    .insert(ocpiExternalTariffs)
-    .values(rows)
-    .onConflictDoUpdate({
-      target: [
-        ocpiExternalTariffs.partnerId,
-        ocpiExternalTariffs.countryCode,
-        ocpiExternalTariffs.partyId,
-        ocpiExternalTariffs.tariffId,
-      ],
-      set: {
-        currency: sql`excluded.currency`,
-        tariffData: sql`excluded.tariff_data`,
-        updatedAt: sql`now()`,
-      },
-    });
-}
-
 async function pullTariffsInner(partnerId: string): Promise<SyncResult> {
   logger.info({ partnerId }, 'Pulling tariffs from partner');
   await logSync(partnerId, 'tariffs', 'pull_full', 'started', 0);
@@ -368,7 +314,7 @@ async function pullTariffsInner(partnerId: string): Promise<SyncResult> {
     const [url, token, partner] = await Promise.all([
       getPartnerEndpoint(partnerId, 'tariffs', 'SENDER'),
       getPartnerToken(partnerId),
-      getPartnerInfo(partnerId),
+      getPartnerInfo(partnerId, 'tariffs'),
     ]);
     if (url == null) {
       throw new Error('Partner has no tariffs SENDER endpoint');
@@ -385,7 +331,7 @@ async function pullTariffsInner(partnerId: string): Promise<SyncResult> {
     let count = 0;
     let skipped = 0;
     await client.getPaginatedEach(url, async (page) => {
-      const valid: TariffValues[] = [];
+      const valid: OcpiTariff[] = [];
       for (const item of page) {
         if (item == null || typeof item !== 'object') {
           skipped++;
@@ -405,21 +351,14 @@ async function pullTariffsInner(partnerId: string): Promise<SyncResult> {
           skipped++;
           continue;
         }
-        const tariff = candidate as unknown as OcpiTariff;
-        valid.push({
-          partnerId,
-          countryCode: tariff.country_code,
-          partyId: tariff.party_id,
-          tariffId: tariff.id,
-          currency: tariff.currency,
-          tariffData: tariff,
-        });
+        valid.push(candidate as unknown as OcpiTariff);
       }
-      const unique = dedupeByKey(valid, (r) => `${r.countryCode}|${r.partyId}|${r.tariffId}`);
-      for (const batch of chunk(unique, UPSERT_CHUNK)) {
-        await upsertTariffBatch(batch);
-        count += batch.length;
-      }
+      const unique = dedupeByKey(valid, (t) => `${t.country_code}|${t.party_id}|${t.id}`);
+      const result = await storePage(partnerId, unique, (rows) =>
+        storeReceivedTariffs(partnerId, rows),
+      );
+      count += result.stored;
+      skipped += result.refused;
     });
 
     if (skipped > 0) {
@@ -458,7 +397,7 @@ async function pullCdrsInner(partnerId: string): Promise<SyncResult> {
     const [url, token, partner] = await Promise.all([
       getPartnerEndpoint(partnerId, 'cdrs', 'SENDER'),
       getPartnerToken(partnerId),
-      getPartnerInfo(partnerId),
+      getPartnerInfo(partnerId, 'cdrs'),
     ]);
     if (url == null) {
       throw new Error('Partner has no cdrs SENDER endpoint');
@@ -542,15 +481,22 @@ async function pullCdrsInner(partnerId: string): Promise<SyncResult> {
         return true;
       });
       for (const batch of chunk(fresh, UPSERT_CHUNK)) {
-        const inserted = await db
-          .insert(ocpiCdrs)
-          .values(batch)
-          .onConflictDoNothing({
-            target: [ocpiCdrs.partnerId, ocpiCdrs.ocpiCdrId],
-            where: isNull(ocpiCdrs.chargingSessionId),
-          })
-          .returning({ id: ocpiCdrs.id });
-        count += inserted.length;
+        const { stored, refused } = await storeEach(batch, async (rows) => {
+          const inserted = await db
+            .insert(ocpiCdrs)
+            .values([...rows])
+            .onConflictDoNothing({
+              target: [ocpiCdrs.partnerId, ocpiCdrs.ocpiCdrId],
+              where: isNull(ocpiCdrs.chargingSessionId),
+            })
+            .returning({ id: ocpiCdrs.id });
+          return inserted.length;
+        });
+        count += stored;
+        skipped += refused.length;
+        for (const { ocpiCdrId } of refused) {
+          logger.warn({ partnerId, cdrId: ocpiCdrId }, 'Skipping a CDR that cannot be stored');
+        }
       }
     });
 

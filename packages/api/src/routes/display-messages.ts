@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance } from 'fastify';
@@ -464,15 +464,13 @@ export function displayMessageRoutes(app: FastifyInstance): void {
       });
 
       const clearAudit = {
-        before: {
-          messageId: message.id,
-          ocppMessageId: message.ocppMessageId,
-          status: message.status,
-        },
+        before: { status: message.status },
+        facts: { messageId: message.id, ocppMessageId: message.ocppMessageId },
       };
       if (result.queued === true) {
         await auditStationChange(request, stationId, 'display_message_cleared', {
           ...clearAudit,
+          after: { status: message.status },
           notes: 'ClearDisplayMessage (queued (station offline))',
         });
         await reply
@@ -505,7 +503,7 @@ export function displayMessageRoutes(app: FastifyInstance): void {
         .where(eq(displayMessages.id, id));
       await auditStationChange(request, stationId, 'display_message_cleared', {
         ...clearAudit,
-        after: { messageId: message.id, status: 'cleared' },
+        after: { status: 'cleared' },
         notes: 'ClearDisplayMessage (Accepted)',
       });
 

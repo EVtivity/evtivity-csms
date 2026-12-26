@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
@@ -26,6 +26,8 @@ interface ConfirmDialogProps {
   onConfirm: (() => boolean) | (() => void);
   variant?: 'destructive' | 'default';
   cancelLabel?: string;
+  /** A second way to answer, between Cancel and the confirm button ("Open Their Version"). */
+  alternative?: { label: string; onClick: () => void } | undefined;
   isPending?: boolean;
   /** Puts the children in a form whose submit is the confirm button, so Enter in a field confirms. */
   asForm?: boolean;
@@ -42,6 +44,7 @@ export function ConfirmDialog({
   onConfirm,
   variant = 'destructive',
   cancelLabel,
+  alternative,
   isPending = false,
   asForm = false,
   children,
@@ -61,7 +64,10 @@ export function ConfirmDialog({
         <DialogDescription>{description}</DialogDescription>
         {children}
       </DialogBody>
-      <DialogFooter className="flex-col-reverse md:flex-row">
+      <DialogFooter
+        // Three long answers do not fit in one row: they wrap instead of leaving the dialog.
+        className="flex-col-reverse md:flex-row md:flex-wrap"
+      >
         <Button
           type="button"
           variant="outline"
@@ -73,6 +79,20 @@ export function ConfirmDialog({
           <X className="h-4 w-4" />
           {cancelLabel ?? t('common.cancel')}
         </Button>
+        {alternative != null && (
+          <Button
+            type="button"
+            variant="outline"
+            disabled={isPending}
+            className="w-full md:w-auto"
+            onClick={() => {
+              alternative.onClick();
+              onOpenChange(false);
+            }}
+          >
+            {alternative.label}
+          </Button>
+        )}
         <Button
           type={asForm ? 'submit' : 'button'}
           variant={variant}

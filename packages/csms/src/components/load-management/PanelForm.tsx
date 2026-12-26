@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState, useEffect, useMemo } from 'react';
@@ -39,6 +39,7 @@ import {
 } from './load-management-types';
 import { FormulaLabel } from './FormulaLabel';
 import { panelCapacityFormula, safetyMarginHint } from './infrastructure-formulas';
+import { safetyMarginError } from './safety-margin';
 import { ContinuousLoadField } from './ContinuousLoadField';
 import {
   continuousLoadError,
@@ -239,9 +240,8 @@ export function PanelForm({
     }
     const percentError = continuousLoadError(continuousPercent, t);
     if (percentError != null) errors.continuousLoadPercent = percentError;
-    const margin = Number(safetyMarginKw);
-    if (safetyMarginKw.trim() === '') errors.safetyMarginKw = t('validation.required');
-    else if (!Number.isFinite(margin)) errors.safetyMarginKw = t('validation.invalidNumber');
+    const marginError = safetyMarginError(t, safetyMarginKw, maxContinuousKw);
+    if (marginError != null) errors.safetyMarginKw = marginError;
     const ratio = Number(oversubscriptionRatio);
     if (oversubscriptionRatio.trim() === '') {
       errors.oversubscriptionRatio = t('validation.required');
@@ -368,28 +368,25 @@ export function PanelForm({
                   <option value={3}>3</option>
                 </Select>
               </FormField>
-              <div className="grid gap-2">
-                <FieldLabel
-                  htmlFor="safety-margin"
-                  label={t('loadManagement.safetyMargin')}
-                  hint={safetyMarginHint(
-                    t,
-                    'panel',
-                    isEdit
-                      ? { usableKw: maxContinuousKw, marginKw: Number(safetyMarginKw), phases }
-                      : null,
-                  )}
-                />
+              <FormField
+                id="safety-margin"
+                label={t('loadManagement.safetyMargin')}
+                tip={safetyMarginHint(
+                  t,
+                  'panel',
+                  isEdit
+                    ? { usableKw: maxContinuousKw, marginKw: Number(safetyMarginKw), phases }
+                    : null,
+                )}
+                error={hasSubmitted ? errors.safetyMarginKw : undefined}
+              >
                 <DecimalInput
                   id="safety-margin"
                   value={safetyMarginKw}
                   onChange={setSafetyMarginKw}
                   invalid={hasSubmitted && errors.safetyMarginKw != null}
                 />
-                {hasSubmitted && errors.safetyMarginKw && (
-                  <FieldError>{errors.safetyMarginKw}</FieldError>
-                )}
-              </div>
+              </FormField>
             </div>
 
             {showPhaseConnections && (
@@ -443,22 +440,19 @@ export function PanelForm({
               </Select>
             </div>
 
-            <div className="grid gap-2">
-              <FieldLabel
-                htmlFor="oversubscription-ratio"
-                label={t('loadManagement.oversubscriptionRatio')}
-                hint={t('loadManagement.oversubscriptionWarning')}
-              />
+            <FormField
+              id="oversubscription-ratio"
+              label={t('loadManagement.oversubscriptionRatio')}
+              tip={t('loadManagement.oversubscriptionWarning')}
+              error={hasSubmitted ? errors.oversubscriptionRatio : undefined}
+            >
               <DecimalInput
                 id="oversubscription-ratio"
                 value={oversubscriptionRatio}
                 onChange={setOversubscriptionRatio}
                 invalid={hasSubmitted && errors.oversubscriptionRatio != null}
               />
-              {hasSubmitted && errors.oversubscriptionRatio && (
-                <FieldError>{errors.oversubscriptionRatio}</FieldError>
-              )}
-            </div>
+            </FormField>
 
             <div className="rounded-md bg-muted p-3">
               <p className="text-sm text-muted-foreground">

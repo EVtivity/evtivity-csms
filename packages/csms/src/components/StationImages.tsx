@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState, useEffect, useRef, useCallback } from 'react';
@@ -50,6 +50,8 @@ interface StationImagesProps {
 }
 
 /** Raster images only: the API refuses SVG and re-encodes every upload. */
+/** The station image limit of the API (10 MB). */
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const STATION_IMAGE_ACCEPT = 'image/png,image/jpeg,image/webp';
 
 export function StationImages({ stationId }: StationImagesProps): React.JSX.Element {
@@ -149,6 +151,7 @@ export function StationImages({ stationId }: StationImagesProps): React.JSX.Elem
   }, [queryClient, queryKey]);
 
   const updateMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: ({ imageId, body }: { imageId: number; body: Record<string, unknown> }) =>
       api.patch(`/v1/stations/${stationId}/images/${String(imageId)}`, body),
     onSuccess: () => {
@@ -157,6 +160,7 @@ export function StationImages({ stationId }: StationImagesProps): React.JSX.Elem
   });
 
   const deleteMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: (imageId: number) =>
       api.delete(`/v1/stations/${stationId}/images/${String(imageId)}`),
     onSuccess: () => {
@@ -166,6 +170,7 @@ export function StationImages({ stationId }: StationImagesProps): React.JSX.Elem
   });
 
   const setMainMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: (imageId: number) =>
       api.post(`/v1/stations/${stationId}/images/${String(imageId)}/set-main`, {}),
     onSuccess: () => {
@@ -173,7 +178,21 @@ export function StationImages({ stationId }: StationImagesProps): React.JSX.Elem
     },
   });
 
+  // A first look before the upload; the API checks the content.
+  function isStationImage(file: File): boolean {
+    return STATION_IMAGE_ACCEPT.split(',').includes(file.type) && file.size <= MAX_IMAGE_BYTES;
+  }
+
   async function handleUpload(files: FileList): Promise<void> {
+    if (![...files].every(isStationImage)) {
+      toast({
+        title: t('stations.uploadFailed'),
+        description: t('stations.imageFormats'),
+        variant: 'destructive',
+      });
+      if (fileInputRef.current != null) fileInputRef.current.value = '';
+      return;
+    }
     setUploading(true);
     try {
       for (let i = 0; i < files.length; i++) {
@@ -314,7 +333,7 @@ export function StationImages({ stationId }: StationImagesProps): React.JSX.Elem
         <EmptyState
           icon={ImageIcon}
           title={t('stations.noImages')}
-          description={t('stations.noImagesDescription')}
+          description={`${t('stations.noImagesDescription')} ${t('stations.imageFormats')}`}
           action={
             <UploadButton
               access="stations:write"
@@ -348,6 +367,7 @@ export function StationImages({ stationId }: StationImagesProps): React.JSX.Elem
   return (
     <TabPanel
       title={t('stations.images')}
+      description={t('stations.imageFormats')}
       bodyClassName="grid gap-6"
       actions={
         <div className="flex items-center gap-2">

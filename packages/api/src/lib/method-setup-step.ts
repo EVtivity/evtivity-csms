@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyReply } from 'fastify';
@@ -105,6 +105,7 @@ export function setupStepResponses(methodItem: ZodType): Record<number, unknown>
         ERROR_CODES.PAYMENT_FAILED,
         ERROR_CODES.VALIDATION_ERROR,
         ERROR_CODES.PAYMENT_PROVIDER_NOT_CONFIGURED,
+        ERROR_CODES.PAYMENT_SETUP_FAILED,
       ],
     ),
     403: errorWith('Card of another customer', [ERROR_CODES.FORBIDDEN]),
@@ -144,13 +145,13 @@ export async function sendSetupStepOutcome(
     case 'provider_mismatch':
       await reply.status(400).send({
         error: 'The card setup was started with another payment provider; start it again',
-        code: ERROR_CODES.PAYMENT_PROVIDER_NOT_CONFIGURED,
+        code: ERROR_CODES.PAYMENT_SETUP_FAILED,
       });
       return;
     case 'not_initialized':
       await reply.status(400).send({
         error: 'Payment setup not initialized',
-        code: ERROR_CODES.PAYMENT_PROVIDER_NOT_CONFIGURED,
+        code: ERROR_CODES.PAYMENT_SETUP_FAILED,
       });
       return;
     case 'forbidden':

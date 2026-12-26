@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import * as React from 'react';
@@ -22,7 +22,7 @@ export function AuthCardHeader({
     <CardHeader className="text-center">
       <h2 className="text-2xl font-semibold">{title}</h2>
       {subtitle != null && subtitle !== false && (
-        <p className="text-sm text-muted-foreground">{subtitle}</p>
+        <p className="text-sm text-muted-foreground wrap-anywhere">{subtitle}</p>
       )}
       {children}
     </CardHeader>

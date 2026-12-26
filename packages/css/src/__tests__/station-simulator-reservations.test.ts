@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
@@ -414,3 +414,93 @@ describe('reservationReply (forced ReserveNow answer)', () => {
 function TWO_EVSES_OPTS(): HarnessOptions {
   return { config: TWO_EVSES };
 }
+
+describe('a reservation without an EVSE is used at any EVSE (H03.FR.03, 1.6 connectorId 0)', () => {
+  const statusesOf = (h: Harness, evseId: number, evseKey: string): unknown[] =>
+    h
+      .sent('StatusNotification')
+      .filter((p) => p[evseKey] === evseId)
+      .map((p) => p['connectorStatus'] ?? p['status']);
+
+  it('2.1: frees the EVSE kept for the driver and reports the reservation with the start', async () => {
+    const h = await makeHarness(TWO_EVSES_OPTS());
+    await h.invoke('ReserveNow', {
+      id: 71,
+      idToken: { idToken: 'HOLDER', type: 'ISO14443' },
+      expiryDateTime: inOneHour(),
+    });
+    expect(statusOf(h, 1)).toBe('Reserved');
+
+    await h.sim.plugIn(2);
+    await h.sim.authorize(2, 'HOLDER');
+
+    expect(reservations(h).size).toBe(0);
+    expect(statusOf(h, 1)).toBe('Available');
+    expect(statusesOf(h, 1, 'evseId').at(-1)).toBe('Available');
+    const started = h.sent('TransactionEvent').find((p) => p['eventType'] === 'Started');
+    expect(started).toMatchObject({ evse: { id: 2 }, reservationId: 71 });
+    // The expiry of the used reservation reports nothing any more.
+    await vi.advanceTimersByTimeAsync(3_700_000);
+    expect(h.sent('ReservationStatusUpdate')).toEqual([]);
+  });
+
+  it('1.6: frees the connector kept for the driver and sends the reservation id', async () => {
+    const h = await makeHarness({ ...TWO_EVSES_OPTS(), protocol: 'ocpp1.6' });
+    await h.invoke('ReserveNow', {
+      reservationId: 72,
+      connectorId: 0,
+      idTag: 'HOLDER',
+      expiryDate: inOneHour(),
+    });
+    expect(statusOf(h, 1)).toBe('Reserved');
+
+    await h.sim.plugIn(2);
+    await h.sim.startCharging(2, 'HOLDER');
+
+    expect(reservations(h).size).toBe(0);
+    expect(statusOf(h, 1)).toBe('Available');
+    expect(h.sent('StartTransaction')[0]).toMatchObject({ connectorId: 2, reservationId: 72 });
+  });
+
+  it('keeps a reservation for one EVSE when its driver charges at another', async () => {
+    const h = await makeHarness(TWO_EVSES_OPTS());
+    await h.invoke('ReserveNow', {
+      id: 73,
+      evseId: 1,
+      idToken: { idToken: 'HOLDER', type: 'ISO14443' },
+      expiryDateTime: inOneHour(),
+    });
+    await h.sim.plugIn(2);
+    await h.sim.authorize(2, 'HOLDER');
+    expect(reservations(h).has(73)).toBe(true);
+    expect(statusOf(h, 1)).toBe('Reserved');
+  });
+
+  it('keeps a reservation for a connector type when its driver charges at another type', async () => {
+    const h = await makeHarness(TWO_EVSES_OPTS());
+    await h.invoke('ReserveNow', {
+      id: 74,
+      connectorType: 'cCCS2',
+      idToken: { idToken: 'HOLDER', type: 'ISO14443' },
+      expiryDateTime: inOneHour(),
+    });
+    await h.sim.plugIn(1);
+    await h.sim.authorize(1, 'HOLDER');
+    expect(reservations(h).has(74)).toBe(true);
+  });
+
+  it('never reports a reservation used at an authorize with the start of another token', async () => {
+    const h = await makeHarness(TWO_EVSES_OPTS());
+    await h.invoke('ReserveNow', {
+      id: 75,
+      evseId: 1,
+      idToken: { idToken: 'HOLDER', type: 'ISO14443' },
+      expiryDateTime: inOneHour(),
+    });
+    await h.sim.authorize(1, 'HOLDER');
+    await h.sim.startCharging(1, 'OTHER');
+    const started = h.sent('TransactionEvent').find((p) => p['eventType'] === 'Started');
+    expect(started).toBeDefined();
+    expect(started).not.toHaveProperty('reservationId');
+  });
+});

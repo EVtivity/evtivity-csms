@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -53,12 +53,18 @@ function makeChain() {
   return chain;
 }
 
-const { announceAuditChange } = vi.hoisted(() => ({ announceAuditChange: vi.fn() }));
+const { announceAuditChange, applyLimitsToRunningSessions, lockCardFleets } = vi.hoisted(() => ({
+  announceAuditChange: vi.fn(),
+  applyLimitsToRunningSessions: vi.fn(() => Promise.resolve([])),
+  lockCardFleets: vi.fn(),
+}));
 vi.mock('@evtivity/database', async () => ({
   // The real SQLSTATE readers, so the mocked errors map as in production.
   ...(await vi.importActual<Record<string, unknown>>('../../../database/src/lib/pg-errors.js')),
   currentAuditViaAi: () => undefined,
   announceAuditChange,
+  applyLimitsToRunningSessions,
+  lockCardFleets,
   isDriverRfidSelfServiceEnabled: vi.fn(async () => true),
   isFleetEnabled: vi.fn(async () => true),
   db: {
@@ -478,7 +484,7 @@ describe('createToken', () => {
       expect.objectContaining({
         idToken: 'DRIVER_TOKEN',
         tokenType: 'ISO14443',
-        addedBy: 'operator',
+        addedBy: expect.objectContaining({ actor: 'operator' }),
       }),
       ALL_TEMPLATES_DIRS,
       expect.anything(),
@@ -520,7 +526,7 @@ describe('createToken', () => {
       expect.anything(),
       'token.Reactivated',
       'drv_1',
-      expect.objectContaining({ reactivatedBy: 'you' }),
+      expect.objectContaining({ reactivatedBy: expect.objectContaining({ actor: 'driver' }) }),
       ALL_TEMPLATES_DIRS,
       expect.anything(),
     );
@@ -945,7 +951,9 @@ describe('updateToken', () => {
       expect.anything(),
       'token.Reactivated',
       'drv_1',
-      expect.objectContaining({ reactivatedBy: 'operator' }),
+      expect.objectContaining({
+        reactivatedBy: expect.objectContaining({ actor: 'operator' }),
+      }),
       ALL_TEMPLATES_DIRS,
       expect.anything(),
     );
@@ -1104,7 +1112,9 @@ describe('bulkSetActive', () => {
       expect.anything(),
       'token.Reactivated',
       'drv_1',
-      expect.objectContaining({ reactivatedBy: 'operator' }),
+      expect.objectContaining({
+        reactivatedBy: expect.objectContaining({ actor: 'operator' }),
+      }),
       ALL_TEMPLATES_DIRS,
       expect.anything(),
     );
@@ -2217,11 +2227,17 @@ describe('fleet RFID cards', () => {
 
     it('sets the monthly limit of a fleet card through the fleet routes', async () => {
       const captured = captureTx();
-      setupDbResults([card], [{ ...card, id: 'dtk_1', monthlyLimitCents: 5_000 }]);
+      // The locked card, its charge sites, the updated row.
+      setupDbResults([card], [], [{ ...card, id: 'dtk_1', monthlyLimitCents: 5_000 }]);
       await updateToken('dtk_1', { monthlyLimitCents: 5_000 }, operator, fleetUserScope);
       expect(captured.set).toHaveBeenCalledWith(
         expect.objectContaining({ monthlyLimitCents: 5_000 }),
       );
+      // Its running sessions are held to it, under the fleet lock.
+      expect(lockCardFleets).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'dtk_1', null);
+      expect(applyLimitsToRunningSessions).toHaveBeenCalledExactlyOnceWith(expect.anything(), [
+        { kind: 'card_spend', tokenId: 'dtk_1', cents: 5_000 },
+      ]);
     });
 
     it('drops the monthly limit of a card moved out of its fleet', async () => {
@@ -2316,7 +2332,10 @@ describe('fleet RFID cards', () => {
         expect.anything(),
         'token.FleetCardAssigned',
         'drv_2',
-        expect.objectContaining({ idToken: card.idToken, fleetName: expect.any(String) }),
+        expect.objectContaining({
+          idToken: card.idToken,
+          fleetName: expect.any(String),
+        }),
         expect.anything(),
         expect.anything(),
       );

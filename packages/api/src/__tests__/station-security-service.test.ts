@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -621,7 +621,7 @@ describe('changeSecurityProfile', () => {
       await expect(changeSecurityProfile('sta_1', 2, undefined, ctx)).rejects.toMatchObject({
         code: 'STATION_SECURITY_CHANGE_REJECTED',
       });
-      expect(updates.some((u) => u['pendingSecurityProfile'] === 2)).toBe(false);
+      expect(updates.at(-1)).toMatchObject({ pendingSecurityProfile: null });
       expect(actions()).not.toContain('Reset');
     });
 
@@ -674,6 +674,103 @@ describe('changeSecurityProfile', () => {
       expect(sendMock.mock.calls[2]?.[2]).toEqual({ type: 'Immediate' });
       expect(updates.at(-1)).toMatchObject({ pendingSecurityProfile: 1 });
     });
+  });
+});
+
+describe('the station may switch at any moment after it heard of the new profile', () => {
+  const CURRENT = { commandId: 'c', response: { getVariableResult: [] } };
+
+  /** Answers every command, and notes which profile was pending when it was sent. */
+  function watch(replies: Record<string, unknown>): Record<string, unknown> {
+    const pendingAt: Record<string, unknown> = {};
+    sendMock.mockImplementation((_id: string, action: string, payload: Record<string, unknown>) => {
+      const items = (payload['getVariableData'] ?? payload['setVariableData']) as
+        | { variable: { name: string } }[]
+        | undefined;
+      const name = `${action} ${items?.[0]?.variable.name ?? ''}`.trim();
+      const pending = updates.filter((u) => 'pendingSecurityProfile' in u).at(-1);
+      pendingAt[name] = pending?.['pendingSecurityProfile'];
+      if (name in replies) return Promise.resolve(replies[name]);
+      if (action === 'GetVariables') {
+        const values: Record<string, string> = {
+          NetworkConfigurationPriority: '1',
+          OcppCsmsUrl: 'wss://csms.example.com',
+        };
+        return Promise.resolve({
+          ...CURRENT,
+          response: {
+            getVariableResult: items?.map((item) => ({
+              ...item,
+              attributeStatus: 'Accepted',
+              attributeValue: values[item.variable.name] ?? '',
+            })),
+          },
+        });
+      }
+      return Promise.resolve(
+        action === 'SetVariables' ? accepted : { commandId: 'c', response: { status: 'Accepted' } },
+      );
+    });
+    return pendingAt;
+  }
+
+  const SWITCH = {
+    'ocpp1.6': 'SetVariables SecurityProfile',
+    'ocpp2.1': 'SetVariables NetworkConfigurationPriority',
+  };
+  const PROTOCOLS = ['ocpp1.6', 'ocpp2.1'] as const;
+
+  it.each(PROTOCOLS)('accepts the new profile before the station can use it (%s)', async (p) => {
+    setStation({ ocppProtocol: p, securityProfile: 2 });
+    const pendingAt = watch({});
+    await expect(changeSecurityProfile('sta_1', 3, undefined, ctx)).resolves.toEqual({
+      status: 'pending',
+    });
+    // OCPP 1.6 A05.FR.06: the station disconnects on this command and connects with profile 3.
+    expect(pendingAt[SWITCH[p]]).toBe(3);
+    expect(pendingAt['Reset']).toBe(3);
+  });
+
+  it.each(PROTOCOLS)('takes it back when the station refuses the profile (%s)', async (p) => {
+    setStation({ ocppProtocol: p, securityProfile: 2 });
+    watch({ [SWITCH[p]]: { commandId: 'c', response: { status: 'Rejected' } } });
+    await expect(changeSecurityProfile('sta_1', 3, undefined, ctx)).rejects.toMatchObject({
+      code: 'STATION_SECURITY_CHANGE_REJECTED',
+    });
+    expect(updates.at(-1)).toMatchObject({ pendingSecurityProfile: null });
+  });
+
+  it.each(PROTOCOLS)('keeps it when an earlier upgrade may have arrived (%s)', async (p) => {
+    // A05.FR.01: a station refuses the value it has already.
+    setStation({ ocppProtocol: p, securityProfile: 2, pendingSecurityProfile: 3 });
+    watch({ [SWITCH[p]]: { commandId: 'c', response: { status: 'Rejected' } } });
+    await expect(changeSecurityProfile('sta_1', 3, undefined, ctx)).rejects.toThrow();
+    expect(updates.at(-1)).toMatchObject({ pendingSecurityProfile: 3 });
+  });
+
+  it.each(PROTOCOLS)('keeps it when the answer or the reset is missing (%s)', async (p) => {
+    for (const name of [SWITCH[p], 'Reset']) {
+      setStation({ ocppProtocol: p, securityProfile: 2 });
+      updates.length = 0;
+      watch({ [name]: { commandId: 'c', error: 'No response within 35s', timedOut: true } });
+      await expect(changeSecurityProfile('sta_1', 3, undefined, ctx)).rejects.toMatchObject({
+        code: 'OCPP_COMMAND_FAILED',
+      });
+      expect(updates.at(-1)).toMatchObject({ pendingSecurityProfile: 3 });
+    }
+  });
+
+  it('stores the first password before the station uses it', async () => {
+    setStation({ ocppProtocol: 'ocpp1.6', securityProfile: 0, basicAuthPasswordHash: null });
+    let stored = false;
+    watch({});
+    const answer = sendMock.getMockImplementation();
+    sendMock.mockImplementation((id: string, action: string, payload: object) => {
+      if (JSON.stringify(payload).includes('"SecurityProfile"')) stored = hashUpdates().length > 0;
+      return answer?.(id, action, payload) as unknown;
+    });
+    await changeSecurityProfile('sta_1', 1, PW, ctx);
+    expect(stored).toBe(true);
   });
 });
 

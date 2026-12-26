@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 /** A row of `GET /v1/local-controllers`. */
@@ -13,7 +13,7 @@ export interface LocalController {
   lastHeartbeat: string | null;
   firmwareVersion: string | null;
   versionCompatible: boolean;
-  compatibleRange: string;
+  minimumVersion: string;
   memberCount: number;
   createdAt: string;
 }
@@ -25,6 +25,8 @@ export interface LocalControllerMember {
   ocppProtocol: string | null;
   securityProfile: number;
   circuitId: string | null;
+  /** It reports no highest stack level: the controller counts it at its full power. */
+  stackLevelUnknown?: boolean;
 }
 
 export interface LocalControllerHeldEntry {
@@ -57,6 +59,16 @@ export interface LocalControllerDetail extends LocalController {
   otherCertificateEnabled: boolean;
   /** evtivity: runs the EVtivity extension; standard: an OCA controller without it; null: not known yet. */
   extension: 'evtivity' | 'standard' | null;
+  /** image: a container; native: a package on the host; null: not reported, counts as image. */
+  installKind: 'image' | 'native' | null;
+  platform: string | null;
+  /** The installed package (native): its updater and keys change only with a package. */
+  packageVersion: string | null;
+  setupCodeExpiresAt: string | null;
+  /** Why no setup code can be made; null when it can. */
+  setupProblem: 'securityProfile' | 'stationUrl' | 'rootCa' | null;
+  /** The controller release that goes with this CSMS. */
+  releaseVersion: string;
   reportedAt: string | null;
   memberListCurrent: boolean;
   memberListAcceptedAt: string | null;

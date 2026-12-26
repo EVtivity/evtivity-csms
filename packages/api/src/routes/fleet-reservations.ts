@@ -1,11 +1,18 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyBaseLogger, FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { eq, and, count, inArray } from 'drizzle-orm';
+import { and, asc, count, eq, inArray, ne, or, sql } from 'drizzle-orm';
 import { db } from '@evtivity/database';
-import { reservations, chargingStations, fleetReservations, fleets } from '@evtivity/database';
+import {
+  reservations,
+  chargingStations,
+  evses,
+  fleetReservations,
+  fleets,
+  sites,
+} from '@evtivity/database';
 import { AppError } from '@evtivity/lib';
 import { zodSchema } from '../lib/zod-schema.js';
 import {
@@ -65,6 +72,20 @@ const fleetReservationListItem = z
       .int()
       .min(0)
       .describe('Number of individual reservations under this fleet reservation'),
+    movedSlots: z
+      .array(
+        z.object({
+          id: z.string().describe('Reservation identifier'),
+          stationOcppId: z.string().describe('OCPP station identifier'),
+          evseId: z.number().int().nullable().describe('EVSE ID, or null for the whole station'),
+          siteTimezone: z.string().nullable().describe('IANA time zone of the site'),
+          startsAt: z.coerce.date().nullable().describe('Start of this reservation'),
+          expiresAt: z.coerce.date().describe('End of this reservation'),
+        }),
+      )
+      .describe(
+        'Reservations of the booking whose own times differ from it, because one was moved by itself. Without the cancelled ones.',
+      ),
   })
   .loose();
 
@@ -136,8 +157,6 @@ async function cancelUndispatchedSlot(
       reservationDbId: row.id,
       siteId: station.siteId,
       driverId: row.driverId,
-      startsAt: row.startsAt ?? row.createdAt,
-      createdAt: row.createdAt,
       actor: 'system',
       reason: 'system_cleanup',
       auditAction: 'station_rejected',
@@ -600,7 +619,59 @@ export function fleetReservationRoutes(app: FastifyInstance): void {
         db.select({ count: count() }).from(fleetReservations).where(where),
       ]);
 
-      return { data, total: totalResult[0]?.count ?? 0 };
+      const movedSlots =
+        data.length === 0
+          ? []
+          : await db
+              .select({
+                bookingId: reservations.fleetReservationId,
+                id: reservations.id,
+                stationOcppId: chargingStations.stationId,
+                evseId: evses.evseId,
+                siteTimezone: sites.timezone,
+                startsAt: reservations.startsAt,
+                expiresAt: reservations.expiresAt,
+              })
+              .from(reservations)
+              .innerJoin(
+                fleetReservations,
+                eq(reservations.fleetReservationId, fleetReservations.id),
+              )
+              .innerJoin(chargingStations, eq(reservations.stationId, chargingStations.id))
+              .leftJoin(sites, eq(chargingStations.siteId, sites.id))
+              .leftJoin(evses, eq(reservations.evseId, evses.id))
+              .where(
+                and(
+                  inArray(
+                    fleetReservations.id,
+                    data.map((r) => r.id),
+                  ),
+                  ne(reservations.status, 'cancelled'),
+                  or(
+                    sql`${reservations.startsAt} IS DISTINCT FROM ${fleetReservations.startsAt}`,
+                    ne(reservations.expiresAt, fleetReservations.expiresAt),
+                  ),
+                  siteIds == null ? undefined : inArray(chargingStations.siteId, siteIds),
+                ),
+              )
+              .orderBy(asc(chargingStations.stationId), asc(reservations.id));
+
+      return {
+        data: data.map((booking) => ({
+          ...booking,
+          movedSlots: movedSlots
+            .filter((slot) => slot.bookingId === booking.id)
+            .map((slot) => ({
+              id: slot.id,
+              stationOcppId: slot.stationOcppId,
+              evseId: slot.evseId,
+              siteTimezone: slot.siteTimezone,
+              startsAt: slot.startsAt,
+              expiresAt: slot.expiresAt,
+            })),
+        })),
+        total: totalResult[0]?.count ?? 0,
+      };
     },
   );
 
@@ -708,8 +779,6 @@ export function fleetReservationRoutes(app: FastifyInstance): void {
             reservationDbId: reservation.id,
             siteId: reservation.siteId,
             driverId: reservation.driverId,
-            startsAt: reservation.startsAt ?? reservation.createdAt,
-            createdAt: reservation.createdAt,
             actor: 'operator',
             actorUserId: userId,
             reason: 'operator_manual',

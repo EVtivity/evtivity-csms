@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import * as React from 'react';
@@ -15,7 +15,7 @@ export interface ConfirmToggleProps extends ToggleProps {
 
 /**
  * The settings switch: turning it on applies at once, turning it off asks
- * first (owner decision 2026-10-27). Confirm calls `onCheckedChange(false)`
+ * first. Confirm calls `onCheckedChange(false)`
  * exactly as the plain `Toggle` would, so a switch that saves on change still
  * saves and one inside a form still only marks the form changed. Cancel keeps
  * it on, and the dialog returns focus to the switch.

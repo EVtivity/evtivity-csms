@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi } from 'vitest';
@@ -12,6 +12,7 @@ import {
   stripeProviderFactory,
 } from '../providers/stripe/index.js';
 import {
+  PaymentNotFoundError,
   PaymentDeclinedError,
   PaymentMethodOwnershipError,
   PaymentOperationNotSupportedError,
@@ -225,10 +226,22 @@ describe('StripePaymentProvider', () => {
       amount_capturable: 5000,
     });
     expect(
-      await stripe.continueHold({ paymentId: 'pi_1', details: null, idempotencyKey: 'k' }),
+      await stripe.continueHold({
+        merchantReference: 'guest_1',
+        currency: 'EUR',
+        paymentId: 'pi_1',
+        details: null,
+        idempotencyKey: 'k',
+      }),
     ).toEqual({ status: 'authorized', paymentId: 'pi_1', authorizedCents: 5000 });
     await expect(
-      stripe.continueHold({ paymentId: null, details: null, idempotencyKey: 'k' }),
+      stripe.continueHold({
+        merchantReference: 'guest_1',
+        currency: 'EUR',
+        paymentId: null,
+        details: null,
+        idempotencyKey: 'k',
+      }),
     ).rejects.toBeInstanceOf(PaymentValidationError);
   });
 
@@ -402,7 +415,13 @@ describe('StripePaymentProvider', () => {
       merchantReference: 'sess_1',
     });
     expect(client.refunds.create).toHaveBeenCalledWith(
-      { payment_intent: 'pi_1', amount: 700, reverse_transfer: true, refund_application_fee: true },
+      {
+        payment_intent: 'pi_1',
+        amount: 700,
+        reverse_transfer: true,
+        refund_application_fee: true,
+        metadata: { evtivity_refund_key: 'refund_pi_1_7_0_700' },
+      },
       { idempotencyKey: 'refund_pi_1_7_0_700' },
     );
     expect(result).toEqual({ state: 'succeeded', refundId: 're_1', amountCents: 700 });
@@ -417,7 +436,7 @@ describe('StripePaymentProvider', () => {
       merchantReference: 'sess_1',
     });
     expect(client.refunds.create).toHaveBeenCalledWith(
-      { payment_intent: 'pi_1' },
+      { payment_intent: 'pi_1', metadata: { evtivity_refund_key: 'k' } },
       { idempotencyKey: 'k' },
     );
   });
@@ -436,9 +455,56 @@ describe('StripePaymentProvider', () => {
       merchantReference: 'sess_1',
     });
     expect(client.refunds.create).toHaveBeenCalledWith(
-      { payment_intent: 'pi_1', amount: 300, reverse_transfer: true },
+      {
+        payment_intent: 'pi_1',
+        amount: 300,
+        reverse_transfer: true,
+        metadata: { evtivity_refund_key: 'k2' },
+      },
       { idempotencyKey: 'k2' },
     );
+  });
+
+  it('says that Stripe made the refund and could not carry it out', async () => {
+    const { client, stripe } = provider();
+    client.refunds.create.mockResolvedValueOnce({
+      id: 're_9',
+      amount: 300,
+      status: 'failed',
+      failure_reason: 'expired_or_canceled_card',
+    });
+    const input = { paymentId: 'pi_1', amountCents: 300, currency: 'EUR', merchantReference: 'x' };
+    expect(await stripe.refund({ ...input, idempotencyKey: 'k3' })).toEqual({
+      state: 'failed',
+      refundId: 're_9',
+      reason: 'Refund failed: expired_or_canceled_card',
+    });
+  });
+
+  it('lists every refund of a payment, page by page, ours with their key', async () => {
+    const { client, stripe } = provider();
+    const page = (id: string, status: string, metadata: object) => ({
+      id,
+      amount: 100,
+      status,
+      metadata,
+      created: 1_700_000_000,
+    });
+    client.refunds.list
+      .mockResolvedValueOnce({
+        has_more: true,
+        data: [page('re_1', 'succeeded', { evtivity_refund_key: 'k1' })],
+      })
+      .mockResolvedValueOnce({ has_more: false, data: [page('re_2', 'canceled', {})] });
+    const listed = { amountCents: 100, createdAt: new Date(1_700_000_000_000) };
+    expect(await stripe.listRefunds('pi_1')).toEqual([
+      { ...listed, refundId: 're_1', state: 'succeeded', key: 'k1' },
+      { ...listed, refundId: 're_2', state: 'failed', key: null },
+    ]);
+    expect(client.refunds.list.mock.calls).toEqual([
+      [{ payment_intent: 'pi_1', limit: 100 }],
+      [{ payment_intent: 'pi_1', limit: 100, starting_after: 're_1' }],
+    ]);
   });
 
   it('charges a saved card on the platform account without a destination or fee', async () => {
@@ -617,6 +683,27 @@ describe('StripePaymentProvider', () => {
     expect((await stripe.getPaymentState('pi_1')).acceptableLocalStatuses).toBeNull();
   });
 
+  it('says when Stripe has no such payment, refund list or customer', async () => {
+    const { client, stripe } = provider();
+    const missing = Object.assign(new Error("No such payment_intent: 'pi_1'"), {
+      type: 'StripeInvalidRequestError',
+      code: 'resource_missing',
+    });
+    client.paymentIntents.retrieve.mockRejectedValue(missing);
+    client.refunds.list.mockRejectedValue(missing);
+    client.paymentIntents.list.mockRejectedValue(missing);
+    await expect(stripe.getPaymentState('pi_1')).rejects.toBeInstanceOf(PaymentNotFoundError);
+    await expect(stripe.listRefunds('pi_1')).rejects.toBeInstanceOf(PaymentNotFoundError);
+    const charge = {
+      customerId: 'cus_1',
+      amountCents: 1,
+      currency: 'EUR',
+      createdAfter: new Date(),
+    };
+    // An unknown customer says nothing about a charge: it may be the key of another account.
+    await expect(stripe.findCharge(charge)).rejects.toBeInstanceOf(PaymentNotFoundError);
+  });
+
   describe('verifyWebhook', () => {
     function signed(event: Record<string, unknown>, secret = 'whsec_test') {
       const payload = JSON.stringify(event);
@@ -643,23 +730,24 @@ describe('StripePaymentProvider', () => {
         },
       ]);
 
-      const refunded = signed({
-        id: 'evt_2',
-        created: 1_700_000_000,
-        type: 'charge.refunded',
-        data: {
-          object: { payment_intent: { id: 'pi_1' }, amount_refunded: 300, amount_captured: 900 },
-        },
-      });
-      expect(stripe.verifyWebhook(refunded.payload, refunded.headers)[0]).toMatchObject({
-        type: 'payment.refunded',
-        paymentId: 'pi_1',
-        refundId: null,
-        amountCents: null,
-        cumulativeRefundedCents: 300,
-        capturedCents: 900,
-        providerType: 'charge.refunded',
-      });
+      // What the refunds are is read at Stripe: the events are only a signal.
+      for (const type of ['charge.refunded', 'refund.updated', 'refund.failed']) {
+        const refunded = signed({
+          id: 'evt_2',
+          created: 1_700_000_000,
+          type,
+          data: { object: { payment_intent: { id: 'pi_1' }, amount_refunded: 300, amount: 300 } },
+        });
+        expect(stripe.verifyWebhook(refunded.payload, refunded.headers)).toEqual([
+          {
+            eventId: 'evt_2',
+            type: 'payment.refunds_changed',
+            paymentId: 'pi_1',
+            occurredAt: new Date(1_700_000_000_000),
+            providerType: type,
+          },
+        ]);
+      }
 
       const disputed = signed({
         id: 'evt_3',

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { createHash } from 'node:crypto';
@@ -71,18 +71,20 @@ const h = vi.hoisted(() => {
     return b;
   }
 
+  const execute = vi.fn();
   const tx = {
     select: (fields?: unknown) => builder('select', undefined, fields),
     insert: (table: unknown) => builder('insert', table),
     update: (table: unknown) => builder('update', table),
     delete: (table: unknown) => builder('delete', table),
+    execute: (query: unknown): unknown => execute(query),
   };
   return {
     calls,
     results,
     tx,
     transaction: vi.fn((fn: (t: typeof tx) => Promise<unknown>) => fn(tx)),
-    execute: vi.fn(),
+    execute,
     writeAudit: vi.fn(),
     getCompanyCurrency: vi.fn(),
     getCompanyCountry: vi.fn(),
@@ -128,6 +130,9 @@ vi.mock('drizzle-orm', () => ({
   eq: (col: unknown, value: unknown) => ({ op: 'eq', col, value }),
   asc: (col: unknown) => ({ op: 'asc', col }),
   desc: (col: unknown) => ({ op: 'desc', col }),
+  ne: (col: unknown, value: unknown) => ({ op: 'ne', col, value }),
+  or: (...args: unknown[]) => ({ op: 'or', args }),
+  inArray: (col: unknown, values: unknown[]) => ({ op: 'inArray', col, values }),
   sql: (strings: TemplateStringsArray, ...values: unknown[]) => ({
     op: 'sql',
     text: strings.join('?'),
@@ -957,7 +962,8 @@ describe('removeDriverMethod', () => {
   });
 
   it('removes an unused method when blocking, and does not check without blocking', async () => {
-    h.results.select.push([method()]);
+    // The method, the locked methods of the driver, another saved one.
+    h.results.select.push([method()], [{ id: 1 }, { id: 2 }], [{ id: 2 }]);
     h.results.delete.push([{ id: 1 }], [{ id: 1 }]);
     h.execute.mockResolvedValue([]);
     expect(await removeDriverMethod({ ...input, blockWhenInUse: true }, ctx)).toEqual({
@@ -971,7 +977,7 @@ describe('removeDriverMethod', () => {
     expect(stripe.detachMethod).toHaveBeenCalledWith({ customerId: 'cus_1', methodId: 'pm_1' });
     expect(callsOf('delete')).toHaveLength(2);
     expect(callsOf('update')).toHaveLength(0);
-    expect(callsOf('select')).toHaveLength(2);
+    expect(callsOf('select')).toHaveLength(4);
     expect(h.transaction).toHaveBeenCalledTimes(2);
   });
 

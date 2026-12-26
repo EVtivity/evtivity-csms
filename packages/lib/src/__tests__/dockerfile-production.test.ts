@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Production image rules: the service images run with NODE_ENV=production, so
@@ -108,7 +108,6 @@ describe('production Dockerfiles', () => {
     }
   });
 
-  // Security review PL-I1 and PL-I3.
   it('keeps the test-only e-invoice validator fetch out of every image', () => {
     const ignored = readFileSync(join(ROOT, '.dockerignore'), 'utf8').split('\n');
     expect(ignored).toContain('scripts/einvoice-validators.*');

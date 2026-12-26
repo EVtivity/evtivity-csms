@@ -69,6 +69,10 @@ fi
 echo "Building: ${SERVICES[*]}"
 "${COMPOSE[@]}" build "${SERVICES[@]}"
 
+# --no-deps below leaves secrets-setup out: run it first, so the services get
+# the secrets of this version.
+"${COMPOSE[@]}" run --rm --no-deps -T secrets-setup > /dev/null
+
 echo ""
 echo "Restarting: ${SERVICES[*]}"
 "${COMPOSE[@]}" up -d --no-deps "${SERVICES[@]}"

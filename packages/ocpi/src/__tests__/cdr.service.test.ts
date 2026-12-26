@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -19,8 +19,10 @@ function makeInsertChain(): Record<string, unknown> {
       inserted.push(v);
       return chain;
     }),
+    onConflictDoNothing: vi.fn(() => chain),
+    returning: vi.fn(() => chain),
   };
-  chain['then'] = (resolve: (v: unknown) => unknown) => Promise.resolve(undefined).then(resolve);
+  chain['then'] = (resolve: (v: unknown) => unknown) => Promise.resolve([{ id: 1 }]).then(resolve);
   return chain;
 }
 
@@ -32,6 +34,7 @@ function makeUpdateChain(): Record<string, unknown> {
       return chain;
     }),
     where: vi.fn(() => chain),
+    returning: vi.fn(() => Promise.resolve([{ id: 1, attempt: 1 }])),
   };
   chain['then'] = (resolve: (v: unknown) => unknown) => Promise.resolve(undefined).then(resolve);
   return chain;
@@ -41,6 +44,8 @@ const mocks = vi.hoisted(() => ({
   cpoSessionLink: vi.fn(),
   getOutboundToken: vi.fn(),
   post: vi.fn(),
+  get: vi.fn(),
+  lockCdrChain: vi.fn(),
   ocpiCdrCost: vi.fn(),
   sessionTariffMapping: vi.fn(),
   renderSnapshotTariff: vi.fn(),
@@ -50,7 +55,10 @@ const mocks = vi.hoisted(() => ({
   announceSyncLogChange: vi.fn(),
 }));
 
-vi.mock('@evtivity/database', () => {
+vi.mock('@evtivity/database', async () => {
+  // The real decision: only the reads and the row locks are stand-ins.
+  const { nextCdrStep, chargeAndCreditIds } =
+    await vi.importActual<typeof import('@evtivity/database')>('@evtivity/database');
   const db = {
     select: vi.fn(() => makeChain()),
     insert: vi.fn(() => makeInsertChain()),
@@ -59,6 +67,10 @@ vi.mock('@evtivity/database', () => {
   };
   return {
     db,
+    nextCdrStep,
+    chargeAndCreditIds,
+    lockCdrChain: mocks.lockCdrChain,
+    loadCdrChains: vi.fn(),
     chargingSessions: { id: {} },
     ocpiCdrs: { ocpiCdrId: {}, id: {}, chargingSessionId: {}, isCredit: {} },
     ocpiRoamingSessions: { id: {}, chargingSessionId: {}, tokenUid: {} },
@@ -74,8 +86,9 @@ vi.mock('../lib/pubsub.js', () => ({
 }));
 vi.mock('../lib/outbound-token.js', () => ({ getOutboundToken: mocks.getOutboundToken }));
 vi.mock('../lib/ocpi-client.js', () => ({
+  OcpiHttpError: class extends Error {},
   OcpiClient: vi.fn(function OcpiClient() {
-    return { post: mocks.post };
+    return { post: mocks.post, get: mocks.get };
   }),
 }));
 vi.mock('../services/session-cost-split.js', () => ({
@@ -368,68 +381,134 @@ describe('pushCdr', () => {
   const ROW = {
     id: 1,
     ocpiCdrId: 'cdr-1',
+    chargingSessionId: 'ses_1',
     partnerId: 'opr_1',
     pushStatus: 'pending',
     cdrData: { id: 'cdr-1' },
   };
+  const link = (over: Record<string, unknown> = {}) => ({
+    id: 1,
+    ocpiCdrId: 'cdr-1',
+    isCredit: false,
+    creditedCdrId: null,
+    pushStatus: 'pending',
+    maybeDelivered: false,
+    heldAt: null,
+    ...over,
+  });
+  const creditLink = link({
+    id: 2,
+    ocpiCdrId: 'cdr-c',
+    isCredit: true,
+    creditedCdrId: 'cdr-1',
+  });
+  const receiver = [
+    [{ url: 'https://emsp/cdrs' }],
+    [{ countryCode: 'NL', partyId: 'MSP', status: 'connected', approvedRoles: ['CPO', 'EMSP'] }],
+  ];
 
-  it('POSTs the stored CDR and marks it sent', async () => {
+  beforeEach(() => {
     mocks.getOutboundToken.mockResolvedValue('token');
-    mocks.post.mockResolvedValue({ status_code: 1000, status_message: 'OK' });
-    selectResults = [
-      [ROW],
-      [{ url: 'https://emsp/cdrs' }],
-      [{ countryCode: 'NL', partyId: 'MSP' }],
-    ];
+    mocks.get.mockRejectedValue(new Error('no GET'));
+  });
+
+  it('marks the CDR as possibly at the partner before the POST, then as sent', async () => {
+    mocks.lockCdrChain.mockResolvedValue([link()]);
+    let before: unknown;
+    mocks.post.mockImplementation(() => {
+      before = updates[0];
+      return Promise.resolve({ status_code: 1000, status_message: 'OK' });
+    });
+    selectResults = [[ROW], ...receiver];
     expect(await pushCdr('cdr-1')).toBe('sent');
     expect(mocks.post).toHaveBeenCalledWith('https://emsp/cdrs', { id: 'cdr-1' });
-    expect(updates[0]).toMatchObject({ pushStatus: 'sent' });
+    expect(before).toMatchObject({ maybeDelivered: true });
+    expect(updates[1]).toMatchObject({ pushStatus: 'sent' });
   });
 
   it('does not send a CDR twice', async () => {
-    selectResults = [[{ ...ROW, pushStatus: 'sent' }]];
+    mocks.lockCdrChain.mockResolvedValue([link({ pushStatus: 'sent' })]);
+    selectResults = [[ROW], ...receiver];
     expect(await pushCdr('cdr-1')).toBe('already_sent');
     expect(mocks.post).not.toHaveBeenCalled();
   });
 
-  it('holds a credit CDR until its original was sent, then pushes it', async () => {
-    const credit = {
-      ...ROW,
-      isCredit: true,
-      cdrData: { id: 'cdr-c', credit_reference_id: 'cdr-1' },
-    };
-    selectResults = [[credit], [{ pushStatus: 'pending' }]];
-    expect(await pushCdr('cdr-c')).toBe('waiting_for_original');
+  it('ends a refused charge and its credit without a POST', async () => {
+    mocks.lockCdrChain.mockResolvedValue([link({ pushStatus: 'failed' }), creditLink]);
+    selectResults = [[{ ...ROW, id: 2, ocpiCdrId: 'cdr-c' }], ...receiver];
+    expect(await pushCdr('cdr-c')).toBe('not_needed');
     expect(mocks.post).not.toHaveBeenCalled();
-    expect(updates).toHaveLength(0);
-
-    mocks.getOutboundToken.mockResolvedValue('token');
-    mocks.post.mockResolvedValue({ status_code: 1000, status_message: 'OK' });
-    selectResults = [
-      [credit],
-      [{ pushStatus: 'sent' }],
-      [{ url: 'https://emsp/cdrs' }],
-      [{ countryCode: 'NL', partyId: 'MSP' }],
-    ];
-    expect(await pushCdr('cdr-c')).toBe('sent');
+    expect(updates).toEqual([expect.objectContaining({ pushStatus: 'not_needed' })]);
   });
 
-  it('leaves the CDR pending for a partner without a CDRs receiver', async () => {
-    selectResults = [[ROW], []];
+  it('holds a credit while its charge may be at the partner', async () => {
+    mocks.lockCdrChain.mockResolvedValue([link({ maybeDelivered: true }), creditLink]);
+    selectResults = [[{ ...ROW, id: 2, ocpiCdrId: 'cdr-c' }], ...receiver];
+    expect(await pushCdr('cdr-c')).toBe('waiting_for_original');
+    expect(updates).toHaveLength(0);
+  });
+
+  it('decides nothing for a partner without a CDRs receiver: it may read the CDRs', async () => {
+    mocks.lockCdrChain.mockResolvedValue([link(), creditLink]);
+    selectResults = [[{ ...ROW, id: 2, ocpiCdrId: 'cdr-c' }], []];
+    expect(await pushCdr('cdr-c')).toBe('no_receiver');
+    expect(updates).toHaveLength(0);
+  });
+
+  it('sets a failed CDR back to pending when the partner cannot be sent it now', async () => {
+    mocks.lockCdrChain.mockResolvedValue([link({ pushStatus: 'failed', maybeDelivered: true })]);
+    selectResults = [[{ ...ROW, pushStatus: 'failed' }], []];
+    expect(await pushCdr('cdr-1')).toBe('no_receiver');
+    expect(updates).toEqual([expect.objectContaining({ pushStatus: 'pending' })]);
+
+    updates = [];
+    const held = { pushStatus: 'failed', maybeDelivered: true, heldAt: new Date() };
+    mocks.lockCdrChain.mockResolvedValue([link(held)]);
+    selectResults = [[{ ...ROW, pushStatus: 'failed' }], []];
     expect(await pushCdr('cdr-1')).toBe('no_receiver');
     expect(updates).toHaveLength(0);
   });
 
-  it('marks the CDR failed when the partner rejects it', async () => {
-    mocks.getOutboundToken.mockResolvedValue('token');
+  it('leaves a failed CDR to the attempts of the push that failed', async () => {
+    selectResults = [[{ ...ROW, pushStatus: 'failed' }]];
+    expect(await pushCdr('cdr-1', false)).toBe('not_due');
+    expect(mocks.post).not.toHaveBeenCalled();
+  });
+
+  it('frees the CDR for the next request when storing the answer fails', async () => {
+    mocks.lockCdrChain.mockResolvedValue([link()]);
+    mocks.post.mockRejectedValue(new Error('timeout'));
+    selectResults = [[ROW], ...receiver];
+    await pushCdr('cdr-1');
+    expect(updates[0]).toHaveProperty('pushStartedAt', expect.anything());
+    // By the clock of the database, which every server shares.
+    expect(updates[0]?.['pushStartedAt']).not.toBeInstanceOf(Date);
+    expect(updates.at(-1)).toEqual({ pushStartedAt: null });
+  });
+
+  it('keeps why the partner refused, and that it has nothing only after a clear refusal', async () => {
+    mocks.lockCdrChain.mockResolvedValue([link()]);
     mocks.post.mockResolvedValue({ status_code: 3000, status_message: 'down' });
-    selectResults = [
-      [ROW],
-      [{ url: 'https://emsp/cdrs' }],
-      [{ countryCode: 'NL', partyId: 'MSP' }],
-    ];
+    selectResults = [[ROW], ...receiver];
     expect(await pushCdr('cdr-1')).toBe('failed');
-    expect(updates[0]).toMatchObject({ pushStatus: 'failed' });
+    expect(updates[1]).toMatchObject({
+      pushStatus: 'failed',
+      pushError: 'Partner rejected CDR: 3000 down',
+    });
+    expect(updates[1]).not.toHaveProperty('maybeDelivered');
+
+    updates = [];
+    mocks.post.mockResolvedValue({ status_code: 2001, status_message: 'wrong' });
+    selectResults = [[ROW], ...receiver];
+    await pushCdr('cdr-1');
+    expect(updates[1]).toHaveProperty('maybeDelivered');
+
+    // An earlier try may have arrived: this refusal does not undo that.
+    updates = [];
+    mocks.lockCdrChain.mockResolvedValue([link({ maybeDelivered: true })]);
+    selectResults = [[ROW], ...receiver];
+    await pushCdr('cdr-1');
+    expect(updates[1]).not.toHaveProperty('maybeDelivered');
   });
 });
 

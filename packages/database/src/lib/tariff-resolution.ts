@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type postgres from 'postgres';
@@ -108,7 +108,7 @@ export interface TariffQuery {
   /**
    * The session's charging kind: the EVSE's kind, or on a mixed EVSE the kind
    * of the connector used. Null or omitted: not known, only the Both tariffs
-   * apply (owner decision D-E).
+   * apply.
    */
   chargingKind?: ChargingKind | null;
   /**
@@ -191,25 +191,22 @@ function toGroupTariff(r: {
   };
 }
 
+/** Who is priced: a driver, or the fleet of a card no member holds. */
+type PricedParty = Pick<TariffQuery, 'driverUuid' | 'fleetUuid'>;
+
 /**
- * The pricing groups that apply to the driver at the station, in resolution
- * order (driver > fleet > station > site > default), each with its active
- * tariffs, and the timezone (the site's, else system.timezone), in one round
- * trip. A group that appears at
- * two steps is listed once, at the first. A group without active tariffs is
- * listed with `tariffs: []`.
- *
- * fleet_drivers has no unique constraint on driver_id (a driver can belong to
- * several fleets): the oldest membership wins, so the same driver and station
- * always resolve to the same group.
+ * The one query of the pricing chain, for one station or many: a row per station, step and
+ * active tariff, in resolution order. The order of the groups (driver > fleet > station >
+ * site > default) is written here only.
  */
-export async function loadStationPricingChain(
-  q: Pick<TariffQuery, 'stationUuid' | 'driverUuid' | 'fleetUuid'>,
+function loadPricingRows(
+  stationUuids: readonly string[],
+  party: PricedParty,
   sql: postgres.Sql,
-): Promise<StationPricing[]> {
-  const driverUuid = q.driverUuid ?? '';
-  const fleetUuid = q.driverUuid == null ? (q.fleetUuid ?? '') : '';
-  const rows = await sql<PricingRow[]>`
+): Promise<Array<PricingRow & { station_id: string }>> {
+  const driverUuid = party.driverUuid ?? '';
+  const fleetUuid = party.driverUuid == null ? (party.fleetUuid ?? '') : '';
+  return sql<Array<PricingRow & { station_id: string }>>`
     WITH driver_group AS (
       SELECT pgd.pricing_group_id AS id, 1 AS priority
       FROM pricing_group_drivers pgd
@@ -231,33 +228,38 @@ export async function loadStationPricingChain(
       ORDER BY g.joined_at ASC NULLS LAST, g.member_id ASC NULLS LAST, g.assignment_id ASC
       LIMIT 1
     ),
-    station_group AS (
-      SELECT pgs.pricing_group_id AS id, 3 AS priority
-      FROM pricing_group_stations pgs
-      WHERE pgs.station_id = ${q.stationUuid}
-      LIMIT 1
-    ),
-    site_group AS (
-      SELECT pgsit.pricing_group_id AS id, 4 AS priority
-      FROM pricing_group_sites pgsit
-      JOIN charging_stations cs ON cs.site_id = pgsit.site_id
-      WHERE cs.id = ${q.stationUuid}
-      LIMIT 1
-    ),
     default_group AS (
       SELECT pg.id, 5 AS priority
       FROM pricing_groups pg
       WHERE pg.is_default = true
       LIMIT 1
     ),
+    -- LEFT JOIN: a station that does not exist still has the groups of the driver.
+    stations AS (
+      SELECT u.id, cs.site_id, s.timezone
+      FROM unnest(${[...stationUuids]}::text[]) AS u(id)
+      LEFT JOIN charging_stations cs ON cs.id = u.id
+      LEFT JOIN sites s ON s.id = cs.site_id
+    ),
+    -- A station and a site have at most one group (unique constraints).
     chain AS (
-      SELECT id, priority FROM driver_group
-      UNION ALL SELECT id, priority FROM fleet_group
-      UNION ALL SELECT id, priority FROM station_group
-      UNION ALL SELECT id, priority FROM site_group
-      UNION ALL SELECT id, priority FROM default_group
+      SELECT st.id AS station_id, g.id, g.priority
+      FROM stations st
+      CROSS JOIN (
+        SELECT id, priority FROM driver_group
+        UNION ALL SELECT id, priority FROM fleet_group
+        UNION ALL SELECT id, priority FROM default_group
+      ) g
+      UNION ALL
+      SELECT st.id, pgs.pricing_group_id, 3
+      FROM stations st
+      JOIN pricing_group_stations pgs ON pgs.station_id = st.id
+      UNION ALL
+      SELECT st.id, pgsit.pricing_group_id, 4
+      FROM stations st
+      JOIN pricing_group_sites pgsit ON pgsit.site_id = st.site_id
     )
-    SELECT pg.id AS group_id, pg.name AS group_name, c.priority AS group_priority,
+    SELECT c.station_id, pg.id AS group_id, pg.name AS group_name, c.priority AS group_priority,
            COALESCE(tz.timezone, sys_tz.timezone, ${DEFAULT_TIMEZONE}) AS timezone,
            tz.site_id AS station_site_id,
            t.id, t.name, t.price_per_kwh, t.price_per_minute, t.price_per_session,
@@ -265,23 +267,53 @@ export async function loadStationPricingChain(
            t.restrictions, t.priority, t.is_default, t.charging_type, t.site_scope,
            (SELECT array_agg(ts.site_id) FROM tariff_sites ts WHERE ts.tariff_id = t.id) AS site_ids
     FROM chain c
+    JOIN stations tz ON tz.id = c.station_id
     JOIN pricing_groups pg ON pg.id = c.id
-    LEFT JOIN LATERAL (
-      SELECT s.timezone, cs.site_id
-      FROM charging_stations cs
-      LEFT JOIN sites s ON s.id = cs.site_id
-      WHERE cs.id = ${q.stationUuid}
-      LIMIT 1
-    ) tz ON true
     LEFT JOIN LATERAL (
       SELECT value #>> '{}' AS timezone
       FROM settings
       WHERE key = 'system.timezone' AND jsonb_typeof(value) = 'string'
     ) sys_tz ON true
     LEFT JOIN tariffs t ON t.pricing_group_id = pg.id AND t.is_active = true
-    ORDER BY c.priority, t.id
+    ORDER BY c.station_id, c.priority, t.id
   `;
-  return groupRows(rows);
+}
+
+/**
+ * The pricing groups that apply to the driver at the station, in resolution
+ * order (driver > fleet > station > site > default), each with its active
+ * tariffs, and the timezone (the site's, else system.timezone), in one round
+ * trip. A group that appears at
+ * two steps is listed once, at the first. A group without active tariffs is
+ * listed with `tariffs: []`.
+ *
+ * fleet_drivers has no unique constraint on driver_id (a driver can belong to
+ * several fleets): the oldest membership wins, so the same driver and station
+ * always resolve to the same group.
+ */
+export async function loadStationPricingChain(
+  q: Pick<TariffQuery, 'stationUuid' | 'driverUuid' | 'fleetUuid'>,
+  sql: postgres.Sql,
+): Promise<StationPricing[]> {
+  return groupRows(await loadPricingRows([q.stationUuid], q, sql));
+}
+
+/**
+ * `loadStationPricingChain` of many stations, by station, in one round trip. A list (charger
+ * search) shows the price the charger page resolves. A station no group prices is not in the map.
+ */
+export async function loadStationPricingChains(
+  q: { stationUuids: readonly string[] } & PricedParty,
+  sql: postgres.Sql,
+): Promise<Map<string, StationPricing[]>> {
+  if (q.stationUuids.length === 0) return new Map();
+  const byStation = new Map<string, PricingRow[]>();
+  for (const row of await loadPricingRows([...new Set(q.stationUuids)], q, sql)) {
+    const rows = byStation.get(row.station_id) ?? [];
+    rows.push(row);
+    byStation.set(row.station_id, rows);
+  }
+  return new Map([...byStation].map(([id, rows]) => [id, groupRows(rows)]));
 }
 
 /** Rows of loadStationPricingChain (ordered by step) as one entry per group. */
@@ -563,14 +595,19 @@ export function pickTariff(
  *
  * With split billing on, a session moves to the tariff that applies as time
  * and energy go on, within the pricing group it started in, so charging is
- * free only when every active tariff of that group is free (owner decision
- * 2026-10-09: the start decides from whether any reachable tariff is paid).
+ * free only when every active tariff of that group is free (the start decides from whether any
+ * reachable tariff is paid).
  * The holding fee is billed at the first segment's rate only, so the other
  * tariffs are checked without it.
  */
 export async function isStationChargingFree(
   q: TariffQuery & {
     reserved: boolean;
+    /**
+     * The fee per minute the reservation was booked on, billed instead of the tariff's;
+     * absent for a reservation without stored terms.
+     */
+    bookedReservationFeePerMinute?: string;
     freeVend: boolean;
     /**
      * Every charging kind the session may be priced at (AC and DC tariffs):
@@ -586,7 +623,12 @@ export async function isStationChargingFree(
   const kinds = q.chargingKinds ?? [q.chargingKind ?? null];
   for (const chargingKind of kinds) {
     const resolved = await resolveWithPricing({ ...q, chargingKind }, sql);
-    if (!isTariffFree(resolved?.tariff ?? null, { reserved: q.reserved })) return false;
+    const tariff = resolved?.tariff ?? null;
+    const billed =
+      tariff != null && q.bookedReservationFeePerMinute != null
+        ? { ...tariff, reservationFeePerMinute: q.bookedReservationFeePerMinute }
+        : tariff;
+    if (!isTariffFree(billed, { reserved: q.reserved })) return false;
     if (resolved == null || !(await isSplitBillingEnabled())) continue;
     if (hasPaidTariff(tariffsInScope(resolved.pricing, chargingKind))) return false;
   }

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
@@ -19,6 +19,8 @@ const db = {
   offsetWh: 0,
   lastRegisterWh: 4000 as number | null,
   lastRegisterAt: '2026-06-04T16:59:00.000Z' as string | null,
+  prevWh: null as number | null,
+  prevOffsetWh: 0,
   openSegment: {
     id: 1,
     tariff_id: 'trf_offpeak',
@@ -50,32 +52,54 @@ const PEAK = {
   is_default: false,
 };
 
+/** The columns `writeRow` of session-measurement.ts sets, by name. */
+function storedMeasurement(text: string, values: unknown[]): Record<string, unknown> {
+  const stored: Record<string, unknown> = {};
+  let index = 0;
+  for (const part of text.split('?').slice(0, -1)) {
+    const name = /(\w+) = $/.exec(part)?.[1];
+    if (name != null) stored[name] = values[index];
+    index++;
+  }
+  return stored;
+}
+
 function route(text: string, values: unknown[]): unknown[] {
+  if (text.includes('INSERT INTO meter_values')) {
+    const samples = values.find((value) => Array.isArray(value)) as { timestamp: string }[];
+    return samples.map((sample) => ({ ...sample }));
+  }
   if (text.includes('SELECT id FROM charging_stations WHERE station_id')) return [{ id: 'sta-1' }];
   if (text.includes('SELECT id FROM evses WHERE station_id')) return [{ id: 'evse-1' }];
   if (text.includes('SELECT site_id FROM charging_stations')) return [{ site_id: null }];
-  if (text.includes('SELECT id, evse_id, transaction_id FROM charging_sessions')) {
+  if (text.includes('SELECT id, evse_id, transaction_id, status FROM charging_sessions')) {
     return [{ id: 'session-1', evse_id: 'evse-1', transaction_id: 'tx-1' }];
   }
-  if (text.includes('AS last_rise_at')) {
-    return [{ id: 'session-1', last_rise_at: '2026-06-04T16:00:00.000Z' }];
-  }
-  if (text.includes('SELECT meter_start, meter_register_offset_wh')) {
+  if (text.includes('cs.meter_prev_wh')) {
     return [
       {
+        id: 'session-1',
+        status: 'active',
+        started_at: '2026-06-04T16:00:00.000Z',
+        judged_at: db.lastRegisterAt,
         meter_start: db.meterStart,
         meter_register_offset_wh: String(db.offsetWh),
         meter_last_register_wh: db.lastRegisterWh,
         meter_last_register_at: db.lastRegisterAt,
         energy_delivered_wh: db.energyWh,
+        meter_prev_wh: db.prevWh,
+        meter_prev_offset_wh: db.prevOffsetWh,
       },
     ];
   }
   if (text.includes('meter_register_offset_wh = ?')) {
-    db.offsetWh = values[1] as number;
-    db.lastRegisterWh = values[2] as number;
-    db.lastRegisterAt = values[3] as string;
-    db.energyWh = values[4] as number;
+    const stored = storedMeasurement(text, values);
+    db.offsetWh = stored.meter_register_offset_wh as number;
+    db.lastRegisterWh = stored.meter_last_register_wh as number;
+    db.lastRegisterAt = stored.meter_last_register_at as string;
+    db.energyWh = stored.energy_delivered_wh as number;
+    db.prevWh = stored.meter_prev_wh as number | null;
+    db.prevOffsetWh = stored.meter_prev_offset_wh as number;
     return [];
   }
   if (text.includes('SELECT cs.id, cs.transaction_id, cs.tariff_id')) {
@@ -174,7 +198,7 @@ vi.mock('@evtivity/database', async () => ({
     '../../../database/src/lib/session-pricing.js',
   )),
   ...(await vi.importActual<Record<string, unknown>>(
-    '../../../database/src/lib/session-energy.js',
+    '../../../database/src/lib/session-measurement.js',
   )),
   // The session meter summary UPDATE (tested on a real database, integration v21 64).
   applySessionMeterSummary: vi.fn().mockResolvedValue(false),
@@ -212,7 +236,7 @@ vi.mock('../server/notification-dispatcher.js', () => ({
 vi.mock('../lib/payments.js', () => ({
   paymentRegistry: {},
   paymentContext: () => ({ registry: {}, logger: {} }),
-  activePaymentProvider: () => Promise.resolve({ id: 'stripe' }),
+  driverPayment: () => Promise.resolve({ kind: 'ready' }),
 }));
 
 function createMockEventBus() {
@@ -291,6 +315,8 @@ describe('MeterValues with split billing: segment switches and register energy',
     db.offsetWh = 0;
     db.lastRegisterWh = 4000;
     db.lastRegisterAt = '2026-06-04T16:59:00.000Z';
+    db.prevWh = null;
+    db.prevOffsetWh = 0;
     db.openSegment = {
       id: 1,
       tariff_id: 'trf_offpeak',
@@ -348,7 +374,7 @@ describe('MeterValues with split billing: segment switches and register energy',
       energy_wh_start: '6000',
     };
     db.lastRegisterAt = '2026-06-04T21:00:00.000Z';
-    await eventBus.emit('ocpp.MeterValues', meterValues([['2026-06-04T17:00:30.000Z', 4500]]));
+    await eventBus.emit('ocpp.MeterValues', meterValues([['2026-06-04T17:00:30.000Z', 3900]]));
     expect(segmentClose()).toBeUndefined();
     // The older reading leaves the energy as it was (B10).
     expect(db.energyWh).toBe(3000);
@@ -385,7 +411,7 @@ describe('MeterValues with split billing: segment switches and register energy',
     // Older than the newest projected register reading: its energy at the
     // reading is not known (a later drop may have moved the offset).
     db.lastRegisterAt = '2026-06-04T17:00:20.000Z';
-    await eventBus.emit('ocpp.MeterValues', meterValues([['2026-06-04T17:00:00.000Z', 4400]]));
+    await eventBus.emit('ocpp.MeterValues', meterValues([['2026-06-04T17:00:00.000Z', 3900]]));
     expect(boundaryRaise()).toEqual([]);
     // After the switch: energy delivered on the open segment.
     sqlCalls.length = 0;
@@ -433,7 +459,7 @@ describe('MeterValues with split billing: segment switches and register energy',
   });
 
   it('a register drop opens no flat-energy idle period (B10, TC-T2-07)', async () => {
-    // The meter is replaced: the energy is kept (3000 Wh), which is not a
+    // The meter is replaced: the energy is kept (3000 Wh), which is no
     // flat reading, so the energy fallback opens no idle period.
     await eventBus.emit('ocpp.MeterValues', meterValues([['2026-06-04T16:59:20.000Z', 0]]));
     expect(db.offsetWh).toBe(4000);

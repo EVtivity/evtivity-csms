@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest';
@@ -92,6 +92,7 @@ const handlerMocks = {
   certificateExpirationCheckHandler: vi.fn().mockResolvedValue(undefined),
   stationMessageChargingRefreshHandler: vi.fn().mockResolvedValue(undefined),
   paymentCaptureRetryHandler: vi.fn().mockResolvedValue(undefined),
+  paymentSettlementHandler: vi.fn().mockResolvedValue(undefined),
   auditRetentionPruneHandler: vi.fn().mockResolvedValue(undefined),
   logRetentionPruneHandler: vi.fn().mockResolvedValue(undefined),
   mfaChallengePruneHandler: vi.fn().mockResolvedValue(undefined),
@@ -169,6 +170,9 @@ vi.mock('../handlers/station-message-charging-refresh.js', () => ({
 }));
 vi.mock('../handlers/payment-capture-retry.js', () => ({
   paymentCaptureRetryHandler: (...a: unknown[]) => handlerMocks.paymentCaptureRetryHandler(...a),
+}));
+vi.mock('../handlers/payment-settlement.js', () => ({
+  paymentSettlementHandler: (...a: unknown[]) => handlerMocks.paymentSettlementHandler(...a),
 }));
 vi.mock('../handlers/audit-retention-prune.js', () => ({
   auditRetentionPruneHandler: (...a: unknown[]) => handlerMocks.auditRetentionPruneHandler(...a),

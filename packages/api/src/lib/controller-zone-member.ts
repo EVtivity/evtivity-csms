@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { sql } from 'drizzle-orm';
@@ -8,7 +8,7 @@ import { db } from '@evtivity/database';
  * True for a station of a Local Controller's power sharing zone: a member of
  * a controller that has a delegated panel, whose limits the controller alone
  * sets (plan I4, D15), or that controller itself, whose station limit is the
- * zone budget only load management sends (CSMS review H1, safety spec 10.6
+ * zone budget only load management sends (safety spec 10.6
  * I14). The CSMS sends either no other limit-setting message.
  */
 export async function isControllerZoneMemberIdentity(stationIdentity: string): Promise<boolean> {

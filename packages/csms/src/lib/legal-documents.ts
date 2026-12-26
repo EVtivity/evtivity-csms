@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { TFunction } from 'i18next';
@@ -244,7 +244,7 @@ export type LegalDocumentWarning =
   | { kind: 'placeholders'; where: 'current' | 'draft'; placeholders: string[] };
 
 /**
- * The warnings of a document (owner decision OD-5): no published version (the
+ * The warnings of a document: no published version (the
  * public page of a system document shows the built-in template; a document an
  * operator added is not shown to drivers at all), and template placeholders
  * left in the current version or the draft.

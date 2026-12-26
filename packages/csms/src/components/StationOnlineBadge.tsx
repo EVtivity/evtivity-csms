@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
@@ -6,7 +6,7 @@ import { Badge } from '@/components/ui/badge';
 
 /**
  * Whether a station is connected: the green Online or the outline (grey) Offline
- * badge (owner decision 2026-12-12: offline is grey everywhere, red stays for
+ * badge (offline is grey everywhere, red stays for
  * faults). An offline member of an offline Local Controller reads Offline (via
  * local controller).
  */

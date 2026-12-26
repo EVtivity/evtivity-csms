@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
@@ -83,6 +83,8 @@ vi.mock('@evtivity/database', async () => {
   };
   db['transaction'] = vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(db));
   return {
+    applyLimitsToRunningSessions: vi.fn(() => Promise.resolve([])),
+    lockCardFleets: vi.fn(),
     evses: {},
     connectors: {},
     stationUnits: {},
@@ -568,6 +570,8 @@ describe('Token routes - handler logic', () => {
           unitName: null,
           connectorId: null,
           connectorType: null,
+          idleStartedAt: null,
+          co2AvoidedKg: '0.74',
           driverId: VALID_DRIVER_ID,
           driverName: 'John Doe',
           transactionId: 'TX-001',

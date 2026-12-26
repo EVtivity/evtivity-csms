@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it, vi } from 'vitest';
@@ -22,7 +22,7 @@ function fakeDb(rows: Array<Record<string, unknown>>) {
   return { db: db as unknown as typeof Db, where };
 }
 
-// Security review AU-L1: the seed must never put prepaid test cards on someone's account.
+// The seed must never put prepaid test cards on someone's account.
 describe('seedSimulatorTestDriver adoption', () => {
   it('refuses a driver with the email that is not simulator only', async () => {
     const { db } = fakeDb([{ id: 'drv_x', simulatorOnly: false, passwordHash: null }]);

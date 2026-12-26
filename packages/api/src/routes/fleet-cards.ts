@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -69,7 +69,7 @@ const fleetCardItem = z
       .number()
       .nullable()
       .describe(
-        'What the card cost this calendar month, in cents of the company currency: ended sessions at their final cost, running ones at their cost so far. Null without payments:read, and for an operator restricted to some sites (the sum covers every site)',
+        'What the card cost this calendar month, in cents of the company currency: sessions that ended this month at their final cost, running ones at their cost so far. Null without payments:read, and for an operator restricted to some sites (the sum covers every site)',
       ),
     createdAt: z.coerce.date().describe('Timestamp the card was added'),
     updatedAt: z.coerce.date().describe('Timestamp the card last changed'),
@@ -121,7 +121,7 @@ const fleetCardHistoryItem = z
         ]),
       )
       .describe(
-        'What changed: added, moved into or out of the fleet, given to or taken back from a member, renamed, its monthly limit or a usage limit changed (limit_changed, no amounts), where it may charge changed (scope_changed, no sites), turned off or on, deactivated for good, changed (another field), deleted',
+        'What changed: added, moved into or out of the fleet, given to or taken back from a member, renamed, its monthly limit or a usage limit changed (limit_changed, see limits), where it may charge changed (scope_changed, no sites), turned off or on, deactivated for good, changed (another field), deleted',
       ),
     reason: z
       .enum(['member_left'])
@@ -131,6 +131,26 @@ const fleetCardHistoryItem = z
     memberAfter: historyMember.describe('The member who holds the card after, null if none'),
     labelBefore: z.string().nullable().describe('Label before the change'),
     labelAfter: z.string().nullable().describe('Label after the change'),
+    limits: z
+      .array(
+        z
+          .object({
+            limit: z
+              .enum([
+                'monthlyLimitCents',
+                'dailySessionLimit',
+                'concurrentSessionLimit',
+                'monthlyEnergyLimitKwh',
+              ])
+              .describe('The limit that changed'),
+            to: z.number().nullable().describe('Its new value, null for no limit'),
+          })
+          .loose(),
+      )
+      .optional()
+      .describe(
+        'With limit_changed: each changed limit and its new value, as the card list shows it',
+      ),
     actor: z
       .object({
         kind: z
@@ -644,7 +664,7 @@ export function fleetCardRoutes(app: FastifyInstance): void {
         tags: ['Fleets'],
         summary: 'Import RFID cards to a fleet from a CSV file',
         description:
-          'Adds the cards of a CSV file (columns idToken, tokenType, label, memberEmail; idToken required, tokenType ISO14443 when empty) to the fleet, each row like a single add: the same card types (a fleet user ISO14443 or ISO15693 only), vehicle id and duplicate refusals, and, for an operator, a member email of an active member of the fleet (a fleet user file with a member email answers 400 VALIDATION_ERROR and writes nothing: it gives cards to members on the RFID Cards tab). A fleet that does not bill on account answers 409 FLEET_CARD_NOT_BILLABLE and writes nothing. At most 512 KB and 2000 data rows (400 VALIDATION_ERROR, nothing written). Each row is written on its own, so a refused row changes nothing; refused rows come back as row (the line in the file, the header is line 1), field and reason, never the value. Fleet users of the fleet and operators with access to every site; a site-restricted operator gets 404 FLEET_NOT_FOUND. 5 imports a minute per user.',
+          'Adds the cards of a CSV file (columns idToken, tokenType, label, memberEmail; idToken required, tokenType ISO14443 when empty) to the fleet, each row like a single add: the same card types (a fleet user ISO14443 or ISO15693 only), vehicle id and duplicate refusals, and, for an operator, a member email of an active member of the fleet (a fleet user row with a member email is refused as not_allowed: it gives cards to members on the RFID Cards tab). A fleet that does not bill on account answers 409 FLEET_CARD_NOT_BILLABLE and writes nothing. At most 512 KB and 2000 data rows (400 VALIDATION_ERROR, nothing written). Each row is written on its own, so a refused row changes nothing; refused rows come back as row (the line in the file, the header is line 1), field and reason, never the value. Fleet users of the fleet and operators with access to every site; a site-restricted operator gets 404 FLEET_NOT_FOUND. 5 imports a minute per user.',
         operationId: 'importFleetCards',
         security: [{ bearerAuth: [] }],
         params: zodSchema(fleetParams),
@@ -670,7 +690,7 @@ export function fleetCardRoutes(app: FastifyInstance): void {
                           .enum(['idToken', 'tokenType', 'label', 'memberEmail'])
                           .describe('The column that refused the row'),
                         reason: z
-                          .enum(['missing', 'invalid', 'duplicate', 'not_found'])
+                          .enum(['missing', 'invalid', 'duplicate', 'not_found', 'not_allowed'])
                           .describe('Why the row was refused'),
                       })
                       .loose(),

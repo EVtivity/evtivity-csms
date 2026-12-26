@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import {
@@ -38,6 +38,7 @@ export const DRIVER_SESSION_EVENTS = [
   'session.PaymentReceived',
   'session.IdlingStarted',
   'session.Receipt',
+  'session.GuestStarted',
 ] as const;
 
 export const DRIVER_MAINTENANCE_EVENTS = ['maintenance.SessionStopped'] as const;
@@ -50,6 +51,7 @@ export const DRIVER_ACCOUNT_EVENTS = [
   'driver.MfaDisabled',
   'driver.PortalInvite',
   'driver.RegistrationAttempt',
+  'driver.AccountDeleted',
 ] as const;
 
 /** Driver events sent by email only. Their links act on the email address (verification, password reset), so they never go to an unverified phone. */
@@ -57,6 +59,8 @@ export const EMAIL_ONLY_DRIVER_EVENTS: readonly string[] = [
   'driver.AccountVerification',
   'driver.ForgotPassword',
   'driver.RegistrationAttempt',
+  'driver.AccountDeleted',
+  'session.GuestStarted',
 ];
 
 export const DRIVER_PAYMENT_EVENTS = [
@@ -155,6 +159,9 @@ export const OPERATOR_SESSION_EVENTS = ['session.EndRequestFailed'] as const;
 // Payment terminal alerts: sent to operators who manage the terminal's site
 export const OPERATOR_PAYMENT_TERMINAL_EVENTS = ['paymentTerminal.Offline'] as const;
 
+// Payment alerts: sent to operators who manage the payments of every site
+export const OPERATOR_PAYMENT_EVENTS = ['operator.PaymentsNeedAttention'] as const;
+
 // Load management alerts: sent to operators who manage the site's load management
 export const OPERATOR_LOAD_MANAGEMENT_EVENTS = ['loadManagement.StationHeldCharging'] as const;
 
@@ -175,6 +182,7 @@ export const FLEET_BILLING_SYSTEM_EVENTS = [
   'fleet.CreditLimitReached',
   'fleet.UsageLimitWarning',
   'fleet.UsageLimitReached',
+  'fleet.LimitTooLittleLeft',
   'fleet.InvoiceRunFailed',
   'fleet.BillingTaxIdChanged',
 ] as const;
@@ -224,6 +232,7 @@ export const OPERATOR_EVENT_TYPES = [
   ...OPERATOR_SUPPORT_EVENTS,
   ...OPERATOR_SESSION_EVENTS,
   ...OPERATOR_PAYMENT_TERMINAL_EVENTS,
+  ...OPERATOR_PAYMENT_EVENTS,
   ...OPERATOR_LOAD_MANAGEMENT_EVENTS,
   ...OPERATOR_LOCAL_CONTROLLER_EVENTS,
   ...SITE_HOST_EVENTS,
@@ -454,6 +463,10 @@ export const TEMPLATE_VARIABLES: Record<string, TemplateVariable[]> = {
     { name: 'siteName', description: 'Site name' },
     { name: 'stationId', description: 'Station identifier' },
     { name: 'transactionId', description: 'Transaction ID' },
+    {
+      name: 'energyFormatted',
+      description: 'Energy in kWh in the recipient language (e.g. 12.50 kWh)',
+    },
     { name: 'energyDeliveredWh', description: 'Energy in Wh' },
     { name: 'currentCostCents', description: 'Current cost in cents' },
     { name: 'costFormatted', description: 'Cost with currency, including tax' },
@@ -471,6 +484,10 @@ export const TEMPLATE_VARIABLES: Record<string, TemplateVariable[]> = {
     { name: 'siteName', description: 'Site name' },
     { name: 'stationId', description: 'Station identifier' },
     { name: 'transactionId', description: 'Transaction ID' },
+    {
+      name: 'energyFormatted',
+      description: 'Energy in kWh in the recipient language (e.g. 12.50 kWh)',
+    },
     { name: 'energyDeliveredWh', description: 'Energy in Wh' },
     { name: 'finalCostCents', description: 'Final cost in cents' },
     { name: 'costFormatted', description: 'Cost with currency, including tax' },
@@ -596,6 +613,13 @@ export const TEMPLATE_VARIABLES: Record<string, TemplateVariable[]> = {
     { name: 'activateUrl', description: 'Link to set the portal password' },
     { name: 'expiresInDays', description: 'Days until the link expires' },
   ],
+  'session.GuestStarted': [
+    { name: 'siteName', description: 'Site name' },
+    { name: 'stationId', description: 'Station ID' },
+    { name: 'evseId', description: 'Port number at the station' },
+    { name: 'sessionUrl', description: "Link to the guest's session page" },
+  ],
+  'driver.AccountDeleted': [{ name: 'firstName', description: 'Driver first name' }],
   'driver.RegistrationAttempt': [
     { name: 'firstName', description: 'Driver first name' },
     { name: 'lastName', description: 'Driver last name' },
@@ -718,12 +742,21 @@ export const TEMPLATE_VARIABLES: Record<string, TemplateVariable[]> = {
     },
     { name: 'currency', description: 'Currency code' },
     {
+      name: 'portInUse',
+      description:
+        'True when a car was plugged in at the reserved port when the reservation started (no fee)',
+    },
+    {
       name: 'stationUnavailable',
       description: 'True when the station went offline or faulted during the hold (no fee)',
     },
     {
       name: 'stationNoResponse',
       description: 'True when the station did not confirm the reservation (no fee)',
+    },
+    {
+      name: 'notAvailable',
+      description: 'True when the charger was not available for another reason (no fee)',
     },
   ],
   'reservation.CancelledForMaintenance': [
@@ -757,6 +790,13 @@ export const TEMPLATE_VARIABLES: Record<string, TemplateVariable[]> = {
     { name: 'reservationId', description: 'Reservation ID shown on the station (OCPP id)' },
     { name: 'stationId', description: 'Station OCPP identifier' },
     { name: 'expiresAt', description: 'Expiration timestamp' },
+    {
+      name: 'noShowFeeFormatted',
+      description:
+        'Reservation fee charged, tax included, with currency in the driver language (e.g. $5.95); empty without a fee',
+    },
+    { name: 'noShowFeeCents', description: 'Reservation fee charged in cents' },
+    { name: 'currency', description: 'Currency code (e.g. USD)' },
   ],
   'reservation.StationFaulted': [
     { name: 'firstName', description: 'Driver first name' },
@@ -780,6 +820,10 @@ export const TEMPLATE_VARIABLES: Record<string, TemplateVariable[]> = {
     { name: 'email', description: 'Driver email address' },
     { name: 'siteName', description: 'Site name' },
     { name: 'transactionId', description: 'Transaction ID' },
+    {
+      name: 'energyFormatted',
+      description: 'Energy in kWh in the recipient language (e.g. 12.50 kWh)',
+    },
     { name: 'energyDeliveredWh', description: 'Energy in Wh' },
     { name: 'finalCostCents', description: 'Final cost in cents' },
     { name: 'costFormatted', description: 'Cost with currency, including tax' },
@@ -851,7 +895,8 @@ export const TEMPLATE_VARIABLES: Record<string, TemplateVariable[]> = {
     { name: 'firstName', description: 'Driver first name' },
     { name: 'lastName', description: 'Driver last name' },
     { name: 'invoiceNumber', description: 'Invoice number' },
-    { name: 'status', description: 'Invoice status' },
+    { name: 'status', description: 'Invoice status, in English (issued or paid)' },
+    { name: 'isPaid', description: 'The invoice is paid; use with #if' },
     { name: 'issuedAt', description: 'Issued timestamp' },
     { name: 'dueAt', description: 'Due timestamp' },
     {
@@ -1208,6 +1253,51 @@ export const TEMPLATE_VARIABLES: Record<string, TemplateVariable[]> = {
     },
     { name: 'siteName', description: 'Site name (empty when unknown)' },
   ],
+  'operator.PaymentsNeedAttention': [
+    { name: 'firstName', description: 'Operator first name' },
+    { name: 'lastName', description: 'Operator last name' },
+    { name: 'totalCount', description: 'Number of everything the message is about' },
+    {
+      name: 'unknownCount',
+      description: 'Number of payments whose outcome the payment provider has not given for a day',
+    },
+    {
+      name: 'unknownPayments',
+      description:
+        'Those payments: "payment ID (session or reservation ID, amount) web address of its page", separated by "; " (empty when none)',
+    },
+    {
+      name: 'leftCount',
+      description: 'Number of open holds of ended sessions that only an operator settles',
+    },
+    { name: 'leftPayments', description: 'Those payments, in the same form (empty when none)' },
+    { name: 'failedCount', description: 'Number of payments the payment provider refused' },
+    { name: 'failedPayments', description: 'Those payments, in the same form (empty when none)' },
+    {
+      name: 'foundCount',
+      description: 'Number of payments found at the payment provider and recorded now',
+    },
+    { name: 'foundPayments', description: 'Those payments, in the same form (empty when none)' },
+    {
+      name: 'invoicedCount',
+      description: 'Number of paid sessions that an open invoice bills too',
+    },
+    { name: 'invoicedPayments', description: 'Those payments, in the same form (empty when none)' },
+    {
+      name: 'returnedCount',
+      description: 'Number of refunds that failed after they were done',
+    },
+    { name: 'returnedRefunds', description: 'Those refunds, in the same form (empty when none)' },
+    {
+      name: 'differenceCount',
+      description: 'Number of differences the daily payment reconciliation found (0 when none)',
+    },
+    {
+      name: 'paymentsUrl',
+      description: 'Web address of the Payments page with the payments that need attention now',
+    },
+    { name: 'companyName', description: 'Company name' },
+  ],
   'paymentTerminal.Offline': [
     { name: 'firstName', description: 'Operator first name' },
     { name: 'lastName', description: 'Operator last name' },
@@ -1235,6 +1325,7 @@ export const TEMPLATE_VARIABLES: Record<string, TemplateVariable[]> = {
     { name: 'exposureCents', description: 'Open amount on account in cents' },
     { name: 'limitCents', description: 'Credit limit in cents' },
     { name: 'warningPercent', description: 'Warning percent of the credit limit (e.g. 80)' },
+    { name: 'usedPercent', description: 'Percent of the credit limit really used (e.g. 98)' },
     { name: 'currency', description: 'Currency code' },
   ],
   'fleet.CreditLimitReached': [
@@ -1250,6 +1341,7 @@ export const TEMPLATE_VARIABLES: Record<string, TemplateVariable[]> = {
     { name: 'exposureCents', description: 'Open amount on account in cents' },
     { name: 'limitCents', description: 'Credit limit in cents' },
     { name: 'warningPercent', description: 'Warning percent of the credit limit (e.g. 80)' },
+    { name: 'usedPercent', description: 'Percent of the credit limit really used (e.g. 98)' },
     { name: 'currency', description: 'Currency code' },
   ],
   'fleet.UsageLimitWarning': [
@@ -1296,6 +1388,18 @@ export const TEMPLATE_VARIABLES: Record<string, TemplateVariable[]> = {
     { name: 'usedFormatted', description: 'What was used of the limit, in the same unit' },
     { name: 'warningPercent', description: 'Alert percent of the fleet (e.g. 80)' },
   ],
+  'fleet.LimitTooLittleLeft': [
+    { name: 'firstName', description: 'Recipient first name' },
+    { name: 'lastName', description: 'Recipient last name' },
+    { name: 'fleetName', description: 'Fleet name' },
+    { name: 'limitLabel', description: 'Name of the limit in the template language' },
+    { name: 'isCardLimit', description: 'True for a limit of one RFID card' },
+    { name: 'isMemberLimit', description: 'True for the limit of one fleet member' },
+    { name: 'cardLabel', description: 'Label of the RFID card (empty without a label)' },
+    { name: 'memberName', description: 'Name of the fleet member (member limits only)' },
+    { name: 'limitFormatted', description: 'The limit with currency' },
+    { name: 'leftFormatted', description: 'What is left of the limit, with currency' },
+  ],
   'fleet.ManagerCreditLimitWarning': [
     { name: 'firstName', description: 'Fleet user first name' },
     { name: 'lastName', description: 'Fleet user last name' },
@@ -1309,6 +1413,7 @@ export const TEMPLATE_VARIABLES: Record<string, TemplateVariable[]> = {
     { name: 'exposureCents', description: 'Open amount on account in cents' },
     { name: 'limitCents', description: 'Credit limit in cents' },
     { name: 'warningPercent', description: 'Warning percent of the credit limit (e.g. 80)' },
+    { name: 'usedPercent', description: 'Percent of the credit limit really used (e.g. 98)' },
     { name: 'currency', description: 'Currency code' },
   ],
   'fleet.ManagerCreditLimitReached': [
@@ -1324,6 +1429,7 @@ export const TEMPLATE_VARIABLES: Record<string, TemplateVariable[]> = {
     { name: 'exposureCents', description: 'Open amount on account in cents' },
     { name: 'limitCents', description: 'Credit limit in cents' },
     { name: 'warningPercent', description: 'Warning percent of the credit limit (e.g. 80)' },
+    { name: 'usedPercent', description: 'Percent of the credit limit really used (e.g. 98)' },
     { name: 'currency', description: 'Currency code' },
   ],
   'fleet.InvitationNewDriver': [

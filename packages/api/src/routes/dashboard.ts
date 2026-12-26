@@ -1,7 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { siteStationWindows } from '@evtivity/services/station-site-windows';
 import { z } from 'zod';
 import { sql, eq, and, gte, lt, count, inArray, isNull } from 'drizzle-orm';
 import type { SQL } from 'drizzle-orm';
@@ -16,6 +17,7 @@ import {
   operatorStationIdSql,
   operatorStationSql,
 } from '@evtivity/database';
+import { portOutageCtes, roundedUptime } from '@evtivity/services/port-outages';
 import {
   chargingStations,
   chargingSessions,
@@ -40,6 +42,7 @@ import {
   EMPTY_REVENUE,
   paymentsKeptCentsSql,
   itemProfitCents,
+  otherCurrencySessions,
 } from '@evtivity/services/session-revenue';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
 import { zodSchema } from '../lib/zod-schema.js';
@@ -280,6 +283,30 @@ const financialStatsResponse = z
         'Billed on account: the final cost of ended account sessions (charge on account, billed to a fleet) whose fleet invoice is not paid yet (unbilled, or on an unpaid invoice), in cents, tax included. Not part of revenue until the invoice is paid.',
       ),
     billedOnAccountCount: z.number().int().min(0).describe('Number of those account sessions'),
+    uncollectedCount: z
+      .number()
+      .int()
+      .min(0)
+      .describe(
+        'Ended sessions with a cost that nobody can be billed for: no driver, no fleet account, no guest payment and no payment. Not part of revenue, tax or profit. GET /v1/sessions?status=uncollected lists them.',
+      ),
+    uncollectedCents: z
+      .number()
+      .int()
+      .min(0)
+      .describe('Cost of those sessions in cents, tax included. Not part of revenue.'),
+    otherCurrencies: z
+      .array(
+        z
+          .object({
+            currency: z.string().length(3).describe('ISO 4217 currency'),
+            sessionCount: z.number().int().min(1).describe('Ended sessions billed in it'),
+          })
+          .loose(),
+      )
+      .describe(
+        'Currencies other than the company currency that ended sessions are billed in. Every amount here leaves them out; nothing is converted',
+      ),
     currency: z.string().length(3).describe('Company currency (ISO 4217) of every amount'),
   })
   .loose();
@@ -324,7 +351,10 @@ const uptimeResponse = z
       .number()
       .min(0)
       .max(100)
-      .describe('Average port uptime percentage across the period (0-100)'),
+      .nullable()
+      .describe(
+        'Average port uptime percentage across the period (0-100). Stations without a recorded status are left out; null when there is no other.',
+      ),
     totalPorts: z
       .number()
       .int()
@@ -446,7 +476,10 @@ const snapshotFields = {
     .number()
     .min(0)
     .max(100)
-    .describe('Average port uptime percentage on this date (0-100)'),
+    .nullable()
+    .describe(
+      'Average port uptime percentage on this date (0-100), null when no port had a recorded status',
+    ),
   activeSessions: z.number().int().min(0).describe('Sessions active at the end of this date'),
   totalEnergyWh: z
     .number()
@@ -1169,6 +1202,9 @@ export function dashboardRoutes(app: FastifyInstance): void {
         dayCostMissingRevenueCents: 0,
         billedOnAccountCents: 0,
         billedOnAccountCount: 0,
+        uncollectedCents: 0,
+        uncollectedCount: 0,
+        otherCurrencies: [],
         currency,
       };
 
@@ -1189,14 +1225,17 @@ export function dashboardRoutes(app: FastifyInstance): void {
       const earlierPromise = cachedDashboardTotals(
         `financial:${currency}:${today.since.toISOString()}:${siteScopeKey(siteIds)}`,
         async () => {
-          const revenue = await queryRevenueTotal({
-            companyCurrency: currency,
-            where: [
-              ...revenueScope,
-              sql`${revenueItem.occurredAt} < ${today.since.toISOString()}::timestamptz`,
-            ],
-          });
-          return { revenue };
+          const [revenue, otherCurrencies] = await Promise.all([
+            queryRevenueTotal({
+              companyCurrency: currency,
+              where: [
+                ...revenueScope,
+                sql`${revenueItem.occurredAt} < ${today.since.toISOString()}::timestamptz`,
+              ],
+            }),
+            otherCurrencySessions(currency, siteIds),
+          ]);
+          return { revenue, otherCurrencies };
         },
       );
 
@@ -1234,6 +1273,9 @@ export function dashboardRoutes(app: FastifyInstance): void {
         dayCostMissingRevenueCents: todayRevenue.costMissingGrossCents,
         billedOnAccountCents: totalRevenue.billedOnAccountCents,
         billedOnAccountCount: totalRevenue.billedOnAccountCount,
+        uncollectedCents: totalRevenue.uncollectedCents,
+        uncollectedCount: totalRevenue.uncollectedCount,
+        otherCurrencies: earlier.otherCurrencies,
         currency,
       };
     },
@@ -1360,7 +1402,7 @@ export function dashboardRoutes(app: FastifyInstance): void {
       const { userId } = request.user as JwtPayload;
       const siteIds = await getUserSiteIds(userId);
 
-      const emptyUptime = { uptimePercent: 100, totalPorts: 0, stationsBelowThreshold: 0 };
+      const emptyUptime = { uptimePercent: null, totalPorts: 0, stationsBelowThreshold: 0 };
       if (siteIds != null && siteIds.length === 0) return emptyUptime;
 
       const { days, months = '12' } = request.query as { days?: string; months?: string };
@@ -1376,10 +1418,11 @@ export function dashboardRoutes(app: FastifyInstance): void {
         since.setMonth(since.getMonth() - monthsNum);
       }
 
-      const periodMinutes = Math.floor((Date.now() - since.getTime()) / 60000);
-      const periodMinutesLiteral = sql.raw(String(periodMinutes));
       const sinceIso = since.toISOString();
 
+      // For a user of some sites a moved station counts from its arrival on; one who sees
+      // every site sees all of its time.
+      const windows = await siteStationWindows(siteIds ?? []);
       const siteFilter =
         siteIds != null
           ? sql`WHERE cs.site_id IN (${sql.join(
@@ -1389,63 +1432,17 @@ export function dashboardRoutes(app: FastifyInstance): void {
           : sql``;
 
       const rows = await db.execute(sql`
-        WITH all_ports AS (
+        WITH ports AS (
           SELECT DISTINCT e.station_id, e.evse_id
           FROM evses e
           INNER JOIN charging_stations cs ON cs.id = e.station_id AND e.retired_at IS NULL
             AND ${sql.raw(operatorStationSql('cs'))}
           ${siteFilter}
         ),
-        pre_period_status AS (
-          SELECT DISTINCT ON (psl.station_id, psl.evse_id)
-            psl.station_id,
-            psl.evse_id,
-            psl.new_status,
-            ${sinceIso}::timestamptz AS timestamp
-          FROM port_status_log psl
-          INNER JOIN all_ports ap ON ap.station_id = psl.station_id AND ap.evse_id = psl.evse_id
-          WHERE psl.timestamp < ${sinceIso}::timestamptz
-          ORDER BY psl.station_id, psl.evse_id, psl.timestamp DESC
-        ),
-        seeded_log AS (
-          SELECT station_id, evse_id, new_status, timestamp FROM pre_period_status
-          UNION ALL
-          SELECT psl.station_id, psl.evse_id, psl.new_status, psl.timestamp
-          FROM port_status_log psl
-          INNER JOIN all_ports ap ON ap.station_id = psl.station_id AND ap.evse_id = psl.evse_id
-          WHERE psl.timestamp >= ${sinceIso}::timestamptz
-        ),
-        port_transitions AS (
-          SELECT
-            station_id,
-            evse_id,
-            new_status,
-            timestamp,
-            LEAD(timestamp) OVER (PARTITION BY station_id, evse_id ORDER BY timestamp) AS next_timestamp
-          FROM seeded_log
-        ),
-        outage_minutes AS (
-          SELECT
-            station_id,
-            evse_id,
-            SUM(
-              EXTRACT(EPOCH FROM (COALESCE(next_timestamp, now()) - timestamp)) / 60
-            ) AS down_minutes
-          FROM port_transitions
-          WHERE new_status IN ('faulted', 'unavailable')
-          GROUP BY station_id, evse_id
-        ),
-        port_uptime AS (
-          SELECT
-            ap.station_id,
-            ap.evse_id,
-            CASE WHEN ${periodMinutesLiteral} > 0
-              THEN GREATEST(0, ((${periodMinutesLiteral} - COALESCE(om.down_minutes, 0)) / ${periodMinutesLiteral}) * 100)
-              ELSE 100
-            END AS uptime_pct
-          FROM all_ports ap
-          LEFT JOIN outage_minutes om ON om.station_id = ap.station_id AND om.evse_id = ap.evse_id
-        ),
+        ${portOutageCtes({
+          from: (station) => sql`GREATEST(${sinceIso}::timestamptz, ${windows.since(station)})`,
+          to: sql`now()`,
+        })},
         station_uptime AS (
           SELECT
             station_id,
@@ -1454,18 +1451,18 @@ export function dashboardRoutes(app: FastifyInstance): void {
           GROUP BY station_id
         )
         SELECT
-          COALESCE(AVG(station_uptime_pct), 100) AS uptime_percent,
-          (SELECT COUNT(*) FROM all_ports) AS total_ports,
+          AVG(station_uptime_pct) AS uptime_percent,
+          (SELECT COUNT(*) FROM ports) AS total_ports,
           COUNT(*) FILTER (WHERE station_uptime_pct < 97) AS stations_below_threshold
         FROM station_uptime
       `);
 
       const row = rows[0] as
-        | { uptime_percent: string; total_ports: string; stations_below_threshold: string }
+        | { uptime_percent: string | null; total_ports: string; stations_below_threshold: string }
         | undefined;
 
       return {
-        uptimePercent: Math.round(Number(row?.uptime_percent ?? 100) * 100) / 100,
+        uptimePercent: roundedUptime(row?.uptime_percent),
         totalPorts: Number(row?.total_ports ?? 0),
         stationsBelowThreshold: Number(row?.stations_below_threshold ?? 0),
       };

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type Stripe from 'stripe';
@@ -41,18 +41,16 @@ export function normalizeStripeEvent(event: Stripe.Event): NormalizedPaymentEven
         providerType: event.type,
       };
     }
-    case 'charge.refunded': {
-      const charge = event.data.object;
-      const paymentId = refId(charge.payment_intent);
+    // Only a signal: what the refunds are is read at Stripe.
+    case 'charge.refunded':
+    case 'refund.updated':
+    case 'refund.failed': {
+      const paymentId = refId(event.data.object.payment_intent);
       if (paymentId == null) return ignored;
       return {
         eventId: event.id,
-        type: 'payment.refunded',
+        type: 'payment.refunds_changed',
         paymentId,
-        refundId: null,
-        amountCents: null,
-        cumulativeRefundedCents: charge.amount_refunded,
-        capturedCents: charge.amount_captured,
         occurredAt,
         providerType: event.type,
       };

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -28,7 +28,10 @@ vi.mock('@/lib/legal', async (importOriginal) => ({
   }),
 }));
 
+vi.mock('@/hooks/use-price-display', () => ({ usePriceDisplay: () => 'gross' }));
+
 vi.mock('react-i18next', () => ({
+  initReactI18next: { type: '3rdParty', init: () => undefined },
   useTranslation: () => translation,
 }));
 
@@ -88,6 +91,7 @@ import { ApiError } from '@/lib/api';
 import { GuestCheckout } from '../GuestCheckout';
 
 afterEach(() => {
+  localStorage.clear();
   cleanup();
   getMock.mockReset();
   postMock.mockReset();
@@ -136,6 +140,7 @@ describe('GuestCheckout when the payment setup changed', () => {
       onBehalfOf: 'acct_site',
       guestEmail: 'guest@example.com',
       language: 'en',
+      startKey: expect.any(String) as string,
       legalAcceptances: [],
     });
   });

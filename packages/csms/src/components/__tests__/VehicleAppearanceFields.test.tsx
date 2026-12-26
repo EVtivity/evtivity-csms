@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -84,6 +84,6 @@ describe('VehicleAppearanceFields', () => {
     expect(vehicleAppearanceLabel(t, 'bodyTypes', 'pickup_truck')).toBe(
       'T:vehicles.bodyTypes.pickup_truck',
     );
-    expect(vehicleAppearanceLabel(t, 'colors', null)).toBe('n/a');
+    expect(vehicleAppearanceLabel(t, 'colors', null)).toBe('-');
   });
 });

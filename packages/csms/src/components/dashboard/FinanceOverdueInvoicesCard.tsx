@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
@@ -42,7 +42,10 @@ interface FinanceOverdueInvoicesCardProps {
   now: Date;
 }
 
-/** The invoices longest past their due date, at most five. */
+/**
+ * The invoices longest past their due date, at most five. Three columns, so the amount shows
+ * in half a page: the recipient stands under the number, the days overdue under the date.
+ */
 export function FinanceOverdueInvoicesCard({
   invoices,
   state,
@@ -79,9 +82,7 @@ export function FinanceOverdueInvoicesCard({
           <TableHeader>
             <TableRow>
               <TableHead>{t('dashboard.finance.columns.invoice')}</TableHead>
-              <TableHead>{t('dashboard.finance.columns.recipient')}</TableHead>
               <TableHead>{t('dashboard.finance.columns.due')}</TableHead>
-              <TableHead>{t('dashboard.finance.columns.overdue')}</TableHead>
               <TableHead className="text-right">
                 {t('dashboard.finance.columns.outstanding')}
               </TableHead>
@@ -102,20 +103,22 @@ export function FinanceOverdueInvoicesCard({
               >
                 <TableCell className="font-medium text-link whitespace-nowrap">
                   {invoice.invoiceNumber}
-                </TableCell>
-                <TableCell className="max-w-48 truncate">
-                  {invoice.recipientName ?? t('common.na')}
+                  <span className="block max-w-48 truncate font-normal text-muted-foreground">
+                    {invoice.recipientName ?? t('common.na')}
+                  </span>
                 </TableCell>
                 <TableCell className="whitespace-nowrap">
-                  {invoice.dueAt == null ? t('common.na') : formatDate(invoice.dueAt, timezone)}
-                </TableCell>
-                <TableCell>
-                  {invoice.dueAt != null && (
-                    <Badge variant="destructive">
-                      {t('dashboard.finance.daysOverdue', {
-                        count: overdueDays(invoice.dueAt, now),
-                      })}
-                    </Badge>
+                  {invoice.dueAt == null ? (
+                    t('common.na')
+                  ) : (
+                    <span className="flex flex-col items-start gap-1">
+                      {formatDate(invoice.dueAt, timezone)}
+                      <Badge variant="destructive">
+                        {t('dashboard.finance.daysOverdue', {
+                          count: overdueDays(invoice.dueAt, now),
+                        })}
+                      </Badge>
+                    </span>
                   )}
                 </TableCell>
                 <TableCell className="text-right tabular-nums whitespace-nowrap">

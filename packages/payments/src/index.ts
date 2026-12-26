@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 export type {
@@ -169,7 +169,13 @@ export {
 } from './provider-switch-guard.js';
 export type { ProviderUpgradePendingDetails } from './provider-switch-guard.js';
 export type { PaymentRecord } from './payment-records.js';
-export { closeUnstartedRemoteStart, failUnstartedGuestSession } from './unstarted-starts.js';
+export {
+  announceUnstartedSession,
+  closeExpiredRemoteStart,
+  closeUnstartedRemoteStart,
+  endGuestStartsAfterReservation,
+  failUnstartedGuestSession,
+} from './unstarted-starts.js';
 export type { UnstartedGuestOutcome, UnstartedStartOutcome } from './unstarted-starts.js';
 export {
   authorizeSessionHold,
@@ -192,6 +198,24 @@ export type {
   SettlementOutcome,
   ShortfallRetryOutcome,
 } from './session-payments.js';
+export {
+  isAttentionEmpty,
+  PAYMENT_SETTLEMENT_JOB,
+  NOTHING_TO_TELL,
+  runPaymentSettlement,
+} from './payment-settlement.js';
+export { REPORT_CHECK_AFTER_DAYS, REPORT_UNKNOWN_AFTER_HOURS } from './payment-watch.js';
+export type { UnansweredTerminal } from './payment-watch.js';
+export type { LateCancellationFee } from './reservation-fees.js';
+export type { PaymentAttention, PaymentSettlementResult } from './payment-settlement.js';
+export {
+  notifyPaymentAttention,
+  PAYMENT_ATTENTION_EVENT,
+  PAYMENT_ATTENTION_PERMISSION,
+} from './payment-attention-notice.js';
+export type { PaymentAttentionInput } from './payment-attention-notice.js';
+export { driverPaymentState, startPaymentProblem } from './start-payment.js';
+export type { DriverPaymentState } from './start-payment.js';
 export { classifySessionPayment } from './payment-mode.js';
 export type { SessionPaymentFacts, SessionPaymentMode } from './payment-mode.js';
 export {
@@ -214,6 +238,7 @@ export type {
 export { chargeSessionRebill, REBILL_PAYOUT_NOT_READY_CODE } from './session-rebill.js';
 export type { SessionRebillChargeInput, SessionRebillChargeOutcome } from './session-rebill.js';
 export { refundPaymentRecord } from './refunds.js';
+export type { ProviderFailure } from './provider-failure.js';
 export {
   applyTerminalTxnResult,
   claimTerminalStart,
@@ -292,6 +317,25 @@ export type {
   SetupStepOutcome,
 } from './methods.js';
 export {
+  EvseTakenError,
+  lockEvseStarts,
+  otherGuestStartOpen,
+  startOpen,
+  takeEvse,
+} from './evse-start-claim.js';
+export {
+  findGuestStart,
+  isKeyOfGuestSession,
+  refusedStartHoldReleased,
+  GUEST_START_CLOSED,
+  guestStartResult,
+  pruneGuestStartRequests,
+  receiveGuestStart,
+  resumeGuestStart,
+  settleGuestStart,
+} from './guest-start-request.js';
+export type { GuestSessionStatus, GuestStartResult } from './guest-start-request.js';
+export {
   attachGuestAuthorisation,
   authorizeGuestHold,
   claimGuestStart,
@@ -334,7 +378,11 @@ export type {
 } from './payout-accounts.js';
 export { findSitePayoutAccount } from './payout-account-records.js';
 export type { PayoutAccountDetails, SitePayoutAccountRow } from './payout-account-records.js';
-export { chargeReservationFee, priceReservationFee } from './reservation-fees.js';
+export {
+  chargeReservationFee,
+  driverHasDefaultPaymentMethod,
+  priceReservationFee,
+} from './reservation-fees.js';
 export type {
   ReservationFeeInput,
   ReservationFeeResult,
@@ -350,6 +398,16 @@ export type { FleetCreditNoticeDeps } from './fleet-credit-notices.js';
 export {
   dispatchUsageLimitNotices,
   FLEET_USAGE_LIMIT_WARNING_EVENT,
+  FLEET_LIMIT_TOO_LITTLE_LEFT_EVENT,
   FLEET_USAGE_LIMIT_REACHED_EVENT,
+  dispatchTooLittleLeftNotice,
+  tooLittleLeft,
 } from './fleet-usage-notices.js';
 export type { FleetUsageNoticeDeps, UsageNoticeSubject } from './fleet-usage-notices.js';
+export {
+  needsOperatorAnswer,
+  NOT_TAKEN,
+  settleStoppedCall,
+  operatorQuestion,
+} from './stopped-calls.js';
+export type { SettleStoppedOutcome, StoppedCallFacts } from './stopped-calls.js';

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Shapes of the bus depot system routes (`/v1/depot-systems`, the bus depot
@@ -110,11 +110,14 @@ export function isConnectedNow(system: DepotSystem, now: number = Date.now()): b
   return now - new Date(system.lastMessageAt).getTime() <= system.keepaliveTimeoutSeconds * 1000;
 }
 
-/** The WebSocket URL a depot system connects to: wss on the API host plus the path. */
+/**
+ * The WebSocket URL a depot system connects to: the API host plus the path, wss behind
+ * https. A stack without TLS (Docker Compose) takes ws only.
+ */
 export function depotWebSocketUrl(apiBaseUrl: string, path: string): string {
   try {
     const url = new URL(apiBaseUrl, window.location.origin);
-    url.protocol = 'wss:';
+    url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
     url.pathname = path;
     url.search = '';
     url.hash = '';

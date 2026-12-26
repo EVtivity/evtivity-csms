@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it, vi } from 'vitest';
@@ -24,7 +24,7 @@ describe('einvoice store', () => {
     expect(einvoiceFileName('X', 'xrechnung_cii')).toBe('X-xrechnung-cii.xml');
   });
 
-  // Security review OO-I1: one cleaner for every invoice download name.
+  // One cleaner for every invoice download name.
   it('cleans an invoice number for every download file name', () => {
     expect(invoiceFileStem('INV-2026/06.0001_a')).toBe('INV-2026_06.0001_a');
     expect(invoiceFileStem('A"; filename=evil.exe\r\n')).toBe('A___filename_evil.exe__');

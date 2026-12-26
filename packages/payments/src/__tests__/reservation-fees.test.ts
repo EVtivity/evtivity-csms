@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -18,6 +18,7 @@ const m = vi.hoisted(() => {
     findReservationCharge: vi.fn(),
     markChargeCaptured: vi.fn(),
     markChargeFailed: vi.fn(),
+    findRecord: vi.fn(),
     sitePayoutReadiness: vi.fn(),
     writeReservationAudit: vi.fn(),
   };
@@ -47,6 +48,7 @@ vi.mock('../payment-records.js', () => ({
   findReservationCharge: m.findReservationCharge,
   markChargeCaptured: m.markChargeCaptured,
   markChargeFailed: m.markChargeFailed,
+  findRecord: m.findRecord,
 }));
 
 import { chargeReservationFee } from '../reservation-fees.js';
@@ -55,6 +57,7 @@ import {
   PaymentDeclinedError,
   PaymentProviderNotConfiguredError,
   PaymentProviderUnavailableError,
+  PaymentValidationError,
 } from '../errors.js';
 import type { PaymentContext } from '../context.js';
 import type { PaymentProviderRegistry } from '../registry.js';
@@ -372,7 +375,9 @@ describe('chargeReservationFee', () => {
   });
 
   it('marks the record failed when the charge is declined', async () => {
-    provider.chargeSavedMethod.mockRejectedValue(new Error('Your card was declined.'));
+    provider.chargeSavedMethod.mockRejectedValue(
+      new PaymentDeclinedError('Your card was declined.'),
+    );
 
     await expect(chargeReservationFee(baseInput, ctx)).resolves.toEqual({
       status: 'failed',
@@ -383,13 +388,20 @@ describe('chargeReservationFee', () => {
     expect(m.markChargeCaptured).not.toHaveBeenCalled();
   });
 
-  it('uses a fallback reason for a non-Error decline', async () => {
-    provider.chargeSavedMethod.mockRejectedValue('weird');
+  it.each([
+    ['a timeout', new PaymentProviderUnavailableError('timeout'), 'timeout'],
+    ['anything that is no refusal', 'weird', 'Unknown payment error'],
+  ])('keeps the fee pending after %s', async (_name, err, reason) => {
+    provider.chargeSavedMethod.mockRejectedValue(err);
 
-    await expect(chargeReservationFee(baseInput, ctx)).resolves.toMatchObject({
-      status: 'failed',
-      reason: 'Unknown payment error',
+    await expect(chargeReservationFee(baseInput, ctx)).resolves.toEqual({
+      status: 'unconfirmed',
+      paymentRecordId: 7,
+      reason,
+      noAnswer: err instanceof PaymentProviderUnavailableError,
     });
+    expect(m.markChargeFailed).not.toHaveBeenCalled();
+    expect(m.writeReservationAudit).not.toHaveBeenCalled();
   });
 
   it('charges a simulated card through the simulated provider', async () => {
@@ -401,8 +413,16 @@ describe('chargeReservationFee', () => {
     expect(result).toMatchObject({ status: 'charged', grossCents: 595 });
   });
 
+  it('says nothing when the webhook recorded the charge first', async () => {
+    m.markChargeCaptured.mockResolvedValue(false);
+    m.findRecord.mockResolvedValue({ providerPaymentId: 'pi_fee' });
+    expect(await chargeReservationFee(baseInput, ctx)).toMatchObject({ status: 'charged' });
+    expect(logger.error).not.toHaveBeenCalled();
+  });
+
   it('logs when the charged record had already moved on', async () => {
     m.markChargeCaptured.mockResolvedValue(false);
+    m.findRecord.mockResolvedValue({ providerPaymentId: 'pi_other' });
 
     const result = await chargeReservationFee(baseInput, ctx);
 
@@ -427,7 +447,7 @@ describe('TC-RES-22: reservation fee audit rows', () => {
       action: 'fee_charged',
       actor: 'system',
     });
-    expect(String(auditCall()['notes'])).toContain('no-show fee 595 USD');
+    expect(String(auditCall()['notes'])).toContain('no-show fee 5.95 USD');
   });
 
   it('audits fee_failed declined for a declined card', async () => {
@@ -440,8 +460,8 @@ describe('TC-RES-22: reservation fee audit rows', () => {
     });
   });
 
-  it('audits fee_failed provider_error when the provider fails on its side', async () => {
-    provider.chargeSavedMethod.mockRejectedValue(new PaymentProviderUnavailableError('503'));
+  it('audits fee_failed provider_error when the provider refuses the request', async () => {
+    provider.chargeSavedMethod.mockRejectedValue(new PaymentValidationError('bad request'));
     await chargeReservationFee(baseInput, ctx);
     expect(auditCall()).toMatchObject({ action: 'fee_failed', reason: 'provider_error' });
   });

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useEffect, useMemo, useState } from 'react';
@@ -45,6 +45,7 @@ import { AiAdvancedOptions, AiPromptSummary } from './AiAdvancedOptions';
 import { DataRetentionLink } from './DataRetentionSettings';
 import { SavedMessage } from '@/components/saved-message';
 import { useLoadedValues } from '@/hooks/use-loaded-values';
+import { useSettingsSave, type SettingEntries } from '@/hooks/use-settings-save';
 import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
 import { CardSection } from '@/components/ui/card-section';
 import { InfoNote } from '@/components/ui/info-note';
@@ -151,17 +152,14 @@ function AiKeysCard({
     () => Object.fromEntries(fields.map((f) => [f.key, loadField(settings, f)])),
     [settings, fields],
   );
-  const [values, setValues] = useLoadedValues<FieldValues>(loaded);
+  const [values, setValues, , base] = useLoadedValues<FieldValues>(loaded);
+  const saveSettings = useSettingsSave(base);
+  const entriesOf = (form: FieldValues): SettingEntries =>
+    Object.fromEntries(fields.map((f) => [f.key, fieldValue(f, form[f.key] ?? '')]));
   const [hasSubmitted, setHasSubmitted] = useState(false);
 
   const save = useMutation({
-    mutationFn: async (next: FieldValues) => {
-      for (const f of fields) {
-        const value = fieldValue(f, next[f.key] ?? '');
-        if (JSON.stringify(value) === JSON.stringify(fieldValue(f, loaded[f.key] ?? ''))) continue;
-        await api.put(`/v1/settings/${f.key}`, { value });
-      }
-    },
+    mutationFn: (next: FieldValues) => saveSettings(entriesOf(next), entriesOf(base)),
     // Settled: a partial failure still saved the keys before it.
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: ['settings'] });
@@ -506,7 +504,10 @@ function AiOpsSurfaceCard({
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const loaded = useMemo(() => loadOps(settings), [settings]);
-  const [values, setValues] = useLoadedValues<Record<string, string>>(loaded);
+  const [values, setValues, , base] = useLoadedValues<Record<string, string>>(loaded);
+  const saveSettings = useSettingsSave(base);
+  const entriesOf = (form: Record<string, string>): SettingEntries =>
+    Object.fromEntries(OPS_KEYS.map((k) => [k, opsValue(k, form[k] ?? '')]));
   const enabledStored = storedValue(settings, OPS_AI_SETTING_KEYS.enabled) === true;
 
   const toggle = useMutation({
@@ -521,12 +522,7 @@ function AiOpsSurfaceCard({
     },
   });
   const save = useMutation({
-    mutationFn: async (next: Record<string, string>) => {
-      for (const k of OPS_KEYS) {
-        if (opsValue(k, next[k] ?? '') === opsValue(k, loaded[k] ?? '')) continue;
-        await api.put(`/v1/settings/${k}`, { value: opsValue(k, next[k] ?? '') });
-      }
-    },
+    mutationFn: (next: Record<string, string>) => saveSettings(entriesOf(next), entriesOf(base)),
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: ['settings'] });
     },
@@ -635,6 +631,9 @@ function AiOpsSurfaceCard({
         {canWrite && (
           <div className="flex items-center justify-end gap-4">
             {save.isSuccess && !dirty && <SavedMessage>{t('settings.aiSaved')}</SavedMessage>}
+            {dirty && (
+              <p className="text-sm text-muted-foreground">{t('settings.unsavedChanges')}</p>
+            )}
             <SaveButton
               access={canWrite}
               isPending={save.isPending}
@@ -702,8 +701,8 @@ export function AiInsightsSettings({
   aiDefaults,
 }: OpsTabProps & { aiDefaults: AiDefaults | undefined }): React.JSX.Element {
   const { t } = useTranslation();
-  // Reservation insights exist only while reservations are on (owner rule
-  // v0.1.45): the switch shows then, else a line that links to the setting.
+  // Reservation insights exist only while reservations are on:
+  // the switch shows then, else a line that links to the setting.
   const { flags, isLoaded } = useFeatureFlags();
   const reservationsOff = isLoaded && !flags.reservationEnabled;
   // The switch waits for the answer, so it never flashes before disappearing.

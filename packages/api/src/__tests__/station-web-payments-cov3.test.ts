@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
@@ -52,6 +52,7 @@ import { stationWebPaymentRoutes } from '../routes/station-web-payments.js';
 
 const ENABLED = {
   enabled: true,
+  unconfirmed: false,
   validitySeconds: 60,
   totpLength: 8,
   totpVersion: 'v1',
@@ -63,6 +64,7 @@ const ENABLED = {
 };
 const DISABLED = {
   enabled: false,
+  unconfirmed: false,
   validitySeconds: null,
   totpLength: null,
   totpVersion: null,

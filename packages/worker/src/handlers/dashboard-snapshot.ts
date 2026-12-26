@@ -1,6 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { siteStationWindows } from '@evtivity/services/station-site-windows';
 import { sql } from 'drizzle-orm';
 import {
   client,
@@ -11,6 +12,7 @@ import {
   operatorStationIdSql,
   operatorStationSql,
 } from '@evtivity/database';
+import { portOutageCtes, roundedUptime } from '@evtivity/services/port-outages';
 import {
   queryRevenue,
   revenueItem,
@@ -118,19 +120,15 @@ export async function snapshotSite(
   // Day boundaries used by every block below; compute once.
   const dayStartIso = new Date(dayStartUtc).toISOString();
   const dayEndIso = new Date(dayEndUtc).toISOString();
-  const periodMinutes = Math.floor(
-    (new Date(dayEndIso).getTime() - new Date(dayStartIso).getTime()) / 60000,
-  );
-  const periodMinutesStr = String(periodMinutes);
-
-  // Money sums count only amounts in the company currency.
-  const sessionBilled = sql`UPPER(cs2.currency) = ${companyCurrency}`;
   const inDay = sql`cs2.started_at >= ${dayStartIso}::timestamptz AND cs2.started_at < ${dayEndIso}::timestamptz`;
 
   // Conformance test stations and their sessions never count (revenue leaves
   // them out in session-revenue.ts).
   const operatorStation = sql.raw(operatorStationSql('cs'));
   const operatorSession = sql.raw(operatorStationIdSql('cs2.station_id'));
+
+  // A station that moved here counts from its arrival on.
+  const windows = await siteStationWindows([siteId]);
 
   // The four read blocks (station counts, uptime, sessions+energy, revenue)
   // are all independent of each other. The only cross-block dependency is
@@ -149,72 +147,29 @@ export async function snapshotSite(
 
     // 2. Uptime CTE (midnight to midnight in site timezone)
     db.execute(sql`
-    WITH all_ports AS (
+    WITH ports AS (
       SELECT DISTINCT e.station_id, e.evse_id
       FROM evses e
       INNER JOIN charging_stations cs ON cs.id = e.station_id
       WHERE cs.site_id = ${siteId} AND e.retired_at IS NULL AND ${operatorStation}
     ),
-    pre_period_status AS (
-      SELECT DISTINCT ON (psl.station_id, psl.evse_id)
-        psl.station_id,
-        psl.evse_id,
-        psl.new_status,
-        ${dayStartIso}::timestamptz AS timestamp
-      FROM port_status_log psl
-      INNER JOIN all_ports ap ON ap.station_id = psl.station_id AND ap.evse_id = psl.evse_id
-      WHERE psl.timestamp < ${dayStartIso}::timestamptz
-      ORDER BY psl.station_id, psl.evse_id, psl.timestamp DESC
-    ),
-    seeded_log AS (
-      SELECT station_id, evse_id, new_status, timestamp FROM pre_period_status
-      UNION ALL
-      SELECT psl.station_id, psl.evse_id, psl.new_status, psl.timestamp
-      FROM port_status_log psl
-      INNER JOIN all_ports ap ON ap.station_id = psl.station_id AND ap.evse_id = psl.evse_id
-      WHERE psl.timestamp >= ${dayStartIso}::timestamptz
-        AND psl.timestamp < ${dayEndIso}::timestamptz
-    ),
-    port_transitions AS (
-      SELECT
-        station_id, evse_id, new_status, timestamp,
-        LEAD(timestamp) OVER (PARTITION BY station_id, evse_id ORDER BY timestamp) AS next_timestamp
-      FROM seeded_log
-    ),
-    outage_minutes AS (
-      SELECT
-        station_id, evse_id,
-        SUM(EXTRACT(EPOCH FROM (
-          LEAST(COALESCE(next_timestamp, ${dayEndIso}::timestamptz), ${dayEndIso}::timestamptz)
-          - timestamp
-        )) / 60) AS down_minutes
-      FROM port_transitions
-      WHERE new_status IN ('faulted', 'unavailable')
-      GROUP BY station_id, evse_id
-    ),
-    port_uptime AS (
-      SELECT
-        ap.station_id, ap.evse_id,
-        CASE WHEN ${sql.raw(periodMinutesStr)} > 0
-          THEN GREATEST(0, ((${sql.raw(periodMinutesStr)} - COALESCE(om.down_minutes, 0)) / ${sql.raw(periodMinutesStr)}) * 100)
-          ELSE 100
-        END AS uptime_pct
-      FROM all_ports ap
-      LEFT JOIN outage_minutes om ON om.station_id = ap.station_id AND om.evse_id = ap.evse_id
-    ),
+    ${portOutageCtes({
+      from: (station) => sql`GREATEST(${dayStartIso}::timestamptz, ${windows.since(station)})`,
+      to: sql`LEAST(${dayEndIso}::timestamptz, now())`,
+    })},
     station_uptime AS (
       SELECT station_id, AVG(uptime_pct) AS station_uptime_pct
       FROM port_uptime
       GROUP BY station_id
     )
     SELECT
-      COALESCE(AVG(station_uptime_pct), 100) AS uptime_percent,
-      (SELECT COUNT(*) FROM all_ports) AS total_ports,
+      AVG(station_uptime_pct) AS uptime_percent,
+      (SELECT COUNT(*) FROM ports) AS total_ports,
       COUNT(*) FILTER (WHERE station_uptime_pct < 97) AS stations_below_threshold
     FROM station_uptime
   `),
 
-    // 3. Sessions, energy, cost through the end of the day: sessions that
+    // 3. Sessions and energy through the end of the day: sessions that
     // happened at the site (site_id is kept when a station moves). Active at
     // the end of the day: started before it and not ended by then.
     db.execute(sql`
@@ -223,8 +178,6 @@ export async function snapshotSite(
         COUNT(*) FILTER (WHERE ${inDay}) AS day_sessions,
         COALESCE(SUM(cs2.energy_delivered_wh), 0) AS total_energy_wh,
         COALESCE(SUM(cs2.energy_delivered_wh) FILTER (WHERE ${inDay}), 0) AS day_energy_wh,
-        COALESCE(SUM(cs2.electricity_cost_cents) FILTER (WHERE ${sessionBilled}), 0) AS total_electricity_cost_cents,
-        COALESCE(SUM(cs2.electricity_cost_cents) FILTER (WHERE ${sessionBilled} AND ${inDay}), 0) AS day_electricity_cost_cents,
         COUNT(*) FILTER (
           WHERE cs2.status = 'active' OR cs2.ended_at >= ${dayEndIso}::timestamptz
         ) AS active_sessions
@@ -236,8 +189,8 @@ export async function snapshotSite(
 
     // 4. Revenue (session-revenue.ts, the definition every revenue view
     // shares) through the end of the day: ended sessions and reservation fees
-    // billed in the company currency minus refunds, split by the snapshot day
-    // and the days before.
+    // billed in the company currency minus refunds, with the electricity cost of
+    // the same sessions, split by the snapshot day and the days before.
     queryRevenue({
       companyCurrency,
       key: sql`${revenueItem.occurredAt} >= ${dayStartIso}::timestamptz`,
@@ -255,12 +208,12 @@ export async function snapshotSite(
 
   const uptimeData = uptimeRows[0] as
     | {
-        uptime_percent: string;
+        uptime_percent: string | null;
         total_ports: string;
         stations_below_threshold: string;
       }
     | undefined;
-  const uptimePercent = Math.round(Number(uptimeData?.uptime_percent ?? 100) * 100) / 100;
+  const uptimePercent = roundedUptime(uptimeData?.uptime_percent);
   const totalPorts = Number(uptimeData?.total_ports ?? 0);
   const stationsBelowThreshold = Number(uptimeData?.stations_below_threshold ?? 0);
 
@@ -269,8 +222,6 @@ export async function snapshotSite(
     day_sessions: string;
     total_energy_wh: string;
     day_energy_wh: string;
-    total_electricity_cost_cents: string;
-    day_electricity_cost_cents: string;
     active_sessions: string;
   };
   const dayRevenue = revenueRows.get('true') ?? EMPTY_REVENUE;
@@ -330,7 +281,7 @@ export async function snapshotSite(
       ${totalSessionsNum}, ${Number(sessData.day_sessions)}, ${onlineStations},
       ${totalRevCents}, ${dayRevenue.grossCents}, ${avgRevPerSession},
       ${totalRevenue.sessionCount}, ${totalRevenue.sessionGrossCents},
-      ${Number(sessData.total_electricity_cost_cents)}, ${Number(sessData.day_electricity_cost_cents)},
+      ${totalRevenue.sessionElectricityCostCents}, ${dayRevenue.sessionElectricityCostCents},
       ${totalRevenue.itemCount}, ${dayRevenue.itemCount}, ${totalPorts}, ${stationsBelowThreshold},
       ${avgPingLatencyMs}, ${pingSuccessRate}, ${companyCurrency},
       now()

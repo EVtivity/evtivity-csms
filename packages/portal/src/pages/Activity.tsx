@@ -1,7 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
+import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useQueries } from '@tanstack/react-query';
 import { ChevronRight, FileText, Leaf } from 'lucide-react';
@@ -10,20 +11,30 @@ import { LinkCard } from '@/components/ui/link-card';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { api } from '@/lib/api';
 import { costContainsTax } from '@evtivity/lib/price-display';
+import { sessionDisplayCostCents } from '@evtivity/lib/session-cost';
+import type { SessionAccountBilling } from '@/lib/fleet-billing';
 import {
   formatCents,
+  formatDate,
   formatEnergy,
   formatDuration,
   formatDistance,
   formatMonthYear,
   formatNumber,
 } from '@/lib/utils';
+import {
+  reservationChargeAmount,
+  reservationChargeLabel,
+  type ReservationCharge,
+} from '@/lib/reservation-charges';
 import { useAuth } from '@/lib/auth';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-state';
 import { Pagination } from '@/components/ui/pagination';
 import { StatusDot, type StatusDotTone } from '@/components/ui/status-dot';
 import { PrevNextButtons } from '@/components/ui/prev-next-buttons';
+import { useDriverTimezone } from '@/lib/timezone';
 import { useListPage } from '@/hooks/use-list-page';
+import { PressArea } from '@/components/ui/press-area';
 interface Session {
   id: string;
   status: string;
@@ -31,11 +42,16 @@ interface Session {
   endedAt: string | null;
   energyDeliveredWh: string | null;
   finalCostCents: number | null;
+  currentCostCents?: number | null;
+  /** Who paused a running session, null while it charges. */
+  pausedBy?: 'vehicle' | 'charger' | null;
   taxCents: number | null;
   currency: string;
   stationName: string | null;
   siteName: string | null;
   siteCity: string | null;
+  payment?: { status: string; refundedCents: number } | null;
+  accountBilling?: SessionAccountBilling | null;
 }
 
 interface SessionsResponse {
@@ -45,10 +61,47 @@ interface SessionsResponse {
 
 interface MonthlySummary {
   totalCostCents: number;
+  /** Sessions and reservation charges: what the driver pays for the month. */
+  totalChargedCents?: number;
+  /** Absent from an API of the release before. */
+  reservationCharges?: ReservationCharge[];
   totalEnergyWh: number;
   sessionCount: number;
   currency: string;
   totalCo2AvoidedKg: number | null;
+}
+
+function paidCents(summary: MonthlySummary): number {
+  return summary.totalChargedCents ?? summary.totalCostCents;
+}
+
+/** What was refunded, or that the payment failed. */
+function paymentNote(session: Session, t: TFunction): string | null {
+  const { payment, currency, finalCostCents } = session;
+  if (payment == null) return null;
+  if (payment.refundedCents > 0) {
+    return t('activity.refunded', { amount: formatCents(payment.refundedCents, currency) });
+  }
+  const owed = session.accountBilling == null && (finalCostCents ?? 0) > 0;
+  return payment.status === 'failed' && owed ? t('activity.paymentFailed') : null;
+}
+
+/** Whether it charges or stands, for a session that runs. */
+function runningLabel(session: Session, t: TFunction): string | null {
+  if (session.status !== 'active') return null;
+  if (session.pausedBy == null) return t('sessionDetail.charging');
+  return t(session.pausedBy === 'charger' ? 'status.suspended_evse' : 'sessionDetail.idle');
+}
+
+/** The fleet a session is billed to, whose cost is not in the driver's total. */
+function fleetNote(session: Session, t: TFunction): string | null {
+  const billing = session.accountBilling;
+  if (billing?.fleetName == null) return null;
+  const member = billing.invoicedTo === 'member';
+  return t(member ? 'fleetBilling.memberSessionLine' : 'fleetBilling.sessionLine', {
+    fleet: billing.fleetName,
+    state: t(`fleetBilling.${member ? 'stateMember' : 'state'}.${billing.state}`),
+  });
 }
 
 type Metric = 'cost' | 'energy' | 'distance';
@@ -91,6 +144,7 @@ function monthAbbrev(param: string, locale: string): string {
 export function Activity(): React.JSX.Element {
   const { t, i18n } = useTranslation();
   const distanceUnit = useAuth((s) => s.driver?.distanceUnit ?? 'miles');
+  const timezone = useDriverTimezone();
   const [selectedMonth, setSelectedMonth] = useState(() => new Date());
   const [selectedMetric, setSelectedMetric] = useState<Metric>('cost');
 
@@ -131,6 +185,9 @@ export function Activity(): React.JSX.Element {
       api.get<SessionsResponse>(
         `/v1/portal/sessions?month=${monthParam}&limit=${String(sessionsPageSize)}&page=${String(sessionsPage)}`,
       ),
+    // The energy and the cost of a running session move on.
+    refetchInterval: (q) =>
+      q.state.data?.data.some((s) => s.status === 'active') === true ? 30_000 : false,
   });
   const sessionsTotalPages = sessionsPageCount(sessionsData?.total ?? 0);
 
@@ -153,25 +210,21 @@ export function Activity(): React.JSX.Element {
   }
 
   const totalEnergyWh = summary?.totalEnergyWh ?? 0;
-  const totalMiles = (totalEnergyWh / 1000) * efficiency;
 
-  let centerText = 'n/a';
+  let centerText = '-';
   if (selectedMetric === 'cost') {
-    if (summary != null) centerText = formatCents(summary.totalCostCents, summary.currency);
+    if (summary != null) centerText = formatCents(paidCents(summary), summary.currency);
   } else if (selectedMetric === 'energy') {
     centerText = formatEnergy(totalEnergyWh);
-  } else if (distanceUnit === 'km') {
-    const totalKm = totalMiles * 1.60934;
-    centerText = `${formatNumber(totalKm, 0)} ${t('activity.km')}`;
   } else {
-    centerText = `${formatNumber(totalMiles, 0)} ${t('activity.miles')}`;
+    centerText = formatDistance(totalEnergyWh, efficiency, distanceUnit);
   }
 
   // Per-month value for the trend bars. Energy and distance scale together, so
   // both use total energy; cost uses total cost.
   const metricValue = (s: MonthlySummary | undefined): number => {
     if (s == null) return 0;
-    if (selectedMetric === 'cost') return s.totalCostCents;
+    if (selectedMetric === 'cost') return paidCents(s);
     return s.totalEnergyWh;
   };
   const trendValues = trendQueries.map((q) => metricValue(q.data));
@@ -213,7 +266,7 @@ export function Activity(): React.JSX.Element {
               <p className="text-xs text-muted-foreground">{t('common.inclTax')}</p>
             )}
             <p className="text-xs text-muted-foreground">
-              {summary?.sessionCount ?? 0} {t('activity.sessions')}
+              {t('activity.sessionCount', { count: summary?.sessionCount ?? 0 })}
             </p>
           </div>
           {trendLoading ? (
@@ -230,9 +283,8 @@ export function Activity(): React.JSX.Element {
                 const value = trendValues[i] ?? 0;
                 const barHeight = Math.max((value / trendMax) * CHART_HEIGHT, value > 0 ? 6 : 2);
                 return (
-                  <button
+                  <PressArea
                     key={m}
-                    type="button"
                     aria-label={m}
                     onClick={() => {
                       setSelectedMonth(monthParamToDate(m));
@@ -252,7 +304,7 @@ export function Activity(): React.JSX.Element {
                     >
                       {monthAbbrev(m, i18n.language)}
                     </span>
-                  </button>
+                  </PressArea>
                 );
               })}
             </div>
@@ -299,38 +351,75 @@ export function Activity(): React.JSX.Element {
       )}
 
       <div className="space-y-2">
-        {sessionList.map((session) => (
-          <LinkCard key={session.id} to={`/sessions/${session.id}`}>
-            <CardContent className="flex items-center gap-3 p-3">
-              <StatusDot
-                tone={statusDotTone(session.status)}
-                label={t(`sessionStatus.${session.status}`, { defaultValue: session.status })}
-              />
-              <div className="flex-1 min-w-0">
-                <p className="truncate text-sm font-medium">
-                  {session.siteName ?? session.stationName ?? t('activity.unknownStation')}
-                </p>
-                <p className="text-xs text-muted-foreground">
-                  {session.siteCity ?? ''}
-                  {session.siteCity != null && ' - '}
-                  {formatDistance(session.energyDeliveredWh, efficiency, distanceUnit)}
-                </p>
-              </div>
-              <div className="text-right">
-                <p className="text-sm font-medium">
-                  {formatCents(session.finalCostCents, session.currency)}
-                </p>
-                {costContainsTax(session.finalCostCents, session.taxCents) && (
-                  <p className="text-xs text-muted-foreground">{t('common.inclTax')}</p>
-                )}
-                <p className="text-xs text-muted-foreground">
-                  {formatDuration(session.startedAt, session.endedAt)}
-                </p>
-              </div>
-            </CardContent>
-          </LinkCard>
-        ))}
+        {sessionList.map((session) => {
+          const running = runningLabel(session, t);
+          const fleet = fleetNote(session, t);
+          const costCents = sessionDisplayCostCents(session);
+          return (
+            <LinkCard key={session.id} to={`/sessions/${session.id}`}>
+              <CardContent className="flex items-center gap-3 p-3">
+                <StatusDot
+                  tone={statusDotTone(session.status)}
+                  label={t(`sessionStatus.${session.status}`, { defaultValue: session.status })}
+                />
+                <div className="flex-1 min-w-0">
+                  <p className="truncate text-sm font-medium">
+                    {session.siteName ?? session.stationName ?? t('activity.unknownStation')}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    {session.siteCity ?? ''}
+                    {session.siteCity != null && ' - '}
+                    {formatDistance(session.energyDeliveredWh, efficiency, distanceUnit)}
+                  </p>
+                  {fleet != null && <p className="text-xs text-muted-foreground">{fleet}</p>}
+                </div>
+                <div className="text-right">
+                  <p className="text-sm font-medium">{formatCents(costCents, session.currency)}</p>
+                  {costContainsTax(costCents, session.taxCents) && (
+                    <p className="text-xs text-muted-foreground">{t('common.inclTax')}</p>
+                  )}
+                  {paymentNote(session, t) != null && (
+                    <p className="text-xs font-medium">{paymentNote(session, t)}</p>
+                  )}
+                  <p className="text-xs text-muted-foreground">
+                    {running ?? formatDuration(session.startedAt, session.endedAt)}
+                  </p>
+                </div>
+              </CardContent>
+            </LinkCard>
+          );
+        })}
       </div>
+
+      {sessionsPage === 1 && (summary?.reservationCharges?.length ?? 0) > 0 && (
+        <div className="space-y-2" data-testid="activity-reservation-charges">
+          <p className="text-sm font-semibold">{t('reservationCharges.title')}</p>
+          {summary?.reservationCharges?.map((charge) => {
+            const row = (
+              <CardContent className="flex items-center gap-3 p-3">
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-medium">{reservationChargeLabel(charge, t)}</p>
+                  <p className="truncate text-xs text-muted-foreground">
+                    {[charge.siteName, charge.stationName, formatDate(charge.chargedAt, timezone)]
+                      .filter((part) => part != null)
+                      .join(' - ')}
+                  </p>
+                </div>
+                <p className="text-right text-sm font-medium">
+                  {reservationChargeAmount(charge, t)}
+                </p>
+              </CardContent>
+            );
+            return charge.reservationId != null ? (
+              <LinkCard key={charge.id} to={`/reservations/${charge.reservationId}`}>
+                {row}
+              </LinkCard>
+            ) : (
+              <Card key={charge.id}>{row}</Card>
+            );
+          })}
+        </div>
+      )}
 
       <Pagination
         page={sessionsPage}

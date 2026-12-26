@@ -1,10 +1,10 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { createHash } from 'node:crypto';
 import { Redis } from 'ioredis';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { createLogger, redisTlsOptions } from '@evtivity/lib';
+import { createLogger, redisTlsOptions, REDIS_PROTOCOL } from '@evtivity/lib';
 import { config } from '../lib/config.js';
 import { authorize } from '../middleware/rbac.js';
 import { requireAllSiteAccess } from '../lib/site-access.js';
@@ -71,6 +71,9 @@ export const CROSS_INVALIDATION: Record<string, string[]> = {
   // Portal charger pages show station availability (stationUnavailable).
   stations: ['dashboard', 'portal'],
   sessions: ['dashboard'],
+  // The page of a session shows its payment, what is owed and its invoice.
+  payments: ['sessions', 'dashboard'],
+  invoices: ['sessions'],
   'pricing-groups': ['pricing'],
   'pricing-holidays': ['pricing'],
   holidays: ['pricing'],
@@ -197,6 +200,7 @@ function getCacheRedis(): ResponseCacheRedis {
       maxRetriesPerRequest: 1,
       enableOfflineQueue: false,
       lazyConnect: true,
+      protocol: REDIS_PROTOCOL,
       ...redisTlsOptions(config.REDIS_URL),
     });
     // Fail-fast cache connection: commands throw while disconnected and every

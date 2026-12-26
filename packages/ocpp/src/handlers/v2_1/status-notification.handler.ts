@@ -1,6 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { plainArrival } from '../../server/station-queue.js';
 import type { HandlerContext } from '../../server/middleware/pipeline.js';
 import type { StatusNotificationRequest } from '@evtivity/ocpp-protocol/generated/v2_1/types/messages/StatusNotificationRequest';
 import type { StatusNotificationResponse } from '@evtivity/ocpp-protocol/generated/v2_1/types/messages/StatusNotificationResponse';
@@ -27,6 +28,7 @@ export async function handleStatusNotification(
     payload: {
       stationId: ctx.stationId,
       stationDbId: ctx.stationDbId,
+      ...plainArrival(ctx),
       evseId: request.evseId,
       connectorId: request.connectorId,
       connectorStatus: request.connectorStatus,

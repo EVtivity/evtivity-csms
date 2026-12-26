@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -217,7 +217,16 @@ export function MfaChallenge(): React.JSX.Element {
       ? t('auth.mfaMethodTotp')
       : mfaPending?.mfaMethod === 'sms'
         ? t('auth.mfaMethodSms')
-        : t('auth.mfaMethodEmail');
+        : mfaPending?.mfaMethod === 'passkey'
+          ? t('auth.mfaMethodPasskey')
+          : t('auth.mfaMethodEmail');
+  // Passkeys switched off for an account whose only factor they are: the reply names no
+  // disabled method, but does not offer them.
+  const methodSwitchedOff =
+    mfaPending?.mfaMethodDisabled === true ||
+    (mfaPending?.mfaMethod === 'passkey' &&
+      mfaPending.factors != null &&
+      !offersPasskey(mfaPending));
 
   const canResend = mode === 'code' && mfaPending?.mfaMethod !== 'totp';
 
@@ -232,10 +241,12 @@ export function MfaChallenge(): React.JSX.Element {
               ? t('auth.passkeySubtitle')
               : recovery
                 ? t('auth.recoveryCodeSubtitle')
-                : t('auth.mfaSubtitle', { method: methodLabel })
+                : mfaPending?.sentTo != null
+                  ? t('auth.mfaCodeSent', { sentTo: mfaPending.sentTo })
+                  : t('auth.mfaSubtitle', { method: methodLabel })
         }
       >
-        {recovery && mfaPending?.mfaMethodDisabled === true && (
+        {recovery && methodSwitchedOff && (
           <p className="mt-2 text-sm text-muted-foreground">
             {t('auth.mfaMethodSwitchedOff', { method: methodLabel })}
           </p>

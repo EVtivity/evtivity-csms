@@ -44,7 +44,7 @@ function run(cmd, args, cwd, env = process.env) {
 /**
  * The environment npm runs in for the dry run: no token variable and empty
  * user and global configs, so no credential from ~/.npmrc or the global npmrc
- * can go along (security review PL-I2).
+ * can go along.
  */
 function npmEnvWithoutCredentials(outDir) {
   // Two files: npm 11 refuses one file loaded as both the user and the global config.
@@ -99,7 +99,7 @@ function main() {
     );
     if (tsc.status !== 0) fail(`${pkg}: compile failed\n${tsc.stdout}${tsc.stderr}`);
     // tsconfig.publish.json emits the JavaScript without comments (internal
-    // decision notes stay out of the tarball, security review OO-4). The
+    // decision notes stay out of the tarball). The
     // declarations keep their JSDoc, the API documentation of the package, so
     // a second pass emits them alone with comments.
     const types = run(

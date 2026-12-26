@@ -46,6 +46,9 @@
     "./load-management-session-stops": {
       "import": "./src/load-management-session-stops.ts"
     },
+    "./port-outages": {
+      "import": "./src/port-outages.ts"
+    },
     "./payment-terminal.service": {
       "import": "./src/payment-terminal.service.ts"
     },
@@ -214,6 +217,9 @@
     "./station-limit-check-marks": {
       "import": "./src/station-limit-check-marks.ts"
     },
+    "./station-site-windows": {
+      "import": "./src/station-site-windows.ts"
+    },
     "./station-limit-method": {
       "import": "./src/station-limit-method.ts"
     },
@@ -238,8 +244,17 @@
     "./report-period": {
       "import": "./src/report-period.ts"
     },
+    "./report-schedule-run": {
+      "import": "./src/report-schedule-run.ts"
+    },
     "./report-scope": {
       "import": "./src/report-scope.ts"
+    },
+    "./payment-attention": {
+      "import": "./src/payment-attention.ts"
+    },
+    "./payment-owed": {
+      "import": "./src/payment-owed.ts"
     },
     "./report.service": {
       "import": "./src/report.service.ts"
@@ -258,6 +273,9 @@
     },
     "./reservation-notify": {
       "import": "./src/reservation-notify.ts"
+    },
+    "./reservation-errors": {
+      "import": "./src/reservation-errors.ts"
     },
     "./reservation.service": {
       "import": "./src/reservation.service.ts"
@@ -301,9 +319,9 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@aws-sdk/client-s3": "^3.1149.0",
-    "@aws-sdk/s3-presigned-post": "^3.1149.0",
-    "@aws-sdk/s3-request-presigner": "^3.1149.0",
+    "@aws-sdk/client-s3": "^3.1189.0",
+    "@aws-sdk/s3-presigned-post": "^3.1189.0",
+    "@aws-sdk/s3-request-presigner": "^3.1189.0",
     "@cantoo/pdf-lib": "2.11.1",
     "@evtivity/ai": "*",
     "@evtivity/database": "*",
@@ -313,16 +331,16 @@
     "@evtivity/payments": "*",
     "@evtivity/sim-providers": "*",
     "@resvg/resvg-js": "^2.6.2",
-    "@smithy/node-http-handler": "^4.12.1",
-    "drizzle-orm": "^0.45.2",
+    "@smithy/node-http-handler": "^4.14.2",
+    "drizzle-orm": "^0.45.4",
     "exceljs": "^4.4.0",
-    "fflate": "^0.8.3",
-    "pdfkit": "^0.20.2",
+    "fflate": "^0.8.4",
+    "pdfkit": "^0.21.0",
     "qrcode": "^1.5.4"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
-    "@types/pdfkit": "^0.17.6",
+    "@types/pdfkit": "^0.17.7",
     "@types/qrcode": "^1.5.6",
     "vitest": "^5.1.2"
   }

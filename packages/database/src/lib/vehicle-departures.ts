@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { and, asc, eq, gt, inArray, isNotNull, isNull, lt, notInArray, or, sql } from 'drizzle-orm';
@@ -280,6 +280,37 @@ export async function vehicleDayDepartureCounts(
     )
     .groupBy(sql`1`);
   return new Map(rows.map((r) => [r.day, r.count]));
+}
+
+/**
+ * The minutes (since the epoch) at which a vehicle has a scheduled departure at the site,
+ * optionally without one. A departure at another site is not told: the caller may not see it.
+ */
+export async function vehicleDepartureMinutes(
+  vehicleId: string,
+  siteId: string,
+  tx: DepartureDb,
+  excludeId?: string,
+): Promise<Set<number>> {
+  const rows = await tx
+    .select({ departureAt: vehicleDepartures.departureAt })
+    .from(vehicleDepartures)
+    .where(
+      and(
+        eq(vehicleDepartures.vehicleId, vehicleId),
+        eq(vehicleDepartures.siteId, siteId),
+        eq(vehicleDepartures.status, 'scheduled'),
+        ...(excludeId != null ? [sql`${vehicleDepartures.id} <> ${excludeId}`] : []),
+      ),
+    );
+  return new Set(
+    rows.flatMap((r) => (r.departureAt == null ? [] : departureMinute(r.departureAt))),
+  );
+}
+
+/** The minute of a departure, for `vehicleDepartureMinutes`. */
+export function departureMinute(at: Date): number {
+  return Math.floor(at.getTime() / 60_000);
 }
 
 export async function insertDeparture(
@@ -587,7 +618,8 @@ export interface CompletedDeparture {
  * The completion UPDATE: scheduled departures whose time is at or before
  * `now`, oldest first, at most `limit`, with the outcome from the bound
  * session (met: ready, or the session delivered the energy or reached the
- * state of charge target; no_vehicle: never bound; else short) and the
+ * state of charge target; no_vehicle: never bound; unknown_soc: a state of charge target of a
+ * vehicle that never reported one; else short) and the
  * delivered energy of that session. Rows another run holds are skipped.
  */
 export function completePassedDeparturesSql(now: Date, limit: number): SQL {
@@ -600,6 +632,7 @@ export function completePassedDeparturesSql(now: Date, limit: number): SQL {
           OR (d.target_kind = 'soc' AND x.soc IS NOT NULL AND x.soc >= d.target_soc_percent)
           THEN 'met'
         WHEN d.session_id IS NULL THEN 'no_vehicle'
+        WHEN d.target_kind = 'soc' AND x.soc IS NULL THEN 'unknown_soc'
         ELSE 'short'
       END,
       delivered_kwh = COALESCE(round(x.energy_wh / 1000, 2), d.delivered_kwh),

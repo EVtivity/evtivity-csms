@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it } from 'vitest';
@@ -14,7 +14,7 @@ describe('payment list filters', () => {
   it('reads every valid filter from the URL', () => {
     const filters = readPaymentFilters(
       new URLSearchParams(
-        'source=ledger&method=cash&status=unallocated&from=2026-01-01&to=2026-01-31&unassigned=true',
+        'source=ledger&method=cash&status=unallocated&from=2026-01-01&to=2026-01-31&unassigned=true&needsAttention=true',
       ),
     );
     expect(filters).toEqual({
@@ -24,6 +24,7 @@ describe('payment list filters', () => {
       from: '2026-01-01',
       to: '2026-01-31',
       unassigned: true,
+      needsAttention: true,
     });
   });
 
@@ -55,23 +56,34 @@ describe('payment list filters', () => {
     expect(all).toContain('succeeded');
   });
 
-  it('sends whole days as instants of the browser time, both ends included', () => {
-    const params = paymentListApiParams({
-      source: 'provider',
-      method: 'provider',
-      status: 'captured',
-      from: '2026-03-01',
-      to: '2026-03-31',
-      unassigned: true,
-    });
+  it('sends whole days in the user zone, both ends included', () => {
+    const params = paymentListApiParams(
+      {
+        source: 'provider',
+        method: 'provider',
+        status: 'captured',
+        from: '2026-03-01',
+        to: '2026-03-31',
+        unassigned: true,
+        needsAttention: true,
+      },
+      'America/New_York',
+    );
     expect(params).toEqual({
       source: 'provider',
       method: 'provider',
       status: 'captured',
-      from: new Date('2026-03-01T00:00:00').toISOString(),
-      to: new Date('2026-03-31T23:59:59.999').toISOString(),
+      from: '2026-03-01T05:00:00.000Z',
+      to: '2026-04-01T03:59:59.999Z',
       unassigned: 'true',
+      needsAttention: 'true',
+      hideInvoiceAssignments: 'true',
     });
-    expect(paymentListApiParams({})).toEqual({});
+  });
+
+  it('hides the assignments of credit card payments to invoices unless asked for', () => {
+    expect(paymentListApiParams({}, 'UTC')).toEqual({ hideInvoiceAssignments: 'true' });
+    const shown = readPaymentFilters(new URLSearchParams('assignments=true'));
+    expect(paymentListApiParams(shown, 'UTC')).toEqual({});
   });
 });

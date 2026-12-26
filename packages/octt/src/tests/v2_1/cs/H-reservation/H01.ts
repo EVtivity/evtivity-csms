@@ -1,8 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import type { CsTestCase, StepResult } from '../../../../cs-types.js';
-import { waitForChargingState } from '../../../../cs-test-helpers.js';
+import type { CsTestCase, CsTestContext, StepResult } from '../../../../cs-types.js';
+import { waitForChargingState, waitForMatchingMessage } from '../../../../cs-test-helpers.js';
 
 function setupHandler(ctx: {
   server: {
@@ -22,6 +22,20 @@ function setupHandler(ctx: {
     if (action === 'ReservationStatusUpdate') return {};
     return {};
   });
+}
+
+/** <Configured connectorType>: the type the station reports for its connector. */
+async function configuredConnectorType(ctx: CsTestContext): Promise<string> {
+  const res = await ctx.server.sendCommand('GetVariables', {
+    getVariableData: [
+      {
+        component: { name: 'Connector', evse: { id: 1, connectorId: 1 } },
+        variable: { name: 'ConnectorType' },
+      },
+    ],
+  });
+  const [result] = (res['getVariableResult'] ?? []) as { attributeValue?: string }[];
+  return result?.attributeValue ?? 'cType2';
 }
 
 export const TC_H_01_CS: CsTestCase = {
@@ -58,7 +72,12 @@ export const TC_H_01_CS: CsTestCase = {
     });
 
     // Drain the StatusNotification(Reserved) from the reservation
-    await ctx.server.waitForMessage('StatusNotification', 5000).catch(() => {});
+    await waitForMatchingMessage(
+      ctx.server,
+      'StatusNotification',
+      (p) => p['connectorStatus'] === 'Reserved',
+      5000,
+    );
 
     // Step 2: After authorization, connector status should change from Reserved to Available
     await ctx.station.authorize(1, idToken);
@@ -624,10 +643,11 @@ export const TC_H_15_CS: CsTestCase = {
   execute: async (ctx) => {
     const steps: StepResult[] = [];
     setupHandler(ctx);
+    const connectorType = await configuredConnectorType(ctx);
 
     const reserveRes = await ctx.server.sendCommand('ReserveNow', {
       id: 1,
-      connectorType: 'cType2',
+      connectorType,
       idToken: { idToken: 'OCTT-TOKEN-001', type: 'ISO14443' },
       expiryDateTime: new Date(Date.now() + 300_000).toISOString(),
     });
@@ -668,11 +688,12 @@ export const TC_H_16_CS: CsTestCase = {
   execute: async (ctx) => {
     const steps: StepResult[] = [];
     setupHandler(ctx);
+    const connectorType = await configuredConnectorType(ctx);
 
     // Precondition: reserve the only connector of type cType2
     const preRes = await ctx.server.sendCommand('ReserveNow', {
       id: 1,
-      connectorType: 'cType2',
+      connectorType,
       idToken: { idToken: 'OCTT-TOKEN-001', type: 'ISO14443' },
       expiryDateTime: new Date(Date.now() + 300_000).toISOString(),
     });
@@ -691,7 +712,7 @@ export const TC_H_16_CS: CsTestCase = {
     // Step 2: Try second reservation for same connectorType
     const reserveRes = await ctx.server.sendCommand('ReserveNow', {
       id: 2,
-      connectorType: 'cType2',
+      connectorType,
       idToken: { idToken: 'OCTT-TOKEN-002', type: 'ISO14443' },
       expiryDateTime: new Date(Date.now() + 300_000).toISOString(),
     });
@@ -940,15 +961,31 @@ export const TC_H_23_CS: CsTestCase = {
       actual: `status = ${reserveStatus}`,
     });
 
-    const statusMsg = await ctx.server.waitForMessage('StatusNotification', 10000);
-    const connectorStatus = (statusMsg as Record<string, unknown>)['connectorStatus'] as string;
+    // Step 3-4: Authorized with valid_idtoken2, then EnergyTransferStarted
+    const startRes = await ctx.server.sendCommand('RequestStartTransaction', {
+      remoteStartId: Math.floor(Math.random() * 1_000_000),
+      idToken: { idToken: 'OCTT-TOKEN-002', type: 'ISO14443' },
+      evseId,
+    });
+    const startStatus = startRes['status'] as string;
     steps.push({
       step: 3,
-      description: 'StatusNotificationRequest - connectorStatus must be Reserved',
-      status: connectorStatus === 'Reserved' ? 'passed' : 'failed',
-      expected: 'connectorStatus = Reserved',
-      actual: `connectorStatus = ${connectorStatus}`,
+      description: 'RequestStartTransactionResponse for the new idToken - status must be Accepted',
+      status: startStatus === 'Accepted' ? 'passed' : 'failed',
+      expected: 'status = Accepted',
+      actual: `status = ${startStatus}`,
     });
+    if (startStatus === 'Accepted') {
+      await ctx.station.plugIn(evseId);
+      const charging = await waitForChargingState(ctx.server, 'Charging', 10_000);
+      steps.push({
+        step: 4,
+        description: 'TransactionEventRequest - chargingState must be Charging',
+        status: charging ? 'passed' : 'failed',
+        expected: 'chargingState = Charging',
+        actual: charging ? 'chargingState = Charging' : 'No TransactionEventRequest Charging',
+      });
+    }
 
     const allPassed = steps.every((s) => s.status === 'passed');
     return { status: allPassed ? 'passed' : 'failed', durationMs: 0, steps };

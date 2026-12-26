@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -252,7 +252,7 @@ describe('TransformerForm', () => {
     fireEvent.change(select('transformer-fed-from'), { target: { value: 'pnl_sub' } });
     fireEvent.click(screen.getByRole('button', { name: /save/i }));
     expect(
-      await screen.findByText('A step-down transformer needs a feeding panel of the site'),
+      await screen.findByText(/errors\.checkFields.*needs a feeding panel of the site/),
     ).toBeTruthy();
     expect(select('transformer-fed-from').className).toContain('border-destructive');
   });

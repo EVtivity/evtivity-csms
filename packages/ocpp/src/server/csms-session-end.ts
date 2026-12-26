@@ -1,10 +1,11 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type postgres from 'postgres';
 import { z } from 'zod';
 import type { EventBus, Logger, PubSubClient } from '@evtivity/lib';
 import {
+  decideStartAtGiveUp,
   CSMS_SESSION_END_REASONS,
   SESSION_END_FAILED_REASON,
   SESSION_END_REQUEST_CHANNEL,
@@ -63,6 +64,8 @@ export async function requestCsmsSessionEnd(
   sessionId: string,
   reason: CsmsSessionEndReason,
 ): Promise<boolean> {
+  // The last thing known of it: the register time counts beside `judged_at`, which a
+  // process of the release before does not write while both versions run.
   const [claimed] = await sql`
     UPDATE charging_sessions cs
     SET stopped_reason = ${reason},
@@ -77,14 +80,15 @@ export async function requestCsmsSessionEnd(
       AND cs.end_attempts < ${SESSION_END_MAX_ATTEMPTS}
       AND (cs.end_claimed_at IS NULL
         OR cs.end_claimed_at < now() - make_interval(secs => ${SESSION_END_LEASE_SECONDS}))
-    RETURNING cs.transaction_id, cs.updated_at, st.station_id AS station_ocpp_id,
+    RETURNING cs.transaction_id, COALESCE(GREATEST(cs.judged_at, cs.meter_last_register_at), cs.updated_at) AS last_report_at,
+      st.station_id AS station_ocpp_id,
       (SELECT COALESCE(MAX(te.seq_no) + 1, 0) FROM transaction_events te
         WHERE te.session_id = cs.id) AS next_seq_no
   `;
   if (claimed == null) return false;
   const stationId = claimed['station_ocpp_id'] as string;
   const transactionId = claimed['transaction_id'] as string;
-  const updatedAt = claimed['updated_at'] as Date | string;
+  const lastReportAt = claimed['last_report_at'] as Date | string;
   // Keyed by the transaction, as TransactionEvents are, so it is projected in
   // order with any event of that transaction still queued.
   await eventBus.publish({
@@ -97,7 +101,7 @@ export async function requestCsmsSessionEnd(
       transactionId,
       seqNo: Number(claimed['next_seq_no']),
       triggerReason: CSMS_END_TRIGGER_REASON,
-      timestamp: new Date(updatedAt).toISOString(),
+      timestamp: new Date(lastReportAt).toISOString(),
       stoppedReason: reason,
     },
   });
@@ -216,16 +220,27 @@ export async function giveUpSessionEnd(
   pubsub?: PubSubClient,
 ): Promise<boolean> {
   try {
+    const [last] = await sql`
+      SELECT GREATEST(judged_at, meter_last_register_at) AS at
+      FROM charging_sessions WHERE id = ${sessionId}
+    `;
+    const endedAt = last?.at != null ? new Date(last.at as string) : new Date();
     const faulted = await faultUnbilledSession(sql, {
       sessionId,
       reason: SESSION_END_FAILED_REASON,
-      endedAt: new Date(),
+      endedAt,
     });
     if (!faulted) return false;
+    try {
+      await decideStartAtGiveUp(sql, sessionId, endedAt);
+    } catch (err: unknown) {
+      logger.warn({ err, sessionId }, 'Start of a session whose end failed not checked');
+    }
     await sql`
       UPDATE session_tariff_segments
-      SET ended_at = now(),
-          duration_minutes = EXTRACT(EPOCH FROM (now() - started_at)) / 60
+      SET ended_at = GREATEST(started_at, ${endedAt.toISOString()}::timestamptz),
+          duration_minutes = GREATEST(0,
+            EXTRACT(EPOCH FROM (${endedAt.toISOString()}::timestamptz - started_at)) / 60)
       WHERE session_id = ${sessionId} AND ended_at IS NULL
     `;
     logger.error(

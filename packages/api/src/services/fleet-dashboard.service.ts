@@ -1,7 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { and, desc, eq, inArray, lt, gte, or, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, inArray, lt, gte, sql, type SQL } from 'drizzle-orm';
 import {
   chargingSessions,
   chargingStations,
@@ -24,7 +24,7 @@ import {
   sessionUnitJoin,
 } from '../lib/session-charging-point.js';
 import type { FleetReader } from '../lib/fleet-reader.js';
-import { fleetPaidSessionCondition } from '../lib/fleet-scope.js';
+import { fleetPaidSessionCondition, operatorFleetSessionCondition } from '../lib/fleet-scope.js';
 import { sessionsAtSites } from '../lib/session-site-scope.js';
 import { fillDates, type CalendarDayRange } from '../lib/date-range.js';
 
@@ -66,16 +66,8 @@ function fleetsSessionFilter(fleetIds: string[] | 'all', reader: FleetReader): S
       inOperatorStation(chargingSessions.stationId),
     ) as SQL;
   }
-  const members =
-    fleetIds === 'all'
-      ? sql`${chargingSessions.driverId} IN (select driver_id from fleet_drivers)`
-      : sql`${chargingSessions.driverId} IN (select driver_id from fleet_drivers where fleet_id IN ${fleetIds})`;
-  const cards =
-    fleetIds === 'all'
-      ? sql`${chargingSessions.tokenId} IN (select id from driver_tokens where fleet_id IS NOT NULL)`
-      : sql`${chargingSessions.tokenId} IN (select id from driver_tokens where fleet_id IN ${fleetIds})`;
   return and(
-    or(members, cards),
+    operatorFleetSessionCondition(fleetIds),
     inOperatorStation(chargingSessions.stationId),
     reader.siteIds != null ? sessionsAtSites(reader.siteIds) : undefined,
   ) as SQL;
@@ -265,11 +257,13 @@ export async function listFleetDashboardSessions(
         stationId: chargingSessions.stationId,
         stationName: chargingStations.stationId,
         siteName: sites.name,
+        siteTimezone: sites.timezone,
         ...sessionChargingPointColumns,
         status: chargingSessions.status,
         startedAt: chargingSessions.startedAt,
         endedAt: chargingSessions.endedAt,
         idleStartedAt: chargingSessions.idleStartedAt,
+        co2AvoidedKg: chargingSessions.co2AvoidedKg,
         energyDeliveredWh: chargingSessions.energyDeliveredWh,
         currentCostCents: chargingSessions.currentCostCents,
         finalCostCents: chargingSessions.finalCostCents,

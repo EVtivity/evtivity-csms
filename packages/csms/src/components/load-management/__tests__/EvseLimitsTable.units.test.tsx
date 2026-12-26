@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -88,7 +88,7 @@ describe('EvseLimitsTable grouped by unit box', () => {
       );
       expect(group.textContent).not.toContain('loadManagement.stationMaxPower');
       const figures = within(group).getByTestId('evse-limits-summary-figures');
-      // One line: "Total x / Max y A / z % Used", right-aligned (owner request 2026-12-02).
+      // One line: "Total x / Max y A / z % Used", right-aligned.
       expect(figures.textContent).toMatch(
         /^loadManagement\.evseLimitsSummary:.* \/ loadManagement\.evseLimitsSummaryUsed:/,
       );

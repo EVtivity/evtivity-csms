@@ -1,6 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { writeDriverEmail } from './driver-email.service.js';
+import { clearDriverTraces, readDriverTraces } from './driver-erasure-traces.js';
 import { and, eq, inArray, isNull } from 'drizzle-orm';
 import {
   db,
@@ -52,7 +54,7 @@ export function driverErasedError(): AppError {
 
 /**
  * Cancels every open reservation of an erased driver as a system cancel
- * without a fee (owner decision), so the connector is freed: the erasure
+ * without a fee, so the connector is freed: the erasure
  * detaches the payment methods any fee would need. Runs after the erasure
  * commit, when the inactive driver can no longer reserve. Each cancel is
  * fail-open: a hold left behind expires on its own and charges no fee
@@ -63,8 +65,6 @@ async function cancelErasedDriverReservations(driverId: string, log: Logger): Pr
     .select({
       id: reservations.id,
       reservationId: reservations.reservationId,
-      startsAt: reservations.startsAt,
-      createdAt: reservations.createdAt,
       stationOcppId: chargingStations.stationId,
       siteId: chargingStations.siteId,
     })
@@ -83,8 +83,6 @@ async function cancelErasedDriverReservations(driverId: string, log: Logger): Pr
         reservationDbId: row.id,
         siteId: row.siteId,
         driverId,
-        startsAt: row.startsAt ?? row.createdAt,
-        createdAt: row.createdAt,
         actor: 'system',
         reason: 'system_cleanup',
         note: 'Driver account erased',
@@ -118,6 +116,9 @@ async function cancelErasedDriverReservations(driverId: string, log: Logger): Pr
  *   avatar. After the commit every avatar object of the driver is deleted
  *   from S3 (the current image, images an earlier failed delete left and
  *   unconfirmed uploads), else queued for the worker.
+ * - Clears recipient, subject and body of the notifications sent to the driver or
+ *   naming the driver, and the email address of fleet invitations
+ *   (driver-erasure-traces.ts).
  * - Clears the labels of the driver's tokens (free text that may hold
  *   personal data) through the token service.
  * - Cancels the open reservations as a system cancel without a fee, so their
@@ -196,20 +197,24 @@ export async function eraseDriver(
         const refusal = await ctx.refuseInTransaction(tx);
         if (refusal != null) throw refusal;
       }
+      const traces = await readDriverTraces(tx, driverId);
+      await writeDriverEmail(tx, driverId, {
+        email: null,
+        verified: false,
+        setByOperator: false,
+      });
       // Guarded on erased_at, so of two concurrent erasures one wins.
       const [stub] = await tx
         .update(drivers)
         .set({
           firstName: '',
           lastName: '',
-          email: null,
           phone: null,
           passwordHash: null,
           totpSecretEnc: null,
           mfaEnabled: false,
           mfaMethod: null,
           isActive: false,
-          emailVerified: false,
           priceDisplay: null,
           lastNotificationReadAt: null,
           billingName: null,
@@ -224,6 +229,7 @@ export async function eraseDriver(
         .where(and(eq(drivers.id, driverId), isNull(drivers.erasedAt)))
         .returning({ id: drivers.id });
       if (stub == null) throw driverErasedError();
+      await clearDriverTraces(tx, driverId, traces, erasedAt);
       const clearedAvatar = await clearAvatarInErasure(tx, driverId);
 
       // Sessions keep their history: vehicle_id is set null by the foreign key.
@@ -231,6 +237,12 @@ export async function eraseDriver(
         .delete(vehicles)
         .where(eq(vehicles.driverId, driverId))
         .returning({ id: vehicles.id });
+      // The names of the driver's vehicles deleted earlier go from every session, those
+      // of other drivers of the vehicle included.
+      await tx
+        .update(chargingSessions)
+        .set({ deletedVehicleName: null, deletedVehicleDriverId: null })
+        .where(eq(chargingSessions.deletedVehicleDriverId, driverId));
       await deleteDriverNotificationPreferences(driverId, tx);
       await tx.delete(driverPushTokens).where(eq(driverPushTokens.driverId, driverId));
       await tx.delete(mfaChallenges).where(eq(mfaChallenges.driverId, driverId));

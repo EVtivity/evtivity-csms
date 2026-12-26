@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import {
@@ -151,7 +151,7 @@ function pdfAttachment(invoiceNumber: string, pdf: Buffer): EmailAttachment {
 
 /**
  * The driver a member invoice goes to: the invoice's driver when the row
- * still exists and has an email address (owner decision: the driver only,
+ * still exists and has an email address (the driver only,
  * never the fleet contacts).
  */
 export function memberInvoiceRecipient(
@@ -179,7 +179,7 @@ export async function dispatchMemberInvoiceNotice(
   deps: AccountInvoiceSendDeps,
 ): Promise<NotificationDelivery[]> {
   const branding = await invoiceEmailBrandingOrDefault(detail, logger);
-  // The e-invoice frozen at issue replaces or joins the PDF (security review PP-I1).
+  // The e-invoice frozen at issue replaces or joins the PDF.
   const files = await invoiceEmailAttachments(
     detail,
     pdfAttachment(detail.invoice.invoiceNumber, pdf),

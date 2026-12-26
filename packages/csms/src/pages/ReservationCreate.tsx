@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState, useEffect, useMemo } from 'react';
@@ -16,7 +16,8 @@ import { InfoNote } from '@/components/ui/info-note';
 import { DriverCombobox } from '@/components/driver-combobox';
 import { SiteCombobox } from '@/components/site-combobox';
 import { StationCombobox, type StationSelection } from '@/components/station-combobox';
-import { api, getApiErrorFieldDetails } from '@/lib/api';
+import { useFormErrors } from '@/hooks/use-form-errors';
+import { api } from '@/lib/api';
 import { formatConnectorPowerKw } from '@/lib/connector-rating';
 import { useCreatedToast } from '@/components/saved-message';
 import {
@@ -24,6 +25,9 @@ import {
   getDefaultExpiresAt,
   isStartsAtInFuture,
 } from '@/lib/reservation-datetime';
+import { fromZonedInput, toZonedInput, zonedInputToIso } from '@evtivity/lib/timezone';
+import { SiteTimeZone } from '@/lib/site-timezone';
+import { useUserTimezone } from '@/lib/timezone';
 import { useConnectorTypeLabel } from '@/hooks/use-connector-type-label';
 import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
@@ -50,6 +54,7 @@ interface Evse {
 
 export function ReservationCreate(): React.JSX.Element {
   const { t } = useTranslation();
+  const userTimezone = useUserTimezone();
   const typeLabel = useConnectorTypeLabel();
   const createdToast = useCreatedToast();
   const navigate = useNavigate();
@@ -59,8 +64,18 @@ export function ReservationCreate(): React.JSX.Element {
   const [selectedStation, setSelectedStation] = useState<StationSelection | null>(null);
   const [selectedConnectorKey, setSelectedConnectorKey] = useState('');
   const [selectedDriver, setSelectedDriver] = useState<{ id: string; name: string } | null>(null);
-  const [startsAt, setStartsAt] = useState(getDefaultStartsAt);
-  const [expiresAt, setExpiresAt] = useState(() => getDefaultExpiresAt(getDefaultStartsAt()));
+  // The times are in the zone of the station's site, named beside the fields. Null: the
+  // default moment, which stays the same moment when a station in another zone is picked;
+  // a time the operator entered stays as entered.
+  const timezone = selectedStation?.siteTimezone ?? userTimezone;
+  const [defaultStart] = useState(() =>
+    fromZonedInput(getDefaultStartsAt(userTimezone), userTimezone),
+  );
+  const [startsAtPick, setStartsAt] = useState<string | null>(null);
+  const [expiresAtPick, setExpiresAt] = useState<string | null>(null);
+  const startsAt = startsAtPick ?? toZonedInput(defaultStart, timezone);
+  const expiresAt =
+    expiresAtPick ?? getDefaultExpiresAt(toZonedInput(defaultStart, timezone), timezone);
   const [hasSubmitted, setHasSubmitted] = useState(false);
 
   // Reset station and connector when site changes
@@ -150,20 +165,27 @@ export function ReservationCreate(): React.JSX.Element {
     if (selectedStation == null) errors.stationId = t('validation.required');
     if (startsAt.trim() === '') errors.startsAt = t('validation.required');
     if (expiresAt.trim() === '') errors.expiresAt = t('validation.required');
-    else if (endNotAfterStart(startsAt, expiresAt))
+    else if (endNotAfterStart(startsAt, expiresAt, timezone))
       errors.expiresAt = t('validation.endAfterStart');
     if (driverPaymentMissing) errors.driverId = t('reservations.paymentMethodRequired');
     return errors;
   }
 
-  const errors = { ...getValidationErrors(), ...getApiErrorFieldDetails(createMutation.error) };
+  const clientErrors = getValidationErrors();
+  const { errors, saveError } = useFormErrors(createMutation, clientErrors, {
+    stationId: selectedStation?.id,
+    evseId: selectedConnectorKey,
+    startsAt,
+    expiresAt,
+    driverId: selectedDriver?.id,
+  });
 
-  const isStartInFuture = isStartsAtInFuture(startsAt);
+  const isStartInFuture = isStartsAtInFuture(startsAt, timezone);
 
   function handleSubmit(e: React.SyntheticEvent): void {
     e.preventDefault();
     setHasSubmitted(true);
-    if (Object.keys(errors).length > 0) return;
+    if (Object.keys(clientErrors).length > 0) return;
     if (selectedStation == null) return;
 
     const body: {
@@ -174,11 +196,11 @@ export function ReservationCreate(): React.JSX.Element {
       startsAt?: string;
     } = {
       stationId: selectedStation.stationId,
-      expiresAt: new Date(expiresAt).toISOString(),
+      expiresAt: zonedInputToIso(expiresAt, timezone),
     };
 
     if (startsAt.trim() !== '') {
-      body.startsAt = new Date(startsAt).toISOString();
+      body.startsAt = zonedInputToIso(startsAt, timezone);
     }
 
     // Map selected connector back to EVSE ID
@@ -224,6 +246,7 @@ export function ReservationCreate(): React.JSX.Element {
               id="reservation-connector-select"
               label={t('reservations.connector')}
               as="custom"
+              error={hasSubmitted && errors.evseId}
             >
               {selectedStation != null && connectorOptions.length > 0 ? (
                 <Select
@@ -250,15 +273,20 @@ export function ReservationCreate(): React.JSX.Element {
                 </Select>
               )}
             </FormField>
-            <DateTimeRangeControl
-              id="reservation"
-              from={startsAt}
-              to={expiresAt}
-              onFromChange={setStartsAt}
-              onToChange={setExpiresAt}
-              labels={{ from: t('reservations.startsAt'), to: t('reservations.expiresAt') }}
-              errors={{ to: hasSubmitted ? errors.expiresAt : undefined }}
-            />
+            <SiteTimeZone timezone={selectedStation?.siteTimezone ?? null}>
+              <DateTimeRangeControl
+                id="reservation"
+                from={startsAt}
+                to={expiresAt}
+                onFromChange={setStartsAt}
+                onToChange={setExpiresAt}
+                labels={{ from: t('reservations.startsAt'), to: t('reservations.expiresAt') }}
+                errors={{
+                  from: hasSubmitted ? errors.startsAt : undefined,
+                  to: hasSubmitted ? errors.expiresAt : undefined,
+                }}
+              />
+            </SiteTimeZone>
             <InfoNote>
               {maxHours > 0
                 ? `${t('reservations.maxHoursHint', { hours: maxHours })} ${t('reservations.noShowFeeNote')}`
@@ -280,7 +308,7 @@ export function ReservationCreate(): React.JSX.Element {
                 onSelect={setSelectedDriver}
               />
             </FormField>
-            {createMutation.isError && <SaveError error={createMutation.error} />}
+            {createMutation.isError && <SaveError error={saveError} />}
             <div className="flex justify-end gap-2">
               <CancelButton
                 onClick={() => {

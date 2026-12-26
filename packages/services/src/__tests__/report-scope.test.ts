@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -163,10 +163,12 @@ describe('scheduleSkipReason', () => {
 
   it('skips a station data report whose creator is a Finance Manager', async () => {
     const finance = { isActive: true, accessScope: 'sites', roleName: 'finance_manager' };
-    for (const type of ['revenue', 'sessions', 'nevi']) {
+    for (const type of ['energy', 'sessions', 'nevi']) {
       results.push([finance], [{ permission: 'reports:read' }, { permission: 'payments:read' }]);
       expect(await scheduleSkipReason('usr_1', [], type)).toBe('creator_role_excludes_report');
     }
+    results.push([finance], [{ permission: 'reports:read' }, { permission: 'payments:read' }]);
+    expect(await scheduleSkipReason('usr_1', ['payments:read'], 'revenue')).toBeNull();
     results.push([finance], [{ permission: 'reports:read' }, { permission: 'invoices:read' }]);
     expect(await scheduleSkipReason('usr_1', ['invoices:read'], 'invoices')).toBeNull();
   });

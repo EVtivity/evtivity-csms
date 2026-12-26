@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vitest';
@@ -32,19 +32,25 @@ vi.mock('@evtivity/database', () => {
       },
     }),
   });
+  const select = () => ({
+    from: (table: unknown) => ({
+      where: () => Promise.resolve(table === ROLES_TABLE ? roleRows : storedRows),
+      orderBy: () => Promise.resolve(table === ROLES_TABLE ? roleRows : []),
+    }),
+  });
   return {
     db: {
-      select: () => ({
-        from: (table: unknown) => ({
-          where: () => Promise.resolve(table === ROLES_TABLE ? roleRows : storedRows),
-          orderBy: () => Promise.resolve(table === ROLES_TABLE ? roleRows : []),
-        }),
-      }),
+      select,
       insert: insertInto(upserts),
-      transaction: async (fn: (tx: unknown) => Promise<void>) => {
+      transaction: async (fn: (tx: unknown) => Promise<unknown>) => {
         const pending: Array<{ key: string; value: unknown }> = [];
-        await fn({ insert: insertInto(pending) });
+        const result = await fn({
+          select,
+          execute: () => Promise.resolve([]),
+          insert: insertInto(pending),
+        });
         upserts.push(...pending);
+        return result;
       },
     },
     settings: { key: 'key' },
@@ -52,14 +58,28 @@ vi.mock('@evtivity/database', () => {
     settingAuditLog: { name: 'setting_audit_log' },
     clearSecuritySettingsCache: mockClearCache,
     writeAudit: mockWriteAudit,
+    isRecaptchaComplete: (r: { siteKey: string; secretKeyEnc: string }) =>
+      r.siteKey !== '' && r.secretKeyEnc !== '',
   };
 });
 
-vi.mock('drizzle-orm', () => ({ like: vi.fn(), inArray: vi.fn(), asc: vi.fn() }));
+vi.mock('drizzle-orm', () => ({ like: vi.fn(), inArray: vi.fn(), asc: vi.fn(), sql: vi.fn() }));
 
 vi.mock('@evtivity/lib/pubsub-instance', () => ({
   getPubSub: () => ({ publish: mockPublish }),
 }));
+
+const { recaptchaCheck, impact } = vi.hoisted(() => ({
+  recaptchaCheck: vi.fn(),
+  impact: vi.fn(),
+}));
+vi.mock('../lib/recaptcha-check.js', () => ({ checkRecaptchaSettings: recaptchaCheck }));
+vi.mock('../lib/mfa-switch-impact.js', () => ({ mfaSwitchImpact: impact }));
+
+beforeEach(() => {
+  recaptchaCheck.mockReset().mockResolvedValue(null);
+  impact.mockReset().mockResolvedValue({ operators: 0, drivers: 0, includesCaller: false });
+});
 
 vi.mock('../lib/config.js', () => ({
   config: { SETTINGS_ENCRYPTION_KEY: 'test-encryption-key-32chars!!!!!' },
@@ -97,6 +117,7 @@ vi.mock('../lib/audit-actor.js', () => ({
   }),
 }));
 
+import { encryptString } from '@evtivity/lib';
 import { securitySettingsRoutes } from '../routes/security-settings.js';
 import { resetSiteAccessMock, setMockUserSiteIds } from './helpers/site-access-mock.js';
 
@@ -122,7 +143,12 @@ describe('PUT /security/recaptcha', () => {
   });
 
   const put = (payload: Record<string, unknown>) =>
-    app.inject({ method: 'PUT', url: '/security/recaptcha', headers: WRITE, payload });
+    app.inject({
+      method: 'PUT',
+      url: '/security/recaptcha',
+      headers: WRITE,
+      payload: { checkToken: 'browser-token', ...payload },
+    });
 
   it('refuses to enable reCAPTCHA when no secret is sent and none is stored', async () => {
     storedRows.push({ key: 'security.recaptcha.secretKeyEnc', value: '' });
@@ -144,9 +170,18 @@ describe('PUT /security/recaptcha', () => {
   });
 
   it('enables reCAPTCHA with a stored secret and keeps it', async () => {
-    storedRows.push({ key: 'security.recaptcha.secretKeyEnc', value: 'stored-ciphertext' });
+    storedRows.push({
+      key: 'security.recaptcha.secretKeyEnc',
+      value: encryptString('stored-secret', 'test-encryption-key-32chars!!!!!'),
+    });
     const res = await put({ enabled: true, siteKey: 'site', threshold: 0.5 });
     expect(res.statusCode).toBe(200);
+    expect(recaptchaCheck).toHaveBeenCalledWith(
+      'browser-token',
+      'stored-secret',
+      0.5,
+      expect.anything(),
+    );
     expect(upserts.map((u) => u.key)).toEqual([
       'security.recaptcha.enabled',
       'security.recaptcha.siteKey',
@@ -168,10 +203,26 @@ describe('PUT /security/recaptcha', () => {
     expect(secret?.value).not.toBe('new-secret');
   });
 
+  it('stores nothing without a Site Key, without a check, or when the check fails', async () => {
+    const valid = { enabled: true, siteKey: 'site', secretKey: 'secret', threshold: 0.5 };
+    expect((await put({ ...valid, siteKey: ' ' })).json().code).toBe('RECAPTCHA_SITE_KEY_REQUIRED');
+    expect((await put({ ...valid, checkToken: '' })).json().code).toBe('RECAPTCHA_CHECK_REQUIRED');
+    recaptchaCheck.mockResolvedValue({ reason: 'secret_key' });
+    const refused = await put(valid);
+    expect(refused.statusCode).toBe(400);
+    expect(refused.json()).toMatchObject({
+      code: 'RECAPTCHA_CHECK_FAILED',
+      details: { reason: 'secret_key' },
+    });
+    expect(upserts).toEqual([]);
+    expect(mockClearCache).not.toHaveBeenCalled();
+  });
+
   it('saves a disabled configuration without a secret', async () => {
     const res = await put({ enabled: false, siteKey: '', threshold: 0.5 });
     expect(res.statusCode).toBe(200);
     expect(upserts.find((u) => u.key === 'security.recaptcha.enabled')?.value).toBe(false);
+    expect(recaptchaCheck).not.toHaveBeenCalled();
   });
 });
 
@@ -467,6 +518,27 @@ describe('password policy and session lifetime routes', () => {
       expect(mockWriteAudit).not.toHaveBeenCalled();
     });
 
+    it('asks before it switches off the only method of an account, and saves once accepted', async () => {
+      impact.mockResolvedValue({ operators: 2, drivers: 5, includesCaller: false });
+      const res = await put('/security/mfa', SWITCHES);
+      expect(res.statusCode).toBe(409);
+      expect(res.json()).toMatchObject({
+        code: 'MFA_METHOD_IN_USE',
+        operators: 2,
+        drivers: 5,
+      });
+      expect(upserts).toEqual([]);
+      const saved = await put('/security/mfa', { ...SWITCHES, acceptAffected: true });
+      expect(saved.statusCode).toBe(200);
+
+      upserts.length = 0;
+      impact.mockResolvedValue({ operators: 1, drivers: 0, includesCaller: true });
+      const own = await put('/security/mfa', { ...SWITCHES, acceptAffected: true });
+      expect(own.statusCode).toBe(409);
+      expect(own.json().code).toBe('MFA_OWN_METHOD_REQUIRED');
+      expect(upserts).toEqual([]);
+    });
+
     it('keeps a stored role name that no longer exists without checking it again', async () => {
       storedRows.push(
         { key: 'security.mfa.required', value: 'roles' },
@@ -555,7 +627,6 @@ describe('password policy and session lifetime routes', () => {
 
   describe('GET /security/settings', () => {
     it('never returns the reCAPTCHA secret, also with settings.system:read (case 759)', async () => {
-      const { encryptString } = await import('@evtivity/lib');
       storedRows.push({
         key: 'security.recaptcha.secretKeyEnc',
         value: encryptString('recaptcha-secret', 'test-encryption-key-32chars!!!!!'),

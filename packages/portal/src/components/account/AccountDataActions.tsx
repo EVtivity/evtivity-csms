@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -57,7 +57,7 @@ export function AccountDataActions(): React.JSX.Element {
   // The button enables only once the status says nothing blocks the deletion.
   // A failed read keeps it enabled: the dialog shows the error and reads again.
   const deleteDisabled = status.isPending || blockers.length > 0;
-  // Prepaid credit does not stop the deletion (owner decision), but the driver is told it is lost.
+  // Prepaid credit does not stop the deletion, but the driver is told it is lost.
   const prepaid = status.data?.prepaidBalance ?? null;
 
   async function download(): Promise<void> {

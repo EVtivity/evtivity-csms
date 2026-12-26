@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import fc from 'fast-check';
@@ -81,7 +81,7 @@ export interface StationSpec {
    * fixed case: true, the model those cases were recorded with.
    */
   ignoresPause?: boolean;
-  /** Refuses every credit profile, accepts the rest (review L2; regression cases only). */
+  /** Refuses every credit profile, accepts the rest (regression cases only). */
   refusesCredit?: boolean;
   /** An OCPP 2.x station that reports MaxExternalConstraintsId (B3: its credit ids are known). */
   reportsProfileId?: boolean;
@@ -99,9 +99,9 @@ export interface StationSpec {
   startEntry: 'accepted' | 'stored' | 'none';
   script: StationScript;
   /**
-   * Review L1 modeled firmware that drops the limit it holds when a cut it never
-   * answers fails to install. Not modeled since owner decision 2026-12-07 (issue
-   * 76): an unanswered send counts at the higher of sent and held, and only a
+   * Firmware that drops the limit it holds when a cut it never answers fails to
+   * install. Not modeled any more: an unanswered send counts at the higher of sent and held, and
+   * only a
    * boot, a refusal or a cleared profile may leave a station without its limit.
    * Kept on the recorded cases, read by nothing.
    */
@@ -190,7 +190,7 @@ export const stationArb: fc.Arbitrary<StationSpec> = fc
     startEntry: fc.constantFrom<StationSpec['startEntry']>('accepted', 'stored', 'none'),
     // Firmware before errata 3.8: some keep the old default for a while, some for the session.
     keepsTxDefaultMs: fc.constantFrom<number | null>(null, null, 15_000, KEEPS_FOREVER_MS),
-    // Owner decision 2026-11-30: some follow first and climb back later.
+    // Some follow first and climb back later.
     climbsAfterMs: fc.constantFrom<number | null>(null, null, null, 12_000, 25_000),
     script: fc.record({
       answers: fc.array(answerArb, { minLength: 1, maxLength: 6 }),

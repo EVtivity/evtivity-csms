@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
@@ -186,8 +186,11 @@ describe('layout popup simulator screen', () => {
     expect(await screen.findByText('simulate.tokenRequired')).toBeDefined();
     fireEvent.change(screen.getByLabelText('simulate.idToken'), { target: { value: 'RFID-9' } });
     fireEvent.click(screen.getByTestId('layout-simulate-startCharging'));
-    expect(await screen.findByText('simulate.tokenNotFound')).toBeDefined();
-    expect(postMock).not.toHaveBeenCalled();
+    // A token of a roaming partner is none of ours: the CSMS decides, not this form.
+    await waitFor(() => {
+      expect(postMock).toHaveBeenCalledTimes(1);
+    });
+    expect(postMock.mock.calls[0]?.[1]).toMatchObject({ idToken: 'RFID-9' });
   });
 
   it('offers only Come Online for an offline station', () => {

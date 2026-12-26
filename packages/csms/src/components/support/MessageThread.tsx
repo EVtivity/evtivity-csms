@@ -1,6 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { supportSystemMessageLabel } from '@/lib/support-system-message';
 import { Textarea } from '@/components/ui/textarea';
 import { useState, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -10,7 +11,7 @@ import { useStorageGuard } from '@/components/StorageUnavailableDialog';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { api, getApiErrorCode } from '@/lib/api';
+import { api, ApiError, getApiErrorCode } from '@/lib/api';
 import { ToolSteps } from '@/components/ai/ToolSteps';
 import { aiErrorText } from '@/components/ai/ai-error-text';
 import { useAiStream } from '@/components/ai/use-ai-stream';
@@ -21,6 +22,7 @@ import { formatDateTime } from '@/lib/timezone';
 import { formatNumber } from '@/lib/formatting';
 import { ButtonSpinner } from '@/components/ui/button-spinner';
 import { sendStorageUpload, type StorageUploadTicket } from '@evtivity/lib/storage-upload';
+import { randomUuidV4 } from '@evtivity/lib/uuid';
 import { Pagination } from '@/components/ui/pagination';
 import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
 import { EmptyState } from '@/components/ui/content-state';
@@ -67,6 +69,23 @@ interface MessageThreadProps {
   onMessageSent: () => void;
 }
 
+const ATTACHMENT_NAME = /\.(jpe?g|png|webp|gif|pdf|csv|txt|json|log|jsonl|ndjson)$/i;
+
+/** A first look by type or name; the API checks the content before anything is sent. */
+function isAttachable(file: File): boolean {
+  return (
+    ATTACHMENT_NAME.test(file.name) ||
+    (file.type !== '' && ATTACHMENT_ACCEPT.split(',').includes(file.type))
+  );
+}
+
+/** The file the API refused with the message (`details.fileName`). */
+function refusedFileName(err: unknown): string | null {
+  if (!(err instanceof ApiError)) return null;
+  const { details } = (err.body ?? {}) as { details?: { fileName?: unknown } };
+  return typeof details?.fileName === 'string' ? details.fileName : null;
+}
+
 export function MessageThread({
   caseId,
   messages,
@@ -104,57 +123,88 @@ export function MessageThread({
   const [aiSteps, setAiSteps] = useState<AiToolStepView[]>([]);
   const [aiErrorCode, setAiErrorCode] = useState<string | null>(null);
 
+  // One id per text and files: a repeated Send of the same message finds the first one.
+  const lastSend = useRef({ content: '', id: '' });
+  function sendIdFor(body: string, internal: boolean, files: File[]): string {
+    const content = JSON.stringify([
+      body,
+      internal,
+      files.map((file) => [file.name, file.size, file.lastModified]),
+    ]);
+    if (lastSend.current.content !== content) {
+      lastSend.current = { content, id: randomUuidV4() };
+    }
+    return lastSend.current.id;
+  }
+
+  function addFiles(files: File[]): void {
+    const allowed = files.filter(isAttachable);
+    const refused = files.find((file) => !isAttachable(file));
+    setSendError(
+      refused != null
+        ? t('supportCases.fileNotAdded', {
+            fileName: refused.name,
+            reason: t('errors.AI_ATTACHMENT_TYPE_NOT_ALLOWED'),
+          })
+        : null,
+    );
+    setPendingFiles((prev) => [...prev, ...allowed]);
+  }
+
+  function changeInternal(internal: boolean): void {
+    setIsInternal(internal);
+    // Files chosen for a note of the operators never go out with a reply to the driver.
+    if (!internal && pendingFiles.length > 0) {
+      setPendingFiles([]);
+      setSendError(t('supportCases.noteFilesRemoved'));
+    }
+  }
+
   async function handleSendMessage(e: React.SyntheticEvent): Promise<void> {
     e.preventDefault();
     if (messageBody.trim() === '') return;
     setIsSending(true);
     setSendError(null);
 
+    let refusedFile: string | null = null;
     try {
-      const message = await api.post<{ id: number }>(`/v1/support-cases/${caseId}/messages`, {
-        body: messageBody,
-        isInternal,
-      });
-
-      for (let fileIdx = 0; fileIdx < pendingFiles.length; fileIdx++) {
-        const file = pendingFiles[fileIdx];
-        if (file == null) continue;
-        setUploadProgress({ current: fileIdx + 1, total: pendingFiles.length });
-
+      const sendId = sendIdFor(messageBody, isInternal, pendingFiles);
+      // Every file goes up before the message exists: a refused one sends nothing.
+      const attachments: string[] = [];
+      for (const [index, file] of pendingFiles.entries()) {
+        setUploadProgress({ current: index + 1, total: pendingFiles.length });
+        refusedFile = file.name;
         // The server picks the type (the browser gives none for .log and
         // .jsonl) and storage enforces the size and type of the presigned upload.
         const ticket = await api.post<StorageUploadTicket & { s3Key: string }>(
-          `/v1/support-cases/${caseId}/messages/${String(message.id)}/attachments/upload-url`,
-          {
-            fileName: file.name,
-            contentType: file.type,
-            fileSize: file.size,
-          },
+          `/v1/support-cases/${caseId}/attachments/upload-url`,
+          { sendId, fileName: file.name, contentType: file.type, fileSize: file.size },
         );
-
-        const { s3Key } = ticket;
         const uploadRes = await sendStorageUpload(ticket, file);
-        if (!uploadRes.ok) {
-          throw new Error(t('supportCases.attachmentUploadFailed'));
-        }
-
-        await api.post(`/v1/support-cases/${caseId}/messages/${String(message.id)}/attachments`, {
-          s3Key,
-        });
+        if (!uploadRes.ok) throw new Error(t('supportCases.attachmentUploadFailed'));
+        attachments.push(ticket.s3Key);
       }
+      refusedFile = null;
 
+      await api.post(`/v1/support-cases/${caseId}/messages`, {
+        body: messageBody,
+        isInternal,
+        sendId,
+        ...(attachments.length > 0 ? { attachments } : {}),
+      });
+
+      lastSend.current = { content: '', id: '' };
       onMessageSent();
       setMessageBody('');
       setIsInternal(false);
       setPendingFiles([]);
     } catch (err) {
-      if (storage.handleUploadError(err)) {
-        // The message was sent without its files: the dialog explains why.
-        onMessageSent();
-        setMessageBody('');
-        setIsInternal(false);
-      } else {
-        setSendError(getErrorMessage(err, t, 'supportCases.sendFailed'));
+      if (!storage.handleUploadError(err)) {
+        const reason = getErrorMessage(err, t, 'supportCases.sendFailed');
+        const fileName = refusedFile ?? refusedFileName(err);
+        setSendError(
+          fileName != null ? t('supportCases.fileRefused', { fileName, reason }) : reason,
+        );
       }
     } finally {
       setIsSending(false);
@@ -304,7 +354,7 @@ export function MessageThread({
                   labelClassName="font-normal leading-5"
                   checked={isInternal}
                   onChange={(e) => {
-                    setIsInternal(e.target.checked);
+                    changeInternal(e.target.checked);
                   }}
                 />
                 <FileUploadButton
@@ -314,9 +364,7 @@ export function MessageThread({
                   accept={ATTACHMENT_ACCEPT}
                   guard={storage.guard}
                   data-testid="support-attach"
-                  onFiles={(files) => {
-                    setPendingFiles((prev) => [...prev, ...files]);
-                  }}
+                  onFiles={addFiles}
                 >
                   {t('supportCases.uploadAttachment')}
                 </FileUploadButton>
@@ -397,7 +445,7 @@ function MessageBubble({
   if (isSystem) {
     return (
       <div className="text-center text-xs text-muted-foreground py-2 italic">
-        {message.body}
+        {supportSystemMessageLabel(t, message.body)}
         <span className="ml-2">{formatDateTime(message.createdAt, timezone)}</span>
       </div>
     );

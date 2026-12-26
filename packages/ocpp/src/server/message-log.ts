@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
@@ -16,6 +16,7 @@
 
 import type { EventBus } from '@evtivity/lib';
 import { maskStationCredentials } from '@evtivity/ocpp-protocol/secret-config';
+import { storableText } from './inbound-frame.js';
 import { projectionQueueFor } from './projection-queue.js';
 
 export const MESSAGE_LOG_EVENT = 'ocpp.MessageLog';
@@ -96,7 +97,7 @@ export function publishMessageLog(eventBus: EventBus, entry: MessageLogEntry): b
   ) {
     return false;
   }
-  const { payload, errorCode, errorDescription, ...rest } = entry;
+  const { payload, errorCode, errorDescription, messageId, ...rest } = entry;
   const code = boundedText(maskStationCredentials(errorCode));
   const description = boundedText(maskStationCredentials(errorDescription));
   void eventBus.publish({
@@ -105,6 +106,8 @@ export function publishMessageLog(eventBus: EventBus, entry: MessageLogEntry): b
     aggregateId: entry.stationId,
     payload: {
       ...rest,
+      // Echoed to the station as it came, stored without what PostgreSQL refuses.
+      messageId: storableText(messageId),
       ...(code !== undefined ? { errorCode: code } : {}),
       ...(description !== undefined ? { errorDescription: description } : {}),
       ...(payload !== undefined

@@ -1,7 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-// The Zod schema of a site's layout settings (sites.layout_settings): the
+// The Zod schema of a site's layout settings: the
 // site type, the paved lot, and the positions of the site's transformers and
 // energy assets (batteries and solar canopies) by the id of their load
 // management rows, which hold their names and ratings. Shared by the API route and the
@@ -204,6 +204,12 @@ export const siteLayoutSettingsSchema = z
       .optional()
       .describe(
         `Depot: truck pull-through lanes, one station each (${String(L.depotSpots.min)} to ${String(L.depotSpots.max)}). Absent means one per station at the site with a Megawatt Charging System connector (MCS, cMCS)`,
+      ),
+    wholeRows: z
+      .literal(true)
+      .optional()
+      .describe(
+        'Parking lot: the chargers stand in whole rows, DC from the end of the power equipment and AC from the other end, and the panelboards of a row at its end. Set by the automatic arrangement of a large lot',
       ),
     transformers: z
       .array(layoutTransformerSchema)

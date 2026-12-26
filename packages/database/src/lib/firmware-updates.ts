@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type postgres from 'postgres';
@@ -268,6 +268,36 @@ export async function failCanceledFirmwareCampaignUpdates(
     if (changed) touched.push({ campaignId: row.campaign_id, campaignCompleted });
   }
   return touched;
+}
+
+/** The error of a campaign station the operator blocked: it can never report. */
+export const STATION_BLOCKED_FIRMWARE_ERROR = 'StationBlocked';
+
+/**
+ * The operator blocked the station: the CSMS refuses its connections, so it can
+ * neither get nor report a firmware update. Fails its open rows of every active
+ * campaign, so a campaign ends when no station is open any more.
+ */
+export async function failBlockedStationFirmwareCampaigns(
+  sql: postgres.Sql,
+  args: { stationUuid: string; actor: AuditActor; actorLabel: string },
+): Promise<void> {
+  const rows = await sql<Array<{ campaign_id: string }>>`
+    SELECT fcs.campaign_id FROM firmware_campaign_stations fcs
+    JOIN firmware_campaigns fc ON fc.id = fcs.campaign_id AND fc.status = 'active'
+    WHERE fcs.station_id = ${args.stationUuid}
+      AND fcs.status NOT IN ('installed', 'failed')
+  `;
+  for (const row of rows) {
+    await applyFirmwareCampaignStationStatus(sql, {
+      campaignId: row.campaign_id,
+      stationUuid: args.stationUuid,
+      status: 'failed',
+      errorInfo: STATION_BLOCKED_FIRMWARE_ERROR,
+      actor: args.actor,
+      actorLabel: args.actorLabel,
+    });
+  }
 }
 
 /**

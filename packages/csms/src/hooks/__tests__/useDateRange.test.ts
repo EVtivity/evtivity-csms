@@ -1,13 +1,15 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
+vi.mock('@/lib/timezone', () => ({ useUserTimezone: () => 'America/New_York' }));
+
 import { useDateRange } from '../useDateRange';
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
-  vi.setSystemTime(new Date(2026, 5, 10, 12, 0));
+  vi.setSystemTime(new Date('2026-06-11T02:00:00Z'));
 });
 
 afterEach(() => {

@@ -1,6 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import type { CsmsStopReason } from '@evtivity/lib/session-end-reason';
 import { chargingKindsOf } from '@evtivity/lib/tariff-scope';
 import crypto from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
@@ -33,6 +34,8 @@ import {
   resolveAccountBilling,
   sessionBillingColumns,
   checkFleetCreditLimit,
+  readStartRefusal,
+  stationStartWorthCents,
   readUsageLimits,
   loadMemberChargePlace,
   resolveStationPricing,
@@ -43,7 +46,15 @@ import {
   startChargingKinds,
   evseStartKinds,
 } from '@evtivity/database';
-import { decryptString, notificationMoney, publishOcppCommand, TAX_BASES } from '@evtivity/lib';
+import {
+  decryptString,
+  notificationMoney,
+  publishOcppCommand,
+  RESERVATION_CANCEL_CAUSES,
+  reservationCancelCause,
+  sessionCostLines,
+  TAX_BASES,
+} from '@evtivity/lib';
 import { config as apiConfig } from '../../lib/config.js';
 import {
   chargingStations,
@@ -62,6 +73,10 @@ import {
   REMOTE_START_REJECTED_REASON,
   isOperatorStation,
 } from '@evtivity/database';
+import { isReservationCancelled } from '@evtivity/services/reservation-cancel';
+import { listPricingField, withListPrices } from '../../lib/charger-list-prices.js';
+import { pausedByField, sessionPausedBySql } from '../../lib/session-list-state.js';
+import { currentPriceField, sessionCurrentPriceSql } from '../../lib/session-current-price.js';
 import { checkStationOnboarded } from '../../lib/onboarding-gate.js';
 import {
   publicSiteListed,
@@ -86,15 +101,35 @@ import { ID_PARAMS } from '../../lib/id-validation.js';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
 import {
   reservationCancellationFeeSchema,
+  reservationCancellationFeeNowSchema,
   reservationFeesView,
   reservationNoShowFeeSchema,
 } from '../../lib/reservation-fee-view.js';
+import { EVSE_ALREADY_IN_USE } from '../../lib/evse-in-use.js';
 import { scheduleRemoteStartTimeout } from '../../lib/remote-start-timeout.js';
-import { itemResponse, arrayResponse, errorWith } from '../../lib/response-schemas.js';
+import {
+  arrayResponse,
+  badRequestWith,
+  errorWith,
+  itemResponse,
+} from '../../lib/response-schemas.js';
 import { ERROR_CODES } from '../../lib/error-codes.generated.js';
 import { getObjectStorage } from '../../services/storage.service.js';
 import { stationImageDownloadOptions } from '../../services/station-image-upload.js';
 import { sendOcppCommandAndWait } from '@evtivity/services/ocpp-command';
+import { reservationChargeItem, reservationChargesOf } from '../../lib/reservation-charges.js';
+import { chargePriceDetails, chargePriceFields } from '../../lib/charge-prices.js';
+import { driverHoldCents } from '../../lib/driver-hold.js';
+import {
+  quoteOfTerms,
+  reservationQuote,
+  reservationQuoteResponse,
+} from '../../lib/reservation-quote.js';
+import type { ReservationQuote } from '../../lib/reservation-quote.js';
+import {
+  publicChargerIpRateLimit,
+  publicChargerRateLimit,
+} from '../../lib/public-charger-rate-limit.js';
 import {
   cachedStatusUnlessNewer,
   sendStatusCheckError,
@@ -121,7 +156,14 @@ import type { DriverJwtPayload } from '../../plugins/auth.js';
 import {
   authorizeSessionHold,
   cancelOpenSessionHold,
+  closeExpiredRemoteStart,
   dispatchFleetCreditLimitNotices,
+  dispatchTooLittleLeftNotice,
+  driverHasDefaultPaymentMethod,
+  endGuestStartsAfterReservation,
+  EvseTakenError,
+  otherGuestStartOpen,
+  takeEvse,
 } from '@evtivity/payments';
 import { activePaymentProvider, activePaymentState, paymentContext } from '../../lib/payments.js';
 import { dispatchDriverNotification } from '@evtivity/lib';
@@ -204,6 +246,14 @@ const portalChargerDetail = z
     paymentEnabled: z
       .boolean()
       .describe('Whether Stripe is configured for this site and payment is required'),
+    hoursOfOperation: z
+      .string()
+      .nullable()
+      .describe('Opening hours of the site as the operator wrote them'),
+    timezone: z
+      .string()
+      .nullable()
+      .describe('IANA timezone of the site: opening hours count there'),
     evse: z
       .object({
         evseId: z.number().int().min(1).describe('EVSE ID on the station'),
@@ -329,6 +379,14 @@ const portalStationDetail = z
       .describe(
         'Public site contact email (null when contact is private or the site has no station in the portal listings)',
       ),
+    hoursOfOperation: z
+      .string()
+      .nullable()
+      .describe('Opening hours of the site as the operator wrote them'),
+    timezone: z
+      .string()
+      .nullable()
+      .describe('IANA timezone of the site: opening hours and reservation times count there'),
     siteContactPhone: z
       .string()
       .max(50)
@@ -440,6 +498,7 @@ const portalChargerSearch = z
       .string()
       .nullable()
       .describe('Longitude of the charger, the same rule as latitude'),
+    pricing: listPricingField,
   })
   .loose();
 
@@ -465,6 +524,8 @@ const activeSessionItem = z
       .describe('Energy delivered so far in Watt-hours'),
     currentCostCents: z.number().int().min(0).nullable().describe('Running cost in cents'),
     currency: z.string().length(3).describe('ISO 4217 currency the session is billed in'),
+    currentPrice: currentPriceField,
+    pausedBy: pausedByField,
   })
   .loose();
 
@@ -479,11 +540,22 @@ const stopSessionResponse = z
   })
   .loose();
 
+const reservationCancelCauseField = z
+  .enum(RESERVATION_CANCEL_CAUSES)
+  .nullable()
+  .describe(
+    'Why the reservation was cancelled, for the driver: port_in_use (a car was plugged in when it began), station_unavailable, not_confirmed (the station did not confirm it), not_available (the station dropped it, or the system cancelled it for another reason), operator. Null when it was not cancelled, or by the driver',
+  );
+
 const reservationItem = z
   .object({
     id: z.string().describe('Reservation ID (nanoid prefixed with rsv_)'),
     reservationId: z.number().int().min(1).describe('OCPP reservation ID echoed to the station'),
     stationOcppId: z.string().max(255).describe('OCPP station identity'),
+    siteTimezone: z
+      .string()
+      .nullable()
+      .describe('IANA timezone of the site: the times of a reservation count there'),
     status: z
       .string()
       .max(50)
@@ -496,8 +568,13 @@ const reservationItem = z
       .describe('Reservation window start, null for immediately-active reservations'),
     expiresAt: z.coerce.date().describe('Reservation window end'),
     createdAt: z.coerce.date().describe('Timestamp the reservation was created'),
+    cancelCause: reservationCancelCauseField,
     cancellationFee: reservationCancellationFeeSchema,
+    cancellationFeeNow: reservationCancellationFeeNowSchema,
     noShowFee: reservationNoShowFeeSchema,
+    charges: z
+      .array(reservationChargeItem)
+      .describe('What was charged for this reservation outside a charging session'),
   })
   .loose();
 
@@ -506,6 +583,10 @@ const reservationDetail = z
     id: z.string().describe('Reservation ID (nanoid prefixed with rsv_)'),
     reservationId: z.number().int().min(1).describe('OCPP reservation ID echoed to the station'),
     stationOcppId: z.string().max(255).describe('OCPP station identity'),
+    siteTimezone: z
+      .string()
+      .nullable()
+      .describe('IANA timezone of the site: the times of a reservation count there'),
     siteName: z.string().max(255).nullable().describe('Site name'),
     siteAddress: z.string().max(500).nullable().describe('Street address'),
     siteCity: z.string().max(100).nullable().describe('City'),
@@ -532,9 +613,27 @@ const reservationDetail = z
     sessionId: z
       .string()
       .nullable()
-      .describe('Charging session ID created from this reservation, set only for used status'),
+      .describe('Charging session started from this reservation, null before one was'),
+    sessionFeeCents: z
+      .number()
+      .int()
+      .min(1)
+      .nullable()
+      .describe(
+        'The reservation fee contained in the cost of that session, tax included, in cents. Null without one',
+      ),
+    sessionCurrency: z
+      .string()
+      .length(3)
+      .nullable()
+      .describe('ISO 4217 currency of sessionFeeCents'),
+    cancelCause: reservationCancelCauseField,
     cancellationFee: reservationCancellationFeeSchema,
+    cancellationFeeNow: reservationCancellationFeeNowSchema,
     noShowFee: reservationNoShowFeeSchema,
+    charges: z
+      .array(reservationChargeItem)
+      .describe('What was charged for this reservation outside a charging session'),
   })
   .loose();
 
@@ -586,15 +685,33 @@ const reservationListQuery = z.object({
     .enum(['upcoming', 'past'])
     .optional()
     .describe(
-      'upcoming: scheduled and active reservations; past: every other status; omit for all',
+      'upcoming: scheduled, active and running (in_use) reservations; past: every other status; omit for all',
     ),
 });
 
-const UPCOMING_RESERVATION_STATUSES = ['scheduled', 'active'] as const;
+const UPCOMING_RESERVATION_STATUSES = ['scheduled', 'active', 'in_use'] as const;
 
 const reservationIdParams = z.object({
   id: ID_PARAMS.reservationId.describe('Reservation ID'),
 });
+
+const cancelReservationQuery = z.object({
+  agreedFeeCents: z.coerce
+    .number()
+    .int()
+    .min(0)
+    .optional()
+    .describe(
+      'The amount the driver was shown and agreed to (cancellationFeeNow.grossCents, 0 for free). When the cancel costs another amount, it is refused with 409 RESERVATION_CANCEL_FEE_CHANGED and nothing is charged. Without it the fee is charged as it is',
+    ),
+});
+
+/** The driver agreed to other fees than the reservation would store. */
+class FeesChangedError extends Error {
+  constructor(readonly quote: ReservationQuote) {
+    super('Reservation fees changed');
+  }
+}
 
 const createDriverReservationBody = z.object({
   stationId: z.string().describe('OCPP station identifier'),
@@ -607,6 +724,13 @@ const createDriverReservationBody = z.object({
     .describe('EVSE ID on the station'),
   expiresAt: z.iso.datetime().describe('ISO 8601 reservation expiration time'),
   startsAt: z.iso.datetime().optional().describe('ISO 8601 start date-time for delayed scheduling'),
+  agreedTermsKey: z
+    .string()
+    .max(100)
+    .optional()
+    .describe(
+      'The termsKey of the reservation-quote the driver was shown. When the fees are others now, no reservation is made and 409 RESERVATION_FEES_CHANGED carries the new quote. Without it the fees of now apply',
+    ),
 });
 
 const chargerParams = z.object({
@@ -666,10 +790,15 @@ const portalPricingInfo = z
       .describe(
         'IANA timezone of the station site that time-of-day restrictions are evaluated in. Null when the site has none (the system timezone applies)',
       ),
-    priceChangesDuringSession: z
-      .boolean()
+    ...chargePriceFields,
+    holdCents: z
+      .number()
+      .int()
+      .min(0)
+      .nullable()
+      .optional()
       .describe(
-        'True when split billing is on and the pricing group has tariffs with restrictions: the price can change while the session charges (time of day, day, season, holiday or energy reached)',
+        'Amount held on the default payment method at the start, in cents; the cost is taken from it and the rest released. Null when nothing is held (free, billed to a fleet, payments off)',
       ),
     paidTariffAhead: z
       .boolean()
@@ -724,6 +853,10 @@ const portalPricingInfo = z
         z
           .object({
             evseId: z.number().int().describe('OCPP EVSE number'),
+            chargingKind: z
+              .enum(['ac', 'dc'])
+              .nullable()
+              .describe('How this EVSE charges, null for one with AC and DC connectors or unknown'),
             free: z
               .boolean()
               .describe(
@@ -736,6 +869,12 @@ const portalPricingInfo = z
       .describe('Free or paid per EVSE of the station for this driver. Absent at a free vend site'),
   })
   .loose();
+
+const reservationQuoteQuery = z.object({
+  evseId: z.coerce.number().int().min(0).max(2147483647).optional().describe('EVSE to reserve'),
+  startsAt: z.iso.datetime().optional().describe('Start of the reservation; omitted: now'),
+  expiresAt: z.iso.datetime().describe('End of the reservation'),
+});
 
 const searchQuery = z.object({
   q: z.string().min(1),
@@ -783,6 +922,7 @@ const portalNearbyStation = z
     connectors: z
       .array(portalConnectorSummary)
       .describe('Summary of all connectors on the station for filtering and display'),
+    pricing: listPricingField,
   })
   .loose();
 
@@ -850,7 +990,63 @@ function awaitingAuthorization() {
     )`,
   );
 }
+
+/** The active session at an EVSE, if any. */
+async function activeSessionAt(
+  evseUuid: string,
+): Promise<{ id: string; driverId: string | null; remoteStartId: number | null } | undefined> {
+  const [row] = await db
+    .select({
+      id: chargingSessions.id,
+      driverId: chargingSessions.driverId,
+      remoteStartId: chargingSessions.remoteStartId,
+    })
+    .from(chargingSessions)
+    .where(and(eq(chargingSessions.evseId, evseUuid), eq(chargingSessions.status, 'active')))
+    .limit(1);
+  return row;
+}
+
+/** A session the driver started from the portal or the app. */
+function isOwnStart(
+  session: { driverId: string | null; remoteStartId: number | null },
+  driverId: string,
+): boolean {
+  return session.driverId === driverId && session.remoteStartId != null;
+}
+
+/**
+ * Whether an active session is about to end: the CSMS closed it to a stop
+ * reason or requested its end, or a stop was sent that the station did not
+ * refuse. An accepted stop leaves no other mark on the session until the
+ * station reports the end, so it is read from the station's audit rows (the
+ * driver and operator stops write the session, the raw OCPP commands only the
+ * transaction). A lost audit row only gives the ending session back once more.
+ */
+async function isSessionEnding(sessionId: string): Promise<boolean> {
+  const rows = await db.execute(sql`
+    SELECT 1 FROM charging_sessions cs
+    WHERE cs.id = ${sessionId}
+      AND (
+        cs.stopped_reason IS NOT NULL
+        OR cs.end_request_reason IS NOT NULL
+        OR EXISTS (
+          SELECT 1 FROM station_audit_log a
+          WHERE a.station_id = cs.station_id
+            AND a.created_at >= cs.created_at
+            AND a.action = 'command_dispatched'
+            AND a.after->>'action' IN ('RequestStopTransaction', 'RemoteStopTransaction')
+            AND lower(a.after->>'outcome') <> 'rejected'
+            AND (a.after->>'sessionId' = cs.id
+              OR a.after->'payload'->>'transactionId' = cs.transaction_id)
+        )
+      )`);
+  return rows.length > 0;
+}
+
 export function portalChargerRoutes(app: FastifyInstance): void {
+  const withinChargerLimit = publicChargerRateLimit(app);
+
   app.get(
     '/portal/chargers/:stationId/evse/:evseId',
     {
@@ -862,6 +1058,7 @@ export function portalChargerRoutes(app: FastifyInstance): void {
         params: zodSchema(chargerParams),
         response: {
           200: itemResponse(portalChargerDetail),
+          429: errorWith('Too many requests from this address', [ERROR_CODES.RATE_LIMITED]),
           404: errorWith('Resource not found', [
             ERROR_CODES.EVSE_NOT_FOUND,
             ERROR_CODES.STATION_NOT_FOUND,
@@ -869,10 +1066,7 @@ export function portalChargerRoutes(app: FastifyInstance): void {
         },
       },
       config: {
-        rateLimit: {
-          max: 60,
-          timeWindow: '1 minute',
-        },
+        rateLimit: publicChargerIpRateLimit,
       },
     },
     async (request, reply) => {
@@ -894,6 +1088,8 @@ export function portalChargerRoutes(app: FastifyInstance): void {
           siteAddress: sites.address,
           siteCity: sites.city,
           siteState: sites.state,
+          hoursOfOperation: sites.hoursOfOperation,
+          timezone: sites.timezone,
           siteListed: sql<boolean>`${publicSiteListed()}`,
         })
         .from(chargingStations)
@@ -904,6 +1100,7 @@ export function portalChargerRoutes(app: FastifyInstance): void {
         await reply.status(404).send({ error: 'Station not found', code: 'STATION_NOT_FOUND' });
         return;
       }
+      if (!(await withinChargerLimit(request, reply, station.id))) return;
 
       const [evse] = await db
         .select({
@@ -988,6 +1185,8 @@ export function portalChargerRoutes(app: FastifyInstance): void {
         siteAddress: station.siteListed ? station.siteAddress : null,
         siteCity: station.siteListed ? station.siteCity : null,
         siteState: station.siteListed ? station.siteState : null,
+        hoursOfOperation: station.siteListed ? station.hoursOfOperation : null,
+        timezone: station.siteListed ? station.timezone : null,
         paymentEnabled: paymentProvider != null,
         evse: {
           evseId: evse.evseId,
@@ -1031,7 +1230,11 @@ export function portalChargerRoutes(app: FastifyInstance): void {
       const { stationId } = request.params as z.infer<typeof stationIdParams>;
 
       const [station] = await db
-        .select({ id: chargingStations.id, freeVendEnabled: sites.freeVendEnabled })
+        .select({
+          id: chargingStations.id,
+          siteId: chargingStations.siteId,
+          freeVendEnabled: sites.freeVendEnabled,
+        })
         .from(chargingStations)
         .leftJoin(sites, eq(chargingStations.siteId, sites.id))
         .where(and(eq(chargingStations.stationId, stationId), publicStationServed()));
@@ -1130,7 +1333,20 @@ export function portalChargerRoutes(app: FastifyInstance): void {
           : null;
       const shown = (agreedKind ?? resolved).tariff;
       const splitBilling = await isSplitBillingEnabled();
-      const priceChangesDuringSession = splitBilling && groupTariffs.some((t) => t.priority > 0);
+      const details = await chargePriceDetails(
+        // Also where AC and DC agree now: they may differ at the next change.
+        kindPricesDiffer || agreedKind != null
+          ? perKind.flatMap((k) =>
+              k.resolved != null ? [{ ...k.resolved, chargingKind: k.kind }] : [],
+            )
+          : [{ tariff: shown, groupTariffs, chargingKind: topKind }],
+        {
+          siteId: station.siteId ?? null,
+          splitBilling,
+          forDriver: true,
+          kindMayBeUnknown: [...evseKinds.values()].some((k) => k == null || k === 'mixed'),
+        },
+      );
       // The start decides free or paid like isStationChargingFree (B3).
       const paidTariffAhead = splitBilling && hasPaidTariff(groupTariffs);
       // Free or paid per EVSE, decided as the start decides it (the EVSE's
@@ -1159,12 +1375,17 @@ export function portalChargerRoutes(app: FastifyInstance): void {
         return free;
       };
       const evseFree = await Promise.all(
-        evseRows.map(async (row) => ({
-          evseId: row.evseId,
-          free: await freeFor(evseStartKinds(evseKinds.get(row.id) ?? null)),
-        })),
+        evseRows.map(async (row) => {
+          const kind = evseKinds.get(row.id) ?? null;
+          return {
+            evseId: row.evseId,
+            chargingKind: kind === 'mixed' ? null : kind,
+            free: await freeFor(evseStartKinds(kind)),
+          };
+        }),
       );
 
+      const billing = toDriverBilling(await resolveAccountBilling(client, driverId));
       return {
         currency: await getCompanyCurrency(),
         pricePerKwh: shown.pricePerKwh,
@@ -1180,9 +1401,13 @@ export function portalChargerRoutes(app: FastifyInstance): void {
           kinds.length > 1
             ? currentLimitOf('ac', (acResolved ?? resolved).tariff.maxCurrentA)
             : currentLimitOf(topKind, shown.maxCurrentA),
-        billing: toDriverBilling(await resolveAccountBilling(client, driverId)),
+        billing,
         timezone: shown.timezone,
-        priceChangesDuringSession,
+        ...details,
+        holdCents:
+          billing.mode === 'card' && evseFree.some((e) => !e.free)
+            ? await driverHoldCents(station.siteId, request.log)
+            : null,
         paidTariffAhead,
         chargingKind: topKind,
         byChargingKind: kindPricesDiffer
@@ -1196,6 +1421,68 @@ export function portalChargerRoutes(app: FastifyInstance): void {
           : [],
         evseFree,
       };
+    },
+  );
+
+  app.get(
+    '/portal/chargers/:stationId/reservation-quote',
+    {
+      onRequest: [app.authenticateDriver],
+      schema: {
+        tags: ['Portal Reservations'],
+        summary: 'Get what a reservation would cost',
+        description:
+          'The fees of a reservation made now for this window, on the terms it would store: the reservation fee per minute, also due when the driver starts charging, with the most it can cost when nobody comes, and the cancellation fee with its window. Null for a fee the charger does not have. The amounts come from the pricing engine that also charges them.',
+        operationId: 'portalGetReservationQuote',
+        security: [{ bearerAuth: [] }],
+        params: zodSchema(stationIdParams),
+        querystring: zodSchema(reservationQuoteQuery),
+        response: {
+          200: itemResponse(reservationQuoteResponse),
+          404: errorWith('Resource not found', [
+            ERROR_CODES.EVSE_NOT_FOUND,
+            ERROR_CODES.STATION_NOT_FOUND,
+          ]),
+        },
+      },
+    },
+    async (request, reply) => {
+      const { driverId } = request.user as DriverJwtPayload;
+      const { stationId } = request.params as z.infer<typeof stationIdParams>;
+      const query = request.query as z.infer<typeof reservationQuoteQuery>;
+      const [station] = await db
+        .select({ id: chargingStations.id })
+        .from(chargingStations)
+        .where(and(eq(chargingStations.stationId, stationId), publicStationServed()));
+      if (station == null) {
+        await reply.status(404).send({ error: 'Station not found', code: 'STATION_NOT_FOUND' });
+        return;
+      }
+      let evseUuid: string | null = null;
+      if (query.evseId != null) {
+        const [evse] = await db
+          .select({ id: evses.id })
+          .from(evses)
+          .where(
+            and(
+              eq(evses.stationId, station.id),
+              eq(evses.evseId, query.evseId),
+              isNull(evses.retiredAt),
+            ),
+          );
+        if (evse == null) {
+          await reply.status(404).send({ error: 'EVSE not found', code: 'EVSE_NOT_FOUND' });
+          return;
+        }
+        evseUuid = evse.id;
+      }
+      return reservationQuote({
+        stationUuid: station.id,
+        evseUuid,
+        driverUuid: driverId,
+        startsAt: query.startsAt != null ? new Date(query.startsAt) : null,
+        expiresAt: new Date(query.expiresAt),
+      });
     },
   );
 
@@ -1251,6 +1538,7 @@ export function portalChargerRoutes(app: FastifyInstance): void {
           siteName: sites.name,
           siteAddress: sites.address,
           siteCity: sites.city,
+          freeVend: sites.freeVendEnabled,
           latitude: sql<string | null>`COALESCE(${chargingStations.latitude}, ${sites.latitude})`,
           longitude: sql<
             string | null
@@ -1291,13 +1579,15 @@ export function portalChargerRoutes(app: FastifyInstance): void {
       }
 
       const unitData = await loadStationDriverUnits(stationUuids);
-      return expandToDriverChargers(
+      const chargers = expandToDriverChargers(
         rows.map((r) => ({
           ...r,
           connectors: connectorsByStation.get(r.stationUuid) ?? [],
         })),
         unitData,
         (r) => ({
+          stationUuid: r.stationUuid,
+          freeVend: r.freeVend,
           stationId: r.stationId,
           model: r.model,
           isOnline: r.isOnline,
@@ -1307,6 +1597,7 @@ export function portalChargerRoutes(app: FastifyInstance): void {
         }),
         SEARCH_ROW_LIMIT,
       );
+      return withListPrices(chargers, await optionalDriverId(request));
     },
   );
 
@@ -1349,6 +1640,7 @@ export function portalChargerRoutes(app: FastifyInstance): void {
           siteName: sites.name,
           siteAddress: sites.address,
           siteCity: sites.city,
+          freeVend: sites.freeVendEnabled,
           latitude: sql<string | null>`${latExpr}`,
           longitude: sql<string | null>`${lngExpr}`,
           distanceKm: distanceExpr,
@@ -1395,13 +1687,15 @@ export function portalChargerRoutes(app: FastifyInstance): void {
       }
 
       const unitData = await loadStationDriverUnits(stationUuids);
-      return expandToDriverChargers(
+      const chargers = expandToDriverChargers(
         rows.map((r) => ({
           ...r,
           connectors: connectorsByStation.get(r.stationUuid) ?? [],
         })),
         unitData,
         (r) => ({
+          stationUuid: r.stationUuid,
+          freeVend: r.freeVend,
           stationId: r.stationId,
           model: r.model,
           isOnline: r.isOnline,
@@ -1413,6 +1707,7 @@ export function portalChargerRoutes(app: FastifyInstance): void {
         limit,
         { lat, lng },
       );
+      return withListPrices(chargers, await optionalDriverId(request));
     },
   );
 
@@ -1647,6 +1942,7 @@ export function portalChargerRoutes(app: FastifyInstance): void {
           latitude: sites.latitude,
           longitude: sites.longitude,
           hoursOfOperation: sites.hoursOfOperation,
+          timezone: sites.timezone,
           contactName: sites.contactName,
           contactEmail: sites.contactEmail,
           contactPhone: sites.contactPhone,
@@ -1686,6 +1982,8 @@ export function portalChargerRoutes(app: FastifyInstance): void {
           maxPowerKw: connectors.maxPowerKw,
           status: connectors.status,
           available: sql<boolean>`(${sql.raw(evseOpenToDriversSql('evses', 'charging_stations'))} AND ${inArray(connectors.status, [...STARTABLE_CONNECTOR_STATUSES])})`,
+          // Counted as free: the one rule of the search, the location and the favorites.
+          free: sql<boolean>`${sql.raw(evseAvailableSql('evses', 'charging_stations'))}`,
         })
         .from(chargingStations)
         .innerJoin(evses, and(eq(evses.stationId, chargingStations.id), isNull(evses.retiredAt)))
@@ -1931,14 +2229,12 @@ export function portalChargerRoutes(app: FastifyInstance): void {
         params: zodSchema(stationIdParams),
         response: {
           200: itemResponse(portalStationDetail),
+          429: errorWith('Too many requests from this address', [ERROR_CODES.RATE_LIMITED]),
           404: errorWith('Station not found', [ERROR_CODES.STATION_NOT_FOUND]),
         },
       },
       config: {
-        rateLimit: {
-          max: 60,
-          timeWindow: '1 minute',
-        },
+        rateLimit: publicChargerIpRateLimit,
       },
     },
     async (request, reply) => {
@@ -1960,6 +2256,8 @@ export function portalChargerRoutes(app: FastifyInstance): void {
           siteAddress: sites.address,
           siteCity: sites.city,
           siteState: sites.state,
+          hoursOfOperation: sites.hoursOfOperation,
+          timezone: sites.timezone,
           siteContactName: sites.contactName,
           siteContactEmail: sites.contactEmail,
           siteContactPhone: sites.contactPhone,
@@ -1974,6 +2272,7 @@ export function portalChargerRoutes(app: FastifyInstance): void {
         await reply.status(404).send({ error: 'Station not found', code: 'STATION_NOT_FOUND' });
         return;
       }
+      if (!(await withinChargerLimit(request, reply, station.id))) return;
 
       const evseRows = await db
         .select({
@@ -2110,6 +2409,8 @@ export function portalChargerRoutes(app: FastifyInstance): void {
         siteAddress: siteListed ? station.siteAddress : null,
         siteCity: siteListed ? station.siteCity : null,
         siteState: siteListed ? station.siteState : null,
+        hoursOfOperation: siteListed ? station.hoursOfOperation : null,
+        timezone: station.timezone,
         siteContactName: isContactPublic ? station.siteContactName : null,
         siteContactEmail: isContactPublic ? station.siteContactEmail : null,
         siteContactPhone: isContactPublic ? station.siteContactPhone : null,
@@ -2264,7 +2565,7 @@ export function portalChargerRoutes(app: FastifyInstance): void {
         tags: ['Portal Chargers'],
         summary: 'Start a charging session on a charger EVSE',
         description:
-          'Validates connector availability, performs a fail-fast pre-authorization with the active payment provider on the supplied payment method (skipped for free tariffs and for drivers whose fleet bills on account, who need no payment method), then dispatches RequestStartTransaction (OCPP 2.1) or RemoteStartTransaction (OCPP 1.6) to the station. On TxInProgress rejection, attempts ghost-transaction recovery (RequestStop + retry). Returns 402 PAYMENT_PREAUTH_FAILED if the card is declined, 402 FLEET_CREDIT_LIMIT_REACHED when the billing fleet of the driver is at its credit limit, 402 FLEET_USAGE_LIMIT_REACHED when a usage limit of that fleet (sessions per day, sessions at once, energy or spend per month, the spend of each member) is reached, 403 FLEET_CHARGE_SCOPE_NOT_ALLOWED when the driver holds fleet RFID cards of that fleet and none may charge at this station (their charge scope), 400 if the connector is not in a startable state, 502/504 on station rejection or timeout.',
+          'Validates connector availability, performs a fail-fast pre-authorization with the active payment provider on the supplied payment method (skipped for free tariffs and for drivers whose fleet bills on account, who need no payment method), then dispatches RequestStartTransaction (OCPP 2.1) or RemoteStartTransaction (OCPP 1.6) to the station. On TxInProgress rejection, attempts ghost-transaction recovery (RequestStop + retry). Returns 402 PAYMENT_PREAUTH_FAILED if the card is declined, 402 FLEET_CREDIT_LIMIT_REACHED when the billing fleet of the driver is at its credit limit, 402 FLEET_USAGE_LIMIT_REACHED when a usage limit of that fleet (sessions per day, sessions at once, energy or spend per month, the spend of each member) is reached, 403 FLEET_CHARGE_SCOPE_NOT_ALLOWED when the driver holds fleet RFID cards of that fleet and none may charge at this station (their charge scope), 400 if the connector is not in a startable state, 409 EVSE_IN_USE before any hold while a session or the start of a guest or another driver has the connector (the holder of a reservation goes before a guest who started after it was made; a repeated start of the same driver answers its open session), 502/504 on station rejection or timeout.',
         operationId: 'portalStartCharging',
         security: [{ bearerAuth: [] }],
         params: zodSchema(chargerParams),
@@ -2284,6 +2585,8 @@ export function portalChargerRoutes(app: FastifyInstance): void {
             ERROR_CODES.PAYMENT_PREAUTH_FAILED,
           ]),
           403: errorWith('Forbidden', [
+            ERROR_CODES.STATION_BLOCKED,
+            ERROR_CODES.STATION_PENDING,
             ERROR_CODES.CONNECTOR_RESERVED,
             ERROR_CODES.FLEET_CHARGE_SCOPE_NOT_ALLOWED,
             ERROR_CODES.STATION_OFFLINE,
@@ -2398,6 +2701,8 @@ export function portalChargerRoutes(app: FastifyInstance): void {
           driverId: reservations.driverId,
           tokenId: reservations.tokenId,
           status: reservations.status,
+          feeTaxBasis: reservations.feeTaxBasis,
+          feePerMinute: reservations.feePerMinute,
         })
         .from(reservations)
         .where(
@@ -2419,6 +2724,32 @@ export function portalChargerRoutes(app: FastifyInstance): void {
           error: 'Connector is reserved for another driver',
           code: 'CONNECTOR_RESERVED',
         });
+        return;
+      }
+
+      let evseActiveSession = await activeSessionAt(evse.id);
+      // A driver start nobody closed after the station's connection timeout no
+      // longer has the EVSE: it is closed here and its hold cancelled.
+      if (
+        evseActiveSession?.remoteStartId != null &&
+        (await closeExpiredRemoteStart(
+          evseActiveSession.id,
+          paymentContext(request.log, getAuditActor(request)),
+          getPubSub(),
+        ))
+      ) {
+        evseActiveSession = undefined;
+      }
+      // The driver's own start is still there (a retry, a second tap, a lost
+      // reply): the same session answers. Nothing is sent or held twice, and its
+      // time keeps running. Asked before the connector status, which already
+      // reads charging when the cable was in. A session that is ending is no
+      // answer to a new start.
+      if (evseActiveSession != null && isOwnStart(evseActiveSession, driverId)) {
+        if (!(await isSessionEnding(evseActiveSession.id))) {
+          return { chargingSessionId: evseActiveSession.id };
+        }
+        await reply.status(409).send(EVSE_ALREADY_IN_USE);
         return;
       }
 
@@ -2449,11 +2780,6 @@ export function portalChargerRoutes(app: FastifyInstance): void {
       // (cable first, TxStartPoint EVConnected) that still waits for its
       // authorization. This start takes it over (F01: the station answers
       // with that transaction and links it by the remoteStartId).
-      const [evseActiveSession] = await db
-        .select({ id: chargingSessions.id })
-        .from(chargingSessions)
-        .where(and(eq(chargingSessions.evseId, evse.id), eq(chargingSessions.status, 'active')))
-        .limit(1);
       let waitingSessionId: string | null = null;
       if (evseActiveSession != null && station.ocppProtocol !== 'ocpp1.6') {
         const [waiting] = await db
@@ -2470,14 +2796,38 @@ export function portalChargerRoutes(app: FastifyInstance): void {
         return;
       }
 
-      // Check for existing active session for this driver
-      const [existingSession] = await db
-        .select({ id: chargingSessions.id })
-        .from(chargingSessions)
-        .where(and(eq(chargingSessions.driverId, driverId), eq(chargingSessions.status, 'active')))
-        .limit(1);
+      // A guest who paid first waits here for his session (cable maybe not
+      // plugged in): refused before a card is held, and decided again under the
+      // EVSE's lock where this start is recorded. A guest start recorded after
+      // the driver's own reservation was made does not count.
+      const startPlace = {
+        stationOcppId: station.stationId,
+        evseId: params.evseId,
+        ...(activeReservation != null ? { reservationId: activeReservation.id } : {}),
+        ...(waitingSessionId != null ? { takeOverSessionId: waitingSessionId } : {}),
+      };
+      if (await otherGuestStartOpen(startPlace)) {
+        await reply.status(409).send(EVSE_ALREADY_IN_USE);
+        return;
+      }
 
-      if (existingSession != null) {
+      // Check for existing active session for this driver
+      const existingSessions = await db
+        .select({ id: chargingSessions.id, remoteStartId: chargingSessions.remoteStartId })
+        .from(chargingSessions)
+        .where(and(eq(chargingSessions.driverId, driverId), eq(chargingSessions.status, 'active')));
+      for (const existing of existingSessions) {
+        // His own forgotten start at another connector ends here too.
+        if (
+          existing.remoteStartId != null &&
+          (await closeExpiredRemoteStart(
+            existing.id,
+            paymentContext(request.log, getAuditActor(request)),
+            getPubSub(),
+          ))
+        ) {
+          continue;
+        }
         await reply.status(400).send({
           error: 'You already have an active charging session',
           code: 'SESSION_ALREADY_ACTIVE',
@@ -2499,8 +2849,8 @@ export function portalChargerRoutes(app: FastifyInstance): void {
       // the start request immediately (returning 402) instead of letting the
       // station begin charging and the event-projection payment gate stop it
       // asynchronously. A selected provider this process cannot use is no
-      // payments off: a start that would charge is refused (owner decision
-      // 2026-10-23), as the projection's gate stops such a session unbilled.
+      // payments off: a start that would charge is refused,
+      // as the projection's gate stops such a session unbilled.
       const paymentState = await activePaymentState(request.log);
 
       // Charge on account: a driver whose fleet bills on account needs no card
@@ -2509,9 +2859,8 @@ export function portalChargerRoutes(app: FastifyInstance): void {
       const freeVend = station.freeVendEnabled === true;
       const accountBilling = freeVend ? null : await resolveAccountBilling(client, driverId);
 
-      // Fleet credit limit: an account start is refused while the fleet has
-      // no credit left (its exposure at or above the limit, or its running
-      // sessions reserving the rest), read under the fleet row lock.
+      // Fleet credit limit: an account start is refused while the fleet's
+      // credit leaves too little to charge for, read under the fleet row lock.
       // The payment gate checks again at Started and reserves the session's
       // ceiling (P11).
       // The fleet's warning and reached notices go out once per month,
@@ -2525,7 +2874,7 @@ export function portalChargerRoutes(app: FastifyInstance): void {
             request.log,
           );
         }
-        if (credit != null && (credit.level === 'reached' || credit.remainingCents <= 0)) {
+        if (credit != null && credit.level === 'reached') {
           await reply.status(402).send({
             error:
               'The credit limit of the fleet your sessions are billed to is reached. Contact your fleet manager.',
@@ -2564,6 +2913,31 @@ export function portalChargerRoutes(app: FastifyInstance): void {
           });
           return;
         }
+        // No limit is used up, but one may leave too little for another car (R5,
+        // `features/fleet-billing.md`): the fleet is told, the driver gets the same answer.
+        const refusal = await readStartRefusal(client, {
+          fleetId: accountBilling.fleetId,
+          driverId,
+          tokenId: null,
+          worthCents: await stationStartWorthCents(
+            { stationUuid: station.id, evseUuid: evse.id, driverUuid: driverId },
+            client,
+          ),
+        });
+        if (refusal != null) {
+          void dispatchTooLittleLeftNotice(
+            refusal,
+            { tokenId: null, fleetId: accountBilling.fleetId, driverId, cardFleetId: null },
+            { templatesDirs: ALL_TEMPLATES_DIRS },
+            request.log,
+          );
+          const byCredit = refusal.kind === 'fleet_credit';
+          await reply.status(402).send({
+            error: 'A limit of the fleet your sessions are billed to leaves too little for a start',
+            code: byCredit ? 'FLEET_CREDIT_LIMIT_REACHED' : 'FLEET_USAGE_LIMIT_REACHED',
+          });
+          return;
+        }
       }
 
       let pmForPreAuth: { id: number } | null = null;
@@ -2581,6 +2955,10 @@ export function portalChargerRoutes(app: FastifyInstance): void {
             stationUuid: station.id,
             driverUuid: driverId,
             reserved: activeReservation?.driverId === driverId,
+            // The fee the reservation was booked on is billed, not the tariff's of now.
+            ...(activeReservation?.feeTaxBasis != null
+              ? { bookedReservationFeePerMinute: activeReservation.feePerMinute ?? '0' }
+              : {}),
             freeVend,
             // The EVSE's charging kind (AC and DC tariffs); a mixed EVSE
             // counts every kind it may be priced at.
@@ -2696,39 +3074,58 @@ export function portalChargerRoutes(app: FastifyInstance): void {
       // charges. Its transaction, currency and tariff snapshot stay; the
       // projection links the driver and reprices it for the driver when the
       // station reports the remote start (linkFirstPresentedToken).
-      const sessionRows =
-        waitingSessionId != null
-          ? await db
-              .update(chargingSessions)
-              .set({
-                driverId,
-                remoteStartId,
-                ...(heldReservationId != null ? { reservationId: heldReservationId } : {}),
-                ...(freeVend ? {} : sessionBillingColumns(accountBilling)),
-                updatedAt: new Date(),
-              })
-              .where(and(eq(chargingSessions.id, waitingSessionId), awaitingAuthorization()))
-              .returning({ id: chargingSessions.id, transactionId: chargingSessions.transactionId })
-          : await db
-              .insert(chargingSessions)
-              .values({
-                stationId: station.id,
-                siteId: sessionSiteIdSql(sql, station.id),
-                evseId: evse.id,
-                driverId,
-                transactionId,
-                status: 'active',
-                startedAt: new Date(),
-                remoteStartId,
-                reservationId: heldReservationId,
-                currency: sessionCurrency,
-                // Write-once billing stamp (the gate keeps it): card or account.
-                ...(freeVend ? {} : sessionBillingColumns(accountBilling)),
-              })
-              .returning({
-                id: chargingSessions.id,
-                transactionId: chargingSessions.transactionId,
-              });
+      // Recorded under the EVSE's lock, so of a guest and a driver, or two
+      // drivers, who start at the same moment only one is recorded.
+      let sessionRows: { id: string; transactionId: string }[];
+      try {
+        sessionRows = await db.transaction(async (tx) => {
+          await takeEvse(tx, startPlace);
+          return waitingSessionId != null
+            ? tx
+                .update(chargingSessions)
+                .set({
+                  driverId,
+                  remoteStartId,
+                  ...(heldReservationId != null ? { reservationId: heldReservationId } : {}),
+                  ...(freeVend ? {} : sessionBillingColumns(accountBilling)),
+                  updatedAt: new Date(),
+                })
+                .where(and(eq(chargingSessions.id, waitingSessionId), awaitingAuthorization()))
+                .returning({
+                  id: chargingSessions.id,
+                  transactionId: chargingSessions.transactionId,
+                })
+            : tx
+                .insert(chargingSessions)
+                .values({
+                  stationId: station.id,
+                  siteId: sessionSiteIdSql(sql, station.id),
+                  evseId: evse.id,
+                  driverId,
+                  transactionId,
+                  status: 'active',
+                  startedAt: new Date(),
+                  remoteStartId,
+                  reservationId: heldReservationId,
+                  currency: sessionCurrency,
+                  // Write-once billing stamp (the gate keeps it): card or account.
+                  ...(freeVend ? {} : sessionBillingColumns(accountBilling)),
+                })
+                .returning({
+                  id: chargingSessions.id,
+                  transactionId: chargingSessions.transactionId,
+                });
+        });
+      } catch (err) {
+        if (!(err instanceof EvseTakenError)) throw err;
+        // A second tap of the same driver finds the first one's session.
+        const own = await activeSessionAt(evse.id);
+        if (own != null && isOwnStart(own, driverId) && !(await isSessionEnding(own.id))) {
+          return { chargingSessionId: own.id };
+        }
+        await reply.status(409).send(EVSE_ALREADY_IN_USE);
+        return;
+      }
 
       const session = sessionRows[0];
       if (session == null && waitingSessionId != null) {
@@ -2790,7 +3187,9 @@ export function portalChargerRoutes(app: FastifyInstance): void {
             .update(chargingSessions)
             .set({
               status: 'failed',
-              stoppedReason: declined ? 'PreAuthDeclined' : 'PreAuthRecordFailed',
+              stoppedReason: (declined
+                ? 'PreAuthDeclined'
+                : 'PreAuthRecordFailed') satisfies CsmsStopReason,
               endedAt: new Date(),
               updatedAt: new Date(),
             })
@@ -2821,7 +3220,7 @@ export function portalChargerRoutes(app: FastifyInstance): void {
             .update(chargingSessions)
             .set({
               status: 'failed',
-              stoppedReason: 'PaymentProviderUnavailable',
+              stoppedReason: 'PaymentProviderUnavailable' satisfies CsmsStopReason,
               endedAt: new Date(),
               updatedAt: new Date(),
             })
@@ -2835,12 +3234,29 @@ export function portalChargerRoutes(app: FastifyInstance): void {
         }
       }
 
+      // Once the station has the holder's start, a guest start recorded after his
+      // reservation was made is replaced there: that guest's hold is cancelled.
+      // Until then the guest keeps his start.
+      const endReplacedGuestStarts = async (): Promise<void> => {
+        if (activeReservation == null) return;
+        await endGuestStartsAfterReservation(
+          startPlace,
+          paymentContext(request.log, getAuditActor(request)),
+        );
+      };
+
       // Send RequestStartTransaction and wait for station response
-      const cmdResult = await sendOcppCommandAndWait(station.stationId, 'RequestStartTransaction', {
-        evseId: params.evseId,
-        remoteStartId,
-        idToken: startIdToken,
-      });
+      const cmdResult = await sendOcppCommandAndWait(
+        station.stationId,
+        'RequestStartTransaction',
+        {
+          evseId: params.evseId,
+          remoteStartId,
+          idToken: startIdToken,
+        },
+        undefined,
+        { noQueue: true },
+      );
       await recordStationCommandAudit(
         {
           stationId: station.id,
@@ -2862,7 +3278,7 @@ export function portalChargerRoutes(app: FastifyInstance): void {
       // the station's Started reached the session first (it is charging),
       // 'closed' when this call closed it, 'already_closed' otherwise.
       const closeFailedStart = async (
-        stoppedReason: string,
+        stoppedReason: CsmsStopReason,
         holdReason: string,
       ): Promise<'started' | 'closed' | 'already_closed'> => {
         let closed = false;
@@ -2916,6 +3332,7 @@ export function portalChargerRoutes(app: FastifyInstance): void {
             { sessionId: session.id, stationId: station.stationId },
             'Portal start: no answer from the station, but its transaction started',
           );
+          await endReplacedGuestStarts();
           return { chargingSessionId: session.id };
         }
         if (outcome === 'closed') {
@@ -3002,6 +3419,8 @@ export function portalChargerRoutes(app: FastifyInstance): void {
                 remoteStartId,
                 idToken: startIdToken,
               },
+              undefined,
+              { noQueue: true },
             );
 
             const retryStatus = retryResult.response?.['status'] as string | undefined;
@@ -3015,6 +3434,7 @@ export function portalChargerRoutes(app: FastifyInstance): void {
                 station,
                 request.log,
               );
+              await endReplacedGuestStarts();
               return { chargingSessionId: session.id };
             }
             // Retry failed, fall through to fault the session
@@ -3033,6 +3453,7 @@ export function portalChargerRoutes(app: FastifyInstance): void {
             { sessionId: session.id, stationId: station.stationId, cmdStatus },
             'Portal start: the station rejected the start, but its transaction started',
           );
+          await endReplacedGuestStarts();
           return { chargingSessionId: session.id };
         }
         if (outcome === 'closed') {
@@ -3075,6 +3496,7 @@ export function portalChargerRoutes(app: FastifyInstance): void {
         station,
         request.log,
       );
+      await endReplacedGuestStarts();
       return { chargingSessionId: session.id };
     },
   );
@@ -3108,15 +3530,20 @@ export function portalChargerRoutes(app: FastifyInstance): void {
         .select({
           id: chargingSessions.id,
           stationId: chargingStations.stationId,
-          stationName: chargingStations.model,
+          // The name the driver sees on the charger, never its model.
+          stationName: chargingStations.stationId,
+          siteName: sites.name,
           transactionId: chargingSessions.transactionId,
           startedAt: chargingSessions.startedAt,
           energyDeliveredWh: chargingSessions.energyDeliveredWh,
           currentCostCents: chargingSessions.currentCostCents,
           currency: sessionCurrencySql(),
+          currentPrice: sessionCurrentPriceSql(),
+          pausedBy: sessionPausedBySql(),
         })
         .from(chargingSessions)
         .innerJoin(chargingStations, eq(chargingSessions.stationId, chargingStations.id))
+        .leftJoin(sites, eq(sites.id, chargingStations.siteId))
         .where(
           and(
             eq(chargingSessions.driverId, driverId),
@@ -3137,7 +3564,7 @@ export function portalChargerRoutes(app: FastifyInstance): void {
         tags: ['Portal Chargers'],
         summary: 'Stop an active charging session',
         description:
-          'Sends RequestStopTransaction (OCPP 2.1) or RemoteStopTransaction (OCPP 1.6) for the supplied sessionId and waits up to 35s for the station response. If the station rejects with reasonCode=TxNotFound (a "ghost session"), the API asks the OCPP server to end the session as completed and billed at its last metered energy, and returns status=ghostRecovered. Returns 404 if the session does not exist or is not owned by the driver, 409 SESSION_STOP_REJECTED if the station rejects the stop (the session keeps charging), 409 STATION_OFFLINE if the station is not connected (the stop is sent when it reconnects), 504 if the station does not respond within the timeout window.',
+          'Sends RequestStopTransaction (OCPP 2.1) or RemoteStopTransaction (OCPP 1.6) for the supplied sessionId and waits up to 35s for the station response. If the station rejects with reasonCode=TxNotFound (a "ghost session"), the API asks the OCPP server to end the session as completed and billed at its last metered energy, and returns status=ghostRecovered. Returns 404 if the session does not exist or is not owned by the driver, 409 SESSION_STOP_REJECTED if the station rejects the stop (the session keeps charging), 409 SESSION_STOP_QUEUED if the station is not connected (the stop is sent when it reconnects), 504 if the station does not respond within the timeout window.',
         operationId: 'portalStopSession',
         security: [{ bearerAuth: [] }],
         params: zodSchema(sessionIdParams),
@@ -3146,7 +3573,7 @@ export function portalChargerRoutes(app: FastifyInstance): void {
           404: errorWith('Session not found', [ERROR_CODES.SESSION_NOT_FOUND]),
           409: errorWith('Station rejected the stop or is offline', [
             ERROR_CODES.SESSION_STOP_REJECTED,
-            ERROR_CODES.STATION_OFFLINE,
+            ERROR_CODES.SESSION_STOP_QUEUED,
           ]),
           504: errorWith('Station timeout', [ERROR_CODES.STATION_TIMEOUT]),
         },
@@ -3204,7 +3631,7 @@ export function portalChargerRoutes(app: FastifyInstance): void {
         // until then.
         await reply.status(409).send({
           error: 'Station is offline; the stop is sent when it reconnects',
-          code: 'STATION_OFFLINE',
+          code: 'SESSION_STOP_QUEUED',
         });
         return;
       }
@@ -3289,10 +3716,12 @@ export function portalChargerRoutes(app: FastifyInstance): void {
             id: reservations.id,
             reservationId: reservations.reservationId,
             stationOcppId: chargingStations.stationId,
+            siteTimezone: sites.timezone,
             status: reservations.status,
             startsAt: reservations.startsAt,
             expiresAt: reservations.expiresAt,
             createdAt: reservations.createdAt,
+            cancelReason: reservations.cancelReason,
             stationDbId: reservations.stationId,
             feeTaxBasis: reservations.feeTaxBasis,
             feeTaxRate: reservations.feeTaxRate,
@@ -3301,6 +3730,7 @@ export function portalChargerRoutes(app: FastifyInstance): void {
           })
           .from(reservations)
           .innerJoin(chargingStations, eq(reservations.stationId, chargingStations.id))
+          .leftJoin(sites, eq(sites.id, chargingStations.siteId))
           .where(where)
           .orderBy(desc(reservations.createdAt), desc(reservations.id))
           .limit(limit)
@@ -3312,6 +3742,11 @@ export function portalChargerRoutes(app: FastifyInstance): void {
           .where(where),
       ]);
 
+      const charges = await reservationChargesOf(
+        driverId,
+        rows.map((r) => r.id),
+      );
+      const hasPaymentMethod = await driverHasDefaultPaymentMethod(driverId);
       return {
         total: totalRows[0]?.count ?? 0,
         data: await Promise.all(
@@ -3319,13 +3754,17 @@ export function portalChargerRoutes(app: FastifyInstance): void {
             id: r.id,
             reservationId: r.reservationId,
             stationOcppId: r.stationOcppId,
+            siteTimezone: r.siteTimezone,
             status: r.status,
             startsAt: r.startsAt,
             expiresAt: r.expiresAt,
             createdAt: r.createdAt,
+            cancelCause: reservationCancelCause(r.cancelReason),
+            charges: charges.filter((c) => c.reservationId === r.id),
             ...(await reservationFeesView(
               { ...r, stationId: r.stationDbId, driverId },
               request.log,
+              hasPaymentMethod,
             )),
           })),
         ),
@@ -3358,6 +3797,7 @@ export function portalChargerRoutes(app: FastifyInstance): void {
           id: reservations.id,
           reservationId: reservations.reservationId,
           stationOcppId: chargingStations.stationId,
+          siteTimezone: sites.timezone,
           siteName: sites.name,
           siteAddress: sites.address,
           siteCity: sites.city,
@@ -3368,6 +3808,7 @@ export function portalChargerRoutes(app: FastifyInstance): void {
           expiresAt: reservations.expiresAt,
           createdAt: reservations.createdAt,
           updatedAt: reservations.updatedAt,
+          cancelReason: reservations.cancelReason,
           stationDbId: reservations.stationId,
           feeTaxBasis: reservations.feeTaxBasis,
           feeTaxRate: reservations.feeTaxRate,
@@ -3395,24 +3836,37 @@ export function portalChargerRoutes(app: FastifyInstance): void {
         evseIdInt = evseRow?.evseId ?? null;
       }
 
-      // The OCPP TransactionEvent.Started projection links a session back to the
-      // reservation when the station echoes the reservationId. Surface that link
-      // only for terminal/used reservations so active drivers can see the receipt.
+      // The session started from the reservation, while it runs and after.
       let sessionId: string | null = null;
-      if (reservation.status === 'used') {
+      let sessionFeeCents: number | null = null;
+      let sessionCurrency: string | null = null;
+      if (reservation.status === 'used' || reservation.status === 'in_use') {
         const [sessionRow] = await db
-          .select({ id: chargingSessions.id })
+          .select({
+            id: chargingSessions.id,
+            costCents: sql<
+              number | null
+            >`COALESCE(${chargingSessions.finalCostCents}, ${chargingSessions.currentCostCents})`,
+            costBreakdown: chargingSessions.costBreakdown,
+            currency: sessionCurrencySql(),
+          })
           .from(chargingSessions)
           .where(eq(chargingSessions.reservationId, reservation.id))
           .orderBy(desc(chargingSessions.startedAt))
           .limit(1);
         sessionId = sessionRow?.id ?? null;
+        sessionFeeCents =
+          (sessionRow != null ? sessionCostLines(sessionRow) : null)?.find(
+            (line) => line.part === 'reservation',
+          )?.grossCents ?? null;
+        sessionCurrency = sessionFeeCents != null ? (sessionRow?.currency ?? null) : null;
       }
 
       return {
         id: reservation.id,
         reservationId: reservation.reservationId,
         stationOcppId: reservation.stationOcppId,
+        siteTimezone: reservation.siteTimezone,
         siteName: reservation.siteName,
         siteAddress: reservation.siteAddress,
         siteCity: reservation.siteCity,
@@ -3423,10 +3877,15 @@ export function portalChargerRoutes(app: FastifyInstance): void {
         expiresAt: reservation.expiresAt,
         createdAt: reservation.createdAt,
         updatedAt: reservation.updatedAt,
+        cancelCause: reservationCancelCause(reservation.cancelReason),
         sessionId,
+        sessionFeeCents,
+        sessionCurrency,
+        charges: await reservationChargesOf(driverId, [reservation.id]),
         ...(await reservationFeesView(
           { ...reservation, stationId: reservation.stationDbId, driverId },
           request.log,
+          await driverHasDefaultPaymentMethod(driverId),
         )),
       };
     },
@@ -3446,25 +3905,49 @@ export function portalChargerRoutes(app: FastifyInstance): void {
         body: zodSchema(createDriverReservationBody),
         response: {
           200: itemResponse(reservationCreated),
-          400: errorWith('Bad request', [
-            ERROR_CODES.PAYMENT_METHOD_REQUIRED,
-            ERROR_CODES.RESERVATION_EXPIRES_TOO_SOON,
-            ERROR_CODES.RESERVATION_STARTS_IN_PAST,
-            ERROR_CODES.RESERVATION_TOO_LONG,
-            ERROR_CODES.RESERVATION_WINDOW_TOO_SHORT,
-            ERROR_CODES.STATION_OFFLINE,
+          400: badRequestWith(
+            'Bad request',
+            [
+              ERROR_CODES.PAYMENT_METHOD_REQUIRED,
+              ERROR_CODES.RESERVATION_EXPIRES_TOO_SOON,
+              ERROR_CODES.RESERVATION_STARTS_IN_PAST,
+              ERROR_CODES.RESERVATION_TOO_LONG,
+              ERROR_CODES.RESERVATION_WINDOW_TOO_SHORT,
+              ERROR_CODES.STATION_OFFLINE,
+            ],
+            {
+              details: z
+                .object({
+                  maxHours: z.number().describe('RESERVATION_TOO_LONG: the longest reservation'),
+                })
+                .describe('RESERVATION_TOO_LONG: the limit in hours'),
+            },
+          ),
+          403: errorWith('Forbidden', [
+            ERROR_CODES.FORBIDDEN,
+            ERROR_CODES.RESERVATION_DISABLED,
+            ERROR_CODES.STATION_BLOCKED,
+            ERROR_CODES.STATION_PENDING,
           ]),
-          403: errorWith('Forbidden', [ERROR_CODES.FORBIDDEN, ERROR_CODES.RESERVATION_DISABLED]),
           404: errorWith('Resource not found', [
             ERROR_CODES.EVSE_NOT_FOUND,
             ERROR_CODES.STATION_NOT_FOUND,
           ]),
-          409: errorWith('Conflict', [
-            ERROR_CODES.EVSE_IN_USE,
-            ERROR_CODES.RESERVATION_CONFLICT,
-            ERROR_CODES.RESERVATION_DURING_MAINTENANCE,
-            ERROR_CODES.STATION_UNAVAILABLE,
-          ]),
+          409: errorWith(
+            'Conflict, or the fees are not those the driver was shown (details: the new quote)',
+            [
+              ERROR_CODES.EVSE_IN_USE,
+              ERROR_CODES.RESERVATION_CONFLICT,
+              ERROR_CODES.RESERVATION_DURING_MAINTENANCE,
+              ERROR_CODES.RESERVATION_FEES_CHANGED,
+              ERROR_CODES.STATION_UNAVAILABLE,
+            ],
+            {
+              details: reservationQuoteResponse
+                .optional()
+                .describe('RESERVATION_FEES_CHANGED: the quote of now, to ask the driver again'),
+            },
+          ),
           500: errorWith('Reservation create failed', [ERROR_CODES.RESERVATION_CREATE_FAILED]),
           502: errorWith('Station rejected the reservation or the command could not be sent', [
             ERROR_CODES.RESERVATION_REJECTED,
@@ -3508,18 +3991,36 @@ export function portalChargerRoutes(app: FastifyInstance): void {
       // maintenance, EVSE, busy EVSE, payment method), binds the driver's
       // latest active token, and checks overlaps and inserts under the
       // station lock (G1).
+      const window = {
+        startsAt: body.startsAt != null ? new Date(body.startsAt) : null,
+        expiresAt: new Date(body.expiresAt),
+      };
       let reservation: Awaited<ReturnType<typeof createReservation>>;
       try {
         reservation = await createReservation({
           station,
           evseOcppId: body.evseId,
           driverId,
-          startsAt: body.startsAt != null ? new Date(body.startsAt) : null,
-          expiresAt: new Date(body.expiresAt),
+          ...window,
           actor: { kind: 'driver', driverId },
+          agreeToTerms:
+            body.agreedTermsKey != null
+              ? async (terms) => {
+                  const quote = await quoteOfTerms(terms, window);
+                  if (quote.termsKey !== body.agreedTermsKey) throw new FeesChangedError(quote);
+                }
+              : undefined,
           logger: request.log,
         });
       } catch (err) {
+        if (err instanceof FeesChangedError) {
+          await reply.status(409).send({
+            error: 'The reservation fees changed since the driver was shown them',
+            code: 'RESERVATION_FEES_CHANGED',
+            details: err.quote,
+          });
+          return;
+        }
         if (err instanceof MaintenanceConflictError) {
           await reply.status(409).send({ error: err.message, code: err.code, ...err.details });
           return;
@@ -3567,16 +4068,31 @@ export function portalChargerRoutes(app: FastifyInstance): void {
         operationId: 'portalCancelReservation',
         security: [{ bearerAuth: [] }],
         params: zodSchema(reservationIdParams),
+        querystring: zodSchema(cancelReservationQuery),
         response: {
           200: itemResponse(cancelReservationResponse),
           400: errorWith('Validation error', [ERROR_CODES.VALIDATION_ERROR]),
           404: errorWith('Reservation not found', [ERROR_CODES.RESERVATION_NOT_FOUND]),
+          409: errorWith(
+            'The cancel costs another amount than the driver agreed to',
+            [ERROR_CODES.RESERVATION_CANCEL_FEE_CHANGED],
+            {
+              details: z
+                .object({
+                  grossCents: z.number().int().min(0).describe('What the cancel costs now'),
+                  taxRate: z.number().min(0).describe('Tax rate in grossCents, as a fraction'),
+                  currency: z.string().length(3).describe('ISO 4217 currency of grossCents'),
+                })
+                .describe('What the cancel costs now, to ask the driver again'),
+            },
+          ),
         },
       },
     },
     async (request, reply) => {
       const { driverId } = request.user as DriverJwtPayload;
       const { id } = request.params as z.infer<typeof reservationIdParams>;
+      const { agreedFeeCents } = request.query as z.infer<typeof cancelReservationQuery>;
 
       const [reservation] = await db
         .select({
@@ -3610,17 +4126,16 @@ export function portalChargerRoutes(app: FastifyInstance): void {
       // which audits and charges the fee inside the cancellation window),
       // then the winner of an active hold publishes CancelReservation; a
       // scheduled one never reached the station.
-      const { feeChargedCents, cancelled, feeChargeFailed, feeCurrency, warning } =
+      const { feeChargedCents, cancelled, feeChargeFailed, feeCurrency, feeNow, warning } =
         await cancelReservationWithStation({
           reservationDbId: reservation.id,
           siteId: reservation.siteId,
           driverId,
-          startsAt: reservation.startsAt ?? reservation.createdAt,
-          createdAt: reservation.createdAt,
           actor: 'driver',
           actorDriverId: driverId,
           reason: 'driver_initiated',
           chargeFee: true,
+          agreedFeeCents,
           payments: paymentContext(request.log, getAuditActor(request)),
           logger: request.log,
           stationOcppId: reservation.stationOcppId,
@@ -3628,6 +4143,15 @@ export function portalChargerRoutes(app: FastifyInstance): void {
           // G7: a refused or unanswered cancel is audited and reported.
           waitForStation: true,
         });
+
+      if (feeNow != null) {
+        await reply.status(409).send({
+          error: 'Cancelling costs another amount than the driver agreed to',
+          code: 'RESERVATION_CANCEL_FEE_CHANGED',
+          details: { ...feeNow, currency: await getCompanyCurrency() },
+        });
+        return;
+      }
 
       // Only notify when this caller actually flipped the row. A concurrent
       // operator/system cancel winning the race already sent its own message;
@@ -3654,6 +4178,12 @@ export function portalChargerRoutes(app: FastifyInstance): void {
           },
           { logger: request.log },
         );
+      } else if (!(await isReservationCancelled(reservation.id))) {
+        // Charging just started, or the reservation expired: it stays as it is.
+        await reply
+          .status(400)
+          .send({ error: 'Reservation is not active', code: 'RESERVATION_NOT_ACTIVE' });
+        return;
       }
 
       return {

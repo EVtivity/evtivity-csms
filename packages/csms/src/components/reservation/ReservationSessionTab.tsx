@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
@@ -13,7 +13,7 @@ import { simpleSessionStatusVariant } from '@/lib/status-variants';
 import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
 
 function formatSessionEnergy(wh: string | null): string {
-  if (wh == null) return 'n/a';
+  if (wh == null) return '-';
   const kwh = Number(wh) / 1000;
   return `${formatNumber(kwh, 2)} kWh`;
 }
@@ -50,14 +50,14 @@ export function ReservationSessionTab({
       <DescriptionList layout="grid">
         <DescriptionItem label={t('common.status')}>
           <Badge variant={simpleSessionStatusVariant(sessionStatus ?? '')}>
-            {sessionStatus ?? 'n/a'}
+            {sessionStatus ?? '-'}
           </Badge>
         </DescriptionItem>
         <DescriptionItem label={t('sessions.energy')}>
           {formatSessionEnergy(sessionEnergyWh)}
         </DescriptionItem>
         <DescriptionItem label={t('sessions.cost')} valueClassName="text-success">
-          {session != null ? formatCents(sessionCostCents, session.currency) : 'n/a'}
+          {session != null ? formatCents(sessionCostCents, session.currency) : '-'}
         </DescriptionItem>
         <DescriptionItem label={t('sessions.duration')}>
           {formatDuration(sessionStartedAt, sessionEndedAt)}

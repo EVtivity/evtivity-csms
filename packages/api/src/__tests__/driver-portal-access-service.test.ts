@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -19,6 +19,10 @@ vi.mock('argon2', () => ({
   default: { hash: vi.fn((pw: string) => Promise.resolve(`hash(${pw})`)) },
 }));
 vi.mock('../lib/config.js', () => ({ config: { PORTAL_URL: 'https://portal.test' } }));
+vi.mock(
+  '../services/driver-email.service.js',
+  async () => (await import('./helpers/driver-email-mock.js')).driverEmailMock,
+);
 vi.mock('@evtivity/services/template-dirs', () => ({ ALL_TEMPLATES_DIRS: ['templates'] }));
 vi.mock('../services/refresh-token.service.js', () => ({
   endDriverSessions: revokeRefreshMock,
@@ -74,6 +78,7 @@ vi.mock('@evtivity/database', () => {
   };
 });
 
+import { driverEmailMock, lockedDriver } from './helpers/driver-email-mock.js';
 import {
   inviteDriverToPortal,
   activateDriverPortal,
@@ -153,6 +158,9 @@ describe('inviteDriverToPortal', () => {
 
   it('revokes earlier invites, stores a 7-day token, emails the link, and audits', async () => {
     state.selectResults.push([driver()]);
+    driverEmailMock.lockDriverEmail.mockResolvedValueOnce(
+      lockedDriver({ id: 'drv_1', email: 'jane@example.com' }),
+    );
     const before = Date.now();
 
     const { expiresAt } = await inviteDriverToPortal('drv_1', ctx);
@@ -160,13 +168,12 @@ describe('inviteDriverToPortal', () => {
     const days = (expiresAt.getTime() - before) / 86_400_000;
     expect(days).toBeGreaterThan(6.99);
     expect(days).toBeLessThan(7.01);
-    expect(state.updates[0]).toHaveProperty('revokedAt');
-    expect(state.inserts[0]).toMatchObject({
+    expect(driverEmailMock.storeDriverEmailLink).toHaveBeenCalledWith(expect.anything(), {
       driverId: 'drv_1',
       type: 'portal_invite',
-      expiresAt,
+      email: 'jane@example.com',
+      ttlMs: 7 * 86_400_000,
     });
-    const tokenHash = state.inserts[0]?.['tokenHash'] as string;
 
     expect(dispatchMock).toHaveBeenCalledTimes(1);
     const [, eventType, recipient, vars] = dispatchMock.mock.calls[0] as unknown as [
@@ -180,9 +187,7 @@ describe('inviteDriverToPortal', () => {
     expect(vars).toMatchObject({ firstName: 'Jane', lastName: 'Doe', expiresInDays: 7 });
     const url = new URL(vars['activateUrl'] as string);
     expect(url.origin + url.pathname).toBe('https://portal.test/activate');
-    const raw = url.searchParams.get('token');
-    expect(raw).toBeTruthy();
-    expect(raw).not.toBe(tokenHash);
+    expect(url.searchParams.get('token')).toBe('raw-link');
 
     expect(writeAuditMock).toHaveBeenCalledWith(
       expect.anything(),
@@ -194,6 +199,9 @@ describe('inviteDriverToPortal', () => {
 
   it('still succeeds when the email dispatch fails, and logs a warning', async () => {
     state.selectResults.push([driver()]);
+    driverEmailMock.lockDriverEmail.mockResolvedValueOnce(
+      lockedDriver({ id: 'drv_1', email: 'jane@example.com' }),
+    );
     dispatchMock.mockRejectedValueOnce(new Error('smtp down'));
 
     await expect(inviteDriverToPortal('drv_1', ctx)).resolves.toHaveProperty('expiresAt');
@@ -230,16 +238,20 @@ describe('activateDriverPortal', () => {
   });
 
   it('sets the password, verifies the email, revokes the other invites, and audits', async () => {
-    state.returningResults.push([{ driverId: 'drv_1' }], [{ id: 'drv_1' }]);
+    driverEmailMock.useDriverEmailLink.mockResolvedValueOnce({
+      driver: lockedDriver({ id: 'drv_1' }),
+      email: 'jane@example.com',
+    });
+    state.returningResults.push([{ id: 'drv_1' }]);
 
     await activateDriverPortal('raw', STRONG, ctx.log);
 
-    expect(state.updates[0]).toHaveProperty('revokedAt');
-    expect(state.updates[1]).toMatchObject({
-      passwordHash: `hash(${STRONG})`,
-      emailVerified: true,
+    expect(state.updates[0]).toMatchObject({ passwordHash: `hash(${STRONG})` });
+    expect(driverEmailMock.writeDriverEmail).toHaveBeenCalledWith(expect.anything(), 'drv_1', {
+      email: 'jane@example.com',
+      verified: true,
+      setByOperator: false,
     });
-    expect(state.updates[2]).toHaveProperty('revokedAt');
     expect(writeAuditMock).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({

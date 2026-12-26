@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -21,6 +21,7 @@ import { Badge } from '@/components/ui/badge';
 import { Tooltip } from '@/components/ui/tooltip';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { auditActionLabel, auditActorLabel } from '@/lib/audit-labels';
+import { auditNote } from '@/lib/audit-notes';
 import { isConnectionEvent, securityEventLabel } from '@/lib/security-event-labels';
 import { AuditEntryDialog } from '@/components/audit/AuditEntryDialog';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
@@ -258,7 +259,7 @@ export function EntityHistoryTab({
                     </TableCell>
                   ))}
                   <TableCell className="text-xs text-muted-foreground">
-                    {row.notes ?? '--'}
+                    {row.notes != null ? auditNote(t, row.notes) : '--'}
                   </TableCell>
                 </TableRow>
               ))}

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
@@ -46,6 +46,73 @@ export interface RestrictionFields {
   thresholdKwh: string;
 }
 
+/** The translation key of the error of each incomplete or invalid field. */
+export type RestrictionErrors = Partial<
+  Record<
+    'startTime' | 'endTime' | 'days' | 'startDate' | 'endDate' | 'thresholdKwh',
+    'validation.required' | 'validation.selectRequired' | 'validation.invalidValue'
+  >
+>;
+
+const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+const DATE = /^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+
+/** The fields a tariff type still needs before the tariff can be saved. */
+export function restrictionErrors(
+  type: RestrictionType,
+  fields: RestrictionFields,
+): RestrictionErrors {
+  const errors: RestrictionErrors = {};
+  const check = (key: 'startTime' | 'endTime' | 'startDate' | 'endDate', pattern: RegExp): void => {
+    const value = fields[key].trim();
+    if (value === '') errors[key] = 'validation.required';
+    else if (!pattern.test(value)) errors[key] = 'validation.invalidValue';
+  };
+  if (type === 'time' || (type === 'dayTime' && !fields.allDay)) {
+    check('startTime', TIME);
+    check('endTime', TIME);
+  }
+  if (type === 'dayTime' && fields.days.length === 0) errors.days = 'validation.selectRequired';
+  if (type === 'seasonal') {
+    check('startDate', DATE);
+    check('endDate', DATE);
+  }
+  if (type === 'energy') {
+    const value = fields.thresholdKwh.trim();
+    if (value === '') errors.thresholdKwh = 'validation.required';
+    else if (!(Number(value) > 0)) errors.thresholdKwh = 'validation.invalidValue';
+  }
+  return errors;
+}
+
+export const EMPTY_RESTRICTION_FIELDS: RestrictionFields = Object.freeze({
+  startTime: '',
+  endTime: '',
+  allDay: false,
+  days: [],
+  startDate: '',
+  endDate: '',
+  thresholdKwh: '',
+});
+
+/** The form fields of a stored restriction. */
+export function restrictionFieldsOf(restrictions: TariffRestrictions | null): RestrictionFields {
+  const type = deriveRestrictionType(restrictions);
+  const timed = type === 'time' || type === 'dayTime';
+  return {
+    startTime: timed ? (restrictions?.timeRange?.startTime ?? '') : '',
+    endTime: timed ? (restrictions?.timeRange?.endTime ?? '') : '',
+    allDay: type === 'dayTime' && restrictions?.timeRange == null,
+    days: type === 'dayTime' ? (restrictions?.daysOfWeek ?? []) : [],
+    startDate: type === 'seasonal' ? (restrictions?.dateRange?.startDate ?? '') : '',
+    endDate: type === 'seasonal' ? (restrictions?.dateRange?.endDate ?? '') : '',
+    thresholdKwh:
+      type === 'energy' && restrictions?.energyThresholdKwh != null
+        ? String(restrictions.energyThresholdKwh)
+        : '',
+  };
+}
+
 export function deriveRestrictionType(restrictions: TariffRestrictions | null): RestrictionType {
   if (restrictions == null) return 'default';
   if (restrictions.energyThresholdKwh != null) return 'energy';
@@ -77,7 +144,7 @@ export function buildRestrictions(
             timeRange: { startTime: fields.startTime, endTime: fields.endTime },
           };
     case 'seasonal':
-      return { dateRange: { startDate: fields.startDate, endDate: fields.endDate } };
+      return { dateRange: { startDate: fields.startDate.trim(), endDate: fields.endDate.trim() } };
     case 'holiday':
       return { holidays: true };
     case 'energy':

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // AC or DC charging from the connector type, for the data plan charging values.
@@ -32,8 +32,8 @@ export const AC_MAX_POWER_KW = 22;
 
 /**
  * True for the plug types whose maximum power decides AC or DC (GB/T, Tesla,
- * NACS). An operator must give their maximum power (owner decision
- * 2026-11-13): without it `isDcConnector` reads AC, so a DC charger would be
+ * NACS). An operator must give their maximum power:
+ * without it `isDcConnector` reads AC, so a DC charger would be
  * priced with the AC tariffs. Station-reported connectors are not refused.
  */
 export function connectorNeedsMaxPower(connectorType: string | null | undefined): boolean {
@@ -119,8 +119,8 @@ export function stationChargingKind(connectors: readonly ConnectorPowerInput[]):
 }
 
 /**
- * The charging kind of one EVSE from its connectors (tariff charging types,
- * owner decision 2026-11-13): `ac` when every connector with a known type is
+ * The charging kind of one EVSE from its connectors (tariff charging types): `ac` when every
+ * connector with a known type is
  * AC, `dc` when every one is DC, `mixed` when it holds both (for example
  * Type 2 and CCS2: the connector used decides), null when no connector has a
  * type. A 1.6 EVSE holds one connector, so it is never mixed.

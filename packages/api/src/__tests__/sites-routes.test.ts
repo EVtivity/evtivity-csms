@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi, beforeEach } from 'vitest';
@@ -72,24 +72,36 @@ const {
   mockReadLayoutStationSessions,
   mockReadLayoutEvseSessions,
   mockReadUnitsOfStations,
-  mockReadSiteUnitBoardPositions,
-  MockLayoutUnitNotFoundError,
   mockIsFleetEnabled,
+  mockReadSiteLayoutFloorPlanObjects,
+  mockDeleteSiteFloorPlanObjects,
+  mockReadSiteLayoutDesignType,
 } = vi.hoisted(() => ({
+  mockReadSiteLayoutDesignType: vi.fn(
+    async (): Promise<{ siteType: string | null } | null> => null,
+  ),
   mockIsFleetEnabled: vi.fn(async () => true),
+  mockReadSiteLayoutFloorPlanObjects: vi.fn(
+    async (): Promise<Array<{ s3Key: string; s3Bucket: string }>> => [],
+  ),
+  mockDeleteSiteFloorPlanObjects: vi.fn(async () => undefined),
   mockReadLayoutStationSessions: vi.fn(async () => new Map()),
   mockReadLayoutEvseSessions: vi.fn(async () => new Map()),
   mockReadUnitsOfStations: vi.fn(async () => new Map()),
-  mockReadSiteUnitBoardPositions: vi.fn(async () => new Map()),
-  MockLayoutUnitNotFoundError: class extends Error {
-    constructor(readonly unitIds: string[]) {
-      super('Unit not found');
-    }
-  },
+}));
+vi.mock('../services/site-floor-plan-upload.js', () => ({
+  deleteSiteFloorPlanObjects: mockDeleteSiteFloorPlanObjects,
 }));
 vi.mock('../lib/site-layout-sessions.js', () => ({
   readLayoutStationSessions: mockReadLayoutStationSessions,
   readLayoutEvseSessions: mockReadLayoutEvseSessions,
+}));
+// The price display reads the tariffs apart (site-layout-price-display.test.ts).
+const mockResolvePriceDisplays = vi.hoisted(() =>
+  vi.fn((_ids: readonly string[]): Promise<Map<string, unknown>> => Promise.resolve(new Map())),
+);
+vi.mock('../lib/site-layout-price-display.js', () => ({
+  resolveLayoutPriceDisplays: mockResolvePriceDisplays,
 }));
 // The charger screen text reads its settings and templates apart (site-layout-screen-message.test.ts).
 vi.mock('../lib/site-layout-screen-message.js', () => ({
@@ -135,24 +147,12 @@ vi.mock('@evtivity/services/station-derived-status', () => ({
 }));
 
 const {
-  mockSaveSiteLayout,
-  MockLayoutGridTooSmallError,
-  MockLayoutSpotsOverlapError,
   MockLoadTreeValidationError,
   mockReadLayoutPowerEquipment,
-  mockReadSiteLayoutSettings,
+  mockReadSiteLayout,
   mockReadStationLayoutKinds,
+  mockSetSiteType,
 } = vi.hoisted(() => {
-  class MockLayoutGridTooSmallError extends Error {
-    constructor(readonly stations: string[]) {
-      super('too small');
-    }
-  }
-  class MockLayoutSpotsOverlapError extends Error {
-    constructor(readonly stations: string[]) {
-      super('overlap');
-    }
-  }
   class MockLoadTreeValidationError extends Error {
     constructor(
       message: string,
@@ -161,40 +161,26 @@ const {
       super(message);
     }
   }
-  const unchanged = { settingsBefore: {}, settingsAfter: {}, settingsChanged: false, moved: [] };
   return {
-    mockSaveSiteLayout: vi.fn(
-      (..._args: unknown[]): Promise<unknown> => Promise.resolve(unchanged),
-    ),
-    MockLayoutGridTooSmallError,
-    MockLayoutSpotsOverlapError,
     MockLoadTreeValidationError,
     mockReadLayoutPowerEquipment: vi.fn(
       (..._args: unknown[]): Promise<unknown> =>
         Promise.resolve({ transformers: [], energyAssets: [] }),
     ),
-    mockReadSiteLayoutSettings: vi.fn(
-      async (..._args: unknown[]): Promise<unknown> =>
-        (await import('@evtivity/lib/site-layout')).effectiveLayoutSettings(null),
-    ),
+    // Where the stations stand is read apart (database station-layout, integration 229 and 232).
+    mockReadSiteLayout: vi.fn((..._args: unknown[]): Promise<unknown> => Promise.resolve(null)),
     mockReadStationLayoutKinds: vi.fn(
       (
         ..._args: unknown[]
       ): Promise<Map<string, { charging: 'ac' | 'dc'; depot: 'bus' | 'truck' | null }>> =>
         Promise.resolve(new Map()),
     ),
+    mockSetSiteType: vi.fn(
+      (..._args: unknown[]): Promise<unknown> =>
+        Promise.resolve({ changed: false, typeChanged: false, placementChanged: false }),
+    ),
   };
 });
-
-const { mockSetSiteLayoutType, mockReadSiteLayoutPositions } = vi.hoisted(() => ({
-  mockSetSiteLayoutType: vi.fn(
-    (..._args: unknown[]): Promise<unknown> =>
-      Promise.resolve({ changed: false, settingsBefore: {}, settingsAfter: {}, moved: [] }),
-  ),
-  mockReadSiteLayoutPositions: vi.fn(
-    (..._args: unknown[]): Promise<unknown[]> => Promise.resolve([]),
-  ),
-}));
 
 const { mockSiteHasTree, mockRecomputeCapacity } = vi.hoisted(() => ({
   mockSiteHasTree: vi.fn(async () => false),
@@ -204,6 +190,11 @@ const mockReadStationDataPlans = vi.hoisted(() =>
   vi.fn((): Promise<Map<string, unknown>> => Promise.resolve(new Map())),
 );
 
+// The time of a moved station at the site: 99-site-isolation-matrix.
+vi.mock('@evtivity/services/station-site-windows', () => ({
+  siteStationWindows: () => Promise.resolve({ since: () => 'since', contains: () => 'contains' }),
+}));
+
 vi.mock('@evtivity/database', async () => ({
   stationUnits: {},
   ...(await import('./helpers/conformance-station-mocks.js')).conformanceStationMocks(),
@@ -211,21 +202,15 @@ vi.mock('@evtivity/database', async () => ({
   ...(await import('@evtivity/database/src/lib/ai-insight-suppression.js')),
   ...(await import('./helpers/departure-schema-mocks.js')).departureSchemaMocks(),
   isFleetEnabled: mockIsFleetEnabled,
+  readSiteLayoutFloorPlanObjects: mockReadSiteLayoutFloorPlanObjects,
   siteHasLoadManagementTree: mockSiteHasTree,
   recomputeSiteContinuousCapacity: mockRecomputeCapacity,
   readStationDataPlans: mockReadStationDataPlans,
-  boardOf: (r: { boardX?: number | null; boardY?: number | null }) =>
-    r.boardX != null && r.boardY != null ? { x: r.boardX, y: r.boardY } : null,
-  saveSiteLayout: mockSaveSiteLayout,
-  setSiteLayoutType: mockSetSiteLayoutType,
-  readSiteLayoutPositions: mockReadSiteLayoutPositions,
-  readSiteLayoutSettings: mockReadSiteLayoutSettings,
+  setSiteType: mockSetSiteType,
+  readSiteLayoutDesignType: mockReadSiteLayoutDesignType,
+  readSiteLayout: mockReadSiteLayout,
   readStationLayoutKinds: mockReadStationLayoutKinds,
   readUnitsOfStations: mockReadUnitsOfStations,
-  readSiteUnitBoardPositions: mockReadSiteUnitBoardPositions,
-  LayoutUnitNotFoundError: MockLayoutUnitNotFoundError,
-  LayoutGridTooSmallError: MockLayoutGridTooSmallError,
-  LayoutSpotsOverlapError: MockLayoutSpotsOverlapError,
   LoadTreeValidationError: MockLoadTreeValidationError,
   readLayoutPowerEquipment: mockReadLayoutPowerEquipment,
   ChargerPlacementSiteTypeError: class extends Error {},
@@ -269,10 +254,10 @@ vi.mock('@evtivity/database', async () => ({
     siteId: { name: 'site_id', table: {} },
   },
   maintenanceEvents: {},
+  guestSessions: {},
   chargingSessions: {},
   drivers: {},
   meterValues: {},
-  stationLayoutPositions: {},
   evses: {},
   connectors: {},
   siteLoadManagement: {},
@@ -311,6 +296,7 @@ vi.mock('drizzle-orm', () => {
     getTableName: vi.fn(() => 'charging_stations'),
     gt: vi.fn(),
     gte: vi.fn(),
+    lt: vi.fn(),
     isNull: vi.fn(),
     lte: vi.fn(),
     desc: vi.fn(),
@@ -326,6 +312,8 @@ vi.mock('@evtivity/lib', async (importOriginal) => {
   return {
     ValidationError: actual.ValidationError,
     isValidTimezone: actual.isValidTimezone,
+    zonedDay: actual.zonedDay,
+    zonedDayRange: actual.zonedDayRange,
     electricityRateRestrictionsSchema: z.object({}).loose(),
     deriveElectricityRatePriority: vi.fn(() => 0),
     revenueFromGrossGroups: actual.revenueFromGrossGroups,
@@ -345,6 +333,7 @@ vi.mock('@evtivity/services/station-message.service', () => ({
 vi.mock('../lib/ocpi-location-push.js', () => ({
   publishOcpiLocationPush: vi.fn().mockResolvedValue(undefined),
   captureDeletedSiteLocation: vi.fn().mockResolvedValue(null),
+  keepDeletedSiteLocation: vi.fn().mockResolvedValue(undefined),
   publishOcpiDeletedSiteLocation: vi.fn().mockResolvedValue(undefined),
 }));
 
@@ -429,7 +418,9 @@ const FULL_SITE_ROW = {
   stationMessageLanguage: null,
   aiInsightsEnabled: true,
   dataPlan: null,
-  layoutSettings: null,
+  siteType: 'parking_lot',
+  chargerPlacement: 'islands',
+  carbonRegionCode: null,
   aiMonthlyTokenBudget: null,
   aiInsightsSuppressed: false,
   aiInsightsSuppressedSources: [],
@@ -495,7 +486,9 @@ describe('Site routes - handler logic', () => {
         autochargeEnabled: null,
         aiInsightsEnabled: true,
         dataPlan: null,
-        layoutSettings: null,
+        siteType: 'parking_lot',
+        chargerPlacement: 'islands',
+        carbonRegionCode: null,
         aiMonthlyTokenBudget: null,
         aiInsightsSuppressed: false,
         aiInsightsSuppressedSources: [],
@@ -642,7 +635,9 @@ describe('Site routes - handler logic', () => {
         autochargeEnabled: null,
         aiInsightsEnabled: true,
         dataPlan: null,
-        layoutSettings: null,
+        siteType: 'parking_lot',
+        chargerPlacement: 'islands',
+        carbonRegionCode: null,
         aiMonthlyTokenBudget: null,
         aiInsightsSuppressed: false,
         aiInsightsSuppressedSources: [],
@@ -659,7 +654,7 @@ describe('Site routes - handler logic', () => {
         maxPowerKw: null,
         totalDrawKw: 0,
       };
-      setupDbResults([{ ...site, layoutSettings: { ...layoutWithEquipment } }]);
+      setupDbResults([{ ...site }]);
       const equipment = {
         transformers: [
           {
@@ -675,6 +670,7 @@ describe('Site routes - handler logic', () => {
         ],
       };
       mockReadLayoutPowerEquipment.mockResolvedValueOnce(equipment);
+      mockReadSiteLayout.mockResolvedValue({ settings: layoutWithEquipment });
 
       const response = await app.inject({
         method: 'GET',
@@ -694,13 +690,14 @@ describe('Site routes - handler logic', () => {
         async (_r, permission) => permission !== 'loadManagement:read',
       );
       mockReadLayoutPowerEquipment.mockClear();
-      setupDbResults([{ ...site, layoutSettings: { ...layoutWithEquipment } }]);
+      setupDbResults([{ ...site }]);
       const hidden = await app.inject({
         method: 'GET',
         url: `/sites/${VALID_SITE_ID}`,
         headers: { authorization: 'Bearer ' + token },
       });
       expect(hidden.statusCode).toBe(200);
+      mockReadSiteLayout.mockResolvedValue(null);
       expect(hidden.json()).not.toHaveProperty('powerEquipment');
       expect(mockReadLayoutPowerEquipment).not.toHaveBeenCalled();
       vi.mocked(requestHasPermission).mockResolvedValue(true);
@@ -728,7 +725,9 @@ describe('Site routes - handler logic', () => {
         autochargeEnabled: null,
         aiInsightsEnabled: true,
         dataPlan: null,
-        layoutSettings: null,
+        siteType: 'parking_lot',
+        chargerPlacement: 'islands',
+        carbonRegionCode: null,
         aiMonthlyTokenBudget: null,
         aiInsightsSuppressed: false,
         aiInsightsSuppressedSources: [],
@@ -803,7 +802,9 @@ describe('Site routes - handler logic', () => {
         autochargeEnabled: null,
         aiInsightsEnabled: true,
         dataPlan: null,
-        layoutSettings: null,
+        siteType: 'parking_lot',
+        chargerPlacement: 'islands',
+        carbonRegionCode: null,
         aiMonthlyTokenBudget: null,
         aiInsightsSuppressed: false,
         aiInsightsSuppressedSources: [],
@@ -828,29 +829,20 @@ describe('Site routes - handler logic', () => {
 
       expect(response.statusCode).toBe(201);
       expect(response.json().name).toBe('New Site');
-      expect(mockSetSiteLayoutType).not.toHaveBeenCalled();
+      expect(mockSetSiteType).not.toHaveBeenCalled();
     });
 
-    it('stores the site type of a new site through the layout writer', async () => {
-      mockSetSiteLayoutType.mockClear();
-      const created = { ...FULL_SITE_ROW, name: 'Curb Site', layoutSettings: null };
+    it('stores the site type of a new site through its writer', async () => {
+      mockSetSiteType.mockClear();
+      const created = { ...FULL_SITE_ROW, name: 'Curb Site' };
       const withType = {
         ...created,
-        layoutSettings: {
-          siteType: 'curbside',
-          spotsPerRow: 10,
-          rows: 2,
-          facingDeg: 0,
-          transformers: [],
-        },
+        siteType: 'curbside',
       };
-      mockSetSiteLayoutType.mockResolvedValueOnce({
+      mockSetSiteType.mockResolvedValueOnce({
         changed: true,
         typeChanged: true,
         placementChanged: false,
-        settingsBefore: {},
-        settingsAfter: {},
-        moved: [],
       });
       // Name pre-check, then the insert and the re-read in the transaction.
       setupDbResults([], [created], [withType]);
@@ -861,9 +853,9 @@ describe('Site routes - handler logic', () => {
         payload: { name: 'Curb Site', siteType: 'curbside' },
       });
       expect(response.statusCode).toBe(201);
-      expect(mockSetSiteLayoutType.mock.calls[0]?.[1]).toBe(VALID_SITE_ID);
-      expect(mockSetSiteLayoutType.mock.calls[0]?.[2]).toBe('curbside');
-      expect(response.json().layoutSettings.siteType).toBe('curbside');
+      expect(mockSetSiteType.mock.calls[0]?.[1]).toBe(VALID_SITE_ID);
+      expect(mockSetSiteType.mock.calls[0]?.[2]).toBe('curbside');
+      expect(response.json().siteType).toBe('curbside');
     });
 
     it('refuses an unknown site type', async () => {
@@ -948,7 +940,9 @@ describe('Site routes - handler logic', () => {
         autochargeEnabled: null,
         aiInsightsEnabled: true,
         dataPlan: null,
-        layoutSettings: null,
+        siteType: 'parking_lot',
+        chargerPlacement: 'islands',
+        carbonRegionCode: null,
         aiMonthlyTokenBudget: null,
         aiInsightsSuppressed: false,
         aiInsightsSuppressedSources: [],
@@ -992,7 +986,9 @@ describe('Site routes - handler logic', () => {
         autochargeEnabled: null,
         aiInsightsEnabled: true,
         dataPlan: null,
-        layoutSettings: null,
+        siteType: 'parking_lot',
+        chargerPlacement: 'islands',
+        carbonRegionCode: null,
         aiMonthlyTokenBudget: null,
         aiInsightsSuppressed: false,
         aiInsightsSuppressedSources: [],
@@ -1126,30 +1122,17 @@ describe('Site routes - handler logic', () => {
       expect(publishOcpiLocationPush).toHaveBeenCalledWith(VALID_SITE_ID, null, expect.anything());
     });
 
-    it('changes the site type through the layout writer and audits the stations it moved', async () => {
+    it('changes the site type through its writer and audits it', async () => {
       vi.mocked(databaseModule.writeAudit).mockClear();
-      mockSetSiteLayoutType.mockClear();
-      mockReadSiteLayoutPositions.mockResolvedValueOnce([
-        { stationId: VALID_STATION_ID, positionX: 20, positionY: 160 },
-        { stationId: 'other', positionX: 20, positionY: 20 },
-      ]);
-      mockSetSiteLayoutType.mockResolvedValueOnce({
+      mockSetSiteType.mockClear();
+      mockSetSiteType.mockResolvedValueOnce({
         changed: true,
         typeChanged: true,
         placementChanged: false,
-        settingsBefore: {},
-        settingsAfter: {},
-        moved: [{ stationId: VALID_STATION_ID, positionX: 220, positionY: 20 }],
       });
       const withType = {
         ...FULL_SITE_ROW,
-        layoutSettings: {
-          siteType: 'office_retail',
-          spotsPerRow: 10,
-          rows: 2,
-          facingDeg: 0,
-          transformers: [],
-        },
+        siteType: 'office_retail',
       };
       setupDbResults([FULL_SITE_ROW], [FULL_SITE_ROW], [withType]);
       const response = await app.inject({
@@ -1159,40 +1142,26 @@ describe('Site routes - handler logic', () => {
         payload: { siteType: 'office_retail' },
       });
       expect(response.statusCode).toBe(200);
-      expect(mockSetSiteLayoutType.mock.calls[0]?.[2]).toBe('office_retail');
-      expect(response.json().layoutSettings.siteType).toBe('office_retail');
+      expect(mockSetSiteType.mock.calls[0]?.[2]).toBe('office_retail');
+      expect(response.json().siteType).toBe('office_retail');
       expect(vi.mocked(databaseModule.writeAudit).mock.calls[0]?.[1]).toMatchObject({
         action: 'updated',
-        before: {
-          layoutPositions: [{ stationId: VALID_STATION_ID, positionX: 20, positionY: 160 }],
-        },
-        after: {
-          layoutSettings: { siteType: 'office_retail' },
-          layoutPositions: [{ stationId: VALID_STATION_ID, positionX: 220, positionY: 20 }],
-        },
+        before: { siteType: 'parking_lot' },
+        after: { siteType: 'office_retail' },
         notes: 'site type changed',
       });
     });
 
     it('sets the Depot site type through the writer', async () => {
-      mockSetSiteLayoutType.mockClear();
-      mockSetSiteLayoutType.mockResolvedValueOnce({
+      mockSetSiteType.mockClear();
+      mockSetSiteType.mockResolvedValueOnce({
         changed: true,
         typeChanged: true,
         placementChanged: false,
-        settingsBefore: {},
-        settingsAfter: {},
-        moved: [],
       });
       const withType = {
         ...FULL_SITE_ROW,
-        layoutSettings: {
-          siteType: 'depot',
-          spotsPerRow: 10,
-          rows: 2,
-          facingDeg: 0,
-          transformers: [],
-        },
+        siteType: 'depot',
       };
       setupDbResults([FULL_SITE_ROW], [FULL_SITE_ROW], [withType]);
       const response = await app.inject({
@@ -1202,12 +1171,45 @@ describe('Site routes - handler logic', () => {
         payload: { siteType: 'depot' },
       });
       expect(response.statusCode).toBe(200);
-      expect(mockSetSiteLayoutType.mock.calls[0]?.[2]).toBe('depot');
-      expect(response.json().layoutSettings.siteType).toBe('depot');
+      expect(mockSetSiteType.mock.calls[0]?.[2]).toBe('depot');
+      expect(response.json().siteType).toBe('depot');
+    });
+
+    it.each([
+      ['the site type', { siteType: 'depot' }],
+      ['the charger placement', { chargerPlacement: 'lot_edge' }],
+    ])('refuses to change %s once the site has a saved layout design', async (_name, payload) => {
+      mockSetSiteType.mockClear();
+      vi.mocked(databaseModule.db.update).mockClear();
+      mockReadSiteLayoutDesignType.mockResolvedValueOnce({ siteType: 'parking_lot' });
+      setupDbResults([FULL_SITE_ROW]);
+      const response = await app.inject({
+        method: 'PATCH',
+        url: `/sites/${VALID_SITE_ID}`,
+        headers: { authorization: 'Bearer ' + token },
+        payload: { name: FULL_SITE_ROW.name, ...payload },
+      });
+      expect(response.statusCode).toBe(400);
+      expect(response.json().code).toBe('VALIDATION_ERROR');
+      expect(mockSetSiteType).not.toHaveBeenCalled();
+      expect(databaseModule.db.update).not.toHaveBeenCalled();
+    });
+
+    it('takes the site type the site has already, saved layout or not', async () => {
+      mockReadSiteLayoutDesignType.mockResolvedValue({ siteType: 'parking_lot' });
+      setupDbResults([FULL_SITE_ROW], [FULL_SITE_ROW]);
+      const response = await app.inject({
+        method: 'PATCH',
+        url: `/sites/${VALID_SITE_ID}`,
+        headers: { authorization: 'Bearer ' + token },
+        payload: { siteType: 'parking_lot' },
+      });
+      mockReadSiteLayoutDesignType.mockResolvedValue(null);
+      expect(response.statusCode).toBe(200);
     });
 
     it('writes no type change when the site already has the type', async () => {
-      mockSetSiteLayoutType.mockClear();
+      mockSetSiteType.mockClear();
       vi.mocked(databaseModule.writeAudit).mockClear();
       setupDbResults([FULL_SITE_ROW], [FULL_SITE_ROW]);
       const response = await app.inject({
@@ -1217,7 +1219,7 @@ describe('Site routes - handler logic', () => {
         payload: { siteType: 'parking_lot' },
       });
       expect(response.statusCode).toBe(200);
-      expect(mockSetSiteLayoutType).toHaveBeenCalledTimes(1);
+      expect(mockSetSiteType).toHaveBeenCalledTimes(1);
       expect(vi.mocked(databaseModule.writeAudit).mock.calls[0]?.[1]).not.toHaveProperty('notes');
     });
 
@@ -1287,7 +1289,9 @@ describe('Site routes - handler logic', () => {
         timezone: null,
         aiInsightsEnabled: true,
         dataPlan: null,
-        layoutSettings: null,
+        siteType: 'parking_lot',
+        chargerPlacement: 'islands',
+        carbonRegionCode: null,
         aiMonthlyTokenBudget: null,
         aiInsightsSuppressed: false,
         aiInsightsSuppressedSources: [],
@@ -1340,7 +1344,9 @@ describe('Site routes - handler logic', () => {
         autochargeEnabled: null,
         aiInsightsEnabled: true,
         dataPlan: null,
-        layoutSettings: null,
+        siteType: 'parking_lot',
+        chargerPlacement: 'islands',
+        carbonRegionCode: null,
         aiMonthlyTokenBudget: null,
         aiInsightsSuppressed: false,
         aiInsightsSuppressedSources: [],
@@ -1456,7 +1462,9 @@ describe('Site routes - handler logic', () => {
         autochargeEnabled: null,
         aiInsightsEnabled: true,
         dataPlan: null,
-        layoutSettings: null,
+        siteType: 'parking_lot',
+        chargerPlacement: 'islands',
+        carbonRegionCode: null,
         aiMonthlyTokenBudget: null,
         aiInsightsSuppressed: false,
         aiInsightsSuppressedSources: [],
@@ -1513,7 +1521,9 @@ describe('Site routes - handler logic', () => {
             autochargeEnabled: null,
             aiInsightsEnabled: true,
             dataPlan: null,
-            layoutSettings: null,
+            siteType: 'parking_lot',
+            chargerPlacement: 'islands',
+            carbonRegionCode: null,
             aiMonthlyTokenBudget: null,
             aiInsightsSuppressed: false,
             aiInsightsSuppressedSources: [],
@@ -1542,6 +1552,34 @@ describe('Site routes - handler logic', () => {
         expect.anything(),
       );
       expect(publishOcpiDeletedSiteLocation).toHaveBeenCalledWith(captured, expect.anything());
+    });
+
+    it('deletes the floor plan pictures it read in the transaction, after the commit', async () => {
+      const objects = [{ s3Key: `sites/${VALID_SITE_ID}/floor-plans/a-plan.png`, s3Bucket: 'b' }];
+      mockReadSiteLayoutFloorPlanObjects.mockResolvedValueOnce(objects);
+      setupDbResults([{ ...FULL_SITE_ROW, name: 'Plans' }], [], []);
+      const response = await app.inject({
+        method: 'DELETE',
+        url: `/sites/${VALID_SITE_ID}`,
+        headers: { authorization: 'Bearer ' + token },
+      });
+      expect(response.statusCode).toBe(200);
+      expect(mockReadSiteLayoutFloorPlanObjects).toHaveBeenCalledWith(
+        expect.anything(),
+        VALID_SITE_ID,
+      );
+      expect(mockDeleteSiteFloorPlanObjects).toHaveBeenCalledWith(objects, expect.anything());
+    });
+
+    it('deletes no picture when the site is kept', async () => {
+      setupDbResults([{ id: VALID_SITE_ID }], [{ id: 'sta_000000000002' }]);
+      await app.inject({
+        method: 'DELETE',
+        url: `/sites/${VALID_SITE_ID}`,
+        headers: { authorization: 'Bearer ' + token },
+      });
+      expect(mockReadSiteLayoutFloorPlanObjects).not.toHaveBeenCalled();
+      expect(mockDeleteSiteFloorPlanObjects).not.toHaveBeenCalled();
     });
 
     it('returns 409 when site has stations', async () => {
@@ -1650,6 +1688,7 @@ describe('Site routes - handler logic', () => {
         ocppProtocol: 'ocpp2.1',
         lastHeartbeat: null,
         isOnline: false,
+        onboardingStatus: 'accepted',
         createdAt: '2024-01-01T00:00:00.000Z',
         updatedAt: '2024-01-01T00:00:00.000Z',
         status: 'available',
@@ -1868,6 +1907,8 @@ describe('Site routes - handler logic', () => {
         unitName: null,
         connectorId: null,
         connectorType: null,
+        idleStartedAt: null,
+        co2AvoidedKg: '0.74',
         driverId: null,
         driverName: null,
         transactionId: null,
@@ -1911,18 +1952,24 @@ describe('Site routes - handler logic', () => {
         avgDurationMinutes: 45,
       };
       const utilizationStats = { sessionHours: 15, portCount: 4 };
-      const financialStats = { totalElectricityCostCents: 5000 };
       // Revenue: 20 sessions of 1070 at 7%, 3600 at 20%, and a 595 fee at 19%.
       const { aggregateRevenueRows } = sessionRevenueModule;
       mockQueryRevenue.mockResolvedValueOnce(
         aggregateRevenueRows([
-          { key: null, taxRate: '0.07', grossCents: 1070, source: 'session', count: 20 },
+          {
+            key: null,
+            taxRate: '0.07',
+            grossCents: 1070,
+            source: 'session',
+            electricityCostCents: 5000,
+            count: 20,
+          },
           { key: null, taxRate: '0.2', grossCents: 3600, source: 'session', count: 1 },
           { key: null, taxRate: '0.19', grossCents: 595, source: 'fee', count: 1 },
         ]),
       );
 
-      setupDbResults([sessionStats], [utilizationStats], [financialStats]);
+      setupDbResults([sessionStats], [utilizationStats]);
 
       const response = await app.inject({
         method: 'GET',
@@ -1963,6 +2010,7 @@ describe('Site routes - handler logic', () => {
             grossCents: 1000,
             source: 'session',
             costMissing: false,
+            electricityCostCents: 900,
             count: 3,
           },
           {
@@ -1987,7 +2035,6 @@ describe('Site routes - handler logic', () => {
           },
         ],
         [{ sessionHours: 1, portCount: 1 }],
-        [{ totalElectricityCostCents: 900 }],
       );
 
       const response = await app.inject({
@@ -2018,8 +2065,6 @@ describe('Site routes - handler logic', () => {
       statusReason: null,
       isOnline: true,
       securityProfile: 0,
-      positionX: '20',
-      positionY: '20',
       inMaintenance: false,
       isSimulator: false,
     };
@@ -2083,18 +2128,15 @@ describe('Site routes - handler logic', () => {
       expect(mockReadLayoutEvseSessions).toHaveBeenCalledWith([unitStation.id], true);
     });
 
-    it('lists the units with their board cards and the session of each unit EVSE', async () => {
+    it('lists the units and the session of each unit EVSE', async () => {
       vi.mocked(requestHasPermission).mockResolvedValue(true);
       mockReadUnitsOfStations.mockResolvedValueOnce(box1(['evs_1', 'evs_2'], [1, 2]));
-      mockReadSiteUnitBoardPositions.mockResolvedValueOnce(new Map([['unt_1', { x: 40, y: 60 }]]));
       mockReadLayoutEvseSessions.mockResolvedValueOnce(new Map([['evs_2', evseSession]]));
       setupDbResults([{ id: VALID_SITE_ID }], [unitStation], unitEvses, [], [], []);
       const response = await getLayout();
       expect(response.statusCode).toBe(200);
       const [station] = response.json();
-      expect(station.units).toEqual([
-        { id: 'unt_1', name: 'Box 1', evseIds: [1, 2], boardPosition: { x: 40, y: 60 } },
-      ]);
+      expect(station.units).toEqual([{ id: 'unt_1', name: 'Box 1', evseIds: [1, 2] }]);
       expect(
         station.evses.map((e: { evseId: number; unitId: string | null; session: unknown }) => [
           e.evseId,
@@ -2133,6 +2175,53 @@ describe('Site routes - handler logic', () => {
       vi.mocked(requestHasPermission).mockResolvedValue(true);
     });
 
+    it('gives a DC station its price display prices with sites:read alone, an AC station none, another site none', async () => {
+      const dcStation = { ...unitStation, id: 'sta_000000000005', stationId: 'DC-1' };
+      const acStation = { ...unitStation, id: 'sta_000000000006', stationId: 'AC-1' };
+      const prices = { currency: 'EUR', pricePerKwh: 0.59, pricePerMinute: 0.1 };
+      mockResolvePriceDisplays.mockClear();
+      mockResolvePriceDisplays.mockImplementation((ids) =>
+        Promise.resolve(new Map(ids.map((id) => [id, prices]))),
+      );
+      // Public prices, as the screen text: no other permission than sites:read (the route's own).
+      vi.mocked(requestHasPermission).mockResolvedValue(false);
+      mockReadUnitsOfStations.mockResolvedValueOnce(new Map());
+      mockReadStationDataPlans.mockResolvedValueOnce(
+        new Map([
+          [dcStation.id, { chargingKind: 'dc', plan: 'wifi_or_wired', hasConfirmedSim: false }],
+          [acStation.id, { chargingKind: 'ac', plan: 'wifi_or_wired', hasConfirmedSim: false }],
+        ]),
+      );
+      setupDbResults([{ id: VALID_SITE_ID }], [dcStation, acStation], [], [], [], []);
+      const shown = await getLayout();
+      expect(shown.statusCode).toBe(200);
+      const byId = new Map(
+        shown
+          .json<Array<{ id: string; priceDisplay: unknown }>>()
+          .map((st) => [st.id, st.priceDisplay]),
+      );
+      expect(byId.get(dcStation.id)).toEqual(prices);
+      expect(byId.get(acStation.id)).toBeNull();
+      // Only the DC stations' tariffs are read.
+      expect(mockResolvePriceDisplays).toHaveBeenCalledWith([dcStation.id], expect.anything());
+
+      // A site outside the user's sites: not found, no tariff read.
+      mockResolvePriceDisplays.mockClear();
+      vi.mocked(getUserSiteIds).mockResolvedValueOnce(['sit_other']);
+      mockReadUnitsOfStations.mockResolvedValueOnce(new Map());
+      mockReadStationDataPlans.mockResolvedValueOnce(
+        new Map([
+          [dcStation.id, { chargingKind: 'dc', plan: 'wifi_or_wired', hasConfirmedSim: false }],
+        ]),
+      );
+      setupDbResults([{ id: VALID_SITE_ID }], [dcStation], [], [], [], []);
+      const other = await getLayout();
+      expect(other.statusCode).toBe(404);
+      expect(mockResolvePriceDisplays).not.toHaveBeenCalled();
+      vi.mocked(requestHasPermission).mockResolvedValue(true);
+      mockResolvePriceDisplays.mockImplementation(() => Promise.resolve(new Map()));
+    });
+
     it('returns layout with station positions and EVSEs', async () => {
       const stationRow = {
         id: 'sta_000000000003',
@@ -2142,8 +2231,6 @@ describe('Site routes - handler logic', () => {
         statusReason: null,
         isOnline: true,
         securityProfile: 0,
-        positionX: '100',
-        positionY: '200',
         inMaintenance: false,
         isSimulator: false,
       };
@@ -2182,9 +2269,9 @@ describe('Site routes - handler logic', () => {
       const body = response.json();
       expect(body).toHaveLength(1);
       expect(body[0].stationId).toBe('STATION-001');
-      expect(body[0].positionX).toBe(100);
       expect(body[0]).toMatchObject({
-        placed: true,
+        placed: false,
+        freePosition: null,
         chargingKind: 'ac',
         cellular: false,
         // The layout popup offers its simulator actions only for a simulator station.
@@ -2192,7 +2279,7 @@ describe('Site routes - handler logic', () => {
       });
     });
 
-    it('adds free slots, the charging kind and the cellular flag', async () => {
+    it('adds where each station stands, its charging kind and the cellular flag', async () => {
       const saved = {
         id: 'sta_000000000003',
         stationId: 'STATION-001',
@@ -2201,8 +2288,6 @@ describe('Site routes - handler logic', () => {
         statusReason: null,
         isOnline: true,
         securityProfile: 0,
-        positionX: '20',
-        positionY: '20',
         inMaintenance: false,
         isSimulator: false,
       };
@@ -2210,8 +2295,6 @@ describe('Site routes - handler logic', () => {
         ...saved,
         id: 'sta_000000000004',
         stationId: 'STATION-002',
-        positionX: null,
-        positionY: null,
         inMaintenance: true,
         isSimulator: false,
       };
@@ -2224,6 +2307,13 @@ describe('Site routes - handler logic', () => {
           ['sta_000000000004', { chargingKind: 'ac', plan: 'cellular', hasConfirmedSim: false }],
         ]),
       );
+      mockReadSiteLayout.mockResolvedValueOnce({
+        places: new Map([
+          [saved.id, { x: 20, y: 20, free: null }],
+          [unplaced.id, { x: 220, y: 20, free: { x: 4.5, z: -2, rotationDeg: 30 } }],
+        ]),
+        held: new Set([saved.id]),
+      });
       setupDbResults([{ id: VALID_SITE_ID }], [saved, unplaced], [], [], [], []);
 
       const response = await app.inject({
@@ -2238,6 +2328,7 @@ describe('Site routes - handler logic', () => {
         positionX: 20,
         positionY: 20,
         placed: true,
+        freePosition: null,
         chargingKind: 'dc',
         cellular: true,
         inMaintenance: false,
@@ -2247,122 +2338,12 @@ describe('Site routes - handler logic', () => {
         positionX: 220,
         positionY: 20,
         placed: false,
+        freePosition: { x: 4.5, z: -2, rotationDeg: 30 },
         chargingKind: 'ac',
         cellular: true,
         inMaintenance: true,
         isSimulator: false,
       });
-    });
-
-    it('gives a custom site its free positions and picks one for a station without', async () => {
-      const lib = await import('@evtivity/lib/site-layout');
-      mockReadSiteLayoutSettings.mockResolvedValueOnce({
-        ...lib.effectiveLayoutSettings(null),
-        siteType: 'custom',
-      });
-      const saved = {
-        id: 'sta_000000000003',
-        stationId: 'STATION-001',
-        model: null,
-        status: 'available',
-        statusReason: null,
-        isOnline: true,
-        securityProfile: 0,
-        positionX: '20',
-        positionY: '20',
-        freeXM: '4.50',
-        freeZM: '-2.00',
-        freeRotationDeg: '30.0',
-        inMaintenance: false,
-        isSimulator: false,
-      };
-      const unsaved = {
-        ...saved,
-        id: 'sta_000000000004',
-        stationId: 'STATION-002',
-        positionX: '220',
-        freeXM: null,
-        freeZM: null,
-        freeRotationDeg: null,
-      };
-      setupDbResults([{ id: VALID_SITE_ID }], [saved, unsaved], [], [], [], []);
-
-      const response = await app.inject({
-        method: 'GET',
-        url: `/sites/${VALID_SITE_ID}/layout`,
-        headers: { authorization: 'Bearer ' + token },
-      });
-
-      expect(response.statusCode).toBe(200);
-      const [first, second] = response.json();
-      expect(first).toMatchObject({
-        placed: true,
-        freePosition: { x: 4.5, z: -2, rotationDeg: 30 },
-      });
-      expect(second.placed).toBe(false);
-      expect(
-        lib.freeFootprintsOverlap(
-          { placement: first.freePosition, spots: 1 },
-          { placement: second.freePosition, spots: 1 },
-        ),
-      ).toBe(false);
-    });
-
-    it('reads the station counts by depot kind for the layout defaults', async () => {
-      // One truck station: the counts the depot defaults read (an AC station would count in neither).
-      const counts = { total: 1, bus: 0, truck: 1, spots: 1, rowSpots: 1 };
-      mockReadStationLayoutKinds.mockResolvedValueOnce(
-        new Map([['sta_000000000003', { charging: 'dc', depot: 'truck' }]]),
-      );
-      mockReadSiteLayoutSettings.mockClear();
-      const station = {
-        id: 'sta_000000000003',
-        stationId: 'STATION-001',
-        model: null,
-        status: 'available',
-        statusReason: null,
-        isOnline: true,
-        securityProfile: 0,
-        positionX: '20',
-        positionY: '20',
-        freeXM: null,
-        freeZM: null,
-        freeRotationDeg: null,
-        inMaintenance: false,
-        isSimulator: false,
-      };
-      setupDbResults([{ id: VALID_SITE_ID }], [station], [], [], [], []);
-      const response = await app.inject({
-        method: 'GET',
-        url: `/sites/${VALID_SITE_ID}/layout`,
-        headers: { authorization: 'Bearer ' + token },
-      });
-      expect(response.statusCode).toBe(200);
-      expect(mockReadSiteLayoutSettings.mock.calls.at(-1)?.[2]).toEqual(counts);
-    });
-
-    it('returns no free position on a grid site', async () => {
-      const station = {
-        id: 'sta_000000000003',
-        stationId: 'STATION-001',
-        model: null,
-        status: 'available',
-        statusReason: null,
-        isOnline: true,
-        securityProfile: 0,
-        positionX: '20',
-        positionY: '20',
-        inMaintenance: false,
-        isSimulator: false,
-      };
-      setupDbResults([{ id: VALID_SITE_ID }], [station], [], [], [], []);
-      const response = await app.inject({
-        method: 'GET',
-        url: `/sites/${VALID_SITE_ID}/layout`,
-        headers: { authorization: 'Bearer ' + token },
-      });
-      expect(response.statusCode).toBe(200);
-      expect(response.json()[0]).toMatchObject({ placed: true, freePosition: null });
     });
 
     it('shows the active session only with sessions:read, and its driver only with drivers:read too', async () => {
@@ -2374,8 +2355,6 @@ describe('Site routes - handler logic', () => {
         statusReason: null,
         isOnline: true,
         securityProfile: 0,
-        positionX: '20',
-        positionY: '20',
         inMaintenance: false,
         isSimulator: false,
       };
@@ -2435,8 +2414,6 @@ describe('Site routes - handler logic', () => {
         statusReason: null,
         isOnline: true,
         securityProfile: 0,
-        positionX: '20',
-        positionY: '20',
         inMaintenance: false,
         isSimulator: false,
       };
@@ -2515,464 +2492,14 @@ describe('Site routes - handler logic', () => {
     });
   });
 
-  // --- PUT /v1/sites/:id/layout ---
-
-  describe('PUT /v1/sites/:id/layout', () => {
-    it('saves layout positions, returns ok and audits the old and new positions', async () => {
-      vi.mocked(databaseModule.writeAudit).mockClear();
-      setupDbResults(
-        [{ id: VALID_SITE_ID }], // site exists
-        [{ id: VALID_STATION_ID }], // the station belongs to the site
-        [{ stationId: VALID_STATION_ID, positionX: '10', positionY: '20' }], // previous position
-      );
-
-      const response = await app.inject({
-        method: 'PUT',
-        url: `/sites/${VALID_SITE_ID}/layout`,
-        headers: { authorization: 'Bearer ' + token },
-        payload: {
-          positions: [{ stationId: VALID_STATION_ID, positionX: 50, positionY: 100 }],
-        },
-      });
-
-      expect(response.statusCode).toBe(200);
-      expect(response.json().ok).toBe(true);
-      const auditArgs = vi.mocked(databaseModule.writeAudit).mock.calls[0]?.[1];
-      expect(auditArgs).toMatchObject({
-        entityId: VALID_SITE_ID,
-        action: 'updated',
-        actor: 'operator',
-        before: {
-          layoutPositions: [{ stationId: VALID_STATION_ID, positionX: 10, positionY: 20 }],
-        },
-        after: {
-          layoutPositions: [{ stationId: VALID_STATION_ID, positionX: 50, positionY: 100 }],
-        },
-        notes: 'station layout updated',
-      });
+  it('has no route that stores positions any more: the design is saved as a whole', async () => {
+    const response = await app.inject({
+      method: 'PUT',
+      url: `/sites/${VALID_SITE_ID}/layout`,
+      headers: { authorization: 'Bearer ' + token },
+      payload: { positions: [] },
     });
-
-    it('passes the unit board cards to the layout writer and audits them', async () => {
-      vi.mocked(databaseModule.writeAudit).mockClear();
-      mockSaveSiteLayout.mockClear();
-      mockReadSiteUnitBoardPositions.mockResolvedValueOnce(new Map([['unt_1', { x: 1, y: 2 }]]));
-      setupDbResults(
-        [{ id: VALID_SITE_ID }],
-        [{ id: VALID_STATION_ID }],
-        [{ stationId: VALID_STATION_ID, positionX: '10', positionY: '20' }],
-      );
-      const response = await app.inject({
-        method: 'PUT',
-        url: `/sites/${VALID_SITE_ID}/layout`,
-        headers: { authorization: 'Bearer ' + token },
-        payload: {
-          positions: [
-            {
-              stationId: VALID_STATION_ID,
-              positionX: 50,
-              positionY: 100,
-              unitBoardPositions: [
-                { unitId: 'unt_1', boardPosition: { x: 200, y: 300 } },
-                { unitId: 'unt_2', boardPosition: null },
-              ],
-            },
-          ],
-        },
-      });
-      expect(response.statusCode).toBe(200);
-      const sent = mockSaveSiteLayout.mock.calls[0]?.[2] as Array<{ unitBoards?: unknown }>;
-      expect(sent[0]?.unitBoards).toEqual([
-        { unitId: 'unt_1', board: { x: 200, y: 300 } },
-        { unitId: 'unt_2', board: null },
-      ]);
-      expect(vi.mocked(databaseModule.writeAudit).mock.calls[0]?.[1]).toMatchObject({
-        before: { unitBoardPositions: [{ unitId: 'unt_1', board: { x: 1, y: 2 } }] },
-      });
-    });
-
-    it('answers 404 STATION_UNIT_NOT_FOUND for a unit of another station', async () => {
-      vi.mocked(databaseModule.writeAudit).mockClear();
-      mockSaveSiteLayout.mockRejectedValueOnce(new MockLayoutUnitNotFoundError(['unt_x']));
-      setupDbResults(
-        [{ id: VALID_SITE_ID }],
-        [{ id: VALID_STATION_ID }],
-        [{ stationId: VALID_STATION_ID, positionX: '10', positionY: '20' }],
-      );
-      const response = await app.inject({
-        method: 'PUT',
-        url: `/sites/${VALID_SITE_ID}/layout`,
-        headers: { authorization: 'Bearer ' + token },
-        payload: {
-          positions: [
-            {
-              stationId: VALID_STATION_ID,
-              positionX: 50,
-              positionY: 100,
-              unitBoardPositions: [{ unitId: 'unt_x', boardPosition: { x: 1, y: 1 } }],
-            },
-          ],
-        },
-      });
-      expect(response.statusCode).toBe(404);
-      expect(response.json().code).toBe('STATION_UNIT_NOT_FOUND');
-      expect(vi.mocked(databaseModule.writeAudit)).not.toHaveBeenCalled();
-    });
-
-    it('returns 404 for a station of another site and writes nothing', async () => {
-      setupDbResults(
-        [{ id: VALID_SITE_ID }], // site exists
-        [], // the station is not in this site
-      );
-
-      const response = await app.inject({
-        method: 'PUT',
-        url: `/sites/${VALID_SITE_ID}/layout`,
-        headers: { authorization: 'Bearer ' + token },
-        payload: {
-          positions: [{ stationId: VALID_STATION_ID, positionX: 1, positionY: 2 }],
-        },
-      });
-
-      expect(response.statusCode).toBe(404);
-      expect(response.json().code).toBe('STATION_NOT_FOUND');
-      expect(vi.mocked(databaseModule.db.insert)).not.toHaveBeenCalled();
-      expect(vi.mocked(databaseModule.writeAudit)).not.toHaveBeenCalled();
-    });
-
-    it('returns 404 when site not found', async () => {
-      setupDbResults([]);
-
-      const response = await app.inject({
-        method: 'PUT',
-        url: `/sites/${VALID_SITE_ID}/layout`,
-        headers: { authorization: 'Bearer ' + token },
-        payload: {
-          positions: [{ stationId: VALID_STATION_ID, positionX: 0, positionY: 0 }],
-        },
-      });
-
-      expect(response.statusCode).toBe(404);
-      expect(response.json().code).toBe('SITE_NOT_FOUND');
-    });
-
-    const settings = {
-      spotsPerRow: 6,
-      rows: 2,
-      facingDeg: 90,
-      transformers: [{ id: 'tx-1', x: 26, z: 3 }],
-    };
-
-    it('saves the layout settings and audits them with the stations they moved', async () => {
-      vi.mocked(databaseModule.writeAudit).mockClear();
-      const before = { ...settings, spotsPerRow: 10, facingDeg: 0 };
-      mockSaveSiteLayout.mockResolvedValueOnce({
-        settingsBefore: before,
-        settingsAfter: settings,
-        settingsChanged: true,
-        moved: [{ stationId: VALID_STATION_ID, positionX: 1020, positionY: 20 }],
-      });
-      setupDbResults(
-        [{ id: VALID_SITE_ID }], // site exists
-        [{ stationId: VALID_STATION_ID, positionX: '1820', positionY: '20' }], // previous positions
-      );
-
-      const response = await app.inject({
-        method: 'PUT',
-        url: `/sites/${VALID_SITE_ID}/layout`,
-        headers: { authorization: 'Bearer ' + token },
-        payload: { positions: [], settings },
-      });
-
-      expect(response.statusCode).toBe(200);
-      expect(response.json().moved).toEqual([
-        { stationId: VALID_STATION_ID, positionX: 1020, positionY: 20, freePosition: null },
-      ]);
-      expect(mockSaveSiteLayout.mock.calls[0]?.[3]).toEqual(settings);
-      expect(vi.mocked(databaseModule.writeAudit).mock.calls[0]?.[1]).toMatchObject({
-        action: 'updated',
-        before: {
-          layoutSettings: before,
-          layoutPositions: [{ stationId: VALID_STATION_ID, positionX: 1820, positionY: 20 }],
-        },
-        after: {
-          layoutSettings: settings,
-          layoutPositions: [{ stationId: VALID_STATION_ID, positionX: 1020, positionY: 20 }],
-        },
-        notes: 'station layout and layout settings updated',
-      });
-    });
-
-    it('saves a site type change and audits the settings before and after', async () => {
-      vi.mocked(databaseModule.writeAudit).mockClear();
-      const office = { ...settings, siteType: 'office_retail' as const };
-      const before = { ...settings, siteType: 'parking_lot' as const };
-      mockSaveSiteLayout.mockResolvedValueOnce({
-        settingsBefore: before,
-        settingsAfter: office,
-        settingsChanged: true,
-        moved: [],
-      });
-      setupDbResults([{ id: VALID_SITE_ID }], []);
-      const response = await app.inject({
-        method: 'PUT',
-        url: `/sites/${VALID_SITE_ID}/layout`,
-        headers: { authorization: 'Bearer ' + token },
-        payload: { positions: [], settings: office },
-      });
-      expect(response.statusCode).toBe(200);
-      expect(mockSaveSiteLayout.mock.calls[0]?.[3]).toEqual(office);
-      expect(vi.mocked(databaseModule.writeAudit).mock.calls[0]?.[1]).toMatchObject({
-        before: { layoutSettings: { siteType: 'parking_lot' } },
-        after: { layoutSettings: { siteType: 'office_retail' } },
-        notes: 'station layout and layout settings updated',
-      });
-    });
-
-    it('drops the spot and lane sizes of earlier clients (standard dimensions)', async () => {
-      mockSaveSiteLayout.mockResolvedValueOnce({
-        settingsBefore: settings,
-        settingsAfter: settings,
-        settingsChanged: false,
-        moved: [],
-      });
-      setupDbResults([{ id: VALID_SITE_ID }], []);
-      const response = await app.inject({
-        method: 'PUT',
-        url: `/sites/${VALID_SITE_ID}/layout`,
-        headers: { authorization: 'Bearer ' + token },
-        payload: { positions: [], settings: { ...settings, spotWidthM: 3.2, laneWidthM: 6 } },
-      });
-      expect(response.statusCode).toBe(200);
-      expect(mockSaveSiteLayout.mock.calls[0]?.[3]).toEqual(settings);
-    });
-
-    it('passes null to reset the settings and nothing to keep them', async () => {
-      setupDbResults([{ id: VALID_SITE_ID }], []);
-      await app.inject({
-        method: 'PUT',
-        url: `/sites/${VALID_SITE_ID}/layout`,
-        headers: { authorization: 'Bearer ' + token },
-        payload: { positions: [], settings: null },
-      });
-      expect(mockSaveSiteLayout.mock.calls[0]?.[3]).toBeNull();
-      setupDbResults([{ id: VALID_SITE_ID }], []);
-      await app.inject({
-        method: 'PUT',
-        url: `/sites/${VALID_SITE_ID}/layout`,
-        headers: { authorization: 'Bearer ' + token },
-        payload: { positions: [] },
-      });
-      expect(mockSaveSiteLayout.mock.calls[1]?.[3]).toBeUndefined();
-    });
-
-    it.each([
-      ['spots out of range', { spotsPerRow: 0 }],
-      ['no charger on either curb', { siteType: 'curbside', chargersLeft: 0, chargersRight: 0 }],
-      ['a depot with no bus bay or truck lane', { siteType: 'depot', busBays: 0, truckLanes: 0 }],
-      ['too many bus bays', { siteType: 'depot', busBays: 101 }],
-      ['an unknown charger mounting', { mounting: 'ceiling' }],
-      ['a facing that is no quarter turn', { facingDeg: 45 }],
-      ['an unknown site type', { siteType: 'garage' }],
-      [
-        'a transformer name or rating (they live in the transformers table)',
-        { transformers: [{ id: 'tfm_a', name: 'Main Feed', ratedKva: 2500, x: 26, z: 3 }] },
-      ],
-      [
-        'an energy asset type or capacity (they live in the energy assets table)',
-        { energyAssets: [{ id: 'ena_a', type: 'battery', capacityKwh: 500, x: 1, z: 1 }] },
-      ],
-      [
-        'duplicate transformer ids',
-        {
-          transformers: [
-            { id: 'a', x: 40, z: 0 },
-            { id: 'a', x: 50, z: 0 },
-          ],
-        },
-      ],
-    ])('refuses %s with 400 VALIDATION_ERROR and saves nothing', async (_name, patch) => {
-      setupDbResults([{ id: VALID_SITE_ID }], []);
-      const response = await app.inject({
-        method: 'PUT',
-        url: `/sites/${VALID_SITE_ID}/layout`,
-        headers: { authorization: 'Bearer ' + token },
-        payload: { positions: [], settings: { ...settings, ...patch } },
-      });
-      expect(response.statusCode).toBe(400);
-      // Ajv (FST_ERR_VALIDATION here, VALIDATION_ERROR in the app) or the Zod check.
-      expect(['VALIDATION_ERROR', 'FST_ERR_VALIDATION']).toContain(response.json().code);
-      expect(mockSaveSiteLayout).not.toHaveBeenCalled();
-    });
-
-    it('answers 400 VALIDATION_ERROR with the field when a position names equipment of no site row', async () => {
-      vi.mocked(databaseModule.writeAudit).mockClear();
-      mockSaveSiteLayout.mockRejectedValueOnce(
-        new MockLoadTreeValidationError(
-          'Transformer not found on this site: tfm_other',
-          'settings.transformers',
-        ),
-      );
-      setupDbResults([{ id: VALID_SITE_ID }], []);
-      const response = await app.inject({
-        method: 'PUT',
-        url: `/sites/${VALID_SITE_ID}/layout`,
-        headers: { authorization: 'Bearer ' + token },
-        payload: {
-          positions: [],
-          settings: { ...settings, transformers: [{ id: 'tfm_other', x: 26, z: 3 }] },
-        },
-      });
-      expect(response.statusCode).toBe(400);
-      expect(response.json()).toMatchObject({
-        code: 'VALIDATION_ERROR',
-        field: 'settings.transformers',
-      });
-      expect(databaseModule.writeAudit).not.toHaveBeenCalled();
-    });
-
-    it('passes a free position to the writer and audits it before and after', async () => {
-      vi.mocked(databaseModule.writeAudit).mockClear();
-      mockSaveSiteLayout.mockResolvedValueOnce({
-        settingsBefore: {},
-        settingsAfter: {},
-        settingsChanged: false,
-        moved: [],
-      });
-      setupDbResults(
-        [{ id: VALID_SITE_ID }],
-        [{ id: VALID_STATION_ID }],
-        [
-          {
-            stationId: VALID_STATION_ID,
-            positionX: '20',
-            positionY: '20',
-            freeXM: '1.00',
-            freeZM: '2.00',
-            freeRotationDeg: '0.0',
-          },
-        ],
-      );
-      const response = await app.inject({
-        method: 'PUT',
-        url: `/sites/${VALID_SITE_ID}/layout`,
-        headers: { authorization: 'Bearer ' + token },
-        payload: {
-          positions: [
-            {
-              stationId: VALID_STATION_ID,
-              positionX: 20,
-              positionY: 20,
-              freePosition: { x: 6.5, z: 2, rotationDeg: 45 },
-            },
-          ],
-        },
-      });
-      expect(response.statusCode).toBe(200);
-      expect(mockSaveSiteLayout.mock.calls.at(-1)?.[2]).toEqual([
-        {
-          stationId: VALID_STATION_ID,
-          positionX: 20,
-          positionY: 20,
-          free: { x: 6.5, z: 2, rotationDeg: 45 },
-        },
-      ]);
-      expect(vi.mocked(databaseModule.writeAudit).mock.calls[0]?.[1]).toMatchObject({
-        before: { layoutPositions: [{ free: { x: 1, z: 2, rotationDeg: 0 } }] },
-        after: { layoutPositions: [{ free: { x: 6.5, z: 2, rotationDeg: 45 } }] },
-      });
-    });
-
-    it('drops a spot type an older client sends with a free position (custom sites have car spots only)', async () => {
-      mockSaveSiteLayout.mockClear();
-      mockSaveSiteLayout.mockResolvedValueOnce({
-        settingsBefore: {},
-        settingsAfter: {},
-        settingsChanged: false,
-        moved: [],
-      });
-      setupDbResults([{ id: VALID_SITE_ID }], [{ id: VALID_STATION_ID }], []);
-      const response = await app.inject({
-        method: 'PUT',
-        url: `/sites/${VALID_SITE_ID}/layout`,
-        headers: { authorization: 'Bearer ' + token },
-        payload: {
-          positions: [
-            {
-              stationId: VALID_STATION_ID,
-              positionX: 20,
-              positionY: 20,
-              freePosition: { x: 1, z: 2, rotationDeg: 0, spotType: 'bus_bay' },
-            },
-          ],
-        },
-      });
-      expect(response.statusCode).toBe(200);
-      expect(mockSaveSiteLayout.mock.calls.at(-1)?.[2]).toEqual([
-        {
-          stationId: VALID_STATION_ID,
-          positionX: 20,
-          positionY: 20,
-          free: { x: 1, z: 2, rotationDeg: 0 },
-        },
-      ]);
-    });
-
-    it('refuses a turn of 360 degrees before the writer runs', async () => {
-      mockSaveSiteLayout.mockClear();
-      const response = await app.inject({
-        method: 'PUT',
-        url: `/sites/${VALID_SITE_ID}/layout`,
-        headers: { authorization: 'Bearer ' + token },
-        payload: {
-          positions: [
-            {
-              stationId: VALID_STATION_ID,
-              positionX: 20,
-              positionY: 20,
-              freePosition: { x: 0, z: 0, rotationDeg: 360 },
-            },
-          ],
-        },
-      });
-      expect(response.statusCode).toBe(400);
-      expect(mockSaveSiteLayout).not.toHaveBeenCalled();
-    });
-
-    it('names the stations whose spots overlap on a custom site and audits nothing', async () => {
-      vi.mocked(databaseModule.writeAudit).mockClear();
-      mockSaveSiteLayout.mockRejectedValueOnce(new MockLayoutSpotsOverlapError(['CS-0982']));
-      setupDbResults([{ id: VALID_SITE_ID }], []);
-      const response = await app.inject({
-        method: 'PUT',
-        url: `/sites/${VALID_SITE_ID}/layout`,
-        headers: { authorization: 'Bearer ' + token },
-        payload: { positions: [] },
-      });
-      expect(response.statusCode).toBe(400);
-      expect(response.json()).toMatchObject({
-        code: 'VALIDATION_ERROR',
-        details: { stations: ['CS-0982'] },
-      });
-      expect(vi.mocked(databaseModule.writeAudit)).not.toHaveBeenCalled();
-    });
-
-    it('names the stations a smaller lot cannot hold and audits nothing', async () => {
-      vi.mocked(databaseModule.writeAudit).mockClear();
-      mockSaveSiteLayout.mockRejectedValueOnce(new MockLayoutGridTooSmallError(['CS-0981']));
-      setupDbResults([{ id: VALID_SITE_ID }], []);
-      const response = await app.inject({
-        method: 'PUT',
-        url: `/sites/${VALID_SITE_ID}/layout`,
-        headers: { authorization: 'Bearer ' + token },
-        payload: { positions: [], settings },
-      });
-      expect(response.statusCode).toBe(400);
-      expect(response.json()).toMatchObject({
-        code: 'VALIDATION_ERROR',
-        details: { stations: ['CS-0981'] },
-      });
-      expect(vi.mocked(databaseModule.writeAudit)).not.toHaveBeenCalled();
-    });
+    expect(response.statusCode).toBe(404);
   });
 
   // --- GET /v1/sites/export ---

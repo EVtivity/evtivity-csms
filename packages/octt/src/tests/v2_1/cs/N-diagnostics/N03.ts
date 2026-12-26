@@ -1,7 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { CsTestCase, StepResult } from '../../../../cs-types.js';
+import { monitorChanges } from '../../../../cs-test-helpers.js';
 
 export const TC_N_05_CS: CsTestCase = {
   id: 'TC_N_05_CS',
@@ -41,6 +42,7 @@ export const TC_N_06_CS: CsTestCase = {
     const cv = [
       { component: { name: 'ChargingStation' }, variable: { name: 'AvailabilityState' } },
     ];
+    await monitorChanges(ctx, cv);
 
     const getRes1 = await ctx.server.sendCommand('GetMonitoringReport', {
       requestId: 20,

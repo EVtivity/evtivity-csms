@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -41,6 +41,9 @@ vi.mock('@/components/station/StationConnectivityTab', () => ({
     <p data-testid="connectivity-tab">{stationSignalEnabled ? 'signal-on' : 'signal-off'}</p>
   ),
 }));
+vi.mock('@/components/StationCommands', () => ({ StationCommands: () => null }));
+vi.mock('@/components/OcppMessageLog', () => ({ OcppMessageLog: () => null }));
+vi.mock('@/components/StationSecurity', () => ({ StationSecurity: () => null }));
 vi.mock('@/components/ai/insights/RecordInsight', () => ({ RecordInsight: () => null }));
 vi.mock('@/components/station/StationDataPlanCard', () => ({
   StationDataPlanCard: () => <p data-testid="data-plan-card" />,
@@ -166,6 +169,31 @@ describe('station tabs by OCPP version', () => {
   });
 });
 
+describe('station tabs', () => {
+  it('offers a tab for every panel of the page', () => {
+    const source = Object.values(
+      import.meta.glob<string>('../StationDetail.tsx', {
+        query: '?raw',
+        import: 'default',
+        eager: true,
+      }),
+    )[0];
+    const panels = [...(source ?? '').matchAll(/<TabsContent value="([\w-]+)"/g)].map((m) => m[1]);
+    const offered = [...(source ?? '').matchAll(/\.\.\.tab\('([\w-]+)'/g)].map((m) => m[1]);
+    expect(panels.length).toBeGreaterThan(20);
+    expect([...offered].sort()).toEqual([...panels].sort());
+  });
+
+  it('opens the tab a link names, in one row of the standard style', async () => {
+    renderPage(STATION, '?tab=firmware-history');
+    await screen.findByTestId('detail-page-actions');
+    expect(screen.getAllByRole('tablist')).toHaveLength(1);
+    expect(
+      screen.getByRole('tab', { name: 'stations.firmwareUpdates' }).getAttribute('aria-selected'),
+    ).toBe('true');
+  });
+});
+
 describe('station Connectivity tab (SIM features)', () => {
   it('sends no SIM request and shows no SIM field while both SIM switches are off', async () => {
     renderPage();
@@ -173,8 +201,8 @@ describe('station Connectivity tab (SIM features)', () => {
     await waitFor(() => {
       expect(apiMock.get).toHaveBeenCalledWith('/v1/portal/features');
     });
-    expect(screen.queryByRole('tab', { name: 'stations.sim.tab' })).toBeNull();
     expect(screen.getByTestId('info-tab').textContent).toBe('sim-off');
+    expect(screen.queryByRole('tab', { name: 'stations.sim.tab' })).toBeNull();
     const calls = apiMock.get.mock.calls.map((c) => String(c[0]));
     expect(calls.some((u) => u.includes('/sim'))).toBe(false);
     expect(apiMock.post).not.toHaveBeenCalled();
@@ -183,8 +211,11 @@ describe('station Connectivity tab (SIM features)', () => {
   it('shows the tab and the ICCID field from the feature flags, whatever the SIM status answers', async () => {
     features = { simEnabled: true };
     renderPage();
-    expect(await screen.findByRole('tab', { name: 'stations.sim.tab' })).toBeTruthy();
-    expect(screen.getByTestId('info-tab').textContent).toBe('sim-on');
+    await screen.findByTestId('detail-page-actions');
+    await waitFor(() => {
+      expect(screen.getByTestId('info-tab').textContent).toBe('sim-on');
+    });
+    expect(screen.getByRole('tab', { name: 'stations.sim.tab' })).toBeTruthy();
     expect(apiMock.post).not.toHaveBeenCalled();
   });
 
@@ -217,6 +248,7 @@ describe('station Local Controller actions', () => {
 describe('station Data Plan tab', () => {
   it('shows the data plan on its own tab, not under Configurations', async () => {
     renderPage(STATION, '?tab=data-plan');
+    await screen.findByTestId('detail-page-actions');
     expect(await screen.findByRole('tab', { name: 'dataPlan.title' })).toBeTruthy();
     expect(await screen.findByTestId('data-plan-card')).toBeTruthy();
     expect(screen.queryByTestId('configurations-tab')).toBeNull();

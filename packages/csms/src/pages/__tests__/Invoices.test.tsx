@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -111,7 +111,8 @@ describe('Invoices page', () => {
     const row = await screen.findByTestId('invoice-row-inv_1');
     const cells = within(row);
     expect(cells.getByText('INV-202606-0042')).toBeDefined();
-    expect(cells.getAllByText('Ada Lovelace')).toHaveLength(2);
+    // The driver is the recipient, so the name shows once.
+    expect(cells.getAllByText('Ada Lovelace')).toHaveLength(1);
     expect(cells.getByText('finance.paymentStates.overdue')).toBeDefined();
     expect(cells.getByText('finance.paymentMethods.bank_transfer')).toBeDefined();
     expect(cells.getByText('invoices.status.issued')).toBeDefined();
@@ -129,7 +130,7 @@ describe('Invoices page', () => {
     const url = lastListUrl();
     expect(url.searchParams.get('paymentState')).toBe('overdue');
     expect(url.searchParams.get('recipientType')).toBe('fleet');
-    expect(url.searchParams.get('issuedFrom')).toBe(new Date('2026-06-01T00:00:00').toISOString());
+    expect(url.searchParams.get('issuedFrom')).toBe('2026-06-01T00:00:00.000Z');
   });
 
   it('writes a picked filter into the URL and the query, back on page 1', async () => {

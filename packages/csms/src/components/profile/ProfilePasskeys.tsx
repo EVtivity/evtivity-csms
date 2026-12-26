@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -451,9 +451,7 @@ export function ProfilePasskeys(): React.JSX.Element {
             <NamePasskeyForm
               credential={justAdded.credential}
               onDone={() => {
-                const codes = justAdded.recoveryCodes;
                 setJustAdded(null);
-                if (codes != null && codes.length > 0) setNewCodes(codes);
               }}
             />
           </div>
@@ -468,6 +466,10 @@ export function ProfilePasskeys(): React.JSX.Element {
               onRegistered={(reply) => {
                 setAdding(false);
                 setJustAdded(reply);
+                // The codes show at once, before the passkey is named: they are shown only once.
+                if ((reply.recoveryCodes?.length ?? 0) > 0) {
+                  setNewCodes(reply.recoveryCodes ?? null);
+                }
                 refreshAll();
               }}
             />

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -10,7 +10,8 @@ import { CancelButton } from '@/components/cancel-button';
 import { CreateButton } from '@/components/create-button';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent } from '@/components/ui/card';
-import { api, getApiErrorFieldDetails } from '@/lib/api';
+import { useFormErrors } from '@/hooks/use-form-errors';
+import { api } from '@/lib/api';
 import { useCreatedToast } from '@/components/saved-message';
 import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
@@ -47,12 +48,13 @@ export function FleetCreate(): React.JSX.Element {
     return errors;
   }
 
-  const errors = { ...getValidationErrors(), ...getApiErrorFieldDetails(createMutation.error) };
+  const clientErrors = getValidationErrors();
+  const { errors, saveError } = useFormErrors(createMutation, clientErrors, { name, description });
 
   function handleSubmit(e: React.SyntheticEvent): void {
     e.preventDefault();
     setHasSubmitted(true);
-    if (Object.keys(errors).length > 0) return;
+    if (Object.keys(clientErrors).length > 0) return;
     const body: { name: string; description?: string } = { name };
     if (description.trim() !== '') body.description = description;
     createMutation.mutate(body);
@@ -72,7 +74,11 @@ export function FleetCreate(): React.JSX.Element {
                 }}
               />
             </FormField>
-            <FormField id="fleet-description" label={t('common.description')}>
+            <FormField
+              id="fleet-description"
+              label={t('common.description')}
+              error={hasSubmitted && errors.description}
+            >
               <Input
                 id="fleet-description"
                 value={description}
@@ -81,7 +87,7 @@ export function FleetCreate(): React.JSX.Element {
                 }}
               />
             </FormField>
-            {createMutation.isError && <SaveError error={createMutation.error} />}
+            {createMutation.isError && <SaveError error={saveError} />}
             <div className="flex justify-end gap-2">
               <CancelButton
                 onClick={() => {

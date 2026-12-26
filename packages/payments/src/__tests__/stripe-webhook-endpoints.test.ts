@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
@@ -75,6 +75,8 @@ describe('Stripe webhook endpoints', () => {
     expect(STRIPE_PLATFORM_EVENTS).toEqual([
       'payment_intent.payment_failed',
       'charge.refunded',
+      'refund.updated',
+      'refund.failed',
       'charge.dispute.created',
     ]);
     expect(STRIPE_CONNECT_EVENTS).toEqual(['account.updated']);

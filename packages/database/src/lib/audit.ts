@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -27,6 +27,11 @@ export interface WriteAuditArgs {
   actorLabel?: string | null;
   before?: unknown;
   after?: unknown;
+  /**
+   * What happened with the change beside the fields it changed (the released
+   * sessions of a voided invoice, the reply of a station), stored in `after`.
+   */
+  facts?: Record<string, unknown> | undefined;
   notes?: string | null;
   /** Defaults to the AI tool call the code runs in (`runWithAuditViaAi`). */
   viaAi?: AuditViaAi | null;
@@ -139,9 +144,50 @@ export function redactAuditPayload(obj: unknown): unknown {
   return out;
 }
 
-export async function writeAudit(
+/** The fields of a snapshot, or `never` for none and for one without known fields. */
+type SnapshotFields<T> = T extends null | undefined
+  ? never
+  : T extends readonly unknown[]
+    ? never
+    : T extends object
+      ? string extends keyof T
+        ? never
+        : keyof T
+      : never;
+
+/**
+ * Refuses, at compile time, a change whose `before` and `after` hold different
+ * fields: the history shows a field that only one side has as set or erased
+ * by the change, so a full row beside a partial one read as an edit of forty
+ * fields. Read both sides with the same column list; what belongs to the event
+ * alone goes into `facts`. A function that takes a change for its callers
+ * takes it as `AuditChange<B, A>`, so the check reaches them.
+ */
+export type SameAuditFields<B, A> = [SnapshotFields<B>] extends [never]
+  ? unknown
+  : [SnapshotFields<A>] extends [never]
+    ? unknown
+    : [
+          Exclude<SnapshotFields<B>, SnapshotFields<A>>,
+          Exclude<SnapshotFields<A>, SnapshotFields<B>>,
+        ] extends [never, never]
+      ? unknown
+      : {
+          onlyInBefore: Exclude<SnapshotFields<B>, SnapshotFields<A>>;
+          onlyInAfter: Exclude<SnapshotFields<A>, SnapshotFields<B>>;
+        };
+
+/** The two sides of a change with the same fields (`SameAuditFields`). */
+export interface AuditChange<B, A> {
+  before?: B | undefined;
+  after?: (A & SameAuditFields<B, A>) | undefined;
+  /** What happened with the change beside its fields (`WriteAuditArgs.facts`). */
+  facts?: Record<string, unknown> | undefined;
+}
+
+export async function writeAudit<B, A>(
   config: AuditTableConfig,
-  args: WriteAuditArgs,
+  args: Omit<WriteAuditArgs, 'before' | 'after'> & AuditChange<B, A>,
   db: AuditDb = defaultDb,
   logger?: { warn: (obj: unknown, msg?: string) => void },
 ): Promise<void> {
@@ -160,7 +206,12 @@ export async function writeAudit(
       // a fresh object so the original entity row passed in by the caller
       // is not mutated.
       before: args.before == null ? null : redactAuditPayload(args.before),
-      after: args.after == null ? null : redactAuditPayload(args.after),
+      after:
+        args.after == null && args.facts == null
+          ? null
+          : redactAuditPayload(
+              args.facts == null ? args.after : { ...(args.after as object | null), ...args.facts },
+            ),
       notes: args.notes ?? null,
       viaAi: args.viaAi ?? viaAiStorage.getStore() ?? null,
     };
@@ -191,7 +242,7 @@ export async function writeAudit(
 
 /**
  * Refreshes the Audit page and every History tab (`audit.changed` on
- * csms_events, audit:read, all-site users only: owner decision 2026-12-18, D1).
+ * csms_events, audit:read, all-site users only).
  * Ids only: the notice names no entity, table or actor. Coalesced by the
  * announcer; inside a transaction it waits for the commit.
  */

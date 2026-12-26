@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
@@ -525,7 +525,7 @@ export async function executeConfirmedToolCall(
     return { kind: 'refused', reason: 'no_longer_available' };
   }
   if (call.precondition !== undefined && !(await call.precondition())) return { kind: 'stale' };
-  // Never a write on a Local Controller (security review AF-L1), checked again at confirm.
+  // Never a write on a Local Controller, checked again at confirm.
   if (await writeTargetsLocalController(entry.tool, call.args, deps)) {
     return { kind: 'refused', reason: 'no_longer_available' };
   }

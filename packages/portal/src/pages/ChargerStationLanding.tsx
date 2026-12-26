@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useEffect } from 'react';
@@ -9,17 +9,18 @@ import { AlertCircle, AlertTriangle, MapPin } from 'lucide-react';
 import { useAuth } from '@/lib/auth';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { PublicLoadError } from '@/components/PublicLoadError';
 import { AuthBranding, AuthFooter, useAuthBranding } from '@/components/AuthBranding';
 import { api } from '@/lib/api';
 import { ChargerHeading } from '@/components/ChargerHeading';
 import { PortCard, PortGrid } from '@/components/PortCard';
 import { formatDate } from '@/lib/utils';
 import { isStartable, portDisplayStatus } from '@/lib/connector-status';
+import { STATION_POLL_FALLBACK_MS } from '@/lib/live-refresh';
 import { useStationEvents } from '@/hooks/use-station-events';
 import { EmptyState } from '@/components/ui/content-state';
 import { evseDisplayStatus } from '@evtivity/lib/evse-status';
 import { chargerUnitQuery } from '@/lib/station-units';
-import { FieldError } from '@/components/ui/field-error';
 
 interface ConnectorItem {
   connectorId: number;
@@ -79,14 +80,14 @@ export function ChargerStationLanding(): React.JSX.Element {
     data: station,
     isLoading,
     error,
+    refetch,
   } = useQuery({
     queryKey: ['station-landing', stationId],
     queryFn: () => api.get<StationInfo>(`/v1/portal/chargers/${stationId ?? ''}`),
     enabled: stationId != null,
-    // SSE via useStationEvents is the primary update path -- it invalidates
-    // this query within ~50ms of any 'station.status' event. Polling at 2s
-    // is a defensive fallback for transient SSE drops.
-    refetchInterval: 2000,
+    // The event stream of useStationEvents is the update path; the slow poll covers a
+    // stream that is down.
+    refetchInterval: STATION_POLL_FALLBACK_MS,
     // Override the global 30s staleTime so re-mount and focus always refetch
     // the live connector status instead of serving cached state.
     staleTime: 0,
@@ -100,18 +101,9 @@ export function ChargerStationLanding(): React.JSX.Element {
     );
   }
 
-  if (error != null || station == null) {
-    return (
-      <div className="flex min-h-screen flex-col items-center justify-center p-4">
-        <AuthBranding companyName={companyName} companyLogo={companyLogo} />
-        <Card className="w-full max-w-sm text-center">
-          <CardContent className="p-6">
-            <FieldError>{t('charger.notFound')}</FieldError>
-          </CardContent>
-        </Card>
-        <AuthFooter companyName={companyName} branding={branding} />
-      </div>
-    );
+  // A failed refresh keeps the data already shown.
+  if (station == null) {
+    return <PublicLoadError error={error} onRetry={() => void refetch()} />;
   }
 
   const activeUnit = (station.units ?? []).find((unit) => unit.id === unitParam);
@@ -232,6 +224,12 @@ export function ChargerStationLanding(): React.JSX.Element {
                       available={isAvailable}
                       reservationExpiresAt={evse.reservationExpiresAt}
                       timezone={timezone}
+                      // Which box the port is on, unless the page shows one box only.
+                      note={
+                        activeUnit == null
+                          ? (station.units?.find((unit) => unit.id === evse.unitId)?.name ?? null)
+                          : null
+                      }
                       onSelect={() => {
                         void navigate(`/charge/${stationId ?? ''}/${String(evse.evseId)}`);
                       }}

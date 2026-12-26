@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -91,6 +91,41 @@ vi.mock('../services/location-render.js', () => ({
   loadSiteLocation: mocks.loadSiteLocation,
   withTariffIds: (input: unknown) => input,
 }));
+vi.mock('../services/partner-objects.js', () => ({
+  // The site of the audience the test set, under its location id.
+  publishedLocationSite: async (partnerId: string, ocpiLocationId: string) => {
+    const audience = (await mocks.ocpiLocationAudience('')) as {
+      ocpiLocationId: string;
+      partnerIds: string[];
+    } | null;
+    return audience?.ocpiLocationId === ocpiLocationId && audience.partnerIds.includes(partnerId)
+      ? 'sit_1'
+      : null;
+  },
+  rememberPartnerObject: vi.fn(async () => undefined),
+  partnerHasObject: vi.fn(async () => undefined),
+  partnerMissesObject: vi.fn(async () => undefined),
+  startPartnerObjectRemoval: vi.fn(async (_object: unknown, site: unknown) => ({
+    deletedSite: site ?? null,
+  })),
+  forgetPartnerObject: vi.fn(async () => undefined),
+  heldTariffs: vi.fn(async () => []),
+  claimDueObjects: vi.fn(async () => []),
+}));
+vi.mock('../services/refused-tokens.js', () => ({
+  BLOCKED_TOKENS_REFUSED: 'PARTNER_REFUSED_BLOCKED_TOKENS',
+  claimDueRefusals: vi.fn(async () => []),
+  dropUnknownRefusals: vi.fn(async () => undefined),
+  recordTokenOutcomes: vi.fn(async () => undefined),
+  refusedTokenIds: vi.fn(async () => []),
+}));
+vi.mock('../services/missed-tokens.js', () => ({
+  claimDueTokens: vi.fn(async () => []),
+  partnerHasTokens: vi.fn(async () => undefined),
+  partnerMissesTokens: vi.fn(async () => undefined),
+  partnersWaitingForTokens: vi.fn(async () => []),
+}));
+vi.mock('../services/missing-roles.js', () => ({ noteMissingRoles: vi.fn(async () => undefined) }));
 vi.mock('../services/connector-tariffs.js', () => ({
   connectorTariffIds: mocks.connectorTariffIds,
 }));
@@ -123,6 +158,8 @@ const PARTNER = {
   partyId: 'MSP',
   version: '2.2.1',
   allowPrivateNetwork: false,
+  status: 'connected',
+  approvedRoles: ['CPO', 'EMSP'],
 };
 
 /** Delivers notifications to a fresh listener and waits for them via stop() (drain). */

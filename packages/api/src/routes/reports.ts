@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { and, eq, desc, count, notInArray, sql } from 'drizzle-orm';
 import type { SQL } from 'drizzle-orm';
 import {
+  client,
   db,
   reports,
   reportSchedules,
@@ -26,8 +27,11 @@ function sameAuditValue(a: unknown, b: unknown): boolean {
 }
 
 // The worker generates the report; the API only announces it.
-async function announceReport(reportId: string): Promise<void> {
-  await getPubSub().publish(REPORT_GENERATE_CHANNEL, JSON.stringify({ reportId }));
+async function announceReport(reportId: string, email?: object): Promise<void> {
+  await getPubSub().publish(
+    REPORT_GENERATE_CHANNEL,
+    JSON.stringify({ reportId, ...(email != null ? { email } : {}) }),
+  );
 }
 
 // A report whose filters cannot produce it is refused now, not failed later in the job.
@@ -156,17 +160,14 @@ import {
   siteScopeVisibleTo,
   type ReportSiteScope,
 } from '@evtivity/services/report-scope';
+import { decideScheduleRun } from '@evtivity/services/report-schedule-run';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
 import { REPORT_PERIODS, type ReportPeriod } from '@evtivity/lib/report-period';
 import { reportFiltersForPeriod, reportPeriodError } from '@evtivity/services/report-period';
-import { STATION_DATA_REPORT_TYPES, ValidationError } from '@evtivity/lib';
+import { ValidationError, getNotificationSettings } from '@evtivity/lib';
+import { hideInvisibleUsers } from '../lib/user-management-scope.js';
 import { getUserSiteIds } from '../lib/site-access.js';
-import {
-  authorize,
-  requestHasPermission,
-  requestMayUseReportType,
-  requestReachesStationData,
-} from '../middleware/rbac.js';
+import { authorize, requestHasPermission, requestMayUseReportType } from '../middleware/rbac.js';
 import { siteInScope } from '../lib/site-scope.js';
 
 const reportTypeItem = z
@@ -224,6 +225,17 @@ const reportQueuedResponse = z
   .object({
     id: z.string().describe('Identifier of the queued report'),
     status: z.string().describe('Initial status (typically "pending")'),
+    emailed: z
+      .boolean()
+      .optional()
+      .describe('Run Now: the recipients of the schedule get the report by email'),
+    notEmailed: z
+      .string()
+      .nullable()
+      .optional()
+      .describe(
+        'Run Now: why nobody is emailed (no_recipients, no_mail_server, or the reason the schedule does not run: no_creator, creator_missing, creator_inactive, creator_lacks_reports_read, creator_lacks_report_permission, creator_role_excludes_report, creator_lost_all_sites, creator_lost_sites, on_demand_only), null when they are',
+      ),
   })
   .loose();
 
@@ -318,27 +330,21 @@ const updateScheduleBody = createScheduleBody.partial().extend({
 });
 
 /**
- * Schedules the caller may not see, list, delete or run: a station data type under a role
- * without station data, and a finance type (one that covers every site) the caller may not
- * produce. Other types keep their earlier visibility.
+ * The schedules the caller may see, list, change, delete or run: only of the report types it
+ * may produce. A hidden one answers like a missing one.
  */
 async function scheduleTypeVisibleTo(request: FastifyRequest): Promise<SQL | undefined> {
-  const stationData = await requestReachesStationData(request);
   const permitted = await permittedReportTypes(request);
   const hidden = listReportTypes()
     .map((t) => t.type)
-    .filter(
-      (type) =>
-        (!stationData && STATION_DATA_REPORT_TYPES.includes(type)) ||
-        (reportCoversAllSites(type) && !permitted.has(type)),
-    );
+    .filter((type) => !permitted.has(type));
   return hidden.length > 0 ? notInArray(reportSchedules.reportType, hidden) : undefined;
 }
 
 /**
  * Whether the caller may produce, and so read, reports of the type: the type's own
  * permissions (and drivers:read with a driver filter), a role ceiling that reaches the type's data (a Finance Manager gets no
- * station data report) and, for a finance report, access to every site.
+ * station data report but revenue) and, for a finance report, access to every site.
  */
 async function requestMayProduceReport(
   request: FastifyRequest,
@@ -562,7 +568,7 @@ export function reportRoutes(app: FastifyInstance): void {
         return;
       }
 
-      return report;
+      return (await hideInvisibleUsers(request, [report], ['generatedById']))[0];
     },
   );
 
@@ -822,7 +828,7 @@ export function reportRoutes(app: FastifyInstance): void {
           ),
         )
         .orderBy(desc(reportSchedules.createdAt), desc(reportSchedules.id));
-      return { data: rows };
+      return { data: await hideInvisibleUsers(request, rows, ['createdById']) };
     },
   );
 
@@ -926,7 +932,7 @@ export function reportRoutes(app: FastifyInstance): void {
         tags: ['Reports'],
         summary: 'Update a report schedule',
         description:
-          "Returns 404 SCHEDULE_NOT_FOUND for a schedule outside the site-restricted user's sites. The schedule's site scope never changes. A site or station filter outside the schedule's and the user's sites returns 404. The caller becomes the owner, so a kept or new driverId filter needs drivers:read (else 403).",
+          "Returns 404 SCHEDULE_NOT_FOUND for a schedule outside the site-restricted user's sites or of a report type the user may not produce. The schedule's site scope never changes. A site or station filter outside the schedule's and the user's sites returns 404. The caller becomes the owner, so a kept or new driverId filter needs drivers:read (else 403).",
         operationId: 'updateReportSchedule',
         security: [{ bearerAuth: [] }],
         body: zodSchema(updateScheduleBody),
@@ -953,6 +959,7 @@ export function reportRoutes(app: FastifyInstance): void {
       const visible = and(
         eq(reportSchedules.id, id),
         siteScopeVisibleTo(reportSchedules.siteScope, userScope),
+        await scheduleTypeVisibleTo(request),
       );
 
       const [existing] = await db.select().from(reportSchedules).where(visible);
@@ -1121,7 +1128,7 @@ export function reportRoutes(app: FastifyInstance): void {
         tags: ['Reports'],
         summary: 'Run a report schedule immediately',
         description:
-          "Queues a report covering the sites both the schedule and the user cover. Returns 404 SCHEDULE_NOT_FOUND for a schedule outside the site-restricted user's sites.",
+          "Queues a report covering the sites both the schedule and the user cover, and emails it to the recipients of the schedule once it is generated, by the rights its creator holds now. When those do not allow the email, the report is still made for the caller and notEmailed says why nobody got it. Returns 404 SCHEDULE_NOT_FOUND for a schedule outside the site-restricted user's sites.",
         operationId: 'runReportScheduleNow',
         security: [{ bearerAuth: [] }],
         response: {
@@ -1170,11 +1177,30 @@ export function reportRoutes(app: FastifyInstance): void {
         new Date(),
       );
 
-      // The report covers the sites both the schedule and the caller cover.
-      // Same site-access guard as the create/PATCH paths — even though the
-      // schedule was created with that check at the time, the caller's
-      // access may differ. Re-validate at run time.
-      const runScope = intersectSiteScopes(schedule.siteScope, userScope);
+      // Who may get the report by email is decided as for a run at its due time, by the
+      // rights the creator of the schedule holds now; the caller's own sites and columns
+      // narrow it further. Without that the caller still gets the report here, alone.
+      const own = await requestReportColumns(request);
+      const recipients = (schedule.recipientEmails ?? []) as string[];
+      let runScope = intersectSiteScopes(schedule.siteScope, userScope);
+      let columns = own;
+      let notEmailed: string | null = recipients.length === 0 ? 'no_recipients' : null;
+      if (notEmailed == null) {
+        const decision = await decideScheduleRun(schedule);
+        const shared = decision.allowed ? intersectSiteScopes(decision.siteScope, userScope) : null;
+        if (!decision.allowed) notEmailed = decision.reason;
+        else if ((await getNotificationSettings(client)).smtp == null) {
+          notEmailed = 'no_mail_server';
+        } else if ((await filterScopeError(filters, shared)) != null) {
+          notEmailed = 'creator_lost_sites';
+        } else {
+          runScope = shared;
+          columns = {
+            driverData: own.driverData && decision.columns.driverData,
+            money: own.money && decision.columns.money,
+          };
+        }
+      }
       const scopeError = await filterScopeError(filters, runScope);
       if (scopeError != null) {
         await reply.status(404).send(scopeError);
@@ -1189,9 +1215,20 @@ export function reportRoutes(app: FastifyInstance): void {
           filters,
           userId: user.userId,
           siteScope: runScope,
-          columns: await requestReportColumns(request),
+          columns,
         },
-        announceReport,
+        (queuedId) =>
+          announceReport(
+            queuedId,
+            notEmailed == null
+              ? {
+                  scheduleId: schedule.id,
+                  recipients,
+                  reportName: schedule.name,
+                  reportPeriod: schedule.reportPeriod,
+                }
+              : undefined,
+          ),
       );
 
       await writeReportGeneratedAudit(
@@ -1208,7 +1245,7 @@ export function reportRoutes(app: FastifyInstance): void {
         request.log,
       );
 
-      return { id: reportId, status: 'pending' };
+      return { id: reportId, status: 'pending', emailed: notEmailed == null, notEmailed };
     },
   );
 }

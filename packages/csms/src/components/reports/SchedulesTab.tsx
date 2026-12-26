@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -62,10 +62,18 @@ interface Schedule {
   filters: Record<string, string> | null;
   reportPeriod: ReportPeriod;
   isEnabled: boolean;
+  lastRunAt?: string | null;
+  nextRunAt?: string | null;
   createdAt: string;
 }
 
 const FREQUENCIES = ['daily', 'weekly', 'monthly'] as const;
+
+/** The period a new schedule covers: the last whole day, week or month before each run. */
+function periodOfFrequency(frequency: string): ReportPeriod {
+  if (frequency === 'weekly') return 'previousWeek';
+  return frequency === 'monthly' ? 'previousMonth' : 'previousDay';
+}
 
 const DAY_KEYS = [
   'sunday',
@@ -96,7 +104,7 @@ export function SchedulesTab(): React.JSX.Element {
   const [recipientEmails, setRecipientEmails] = useState('');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
-  const [reportPeriod, setReportPeriod] = useState<ReportPeriod>('custom');
+  const [reportPeriod, setReportPeriod] = useState<ReportPeriod>(periodOfFrequency(FREQUENCIES[0]));
   const [financeFilters, setFinanceFilters] = useState<FinanceFilterValues>({});
   const [stationFilters, setStationFilters] = useState<StationFilterValues>({});
   const [hasSubmitted, setHasSubmitted] = useState(false);
@@ -148,6 +156,7 @@ export function SchedulesTab(): React.JSX.Element {
   });
 
   const deleteMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: (id: number) => api.delete(`/v1/report-schedules/${String(id)}`),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['report-schedules'] });
@@ -156,6 +165,7 @@ export function SchedulesTab(): React.JSX.Element {
   });
 
   const toggleMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: ({ id, isEnabled }: { id: number; isEnabled: boolean }) =>
       api.patch(`/v1/report-schedules/${String(id)}`, { isEnabled }),
     onSuccess: () => {
@@ -172,7 +182,10 @@ export function SchedulesTab(): React.JSX.Element {
       // Hold the spinner for at least 1s so the click registers visually,
       // even when the API responds in <100ms.
       const [response] = await Promise.all([
-        api.post<{ id: string; status: string }>(`/v1/report-schedules/${String(id)}/run-now`, {}),
+        api.post<{ id: string; status: string; emailed?: boolean; notEmailed?: string | null }>(
+          `/v1/report-schedules/${String(id)}/run-now`,
+          {},
+        ),
         new Promise<void>((resolve) => setTimeout(resolve, 1000)),
       ]);
       return response;
@@ -180,10 +193,22 @@ export function SchedulesTab(): React.JSX.Element {
     onMutate: (id) => {
       setRunningId(id);
     },
-    onSuccess: () => {
+    onSuccess: ({ emailed, notEmailed }) => {
       void queryClient.invalidateQueries({ queryKey: ['reports'] });
       void queryClient.invalidateQueries({ queryKey: ['audit', 'report_schedule'] });
-      toast({ title: t('reports.runNowQueued'), variant: 'success' });
+      const reason =
+        notEmailed == null || notEmailed === 'no_recipients'
+          ? t('reports.notEmailed.noRecipients')
+          : notEmailed === 'no_mail_server'
+            ? t('reports.notEmailed.noMailServer')
+            : /^(no_creator|creator_missing|creator_inactive)$/.test(notEmailed)
+              ? t('reports.notEmailed.creatorGone')
+              : t('reports.notEmailed.creatorRights');
+      toast({
+        title: t('reports.runNowQueued'),
+        description: emailed === true ? t('reports.runNowEmailed') : reason,
+        variant: emailed === true || notEmailed === 'no_recipients' ? 'success' : 'warning',
+      });
     },
     onError: () => {
       toast({ title: t('reports.runNowFailed'), variant: 'destructive' });
@@ -203,7 +228,7 @@ export function SchedulesTab(): React.JSX.Element {
     setRecipientEmails('');
     setDateFrom('');
     setDateTo('');
-    setReportPeriod('custom');
+    setReportPeriod(periodOfFrequency(FREQUENCIES[0]));
     setFinanceFilters({});
     setStationFilters({});
     setHasSubmitted(false);
@@ -247,6 +272,9 @@ export function SchedulesTab(): React.JSX.Element {
     }
     if (recipientEmails.trim() === '') {
       errors.recipientEmails = t('validation.required');
+    }
+    if (reportPeriod === 'custom' && dateFrom !== '' && dateTo !== '' && dateFrom > dateTo) {
+      errors.dateRange = t('reports.dateRangeReversed');
     }
     return errors;
   }
@@ -341,6 +369,7 @@ export function SchedulesTab(): React.JSX.Element {
                       <Button
                         variant="outline"
                         size="sm"
+                        disabled={toggleMutation.isPending}
                         onClick={() => {
                           toggleMutation.mutate({
                             id: schedule.id,
@@ -348,7 +377,7 @@ export function SchedulesTab(): React.JSX.Element {
                           });
                         }}
                       >
-                        {schedule.isEnabled ? t('reports.disabled') : t('reports.enabled')}
+                        {schedule.isEnabled ? t('reports.disable') : t('reports.enable')}
                       </Button>
                       <Button
                         variant="outline"
@@ -398,6 +427,12 @@ export function SchedulesTab(): React.JSX.Element {
                   <div>
                     <span className="text-muted-foreground">{t('reports.frequency')}</span>
                     <p>{t(`reports.frequencies.${schedule.frequency}`, schedule.frequency)}</p>
+                    {schedule.frequency === 'weekly' && schedule.dayOfWeek != null && (
+                      <p>{t(`reports.days.${DAY_KEYS[schedule.dayOfWeek] ?? 'sunday'}`)}</p>
+                    )}
+                    {schedule.frequency === 'monthly' && schedule.dayOfMonth != null && (
+                      <p>{t('reports.onDayOfMonth', { day: schedule.dayOfMonth })}</p>
+                    )}
                   </div>
                   <div>
                     <span className="text-muted-foreground">{t('reports.reportPeriod')}</span>
@@ -406,6 +441,22 @@ export function SchedulesTab(): React.JSX.Element {
                   <div>
                     <span className="text-muted-foreground">{t('reports.recipientEmails')}</span>
                     <p>{schedule.recipientEmails.join(', ')}</p>
+                  </div>
+                  <div>
+                    <span className="text-muted-foreground">{t('reports.nextRun')}</span>
+                    <p>
+                      {schedule.isEnabled && schedule.nextRunAt != null
+                        ? formatDateTime(schedule.nextRunAt, timezone)
+                        : t('reports.noNextRun')}
+                    </p>
+                  </div>
+                  <div>
+                    <span className="text-muted-foreground">{t('reports.lastRun')}</span>
+                    <p>
+                      {schedule.lastRunAt != null
+                        ? formatDateTime(schedule.lastRunAt, timezone)
+                        : t('reports.neverRun')}
+                    </p>
                   </div>
                   <div>
                     <span className="text-muted-foreground">{t('reports.created')}</span>
@@ -491,6 +542,13 @@ export function SchedulesTab(): React.JSX.Element {
                     id="schedule-frequency"
                     value={frequency}
                     onChange={(e) => {
+                      // A period the user did not pick follows the frequency.
+                      if (
+                        editingSchedule == null &&
+                        reportPeriod === periodOfFrequency(frequency)
+                      ) {
+                        setReportPeriod(periodOfFrequency(e.target.value));
+                      }
                       setFrequency(e.target.value);
                     }}
                   >
@@ -557,7 +615,12 @@ export function SchedulesTab(): React.JSX.Element {
               />
 
               {reportPeriod === 'custom' && (
-                <FormField id="field-reports-date-range" label={t('reports.dateRange')} as="group">
+                <FormField
+                  id="field-reports-date-range"
+                  label={t('reports.dateRange')}
+                  as="group"
+                  error={hasSubmitted && scheduleErrors.dateRange}
+                >
                   <DateRangeControl
                     fullWidth
                     from={dateFrom}
@@ -566,6 +629,9 @@ export function SchedulesTab(): React.JSX.Element {
                     onToChange={setDateTo}
                   />
                 </FormField>
+              )}
+              {reportPeriod === 'custom' && (
+                <p className="text-sm text-muted-foreground">{t('reports.fixedDatesNote')}</p>
               )}
 
               <FormField

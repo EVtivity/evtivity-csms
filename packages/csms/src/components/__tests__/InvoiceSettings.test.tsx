@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -16,7 +16,8 @@ vi.mock('@/components/invoice-template/InvoicePreviewButton', () => ({
 }));
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
-  api: { put: putMock },
+  // A save reads the stored settings first.
+  api: { put: putMock, get: () => Promise.resolve(undefined) },
 }));
 
 import { ApiError } from '@/lib/api';
@@ -98,6 +99,7 @@ describe('InvoiceSettings', () => {
     // The mocked t has no translation for the code, so the API message shows.
     putMock.mockRejectedValue(new ApiError(400, { error: 'Bad terms', code: 'VALIDATION_ERROR' }));
     renderSettings({ 'invoice.paymentTermsDays': 30 });
+    fireEvent.change(daysInput(), { target: { value: '14' } });
     save();
     expect(await screen.findByText('Bad terms')).toBeTruthy();
   });
@@ -120,7 +122,8 @@ describe('InvoiceSettings', () => {
         value: 28,
       });
     });
-    expect(putMock).toHaveBeenCalledWith('/v1/settings/invoice.paymentTermsDays', { value: 30 });
+    // Only what changed is written.
+    expect(putMock).toHaveBeenCalledTimes(1);
   });
 
   it.each(['0', '29', '2.5', ''])('refuses run day %j without saving', (value) => {
@@ -134,6 +137,7 @@ describe('InvoiceSettings', () => {
   it('falls back to the save failed text for a network error', async () => {
     putMock.mockRejectedValue(new TypeError('Failed to fetch'));
     renderSettings({ 'invoice.paymentTermsDays': 30 });
+    fireEvent.change(daysInput(), { target: { value: '14' } });
     save();
     expect(await screen.findByText('settings.invoiceSettingsSaveFailed')).toBeTruthy();
   });

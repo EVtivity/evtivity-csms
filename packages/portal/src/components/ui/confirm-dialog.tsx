@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { Button } from './button';
@@ -77,7 +77,11 @@ export function ConfirmDialog({
           variant={variant}
           disabled={isPending}
           className="relative"
-          {...(asForm ? {} : { onClick: confirm })}
+          onClick={(e) => {
+            // The second click of a double click comes before `isPending` disables the button.
+            if (e.detail > 1) e.preventDefault();
+            else if (!asForm) confirm();
+          }}
         >
           <ButtonPendingLabel pending={isPending}>{confirmLabel}</ButtonPendingLabel>
         </Button>

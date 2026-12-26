@@ -1,6 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import type { CsmsStopReason } from '@evtivity/lib/session-end-reason';
 import { eq, sql } from 'drizzle-orm';
 import { createLogger } from '@evtivity/lib';
 import { db } from '../config.js';
@@ -117,11 +118,11 @@ export async function remoteStartTimeoutDelayMs(station: {
 }
 
 /** Stopped reason of a start closed because no EV was connected in time. */
-export const EV_CONNECT_TIMEOUT_REASON = 'EVConnectTimeout';
+export const EV_CONNECT_TIMEOUT_REASON = 'EVConnectTimeout' satisfies CsmsStopReason;
 /** Stopped reason of a portal start the station did not answer. */
-export const REMOTE_START_TIMEOUT_REASON = 'RemoteStartTimeout';
+export const REMOTE_START_TIMEOUT_REASON = 'RemoteStartTimeout' satisfies CsmsStopReason;
 /** Stopped reason of a portal start the station rejected. */
-export const REMOTE_START_REJECTED_REASON = 'RemoteStartRejected';
+export const REMOTE_START_REJECTED_REASON = 'RemoteStartRejected' satisfies CsmsStopReason;
 
 export type UnstartedSessionOutcome =
   /** This call failed the session: it was active and no transaction was reported. */
@@ -152,7 +153,7 @@ export interface UnstartedSession {
  */
 export async function failUnstartedRemoteSession(
   sessionId: string,
-  stoppedReason: string = EV_CONNECT_TIMEOUT_REASON,
+  stoppedReason: CsmsStopReason = EV_CONNECT_TIMEOUT_REASON,
 ): Promise<UnstartedSessionOutcome> {
   const [failed] = await db.execute<SessionRow>(sql`
     UPDATE charging_sessions cs

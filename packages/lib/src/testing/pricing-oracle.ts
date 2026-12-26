@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
@@ -16,7 +16,7 @@
  *   fee (first segment only), idle fee (billable idle minutes), reservation
  *   holding fee (holding minutes times the first segment's fee).
  * - Idle grace: the first N idle minutes of the session are free, whatever
- *   the segment split (owner decision 2026-10-09). The grace is consumed from
+ *   the segment split. The grace is consumed from
  *   the first segment forward.
  * - Tax is rounded once per tax rate over the summed amounts at that rate
  *   (the holding fee at the first segment's rate). Net basis: tax is the net
@@ -591,22 +591,22 @@ export function timelineSegments(input: OracleTimelineInput): OracleSegmentInput
 
 /** The cost of a session from its timeline: tariff periods, meter readings, idle periods, reservation. */
 export function priceTimeline(input: OracleTimelineInput): OracleResult {
+  // Whole minutes to the nearest, at least one: the count of the no-show fee.
   const holdingMs =
-    input.reservationStartedAt != null
-      ? Math.max(0, input.startedAt - input.reservationStartedAt)
-      : 0;
+    input.reservationStartedAt != null ? input.startedAt - input.reservationStartedAt : 0;
+  const holdingMinutes = holdingMs <= 0 ? 0 : Math.max(1, Math.round(holdingMs / 60_000));
   return priceSegments({
     basis: input.basis,
     graceMinutes: input.graceMinutes,
-    reservationHoldingMinutes: Math.ceil(holdingMs / 60_000),
+    reservationHoldingMinutes: holdingMinutes,
     segments: timelineSegments(input),
     ceilingCents: input.ceilingCents ?? null,
   });
 }
 
 // ---------------------------------------------------------------------------
-// Tariff choice by charging kind and site (owner decisions 2026-11-13, D-A,
-// D-E). Restated here without the resolver: the tariffs whose scope applies
+// Tariff choice by charging kind and site.
+// Restated here without the resolver: the tariffs whose scope applies
 // and whose restrictions match form a set; the highest priority level wins,
 // then the highest energy threshold, and inside that level the tariff that is
 // at least as specific as every other one on both axes (AC or DC over Both,

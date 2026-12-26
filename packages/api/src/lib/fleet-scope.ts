@@ -1,9 +1,9 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { SQL } from 'drizzle-orm';
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, or, sql } from 'drizzle-orm';
 import { chargingSessions, db, roles, userFleetAssignments, users } from '@evtivity/database';
 import type { UserAccessScope } from '@evtivity/lib/user-access-scope';
 import { FINANCE_ROLE_NAME } from '@evtivity/lib/user-access-scope';
@@ -124,5 +124,25 @@ export function fleetPaidSessionCondition(fleetIds: readonly string[]): SQL {
     eq(chargingSessions.billingMode, 'account'),
     inArray(chargingSessions.billingFleetId, [...fleetIds]),
     eq(chargingSessions.memberBilled, false),
+  ) as SQL;
+}
+
+/**
+ * The sessions of the given fleets (or of every fleet) for an operator, the one rule of the
+ * fleet page, its metrics and the Dashboard: the sessions of a member from the time the driver
+ * joined the fleet, every session billed to the fleet's account (kept after a member left, as
+ * the fleet invoices do), and the sessions of the fleet's RFID cards.
+ */
+export function operatorFleetSessionCondition(fleetIds: readonly string[] | 'all'): SQL {
+  if (fleetIds !== 'all' && fleetIds.length === 0) return sql`false`;
+  const ofFleets = (column: SQL): SQL =>
+    fleetIds === 'all' ? sql`${column} IS NOT NULL` : sql`${column} IN ${fleetIds}`;
+  return or(
+    sql`EXISTS (SELECT 1 FROM fleet_drivers fm
+      WHERE fm.driver_id = ${chargingSessions.driverId}
+        AND ${ofFleets(sql`fm.fleet_id`)}
+        AND ${chargingSessions.startedAt} >= fm.created_at)`,
+    ofFleets(sql`${chargingSessions.billingFleetId}`),
+    sql`${chargingSessions.tokenId} IN (SELECT id FROM driver_tokens WHERE ${ofFleets(sql`fleet_id`)})`,
   ) as SQL;
 }

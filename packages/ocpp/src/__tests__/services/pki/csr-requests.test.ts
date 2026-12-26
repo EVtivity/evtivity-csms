@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import 'reflect-metadata';
@@ -8,8 +8,9 @@ import * as x509 from '@peculiar/x509';
 
 const clientMock = vi.fn();
 
+const client = (...args: unknown[]): unknown => clientMock(...args);
 vi.mock('@evtivity/database', () => ({
-  client: (...args: unknown[]) => clientMock(...args) as unknown,
+  client: Object.assign(client, { begin: (run: (tx: typeof client) => unknown) => run(client) }),
 }));
 
 const { isValidCsr, markCsrFailed, recordCsrRequest } =
@@ -56,18 +57,26 @@ describe('isValidCsr', () => {
 });
 
 describe('recordCsrRequest', () => {
-  it('inserts a pending row with the station and requestId and returns its id', async () => {
+  const request = { stationDbId: 'sta_1', csr: 'pem', certificateType: 'V2GCertificate' as const };
+  const call = (i: number): { text: string; values: unknown[] } => {
+    const [strings, ...values] = clientMock.mock.calls[i] as [string[], ...unknown[]];
+    return { text: strings.join('?'), values };
+  };
+
+  it('ends the older open requests of the type and stores the new one as pending', async () => {
+    clientMock.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
     clientMock.mockResolvedValueOnce([{ id: 8 }]);
-    const id = await recordCsrRequest({
-      stationDbId: 'sta_1',
-      csr: 'pem',
-      certificateType: 'V2GCertificate',
-      requestId: 4,
-    });
-    expect(id).toBe(8);
-    const [strings, ...values] = clientMock.mock.calls[0] as [string[], ...unknown[]];
-    expect(strings.join('?')).toContain("'pending'");
-    expect(values).toEqual(['pem', 'V2GCertificate', 'sta_1', 4]);
+    expect(await recordCsrRequest({ ...request, requestId: 4 })).toBe(8);
+    expect(call(1).text).toContain("SET status = 'expired'");
+    expect(call(1).values).toEqual(['sta_1', 'V2GCertificate']);
+    expect(call(2).text).toContain("'pending'");
+    expect(call(2).values).toEqual(['pem', 'V2GCertificate', 'sta_1', 4]);
+  });
+
+  it('keeps the open row of a request the station repeats', async () => {
+    clientMock.mockResolvedValueOnce([{ id: 7 }]);
+    expect(await recordCsrRequest({ ...request, requestId: 5 })).toBe(7);
+    expect(clientMock).toHaveBeenCalledTimes(1);
   });
 });
 

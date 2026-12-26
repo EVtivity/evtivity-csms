@@ -30,7 +30,7 @@ check() {
 
 NAMES=(jwt_secret settings_encryption_key redis_admin_password redis_api_password
   redis_ocpp_password redis_ocpi_password redis_worker_password redis_css_password
-  minio_root_password)
+  minio_root_password postgres_password)
 
 setup() { # <secrets dir> <pgdata dir> [VAR=value...] (a clean environment plus these)
   local d="$1" p="$2"
@@ -61,12 +61,12 @@ check "no temporary file left" 0 "$(find "$s" -name '.tmp-*' | wc -l | tr -d ' '
 grant_list() { ls -A "$s/grants/$1" | sort | tr '\n' ' '; }
 want_of() {
   case "$1" in
-    api) echo 'jwt_secret redis_api_password settings_encryption_key ' ;;
-    ocpp) echo 'redis_ocpp_password settings_encryption_key ' ;;
-    ocpi) echo 'redis_ocpi_password settings_encryption_key ' ;;
-    worker) echo 'redis_worker_password settings_encryption_key ' ;;
-    simulator) echo 'redis_css_password ' ;;
-    migrate) echo 'settings_encryption_key ' ;;
+    api) echo 'jwt_secret postgres_password redis_api_password settings_encryption_key ' ;;
+    ocpp) echo 'postgres_password redis_ocpp_password settings_encryption_key ' ;;
+    ocpi) echo 'postgres_password redis_ocpi_password settings_encryption_key ' ;;
+    worker) echo 'postgres_password redis_worker_password settings_encryption_key ' ;;
+    simulator) echo 'postgres_password redis_css_password ' ;;
+    migrate) echo 'postgres_password settings_encryption_key ' ;;
     redis) echo 'redis_admin_password redis_api_password redis_css_password redis_ocpi_password redis_ocpp_password redis_worker_password ' ;;
     minio) echo 'minio_root_password ' ;;
   esac
@@ -86,7 +86,7 @@ cp "$s/store/jwt_secret" "$s/grants/simulator/jwt_secret"
 setup "$s" "$pg" > /dev/null 2>&1
 check "a file outside the grant is removed" "$(want_of simulator)" "$(grant_list simulator)"
 distinct="$(for n in "${NAMES[@]}"; do cat "$s/store/$n"; echo; done | sort -u | wc -l | tr -d ' ')"
-check "every secret is unique" 9 "$distinct"
+check "every secret is unique" 10 "$distinct"
 
 # AUTH-I4: the MinIO client (no shell) gets only a derived config.json whose alias carries the
 # stored root password, and the certs directories it would otherwise create.
@@ -147,7 +147,7 @@ for layout in subfolder other; do
   check "database volume with data ($layout) and no settings key refused" 1 "$status"
 done
 
-# Values set in .env are stored on the first start (owner decision A): the database with its
+# Values set in .env are stored on the first start: the database with its
 # .env key is fine, and deleting .env later changes nothing.
 s="$work/s4"
 set +e
@@ -232,6 +232,191 @@ check "concurrent first starts succeed" "0 0" "$ra $rb"
 for n in "${NAMES[@]}"; do
   check "concurrent $n valid" yes "$(is_hex64 "$(cat "$s/store/$n")")"
 done
+
+# --- setup.mjs: the database password -----------------------------------------------
+
+db() { cat "$1/store/postgres_password"; }
+has() { if [ -e "$1" ]; then echo yes; else echo no; fi; }
+others() { tr '\n' ' ' < "$1/grants/worker/postgres_password_others"; }
+dbpw() { # <secrets dir> <action>: the part of scripts/compose-secrets-env.sh
+  env -i PATH="$PATH" SECRETS_DIR="$1" DATABASE_SECRET_DIR="$work/dbs" node "$SETUP" database-password "$2"
+}
+KEY=env-settings-key-0123456789abcdef0123
+
+# A new installation: random, or POSTGRES_PASSWORD, also when it is set after a first try.
+s="$work/db-new"
+mkdir -p "$work/dbs"
+out="$(setup "$s" "$pg" DATABASE_SECRET_DIR="$work/dbs" 2>&1)"
+first="$(db "$s")"
+check "new database: random password" yes "$(is_hex64 "$first")"
+check "new database: the output holds no password" no "$([[ "$out" == *"$first"* ]] && echo yes || echo no)"
+check "new database: Postgres gets a copy" "$first 400" "$(cat "$work/dbs/postgres_password") $(mode_of "$work/dbs/postgres_password")"
+setup "$s" "$pg" DATABASE_SECRET_DIR="$work/dbs" POSTGRES_PASSWORD=own-database-password > /dev/null 2>&1
+check "new database: POSTGRES_PASSWORD counts until Postgres made the database" "own-database-password own-database-password" "$(db "$s") $(cat "$work/dbs/postgres_password")"
+# The volume may be unused (an own data folder), so no earlier value is lost.
+setup "$s" "$pg" POSTGRES_PASSWORD=third-password > /dev/null 2>&1
+check "new database: every earlier value stays a candidate" "$first own-database-password " "$(others "$s")"
+set +e
+setup "$work/db-bad" "$pg" "POSTGRES_PASSWORD=has a space" > /dev/null 2>&1
+status=$?
+set -e
+check "new database, POSTGRES_PASSWORD with a space: refused" 1 "$status"
+
+# An existing installation without a stored password: the fixed password stays.
+s="$work/db-old"
+setup "$s" "$pgfull" SETTINGS_ENCRYPTION_KEY="$KEY" > /dev/null 2>&1
+check "existing database: the fixed password is stored" evtivity "$(db "$s")"
+check "existing database: it reaches the api" evtivity "$(cat "$s/grants/api/postgres_password")"
+setup "$s" "$pgfull" > /dev/null 2>&1
+check "existing database: a second start keeps it" evtivity "$(db "$s")"
+
+# An existing database and another POSTGRES_PASSWORD: never replaced, kept beside it, said aloud.
+set +e
+out="$(setup "$s" "$pgfull" POSTGRES_PASSWORD=another-database-password 2>&1)"
+status=$?
+set -e
+check "existing database, other POSTGRES_PASSWORD: starts" 0 "$status"
+check "existing database, other POSTGRES_PASSWORD: the stored one stays" evtivity "$(db "$s")"
+check "existing database, other POSTGRES_PASSWORD: the services get both" "another-database-password " "$(others "$s")"
+check "existing database, other POSTGRES_PASSWORD: names the command" yes \
+  "$([[ "$out" == *POSTGRES_PASSWORD*--new-database-password* && "$out" != *another-database* ]] && echo yes || echo no)"
+setup "$s" "$pgfull" POSTGRES_PASSWORD=another-database-password > /dev/null 2>&1
+setup "$s" "$pgfull" > /dev/null 2>&1
+check "POSTGRES_PASSWORD removed: it stays a candidate, once" "another-database-password " "$(others "$s")"
+# A value that was in .env all along and cannot be a password never stops an existing stack.
+setup "$s" "$pgfull" "POSTGRES_PASSWORD=has a space" > /dev/null 2>&1
+check "existing database, POSTGRES_PASSWORD with a space: starts" 0 $?
+
+# The password change: both passwords are granted from `begin` on, `store` ends it.
+s="$work/db-change"
+setup "$s" "$pg" > /dev/null 2>&1
+first="$(db "$s")"
+out="$(dbpw "$s" begin < /dev/null 2>&1)"
+next="$(cat "$s/store/postgres_password_next")"
+check "begin: a random new password" yes "$(is_hex64 "$next")"
+check "begin: prints nothing" "" "$out"
+for data in "$pg" "$pgfull"; do
+  setup "$s" "$data" > /dev/null 2>&1
+  check "begin, then a start: the services get both" "$first $next" "$(cat "$s/grants/api/postgres_password") $(cat "$s/grants/api/postgres_password_next")"
+done
+printf '%s' "own'password" | dbpw "$s" begin
+check "begin: an own password" "own'password" "$(cat "$s/store/postgres_password_next")"
+printf '%s' "$next" | dbpw "$s" store
+check "store: stored, granted alone, copied for Postgres" "$next $next no no $next" \
+  "$(db "$s") $(cat "$s/grants/api/postgres_password") $(has "$s/grants/api/postgres_password_next") $(has "$s/store/postgres_password_next") $(cat "$work/dbs/postgres_password")"
+check "store: mode is 400" 400 "$(mode_of "$s/store/postgres_password")"
+set +e
+printf '%s' 'has a space' | dbpw "$s" begin > /dev/null 2>&1
+status=$?
+dbpw "$s" store < /dev/null > /dev/null 2>&1
+none=$?
+set -e
+check "begin refuses a password with a space" "1 no" "$status $(has "$s/store/postgres_password_next")"
+check "store refuses an empty password" "1 $next" "$none $(db "$s")"
+
+# --- database-url.mjs through load.sh, with a driver that accepts one password ---------
+
+mkdir -p "$work/app/node_modules/postgres"
+# FAKE_DOWN: how many connections fail before the database answers. FAKE_HOST: where it answers.
+cat > "$work/app/node_modules/postgres/index.js" << 'JS'
+const fs = require('node:fs');
+let down = Number(process.env.FAKE_DOWN || 0);
+// A service that waits forever fails the test instead of holding it up.
+setTimeout(() => process.exit(9), 15_000).unref();
+const fail = (code) => Promise.reject(Object.assign(new Error(), { code }));
+module.exports = (url, options) => {
+  // As the driver: the options win over the URL. FAKE_TLS: the server wants sslmode=require.
+  const u = url === '' ? null : new URL(url);
+  const { host, password } = { host: u?.hostname, password: decodeURIComponent(u?.password ?? ''), ...options };
+  if (process.env.FAKE_TLS && u?.searchParams.get('sslmode') !== 'require') {
+    return Object.assign(() => fail('28000'), { end: () => Promise.resolve() });
+  }
+  const sql = () => {
+    if (host !== (process.env.FAKE_HOST || 'postgres')) return fail('ECONNREFUSED');
+    if (down-- > 0) return fail('57P03');
+    if (password === process.env.FAKE_PASSWORD) return Promise.resolve([]);
+    // A change of the password that ends right after the first round.
+    if (process.env.FAKE_CHANGE) fs.writeFileSync(process.env.FAKE_CHANGE, process.env.FAKE_PASSWORD);
+    return fail('28P01');
+  };
+  sql.end = () => Promise.resolve();
+  return sql;
+};
+JS
+url() { # <database password> [VAR=value...]
+  local password="$1"
+  shift
+  (cd "$work/app" && env -i PATH="$PATH" COMPOSE_SECRETS_DIR="$s" COMPOSE_DATABASE_HOST=postgres \
+    FAKE_PASSWORD="$password" "$@" sh "$LOAD" sh -c 'printf %s "$DATABASE_URL"')
+}
+at() { echo "postgres://evtivity:$1@postgres:5432/evtivity"; }
+s="$work/grant"
+mkdir -p "$s"
+# secrets-setup did not run yet (docker-restart.sh of an earlier version, up --no-deps).
+check "nothing stored yet: the fixed password" "$(at evtivity)" "$(url evtivity 2> "$work/err")"
+check "nothing stored yet: nothing to store" 0 "$(grep -c 'to store it' "$work/err")"
+printf '%s' "st/red@'1" > "$s/postgres_password"
+check "DATABASE_URL has the stored password, encoded" "$(at "st%2Fred%40'1")" "$(url "st/red@'1" 2> "$work/err")"
+check "the stored password opens: nothing to say" "" "$(cat "$work/err")"
+printf '%s' next-one > "$s/postgres_password_next"
+printf '%s\n' other-one other-two > "$s/postgres_password_others"
+for p in next-one other-one other-two evtivity; do
+  check "the database opens with $p: the service starts with it" "$(at "$p")" "$(url "$p" 2> "$work/err")"
+  if [ "$p" = next-one ]; then
+    check "a running change: the command only after an interruption" 1 "$(grep -c 'is running.*Only if the change was interrupted' "$work/err")"
+  fi
+  check "$p: names the command, not the password" yes \
+    "$(grep -q 'scripts/compose-secrets-env.sh' "$work/err" && ! grep -qE '(next|other)-(one|two)' "$work/err" && echo yes || echo no)"
+done
+check "the fixed password warns" 1 "$(grep -c 'published value' "$work/err")"
+# A database that answers late: no password is used that it did not accept.
+check "late database: waits for it and takes the right password" "$(at evtivity)" "$(url evtivity FAKE_DOWN=3 2> "$work/err")"
+check "late database: says what it waits for, once" 1 "$(grep -c 'waiting for the database' "$work/err")"
+check "a change that ends between two reads" "$(at fresh)" "$(url fresh FAKE_CHANGE="$s/postgres_password_next" 2> /dev/null)"
+set +e
+out="$(url lost-password 2>&1)"
+status=$?
+set -e
+check "no password opens the database: refused" 1 "$status"
+check "no password opens the database: one line with the command" "1 yes" \
+  "$(printf '%s\n' "$out" | wc -l | tr -d ' ') $([[ "$out" == *"does not open the database"*--new-database-password* ]] && echo yes || echo no)"
+# An override with a DATABASE_URL: another database is kept, the localhost URL of an env_file is
+# for processes on the host.
+for own in postgres://own@db/x 'postgres://a:p@localhost@db.example.com:5432/x' postgres://a:b@localhost.example.com/x; do
+  check "own DATABASE_URL kept: $own" "$own" "$(url x DATABASE_URL="$own" 2>&1)"
+done
+for h in localhost:5433 127.0.0.1:5433 '[::1]:5433' localhost; do
+  check "DATABASE_URL of the host ignored: $h" "$(at evtivity)" "$(url evtivity DATABASE_URL="postgres://evtivity:evtivity@$h/evtivity" 2> /dev/null)"
+done
+check "host networking: a localhost URL that opens is kept" postgres://evtivity:e%40@localhost:5433/evtivity \
+  "$(url e@ FAKE_HOST=localhost DATABASE_URL=postgres://evtivity:e%40@localhost:5433/evtivity 2>&1)"
+check "host networking: the options of the URL count" 'postgres://evtivity:e@localhost:5433/evtivity?sslmode=require' \
+  "$(url e FAKE_HOST=localhost FAKE_TLS=1 DATABASE_URL='postgres://evtivity:e@localhost:5433/evtivity?sslmode=require' 2>&1)"
+# The wait of migrate ends; its message names both addresses, no password.
+set +e
+out="$(url x FAKE_HOST=none COMPOSE_DATABASE_WAIT_SECONDS=1 DATABASE_URL='postgres://evtivity:secret@localhost:5433/evtivity?a=b' 2>&1)"
+status=$?
+set -e
+check "a wait with an end: refused" 1 "$status"
+check "a wait with an end: both addresses and errors, no password" "yes yes no" \
+  "$([[ "$out" == *"none answers at postgres (ECONNREFUSED), nor at localhost:5433 (ECONNREFUSED)"* ]] && echo yes || echo no) $([[ "$out" == *"for 1 seconds: see docker compose logs postgres"* ]] && echo yes || echo no) $([[ "$out" == *secret* ]] && echo yes || echo no)"
+# docker stop reaches a waiting service: the shell is process 1 there.
+(cd "$work/app" && exec env -i PATH="$PATH" TMPDIR="$work" COMPOSE_SECRETS_DIR="$s" COMPOSE_DATABASE_HOST=postgres FAKE_HOST=none \
+  sh "$LOAD" sh -c 'echo started' > "$work/stopped" 2>&1) &
+waiting=$!
+until grep -q 'waiting for the database' "$work/stopped" 2> /dev/null; do sleep 0.1; done
+SECONDS=0
+kill -TERM "$waiting"
+status=0
+wait "$waiting" || status=$?
+check "docker stop ends a waiting service at once" "143 yes" "$status $([ "$SECONDS" -le 2 ] && echo yes || echo no)"
+check "a stopped service leaves no process and starts nothing" "0 0" "$(pgrep -f "$ROOT/docker/compose-secrets/database-url.mjs" | wc -l | tr -d ' ') $(grep -c started "$work/stopped")"
+printf '%s\n' evtivity > "$s/postgres_password"
+set +e
+url evtivity > /dev/null 2>&1
+status=$?
+set -e
+check "a corrupted stored password: refused" 1 "$status"
 
 # --- load.sh -------------------------------------------------------------------
 
@@ -384,7 +569,8 @@ render() { # <output> [VAR=value...]
 render "$work/config.json"
 check "docker compose config renders with no .env" 0 $?
 render "$work/config-env.json" JWT_SECRET=env-jwt-value-0123456789abcdef0123456789 \
-  SETTINGS_ENCRYPTION_KEY=env-settings-value-0123456789abcdef01 REDIS_OCPP_PASSWORD=env-ocpp-password
+  SETTINGS_ENCRYPTION_KEY=env-settings-value-0123456789abcdef01 REDIS_OCPP_PASSWORD=env-ocpp-password \
+  POSTGRES_PASSWORD=env-database-password
 
 node - "$ROOT" "$work/config.json" "$work/config-env.json" <<'EOF'
 const fs = require('node:fs');
@@ -442,12 +628,18 @@ for (const [svc, [secrets, redisUser]] of Object.entries(consumers)) {
   check(`${svc} waits for secrets-setup`, waitsForSetup(def));
   check(`${svc} mounts only its own grants directory, read-only`, mountsOnlyGrant(def, svc));
   // Its grant is exactly what it reads: no secret outside its list.
-  const needs = [...secrets.map((n) => n.toLowerCase()), ...(redisUser ? [`redis_${redisUser}_password`] : [])];
+  const needs = ['postgres_password', 'postgres_password_next', 'postgres_password_others', ...secrets.map((n) => n.toLowerCase()), ...(redisUser ? [`redis_${redisUser}_password`] : [])];
   check(`${svc} grant equals its secrets`, [...(GRANTS[svc] ?? [])].sort().join(' ') === needs.sort().join(' '));
   const env = def.environment ?? {};
   check(`${svc} COMPOSE_SECRETS`, (env.COMPOSE_SECRETS ?? '').split(' ').filter(Boolean).sort().join(' ') === [...secrets].sort().join(' '));
   for (const name of secrets) check(`${svc} ${name} is empty without .env`, env[name] === '');
   check(`${svc} has no REDIS_URL of its own`, env.REDIS_URL === undefined);
+  // The password comes from the grant (database-url.mjs), never from the file: it would show in
+  // docker inspect.
+  check(`${svc} has no DATABASE_URL of its own`, env.DATABASE_URL === undefined);
+  check(`${svc} builds DATABASE_URL from the grant`, env.COMPOSE_DATABASE_HOST === 'postgres');
+  // `docker compose up` waits for migrate only.
+  check(`${svc} waits for the database ${svc === 'migrate' ? '10 minutes' : 'without an end'}`, env.COMPOSE_DATABASE_WAIT_SECONDS === (svc === 'migrate' ? '600' : undefined));
   check(`${svc} Redis user`, (env.COMPOSE_REDIS_USER ?? null) === redisUser);
   if (redisUser) check(`${svc} Redis password empty without .env`, env.COMPOSE_REDIS_PASSWORD === '');
 }
@@ -479,6 +671,26 @@ check('redis healthcheck passes the password in REDISCLI_AUTH', health.includes(
 check('redis healthcheck has no --pass or -a', !/--pass\b|\s-a\s/.test(health));
 check('secrets-setup image pinned by digest', /@sha256:[0-9a-f]{64}$/.test(setup.image));
 check('postgres waits for secrets-setup', waitsForSetup(config.services.postgres));
+const pg = config.services.postgres;
+// A volume of its own, never a subpath: it exists when Postgres starts before secrets-setup ran.
+const pgSecret = (pg.volumes ?? []).find((v) => v.target === '/run/evtivity-secrets');
+check('postgres reads the volume with its password only', pgSecret?.type === 'volume' && pgSecret.source === 'database-secret' && pgSecret.read_only === true && !pgSecret.volume?.subpath);
+check('postgres mounts no secrets volume', secretMounts(pg).length === 0);
+for (const [svc, def] of Object.entries(config.services)) {
+  if (svc !== 'postgres' && svc !== 'secrets-setup') {
+    check(`${svc} does not mount the volume of Postgres`, !(def.volumes ?? []).some((v) => v.source === 'database-secret'));
+  }
+}
+check('secrets-setup writes the volume of Postgres', (setup.volumes ?? []).some((v) => v.source === 'database-secret' && v.target === '/database-secret' && !v.read_only));
+check('postgres reads its password from the grant', pg.entrypoint.join(' ').includes('cat /run/evtivity-secrets/postgres_password'));
+// The guard of the fixed password: no service but secrets-setup (which stores a value of .env)
+// carries a database password.
+for (const [svc, def] of Object.entries(config.services)) {
+  if (svc === 'secrets-setup') continue;
+  const env = def.environment ?? {};
+  check(`${svc} has no database password in its environment`, !('POSTGRES_PASSWORD' in env) && !('PGPASSWORD' in env));
+  check(`${svc} has no database URL with a password`, !/postgres(ql)?:\/\/[^"\s]*:[^"\s]*@/.test(JSON.stringify(def)));
+}
 check('redis waits for secrets-setup', waitsForSetup(config.services.redis));
 check('redis mounts only its own grants directory, read-only', mountsOnlyGrant(config.services.redis, 'redis'));
 check(
@@ -498,8 +710,8 @@ check('every grant has a service', Object.keys(GRANTS).every((svc) => svc in con
 for (const u of ['ADMIN', 'API', 'OCPP', 'OCPI', 'WORKER', 'CSS']) {
   check(`redis REDIS_${u}_PASSWORD empty without .env`, config.services.redis.environment[`REDIS_${u}_PASSWORD`] === '');
 }
-// Owner decision A: secrets-setup gets every .env value to store it on the first start.
-const STORED = ['JWT_SECRET', 'SETTINGS_ENCRYPTION_KEY', 'MINIO_ROOT_PASSWORD', ...['ADMIN', 'API', 'OCPP', 'OCPI', 'WORKER', 'CSS'].map((u) => `REDIS_${u}_PASSWORD`)];
+// secrets-setup gets every .env value to store it on the first start.
+const STORED = ['POSTGRES_PASSWORD', 'JWT_SECRET', 'SETTINGS_ENCRYPTION_KEY', 'MINIO_ROOT_PASSWORD', ...['ADMIN', 'API', 'OCPP', 'OCPI', 'WORKER', 'CSS'].map((u) => `REDIS_${u}_PASSWORD`)];
 
 // AUTH-I4: MinIO reads its root password from its own grant, never a value in the file.
 const minio = config.services.minio;
@@ -537,6 +749,8 @@ check(
   withEnv.services['secrets-setup'].environment.SETTINGS_ENCRYPTION_KEY === 'env-settings-value-0123456789abcdef01',
 );
 check('.env Redis password reaches secrets-setup', withEnv.services['secrets-setup'].environment.REDIS_OCPP_PASSWORD === 'env-ocpp-password');
+check('.env database password reaches secrets-setup only', withEnv.services['secrets-setup'].environment.POSTGRES_PASSWORD === 'env-database-password' &&
+  JSON.stringify(withEnv.services).split('env-database-password').length === 2);
 check('.env Redis password reaches ocpp', withEnv.services.ocpp.environment.COMPOSE_REDIS_PASSWORD === 'env-ocpp-password');
 check('.env Redis password reaches redis', withEnv.services.redis.environment.REDIS_OCPP_PASSWORD === 'env-ocpp-password');
 for (const svc of ['api', 'ocpp', 'worker']) {

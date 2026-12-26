@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -17,6 +17,8 @@ import {
 import {
   sessionChargingPointColumns,
   sessionChargingPointShape,
+  sessionListStateColumns,
+  sessionListStateShape,
   sessionConnector,
   sessionConnectorJoin,
   sessionEvse,
@@ -186,7 +188,13 @@ const tokenSessionItem = z
     stationId: z.string().describe('Charging station ID'),
     stationName: z.string().nullable().describe('Station OCPP identifier, null if unavailable'),
     siteName: z.string().nullable().describe('Site name, null if station has no site'),
+    siteTimezone: z
+      .string()
+      .nullable()
+      .optional()
+      .describe('IANA time zone of the site; the times of this row are shown in it'),
     ...sessionChargingPointShape,
+    ...sessionListStateShape,
     driverId: z.string().nullable().describe('Driver ID, null for guest or free-vend sessions'),
     driverName: z
       .string()
@@ -297,6 +305,27 @@ const updateTokenBody = z
       path: ['expectedPrepaidBalanceCents'],
     },
   );
+
+const addPrepaidMoneyBody = z.object({
+  amountCents: z
+    .number()
+    .int()
+    .min(1)
+    .max(100_000_000)
+    .describe('Money to add, in cents of the company currency'),
+  requestId: z
+    .uuid()
+    .describe('A new UUID per submission; a retry sends the same one and adds nothing again'),
+});
+
+const prepaidBalanceResponse = z
+  .object({
+    prepaidBalanceCents: z
+      .number()
+      .int()
+      .describe('Balance after the change, in cents of the company currency'),
+  })
+  .loose();
 
 const bulkActiveBody = z.object({
   ids: z.array(ID_PARAMS.driverTokenId).min(1).max(500).describe('Token IDs to update'),
@@ -629,7 +658,9 @@ export function tokenRoutes(app: FastifyInstance): void {
             stationId: chargingSessions.stationId,
             stationName: chargingStations.stationId,
             siteName: sites.name,
+            siteTimezone: sites.timezone,
             ...sessionChargingPointColumns,
+            ...sessionListStateColumns,
             driverId: chargingSessions.driverId,
             // The driver name is personal data of the driver: drivers:read only.
             driverName: canReadDrivers
@@ -966,6 +997,62 @@ export function tokenRoutes(app: FastifyInstance): void {
           await reply
             .status(409)
             .send({ error: 'Token already registered', code: 'TOKEN_DUPLICATE' });
+          return;
+        }
+        throw err;
+      }
+    },
+  );
+
+  app.post(
+    '/tokens/:id/prepaid-money',
+    {
+      onRequest: [authorize('tokens:write')],
+      schema: {
+        tags: ['Tokens'],
+        summary: 'Add money to the prepaid balance of an RFID card',
+        description:
+          'Adds the amount to the stored balance, so a session debited at the same moment is not lost. The change is audited. Sending the same requestId with the same amount again adds nothing and answers the current balance; with another amount it answers 409 PREPAID_REQUEST_REUSED. A running session keeps the limit it started with. Answers 409 TOKEN_NOT_PREPAID for an RFID card without a prepaid balance.',
+        operationId: 'addTokenPrepaidMoney',
+        security: [{ bearerAuth: [] }],
+        params: zodSchema(tokenParams),
+        body: zodSchema(addPrepaidMoneyBody),
+        response: {
+          200: itemResponse(prepaidBalanceResponse),
+          404: errorWith('Token not found', [ERROR_CODES.TOKEN_NOT_FOUND]),
+          409: errorWith('The RFID card has no prepaid balance, or the request id is used', [
+            ERROR_CODES.TOKEN_NOT_PREPAID,
+            ERROR_CODES.PREPAID_REQUEST_REUSED,
+          ]),
+        },
+      },
+    },
+    async (request, reply) => {
+      const { id } = request.params as z.infer<typeof tokenParams>;
+      const body = request.body as z.infer<typeof addPrepaidMoneyBody>;
+      try {
+        const result = await tokenService.addPrepaidMoney(
+          id,
+          body,
+          tokenService.tokenActorOf(getAuditActor(request)),
+        );
+        if (result == null) {
+          await reply.status(404).send({ error: 'Token not found', code: 'TOKEN_NOT_FOUND' });
+          return;
+        }
+        return result;
+      } catch (err) {
+        if (err instanceof tokenService.PrepaidRequestReusedError) {
+          await reply.status(409).send({
+            error: 'This request id already added another amount',
+            code: 'PREPAID_REQUEST_REUSED',
+          });
+          return;
+        }
+        if (err instanceof tokenService.TokenNotPrepaidError) {
+          await reply
+            .status(409)
+            .send({ error: 'The RFID card has no prepaid balance', code: 'TOKEN_NOT_PREPAID' });
           return;
         }
         throw err;

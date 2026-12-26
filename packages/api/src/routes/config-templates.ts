@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance } from 'fastify';
@@ -20,6 +20,7 @@ import {
 } from '@evtivity/database';
 import { getAuditActor } from '../lib/audit-actor.js';
 import { zodSchema } from '../lib/zod-schema.js';
+import { ID_PARAMS } from '../lib/id-validation.js';
 import { paginationQuery } from '../lib/pagination.js';
 import {
   configTemplateListSort,
@@ -154,11 +155,16 @@ const matchingStationItem = z
 
 const configDriftItem = z
   .object({
+    templateId: z.string().describe('Template that sets the expected value'),
+    templateName: z.string().describe('Name of that template'),
     component: z.string().describe('OCPP component name'),
     variable: z.string().describe('OCPP variable name'),
     variableInstance: z.string().nullable().describe('Variable instance, null when none'),
     expectedValue: z.string().describe('Value the template expects for the variable'),
-    actualValue: z.string().nullable().describe('Value currently set on the station'),
+    actualValue: z
+      .string()
+      .nullable()
+      .describe('Value the CSMS last read from the station, null when never read'),
     hasDrift: z.boolean().describe('Whether the actual value differs from the expected value'),
   })
   .loose();
@@ -258,6 +264,14 @@ type TemplateVariable = z.infer<typeof templateVariableInput>;
  * instance) once. Returns the 400 body, or null when valid.
  */
 const templateListQuery = paginationQuery.extend(configTemplateListSort.query);
+
+const pushTemplateBody = z
+  .object({
+    stationId: ID_PARAMS.stationId
+      .optional()
+      .describe('Send the template to this station only. Absent: every station it targets'),
+  })
+  .nullish();
 
 const pushListQuery = paginationQuery.extend(configTemplatePushListSort.query);
 
@@ -905,10 +919,11 @@ export function configTemplateRoutes(app: FastifyInstance): void {
         tags: ['Fleet Operations'],
         summary: 'Push configuration template variables to matching stations via SetVariables',
         description:
-          'Resolves online stations matching the template target filter and dispatches SetVariables (OCPP 2.1) or ChangeConfiguration (OCPP 1.6) for every variable. Creates a config_template_pushes row plus one config_template_push_stations row per target. Per-variable results stream back asynchronously. Returns the pushId so the caller can poll progress. A template that names a station credential (BasicAuthPassword, AuthorizationKey) is refused with 400 STATION_CREDENTIALS_ROUTE_REQUIRED, and one saved before v0.1.48 that names a boot-owned variable (the heartbeat interval or a meter value setting) with 400 DATA_PLAN_SETTING_IN_TEMPLATE until those rows are removed.',
+          'Resolves online stations matching the template target filter and dispatches SetVariables (OCPP 2.1) or ChangeConfiguration (OCPP 1.6) for every variable. Creates a config_template_pushes row plus one config_template_push_stations row per target. Per-variable results stream back asynchronously. Returns the pushId so the caller can poll progress; it is empty when no online station matches. With stationId only that station gets the template, when the template targets it. A template that names a station credential (BasicAuthPassword, AuthorizationKey) is refused with 400 STATION_CREDENTIALS_ROUTE_REQUIRED, and one saved before v0.1.48 that names a boot-owned variable (the heartbeat interval or a meter value setting) with 400 DATA_PLAN_SETTING_IN_TEMPLATE until those rows are removed.',
         operationId: 'pushConfigTemplate',
         security: [{ bearerAuth: [] }],
         params: zodSchema(templateParams),
+        body: zodSchema(pushTemplateBody),
         response: {
           200: itemResponse(z.object({ success: z.boolean(), pushId: z.string() }).loose()),
           400: errorWith(
@@ -931,7 +946,7 @@ export function configTemplateRoutes(app: FastifyInstance): void {
       const accessibleSiteIds = await getUserSiteIds(userId);
       const template = await findScopedConfigTemplate(id, accessibleSiteIds);
       // A company-wide template reaches every site, so pushing it needs
-      // access to every site (owner decision 2026-10-09).
+      // access to every site.
       if (
         template == null ||
         isRestrictedCompanyWideWrite(accessibleSiteIds, template.targetFilter, template.stationId)
@@ -958,6 +973,9 @@ export function configTemplateRoutes(app: FastifyInstance): void {
         templateProtocolCondition(ocppVersion),
         ...templateTargetConditions(template),
       ];
+
+      const onlyStationId = (request.body as z.infer<typeof pushTemplateBody>)?.stationId;
+      if (onlyStationId != null) conditions.push(eq(chargingStations.id, onlyStationId));
 
       if (accessibleSiteIds != null && accessibleSiteIds.length === 0) {
         return { success: true, pushId: '' };
@@ -1314,6 +1332,8 @@ export function configTemplateRoutes(app: FastifyInstance): void {
           );
           if (hasConfigDrift(station.ocppProtocol, expected, actual)) {
             drifts.push({
+              templateId: template.id,
+              templateName: template.name,
               component: expected.component,
               variable: expected.variable,
               variableInstance: expected.variableInstance ?? null,

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -50,6 +50,34 @@ describe('TransactionBuffer', () => {
     expect(buffer.drain('STATION-002', 'tx-1')).toEqual([b]);
     expect(buffer.drain('STATION-001', 'tx-1')).toEqual([a]);
     expect(buffer.size).toBe(0);
+  });
+
+  // Finding F14: the bound is shared by every station of the process.
+  it('one station does not take the places of the others', () => {
+    for (let i = 0; i < 10; i++) {
+      buffer.add('STATION-001', 'unknown', makeEvent('ocpp.MeterValues', 'unknown'));
+    }
+    expect(buffer.size).toBe(5);
+    const event = makeEvent('ocpp.MeterValues', 'tx-1');
+    expect(buffer.add('STATION-002', 'tx-1', event)).toBe(true);
+    expect(buffer.size).toBe(5);
+    // The flooding station can take no place back.
+    expect(buffer.add('STATION-001', 'unknown', makeEvent('ocpp.MeterValues', 'unknown'))).toBe(
+      false,
+    );
+    expect(buffer.drain('STATION-002', 'tx-1')).toEqual([event]);
+    expect(buffer.drain('STATION-001', 'unknown')).toHaveLength(4);
+    expect(buffer.size).toBe(0);
+  });
+
+  it('drops the oldest event of the station that holds the most', () => {
+    for (let i = 0; i < 5; i++) {
+      buffer.add('STATION-001', `tx-${String(i)}`, makeEvent('ocpp.MeterValues', 'x'));
+      vi.advanceTimersByTime(10);
+    }
+    buffer.add('STATION-002', 'tx-1', makeEvent('ocpp.MeterValues', 'tx-1'));
+    expect(buffer.drain('STATION-001', 'tx-0')).toHaveLength(0);
+    expect(buffer.drain('STATION-001', 'tx-4')).toHaveLength(1);
   });
 
   it('does not confuse station and transaction ids that contain the separator', () => {

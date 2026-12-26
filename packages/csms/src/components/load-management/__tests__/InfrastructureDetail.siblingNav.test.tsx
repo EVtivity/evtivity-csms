@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -231,6 +231,28 @@ describe('detail pane previous and next arrows', () => {
     fireEvent.click(prev());
     expect(onSelect).toHaveBeenLastCalledWith({ kind: 'circuit', id: 'c1' });
     expect(screen.getByText('Circuit c1')).toBeTruthy();
+  });
+
+  it.each([
+    ['dc', true],
+    ['ac', false],
+  ])('says when a box has an AC budget over %s connectors alone', async (chargingKind, shown) => {
+    apiMock.get.mockResolvedValue({
+      stationId: 'sta_units',
+      defaultPhases: 3,
+      units: [
+        {
+          unitId: 'unt_1',
+          name: 'Box 1',
+          evseNumbers: [1],
+          chargingKind,
+          budget: { kind: 'ac', maxCurrentA: 32, phases: 3, maxPowerKw: null },
+        },
+      ],
+    });
+    renderDetail({ kind: 'unit', id: 'unt_1', stationId: 'sta_units' });
+    await screen.findByText('Box 1');
+    expect(screen.queryByText('loadManagement.unitBudgetAcOnDc') != null).toBe(shown);
   });
 
   it('moves between the units of one station', async () => {

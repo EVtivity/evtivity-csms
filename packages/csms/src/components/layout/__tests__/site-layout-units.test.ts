@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it } from 'vitest';
@@ -10,7 +10,6 @@ import {
   layoutChargerName,
   layoutKindOfStation,
   layoutStationIdOf,
-  stationPlacementOfUnit,
   unitChargerStatus,
   unitChargerViewId,
   unitPartnerCol,
@@ -65,9 +64,7 @@ function em4(overrides: Partial<LayoutStation> = {}, boxes = 8): LayoutStation {
       id: `unt_${String(i + 1)}`,
       name: `Box ${String(i + 1)}`,
       evseIds: [2 * i + 1, 2 * i + 2],
-      boardPosition: i === 1 ? { x: 900, y: 40 } : null,
     })),
-    boardPosition: { x: 5, y: 5 },
     ...overrides,
   };
 }
@@ -112,9 +109,6 @@ describe('expandUnitStations', () => {
     });
     // Each unit charger pairs inside its own run, whatever the lot's column parity.
     expect(views.map((v) => unitPartnerCol(v))).toEqual([3, 5, 7, 9, 11, 13, 15, 17]);
-    // Board cards: a unit's own, else the computed slot (the station row's card is not a unit's).
-    expect(views[0]?.boardPosition).toBeNull();
-    expect(views[1]?.boardPosition).toEqual({ x: 900, y: 40 });
   });
 
   it('adds a charger for the EVSEs without a unit, named by the station', () => {
@@ -127,13 +121,11 @@ describe('expandUnitStations', () => {
     expect(rest?.unitCharger?.unitId).toBeNull();
     expect(rest != null ? layoutChargerName(rest, t) : null).toBe('ABL-EM4');
     expect(views[1] != null ? layoutChargerName(views[1], t) : null).toBe('ABL-EM4, Box 2');
-    // The rest charger keeps the station's own 2D card.
-    expect(rest?.boardPosition).toEqual({ x: 5, y: 5 });
   });
 
   it('gives each unit its own bay or lane at a depot and its own curb post on a street', () => {
     // An AC box takes one spot at a depot; on a street each two-EVSE box is a
-    // two-port curb post over two parallel spots (owner decision 2026-11-13).
+    // two-port curb post over two parallel spots.
     for (const [siteType, cols, spots] of [
       ['depot', [2, 3, 4], [1, 1, 1]],
       ['curbside', [2, 4, 6], [2, 2, 2]],
@@ -314,15 +306,6 @@ describe('custom site unit chargers', () => {
     const xs = views.map((v) => v.freePosition?.x);
     // Six car spots of 2.6 m centered on the station: the chargers at -5.2, 0 and 5.2 m.
     expect(xs).toEqual([4.8, 10, 15.2]);
-    const unit = views[2]?.unitCharger;
-    expect(unit).toBeDefined();
-    if (unit != null) {
-      expect(stationPlacementOfUnit(unit, { x: 25.2, z: 20, rotationDeg: 0 })).toEqual({
-        x: 20,
-        z: 20,
-        rotationDeg: 0,
-      });
-    }
     // Siblings touch and never overlap: no resolution slides one of them.
     const places = freeStationPlaces(views);
     expect(views.map((v) => places.get(v.id)?.placement.x)).toEqual(xs);

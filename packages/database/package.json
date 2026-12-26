@@ -16,11 +16,12 @@
   "scripts": {
     "build": "node ../../scripts/tsc.mjs -b",
     "generate": "node --import tsx ../../node_modules/drizzle-kit/bin.cjs generate && node ../../scripts/check-migrations.mjs --fix-last",
-    "migrate": "node ../../scripts/run-migrations.mjs && node ../../scripts/verify-migrations-applied.mjs && node --import=tsx/esm src/sync-admin-permissions.ts",
+    "migrate": "node --env-file-if-exists=../../.env ../../scripts/run-migrations.mjs && node --env-file-if-exists=../../.env ../../scripts/verify-migrations-applied.mjs && node --env-file-if-exists=../../.env --import=tsx/esm src/sync-admin-permissions.ts && node --env-file-if-exists=../../.env --import=tsx/esm src/convert-site-layouts.ts && node --env-file-if-exists=../../.env --import=tsx/esm src/convert-stored-values.ts",
+    "convert:site-layouts": "node --env-file-if-exists=../../.env --import=tsx/esm src/convert-site-layouts.ts",
     "seed": "node --env-file-if-exists=../../.env --import=tsx/esm src/seed.ts",
-    "seed:admin": "node --import=tsx/esm src/seed-admin.ts",
-    "seed:driver": "node --import=tsx/esm src/seed-driver.ts",
-    "seed:mail-server": "node --import=tsx/esm src/seed-mail-server.ts",
+    "seed:admin": "node --env-file-if-exists=../../.env --import=tsx/esm src/seed-admin.ts",
+    "seed:driver": "node --env-file-if-exists=../../.env --import=tsx/esm src/seed-driver.ts",
+    "seed:mail-server": "node --env-file-if-exists=../../.env --import=tsx/esm src/seed-mail-server.ts",
     "seed:dev": "node --env-file-if-exists=../../.env --import=tsx/esm src/seed-dev-stations.ts",
     "seed:ai-insights": "node --env-file-if-exists=../../.env --import=tsx/esm src/seed-ai-insights-run.ts",
     "seed:member-invoices": "node --env-file-if-exists=../../.env --import=tsx/esm src/seed-member-invoices-run.ts",
@@ -33,14 +34,14 @@
     "@evtivity/load-rules": "*",
     "@evtivity/ocpp-protocol": "*",
     "argon2": "^0.45.3",
-    "drizzle-orm": "^0.45.2",
-    "nanoid": "^6.0.1",
-    "postgres": "^4.1.1",
+    "drizzle-orm": "^0.45.4",
+    "nanoid": "^6.0.2",
+    "postgres": "^4.3.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
-    "drizzle-kit": "^0.31.10",
+    "drizzle-kit": "^0.31.11",
     "tsx": "^4.23.15",
     "vitest": "^5.1.2"
   }

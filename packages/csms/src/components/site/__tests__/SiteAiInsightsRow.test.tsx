@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -24,7 +24,10 @@ vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api')>();
   return { ...actual, api: apiMock };
 });
-vi.mock('@/lib/timezone', () => ({ formatDateTime: (v: string) => v }));
+vi.mock('@/lib/timezone', () => ({
+  useUserTimezone: () => 'UTC',
+  formatDateTime: (v: string) => v,
+}));
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: toastMock }) }));
 
 import { SiteAiInsightsRow } from '../SiteAiInsightsRow';
@@ -118,7 +121,7 @@ describe('SiteAiInsightsRow', () => {
     await waitFor(() => {
       expect(apiMock.post).toHaveBeenCalledWith('/v1/sites/sit_1/ai-insights/suppress', {
         reason: 'Rebuild',
-        until: new Date('2030-01-02T03:04').toISOString(),
+        until: '2030-01-02T03:04:00.000Z',
       });
     });
     await waitFor(() => {

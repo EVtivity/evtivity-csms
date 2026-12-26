@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect } from 'vitest';
@@ -7,6 +7,7 @@ import {
   isMfaMethodAllowed,
   mfaMethodGate,
   mfaSignInFactors,
+  needsNewFactor,
   passkeyGate,
   usableFactors,
 } from '../lib/mfa-factors.js';
@@ -172,6 +173,25 @@ describe('mfaSignInFactors', () => {
       factors: ['email'],
       methodDisabled: false,
     });
+  });
+});
+
+describe('needsNewFactor', () => {
+  it('asks for a new factor once everything lasting is switched off, also with codes left', () => {
+    const codesLeft = { mfaEnabled: true, mfaMethod: 'email', recoveryCodesRemaining: 3 };
+    expect(needsNewFactor(codesLeft, read(EMAIL_OFF))).toBe(true);
+    expect(needsNewFactor(codesLeft, read(ALL_ON))).toBe(false);
+    expect(needsNewFactor({ ...codesLeft, passkeyCount: 1 }, read(EMAIL_OFF))).toBe(false);
+    expect(
+      needsNewFactor({ mfaEnabled: false, mfaMethod: null, passkeyCount: 1 }, read(PASSKEYS_OFF)),
+    ).toBe(true);
+  });
+
+  it('asks nothing of an account without a second factor or after a failed settings read', () => {
+    expect(needsNewFactor({ mfaEnabled: false, mfaMethod: null }, read(EMAIL_OFF))).toBe(false);
+    expect(
+      needsNewFactor({ mfaEnabled: true, mfaMethod: 'sms', recoveryCodesRemaining: 5 }, FALLBACK),
+    ).toBe(false);
   });
 });
 

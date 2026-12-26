@@ -1,9 +1,10 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance } from 'fastify';
 import { db, accessLogs } from '@evtivity/database';
 import { announceCsmsEvent } from '@evtivity/lib/csms-event-announcer';
+import { loggablePath } from '@evtivity/lib/request-log';
 import { redactAccessLogBody } from '../lib/access-log-redaction.js';
 import { routePath } from './encoded-path-guard.js';
 
@@ -29,10 +30,10 @@ const SKIP_LOG_PATHS = new Set([
  */
 export function registerApiAccessLog(app: FastifyInstance): void {
   app.addHook('onResponse', async (request, reply) => {
-    const url = request.url;
     const route = routePath(request);
     if (!route.startsWith('/v1/')) return;
-    const pathOnly = url.split('?')[0] ?? url;
+    // Never the token of a guest session or another secret in the path.
+    const pathOnly = loggablePath(request.url, request.routeOptions.url);
     if (SKIP_LOG_PATHS.has(route)) return;
 
     let userId: string | null = null;

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -7,14 +7,19 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
 import { use } from 'react';
 
-const { getMock, permissions, webgl, sceneProps, chunk } = vi.hoisted(() => ({
-  getMock: vi.fn(),
-  permissions: new Set<string>(),
-  webgl: { available: true },
-  sceneProps: [] as Array<Record<string, unknown>>,
-  // While set, the 3D view suspends as if its lazy chunk were still loading.
-  chunk: { loading: null as Promise<void> | null },
-}));
+const { getMock, permissions, webgl, sceneProps, chunk, savedDesign, siteCountry } = vi.hoisted(
+  () => ({
+    siteCountry: { current: null as string | null },
+    getMock: vi.fn(),
+    // The saved layout design the API answers (null: the site has none).
+    savedDesign: { document: null as Record<string, unknown> | null },
+    permissions: new Set<string>(),
+    webgl: { available: true },
+    sceneProps: [] as Array<Record<string, unknown>>,
+    // While set, the 3D view suspends as if its lazy chunk were still loading.
+    chunk: { loading: null as Promise<void> | null },
+  }),
+);
 
 vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: () => undefined },
@@ -85,10 +90,23 @@ function mockApi(): void {
     if (url.startsWith('/v1/sites?page=1&limit=10'))
       return Promise.resolve({ data: SITES, total: 3 });
     if (url === '/v1/portal/branding') return Promise.resolve({});
+    if (url === '/v1/portal/features') return Promise.resolve({});
+    if (url.endsWith('/layout-design')) {
+      return Promise.resolve({
+        revision: savedDesign.document == null ? 0 : 2,
+        document: savedDesign.document,
+        updatedAt: null,
+        updatedBy: null,
+      });
+    }
     const site = /^\/v1\/sites\/([^/]+)$/.exec(url);
     if (site != null) {
       const found = SITES.find((s) => s.id === site[1]);
-      return Promise.resolve({ name: found?.name ?? 'Far Away', layoutSettings: null });
+      return Promise.resolve({
+        name: found?.name ?? 'Far Away',
+        layoutSettings: null,
+        country: siteCountry.current,
+      });
     }
     if (/\/v1\/sites\/[^/]+\/layout$/.test(url)) {
       return Promise.resolve([station('sta_1'), station('sta_2')]);
@@ -126,6 +144,8 @@ afterEach(() => {
   permissions.clear();
   sceneProps.length = 0;
   webgl.available = true;
+  savedDesign.document = null;
+  siteCountry.current = null;
   vi.clearAllMocks();
 });
 
@@ -153,15 +173,25 @@ describe('SiteLayoutWidget', () => {
 
     // View only: no edit controls, the front camera, the widget stage.
     const props = sceneProps.at(-1) ?? {};
-    expect(props['editing']).toBe(false);
     expect(props['viewOnly']).toBe(true);
     expect(props['cameraView']).toBe('front');
     expect(props['stageClassName']).toBe('h-[360px] sm:h-[460px]');
-    expect(screen.queryByText('sites.layoutView.editLayout')).toBeNull();
     expect(screen.queryByRole('button', { name: /save/i })).toBeNull();
     expect(getMock).toHaveBeenCalledWith('/v1/sites/sit_main/layout');
     // Load management is read only with its permission.
     expect(getMock).not.toHaveBeenCalledWith('/v1/sites/sit_main/load-management');
+  });
+
+  it.each([
+    ['France', 'eu', 'fr'],
+    ['United Kingdom', 'us', 'uk'],
+  ])('draws the road signs of the country of a site in %s', async (country, region, signs) => {
+    siteCountry.current = country;
+    renderWidget();
+    await screen.findByTestId('site-layout-3d-stub');
+    await waitFor(() => {
+      expect(sceneProps.at(-1)).toMatchObject({ region, roadSigns: signs });
+    });
   });
 
   it('shows the chosen site and saves another pick', async () => {
@@ -217,6 +247,58 @@ describe('SiteLayoutWidget', () => {
     expect(screen.queryByTestId('site-layout-widget-3d-loading')).toBeNull();
   });
 
+  it('draws the saved design read only: its floor elements, no designer chrome', async () => {
+    savedDesign.document = {
+      v: 1,
+      floors: [
+        {
+          id: 'level-0',
+          name: 'Ground',
+          level: 0,
+          facingDeg: 0,
+          elements: [
+            {
+              id: 'el-saved',
+              v: 1,
+              kind: 'label',
+              geometry: { type: 'point', at: { x: 1, z: 2 }, angleDeg: 0 },
+              text: 'Saved Sign',
+            },
+          ],
+          equipment: [],
+          evseSpaces: [],
+          plan: null,
+        },
+      ],
+    };
+    renderWidget();
+    await screen.findByTestId('site-layout-3d-stub');
+    expect(getMock).toHaveBeenCalledWith('/v1/sites/sit_main/layout-design');
+    await waitFor(() => {
+      const designed = sceneProps.at(-1)?.['designed'] as { elements: Array<{ id: string }> };
+      expect(designed.elements[0]?.id).toBe('el-saved');
+    });
+    const props = sceneProps.at(-1) ?? {};
+    expect(props['viewOnly']).toBe(true);
+    expect(props['cameraView']).toBe('front');
+    expect(props['chargerStyles']).toBeInstanceOf(Map);
+    // No designer toolbar, Browser or Save on the card.
+    expect(screen.queryByRole('button', { name: /layoutDesigner\./ })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'layoutDesigner.browser.label' })).toBeNull();
+  });
+
+  it('draws the generated layout when the site has no saved design', async () => {
+    renderWidget();
+    await screen.findByTestId('site-layout-3d-stub');
+    await waitFor(() => {
+      expect(getMock).toHaveBeenCalledWith('/v1/sites/sit_main/layout-design');
+    });
+    const designed = sceneProps.at(-1)?.['designed'] as { elements: Array<{ kind: string }> };
+    // The generator draws the parking lot around the two stations.
+    expect(designed.elements.length).toBeGreaterThan(0);
+    expect(designed.elements.some((e) => e.kind === 'label')).toBe(false);
+  });
+
   it('resets the view with Reset View', async () => {
     renderWidget();
     await screen.findByTestId('site-layout-3d-stub');
@@ -225,10 +307,11 @@ describe('SiteLayoutWidget', () => {
     expect(sceneProps.at(-1)?.['fitKey']).toBe(1);
   });
 
-  it('shows a note and no 3D view without WebGL', async () => {
+  it('lists the stations and draws no 3D view without WebGL', async () => {
     webgl.available = false;
     renderWidget();
     expect(await screen.findByTestId('site-layout-widget-webgl-note')).toBeTruthy();
+    expect(screen.getAllByTestId(/^site-layout-list-/).length).toBeGreaterThan(0);
     expect(screen.queryByTestId('site-layout-3d-stub')).toBeNull();
     expect(screen.queryByRole('button', { name: /dashboard.siteLayout.resetView/ })).toBeNull();
   });
@@ -242,7 +325,7 @@ describe('SiteLayoutWidget', () => {
     });
   });
 
-  // Owner decision 2026-11-01: the equipment shows whether or not load
+  // The equipment shows whether or not load
   // management is on; the cable runs only while it is on.
   it.each([
     [false, false],
@@ -295,20 +378,22 @@ const SOURCES = import.meta.glob<string>(
     '../SiteLayoutWidget.tsx',
     '../../layout/site-layout-data.ts',
     '../../../hooks/use-dashboard-layout.ts',
+    '../../layout/designer/designer-site.ts',
+    '../../layout/designer/use-site-controllers.ts',
   ],
   { query: '?raw', import: 'default', eager: true },
 );
 
 describe('dashboard bundle split', () => {
   it('keeps three.js and the 3D scene out of the dashboard entry', () => {
-    expect(Object.keys(SOURCES)).toHaveLength(4);
+    expect(Object.keys(SOURCES)).toHaveLength(6);
     for (const [file, source] of Object.entries(SOURCES)) {
       expect(source, file).not.toMatch(/from ['"]three(\/|['"])/);
       expect(source, file).not.toMatch(/site-layout-scene/);
       expect(source, file).not.toMatch(/import [^;]*from ['"][^'"]*SiteLayout3D['"]/);
     }
     expect(SOURCES['../SiteLayoutWidget.tsx']).toMatch(
-      /lazy\(\(\) => import\('@\/components\/layout\/SiteLayout3D'\)\)/,
+      /lazy\(\(\) =>\s*import\('@\/components\/layout\/designer\/DesignerViewer'\)/,
     );
   });
 });

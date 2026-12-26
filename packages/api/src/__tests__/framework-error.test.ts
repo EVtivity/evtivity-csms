@@ -1,9 +1,13 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, afterEach } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
-import { frameworkClientError, sendRouteNotFound } from '../lib/framework-error.js';
+import {
+  frameworkClientError,
+  issueFieldErrors,
+  sendRouteNotFound,
+} from '../lib/framework-error.js';
 
 let app: FastifyInstance | undefined;
 
@@ -50,7 +54,24 @@ describe('framework error codes', () => {
   it('codes a schema failure VALIDATION_ERROR with the field details', async () => {
     const res = await (await build()).inject({ method: 'POST', url: '/body', payload: {} });
     expect(res.statusCode).toBe(400);
-    expect(res.json()).toMatchObject({ code: 'VALIDATION_ERROR' });
+    expect(res.json()).toMatchObject({
+      code: 'VALIDATION_ERROR',
+      details: { name: "must have required property 'name'" },
+    });
+  });
+
+  it('names the fields of Zod issues, the first message per field', () => {
+    expect(
+      issueFieldErrors([
+        { path: ['slots', 0, 'from'], message: 'After the end' },
+        { path: ['email'], message: 'first' },
+        { path: ['email'], message: 'second' },
+        { path: [], message: 'the whole body' },
+        null,
+      ]),
+    ).toEqual({ 'slots/0/from': 'After the end', email: 'first' });
+    expect(issueFieldErrors({ field: 'name' })).toBeNull();
+    expect(issueFieldErrors([])).toBeNull();
   });
 
   it('codes 401, 404, 413, 415 and 429 by status', async () => {

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { CsTestCase, StepResult } from '../../../../cs-types.js';
@@ -13,6 +13,17 @@ export const TC_N_27_CS: CsTestCase = {
   purpose: 'To verify if the Charging Station accepts the request and sends the information.',
   execute: async (ctx) => {
     const steps: StepResult[] = [];
+    // Memory State: the charging station knows the idToken
+    await ctx.server.sendCommand('SendLocalList', {
+      versionNumber: 1,
+      updateType: 'Full',
+      localAuthorizationList: [
+        {
+          idToken: { idToken: 'TEST_TOKEN', type: 'ISO14443' },
+          idTokenInfo: { status: 'Accepted' },
+        },
+      ],
+    });
     const res = await ctx.server.sendCommand('CustomerInformation', {
       requestId: 1,
       report: true,

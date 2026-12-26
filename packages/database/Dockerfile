@@ -48,7 +48,7 @@ COPY packages/database/ packages/database/
 # migrate-job container fails on a missing script. The lib build below needs it
 # too: a lib test imports scripts/lib/dev-live.mjs.
 COPY scripts/ scripts/
-# sync-admin-permissions (the last step of `npm run migrate`) imports @evtivity/lib,
+# The last steps of `npm run migrate` (sync-admin-permissions, convert-site-layouts) import @evtivity/lib,
 # whose package entry is the compiled dist/.
 RUN npm run build --workspace=packages/lib
 LABEL org.opencontainers.image.source="https://github.com/EVtivity/evtivity-csms"

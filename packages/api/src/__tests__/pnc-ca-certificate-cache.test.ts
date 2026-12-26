@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
@@ -40,19 +40,26 @@ vi.mock('../middleware/rbac.js', () => ({
   invalidatePermissionCache: vi.fn(),
 }));
 
-vi.mock('@evtivity/database', () => ({
-  db: {
+// The routes under test never sign: signing is covered in pnc-certificates-cov2.test.ts.
+vi.mock('@evtivity/ocpp', () => ({ csrSubject: vi.fn(), sendSignedCertificate: vi.fn() }));
+
+vi.mock('@evtivity/database', () => {
+  const tx = {
     insert: vi.fn(() => makeChain()),
     delete: vi.fn(() => makeChain()),
     select: vi.fn(() => makeChain()),
-  },
-  pkiCaCertificates: { id: 'id' },
-  pkiCsrRequests: {},
-  stationCertificates: {},
-  certificateAuditLog: {},
-  writeAudit: vi.fn(() => Promise.resolve()),
-  isPncEnabled: vi.fn(() => Promise.resolve(true)),
-}));
+    execute: vi.fn(() => Promise.resolve([])),
+  };
+  return {
+    db: { ...tx, transaction: (run: (t: typeof tx) => unknown) => run(tx) },
+    pkiCaCertificates: { id: 'id' },
+    pkiCsrRequests: {},
+    stationCertificates: {},
+    certificateAuditLog: {},
+    writeAudit: vi.fn(() => Promise.resolve()),
+    isPncEnabled: vi.fn(() => Promise.resolve(true)),
+  };
+});
 
 const publishMock = vi.fn<(channel: string, payload: string) => Promise<void>>();
 vi.mock('@evtivity/lib/pubsub-instance', () => ({
@@ -86,6 +93,8 @@ describe('PnC CA certificate routes invalidate the OCPP CA cache', () => {
 
   it('publishes cache_invalidate pkiCaCertificates after an upload', async () => {
     dbResults = [
+      // No certificate like it yet.
+      [],
       [
         {
           id: 7,

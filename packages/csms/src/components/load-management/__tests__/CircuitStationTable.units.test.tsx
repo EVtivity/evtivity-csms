@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { MemoryRouter } from 'react-router';
@@ -339,7 +339,7 @@ describe('CircuitStationTable unit budgets', () => {
     // The same shared summary as the station card: the Used line, in A.
     const summary = within(box1).getByTestId('evse-limits-summary-row');
     expect(summary.textContent).toContain('loadManagement.evseLimitsSummaryUsed:{"percent":100}');
-    // A unit box row shows no bar (owner request 2026-12-02).
+    // A unit box row shows no bar.
     expect(within(summary).queryByTestId('allocation-bar')).toBeNull();
     // The unit row, its figures and its bar carry no calculation help icons.
     expect(

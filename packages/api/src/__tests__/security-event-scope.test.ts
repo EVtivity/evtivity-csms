@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
@@ -12,7 +12,7 @@ vi.mock('@evtivity/database', () => ({
   db: { execute: vi.fn(() => Promise.resolve(mocks.stationRows)) },
   operatorStationSql: (alias: string) => `${alias}.is_conformance = false`,
 }));
-vi.mock('../lib/site-layout-replay.js', () => ({
+vi.mock('@evtivity/services/station-site-windows', () => ({
   readStationSiteWindows: vi.fn((_site: string, ids: string[]) =>
     Promise.resolve(
       new Map(
@@ -23,7 +23,7 @@ vi.mock('../lib/site-layout-replay.js', () => ({
 }));
 
 import { db } from '@evtivity/database';
-import { readStationSiteWindows } from '../lib/site-layout-replay.js';
+import { readStationSiteWindows } from '@evtivity/services/station-site-windows';
 import { SECURITY_EVENT_WINDOW_CHUNK, securityEventWindows } from '../lib/security-event-scope.js';
 
 const SINCE = new Date('2026-11-03T00:00:00Z');

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -49,7 +49,11 @@ describe('processVersionWatchHandler', () => {
 
     expect(redisInstances).toHaveLength(1);
     expect(redisListeners).toEqual(['error']);
-    expect(redisInstances[0]?.options).toEqual({ maxRetriesPerRequest: 2 });
+    expect(redisInstances[0]?.options).toEqual({
+      protocol: 2,
+      replyMapping: 'legacy',
+      maxRetriesPerRequest: 2,
+    });
     expect(mockRecord).toHaveBeenCalledTimes(2);
     expect(log.info).toHaveBeenCalledWith(
       { legacyConnections: 2, hosts: ['10.0.0.7'] },

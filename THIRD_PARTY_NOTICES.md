@@ -35,3 +35,11 @@ The CSMS live invoice preview draws the PDF pages with `pdfjs-dist` (Mozilla pdf
 ## pdf-lib (invoice letterhead)
 
 The invoice letterhead is checked and laid under invoice pages with `@cantoo/pdf-lib`, a fork of pdf-lib by Andrew Dillon, licensed under the MIT License.
+
+## libvips (pictures attached to the AI assistant)
+
+The service images carry `sharp` (Apache-2.0) with the prebuilt library libvips and the libraries it uses, in the packages `@img/sharp-libvips-<system>`. EVtivity loads libvips as a shared library of its own and does not change it, so you can replace it with your own build.
+
+libvips, fribidi, glib, libexif, libheif, librsvg, pango and proxy-libintl are used under the GNU Lesser General Public License, Version 3 (`licenses/LGPL-3.0.txt`, which adds to `licenses/GPL-3.0.txt`). The `README.md` in each `@img/sharp-libvips-<system>` package names the licences of the other libraries.
+
+Source code: libvips at https://github.com/libvips/libvips, the build with the version of every library at https://github.com/lovell/sharp-libvips (the release with the version number of the package).

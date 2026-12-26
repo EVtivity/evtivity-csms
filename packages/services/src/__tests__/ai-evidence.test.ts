@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Evidence packs: whitelisted fields, the
@@ -268,7 +268,7 @@ describe('RULE_INSIGHTS keys', () => {
       SESSION_END_FAILED_REASON,
       ...[...paymentStop.matchAll(/\|\s*'(\w+)'/g)].map((m) => m[1] ?? ''),
       ...[...projector.matchAll(/stopped_reason = '(\w+)'/g)].map((m) => m[1] ?? ''),
-      ...[...portalCharger.matchAll(/stoppedReason: declined \? '(\w+)' : '(\w+)'/g)].flatMap(
+      ...[...portalCharger.matchAll(/stoppedReason: \(declined\s*\? '(\w+)'\s*: '(\w+)'/g)].flatMap(
         (m) => [m[1] ?? '', m[2] ?? ''],
       ),
       ...authorizeOutcomeEnum.enumValues.filter((o) => o !== 'accepted'),

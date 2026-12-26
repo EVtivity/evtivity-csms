@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import {
@@ -366,8 +366,8 @@ export function knownProfileOf(
 }
 
 /**
- * The known profiles a step would replace or collide with (owner decision D5 a
- * and b): a known profile with one of the test ids, or one in the same slot
+ * The known profiles a step would replace or collide with:
+ * a known profile with one of the test ids, or one in the same slot
  * (purpose, stack level, EVSE; a profile on EVSE 0 counts on every EVSE).
  */
 export function slotConflicts(

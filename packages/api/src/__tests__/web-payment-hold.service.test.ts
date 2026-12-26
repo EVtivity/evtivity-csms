@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -75,6 +75,12 @@ vi.mock('@evtivity/database', () => {
   };
 });
 
+const openStart = vi.hoisted(() => ({ value: false }));
+vi.mock('@evtivity/payments', () => ({
+  lockEvseStarts: () => Promise.resolve(),
+  startOpen: () => Promise.resolve(openStart.value),
+}));
+
 const sendOcppCommandAndWait = vi.fn();
 vi.mock('@evtivity/services/ocpp-command', () => ({
   sendOcppCommandAndWait: (...args: unknown[]) => sendOcppCommandAndWait(...args),
@@ -115,6 +121,14 @@ beforeEach(() => {
 });
 
 describe('holdEvseAfterScan', () => {
+  it('claims and sends nothing while the start of another guest is open', async () => {
+    openStart.value = true;
+    expect(await holdEvseAfterScan(SCAN, log)).toBe('already_held');
+    openStart.value = false;
+    expect(state.inserts).toEqual([]);
+    expect(sendOcppCommandAndWait).not.toHaveBeenCalled();
+  });
+
   it('sends one NotifyWebPaymentStarted with the EVSE and the hold seconds, never queued', async () => {
     state.settings.holdSeconds = 300;
     expect(await holdEvseAfterScan(SCAN, log)).toBe('sent');

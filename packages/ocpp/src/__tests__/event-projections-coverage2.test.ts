@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach, type Mock } from 'vitest';
@@ -32,12 +32,17 @@ function createSqlMock() {
     if (strings.join('?').includes("te.event_type = 'ended'")) {
       return Promise.resolve(Object.assign([], { count: 0 }));
     }
+    // One statement stores every sample of a message; the queued results hold one each.
+    const samples = storedSamples(strings, values);
     const idx = sqlCallIndex;
-    sqlCallIndex++;
+    sqlCallIndex += samples?.length ?? 1;
     const error = sqlErrors.get(idx);
     if (error != null) return Promise.reject(error);
     const result = sqlResults[idx] ?? [];
     const isZero = (result as unknown as { __zeroCount?: boolean }).__zeroCount === true;
+    if (samples != null && !isZero && sqlCountOverrides.get(idx) !== 0) {
+      return Promise.resolve(samples.map((sample) => ({ ...sample })));
+    }
     const count =
       sqlCountOverrides.get(idx) ?? (isZero ? 0 : result.length > 0 ? result.length : 1);
     const resultWithCount = Object.assign([...result], { count });
@@ -67,6 +72,12 @@ const inventoryReports = vi.hoisted(() => ({
   request: vi.fn(),
   recordAnswer: vi.fn(),
   recordPart: vi.fn(),
+}));
+// Decided by the database alone: integration v21 108.
+vi.mock('../server/session-lifecycle/reused-transaction.js', () => ({
+  REUSED_TRANSACTION_ID_EVENT: 'TransactionIdReused',
+  reusedTransaction: () => Promise.resolve(null),
+  noteUnrecordedSettlement: () => Promise.resolve(),
 }));
 vi.mock('../server/inventory-report.js', () => ({
   InventoryReportRequester: class {
@@ -140,7 +151,7 @@ vi.mock('@evtivity/services/reservation-notify', () => ({
 
 const mockFleetCreditNoticesClaimed = vi.fn().mockResolvedValue(false);
 // No credit left by default: the ceiling stays and the cost loop stops at it.
-const mockExtendFleetSessionCeiling = vi.fn();
+const mockChargeUnderLimits = vi.fn();
 vi.mock('@evtivity/payments', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   dispatchFleetCreditLimitNotices: (...args: unknown[]) =>
@@ -165,7 +176,7 @@ const SETTLE_OPTIONS = { rethrowConnectionErrors: true, resumeAdjustment: false 
 vi.mock('../lib/payments.js', () => ({
   paymentRegistry: {},
   paymentContext: () => mockPaymentContext,
-  activePaymentProvider: () => Promise.resolve({ id: 'stripe' }),
+  driverPayment: () => Promise.resolve({ kind: 'ready' }),
 }));
 const mockIsAutoDisableOnCritical = vi.fn().mockResolvedValue(false);
 const mockWriteAudit = vi.fn().mockResolvedValue(undefined);
@@ -283,10 +294,7 @@ vi.mock('@evtivity/database', async () => ({
   ...(await vi.importActual<Record<string, unknown>>(
     '../../../database/src/lib/session-pricing.js',
   )),
-  // The real register energy rule (session-energy), on the mocked client.
-  ...(await vi.importActual<Record<string, unknown>>(
-    '../../../database/src/lib/session-energy.js',
-  )),
+  ...(await import('./helpers/session-measurement-fake.js')).sessionMeasurementFake(),
   // The session meter summary UPDATE (tested on a real database, integration v21 64).
   applySessionMeterSummary: vi.fn().mockResolvedValue(false),
   // The session phase writes (tested in database session-phases.test.ts).
@@ -326,22 +334,7 @@ vi.mock('@evtivity/database', async () => ({
   readUsageLimits: vi.fn().mockResolvedValue(null),
   fleetCreditNoticesClaimed: (...args: unknown[]) =>
     mockFleetCreditNoticesClaimed(...args) as unknown,
-  extendFleetSessionCeiling: (...args: unknown[]) =>
-    mockExtendFleetSessionCeiling(...args) as unknown,
-  // The rule of fleet-credit-limit.ts: headroom below 20 % of the slice or
-  // twice the last reading's cost.
-  ceilingExtensionDue: (input: {
-    pricedCents: number;
-    ceilingCents: number;
-    sliceCents: number;
-    lastReadingCents?: number;
-  }) => {
-    const headroom = input.ceilingCents - input.pricedCents;
-    return (
-      headroom * 100 < input.sliceCents * 20 ||
-      headroom < 2 * Math.max(input.lastReadingCents ?? 0, 0)
-    );
-  },
+  chargeUnderLimits: (...args: unknown[]) => mockChargeUnderLimits(...args) as unknown,
   getFleetCreditReservationCents: vi.fn().mockResolvedValue(50),
 }));
 
@@ -498,7 +491,7 @@ describe('Event projections - coverage round 2', () => {
       paymentId: 'pi_test',
     });
     mockSettleSessionPayment.mockResolvedValue({ mode: 'none' });
-    mockRecordTerminalSettlement.mockResolvedValue(true);
+    mockRecordTerminalSettlement.mockResolvedValue('recorded');
     process.env['SETTINGS_ENCRYPTION_KEY'] = 'test-encryption-key-32chars!!!!!';
 
     mockPubSub = {
@@ -2761,7 +2754,7 @@ describe('Event projections - coverage round 2', () => {
         timestamp: '2026-01-01T00:00:00Z',
       });
       expect(findSql(/UPDATE charging_sessions\s+SET idle_started_at/)).toBeDefined();
-      // Owner rule (JB-2): the notice waits until the period lasted 60 s.
+      // The notice waits until the period lasted 60 s.
       expect(findSql(/WITH claimed AS/)).toBeUndefined();
       expect(mockDispatchDriver).not.toHaveBeenCalled();
     });
@@ -2776,7 +2769,7 @@ describe('Event projections - coverage round 2', () => {
         [], // UPDATE charging_stations (connector fault reconciliation)
         [{ site_id: null }], // resolveSiteId
         [], // UPDATE charging_sessions: clear the boot check (1.6 in-use status)
-        [{ id: 'ses_1', transaction_id: 'tx_1' }], // SELECT the active session with an open idle period
+        [{ id: 'ses_1', transaction_id: 'tx_1', idle_notice_open: true }], // SELECT the active session
         // dispatchDueIdlingNotification: the claim (period open for 60 s or more)
         [
           {
@@ -3381,6 +3374,7 @@ describe('Event projections - coverage round 2', () => {
         billing_mode: 'account',
         billing_fleet_id: 'flt_1',
         fleet_credit_limit_cents: fleetLimitCents,
+        money_limited: fleetLimitCents != null,
       });
       const credit = (level: 'ok' | 'warning' | 'reached') => ({
         fleetId: 'flt_1',
@@ -3396,7 +3390,6 @@ describe('Event projections - coverage round 2', () => {
         },
         level,
         remainingCents: 0,
-        ceilingCents: null,
       });
       beforeEach(() => {
         mockPriceSessionAt.mockResolvedValue(costBreakdown(24));
@@ -3405,12 +3398,8 @@ describe('Event projections - coverage round 2', () => {
         mockDispatchFleetCreditNotices.mockClear();
         mockFleetCreditNoticesClaimed.mockReset();
         mockFleetCreditNoticesClaimed.mockResolvedValue(false);
-        mockExtendFleetSessionCeiling.mockReset();
-        mockExtendFleetSessionCeiling.mockResolvedValue({
-          previousCents: 20,
-          ceilingCents: 20,
-          grown: false,
-        });
+        mockChargeUnderLimits.mockReset();
+        mockChargeUnderLimits.mockResolvedValue({ breakdown: costBreakdown(24), stopFor: null });
       });
       afterEach(() => {
         mockPriceSessionAt.mockResolvedValue(costBreakdown(1500));
@@ -3442,126 +3431,42 @@ describe('Event projections - coverage round 2', () => {
           (c) => c[0] === 'ocpp_commands' && (c[1] as string).includes('RequestStopTransaction'),
         );
 
-      it('stops an OCPP 1.6 transaction at the ceiling with the account reason', async () => {
-        await setup();
-        setupSqlResults(
-          ...base,
-          [accountSession('ocpp1.6', 20, 0)], // active sessions
-          [{ id: 'ses_1', driver_id: 'drv_1' }], // claim the stop
-          [], // station message settings
-          [{ driver_id: 'drv_1', fleet_name: 'Acme', site_name: null }], // notice read
-          [{ site_id: null }], // resolveSiteId
-        );
+      it.each(['ocpp1.6', 'ocpp2.1'])(
+        'stops an %s transaction when the limit decides so',
+        async (protocol) => {
+          mockChargeUnderLimits.mockResolvedValue({
+            breakdown: costBreakdown(20),
+            stopFor: 'fleet_credit',
+          });
+          await setup();
+          setupSqlResults(
+            ...base,
+            [accountSession(protocol, 20, 0)], // active sessions
+            [{ id: 'ses_1', driver_id: 'drv_1' }], // claim the stop
+            [], // station message settings
+            [{ driver_id: 'drv_1', fleet_name: 'Acme', site_name: null }], // notice read
+            [{ site_id: null }], // resolveSiteId
+          );
 
-        await emitReading();
+          await emitReading();
 
-        // The ceiling could not grow (the fleet has no credit left), so it stops.
-        expect(mockExtendFleetSessionCeiling).toHaveBeenCalledWith(
-          expect.anything(),
-          'flt_1',
-          'ses_1',
-          { pricedCents: 24, sliceCents: 50, lastReadingCents: 24 },
-        );
-        const claim = findSql(/stopped_reason IS NULL/);
-        expect(claim?.values).toContain('AccountCreditLimit');
-        expect(claim?.values).not.toContain('PrepaidCreditExhausted');
-        expect(stopCommands()).toHaveLength(1);
-        // Billed up to the ceiling, not faulted: the station's end settles it.
-        expect(findSql(/SET status = 'faulted'/)).toBeUndefined();
-        expect(findSql(/LEFT JOIN fleets f ON f.id = cs.billing_fleet_id/)).toBeDefined();
-      });
+          // The price is stored by the limit, up to what it leaves.
+          expect(mockChargeUnderLimits).toHaveBeenCalledWith(
+            expect.anything(),
+            'ses_1',
+            expect.objectContaining({ grossCents: 24 }),
+            { measuredAt: expect.any(Date) as Date, stopAt: expect.any(Date) as Date },
+          );
+          expect(findSql(/stopped_reason IS NULL/)?.values).toContain('AccountCreditLimit');
+          expect(stopCommands()).toHaveLength(1);
+          // Billed up to the limit, not faulted: the station's end settles it.
+          expect(findSql(/SET status = 'faulted'/)).toBeUndefined();
+        },
+      );
 
-      it('grows the ceiling of a session at its ceiling while the fleet has credit, prices again and does not stop', async () => {
-        mockExtendFleetSessionCeiling.mockResolvedValue({
-          previousCents: 20,
-          ceilingCents: 5020,
-          grown: true,
-        });
+      it('goes on while the limit leaves room, whatever its ceiling says', async () => {
         await setup();
         setupSqlResults(...base, [accountSession('ocpp1.6', 20, 0)], [{ site_id: null }]);
-        mockPriceSessionAt.mockClear();
-
-        await emitReading();
-
-        // Priced once with the old ceiling, once more under the grown one.
-        expect(mockPriceSessionAt).toHaveBeenCalledTimes(2);
-        expect(findSql(/stopped_reason IS NULL/)).toBeUndefined();
-        expect(stopCommands()).toHaveLength(0);
-      });
-
-      it('grows the ceiling early when the reading added more than half the headroom', async () => {
-        mockPriceSessionAt.mockResolvedValue(costBreakdown(70));
-        mockExtendFleetSessionCeiling.mockResolvedValue({
-          previousCents: 100,
-          ceilingCents: 120,
-          grown: true,
-        });
-        await setup();
-        // Ceiling 100, cost 50 -> 70: 30 left (above 20 % of the 50 slice),
-        // but the reading added 20, and twice that is more than what is left.
-        setupSqlResults(...base, [accountSession('ocpp2.1', 100, 50)], [{ site_id: null }]);
-
-        await emitReading();
-
-        expect(mockExtendFleetSessionCeiling).toHaveBeenCalledWith(
-          expect.anything(),
-          'flt_1',
-          'ses_1',
-          { pricedCents: 70, sliceCents: 50, lastReadingCents: 20 },
-        );
-        expect(stopCommands()).toHaveLength(0);
-      });
-
-      it('extends nothing while the headroom covers the slice bound and the last reading', async () => {
-        mockPriceSessionAt.mockResolvedValue(costBreakdown(60));
-        await setup();
-        setupSqlResults(...base, [accountSession('ocpp2.1', 100, 50)], [{ site_id: null }]);
-
-        await emitReading();
-
-        expect(mockExtendFleetSessionCeiling).not.toHaveBeenCalled();
-      });
-
-      it('extends nothing for a session claimed at the ceiling already', async () => {
-        await setup();
-        setupSqlResults(
-          ...base,
-          [{ ...accountSession('ocpp2.1', 24, 24), stopped_reason: 'AccountCreditLimit' }],
-          [{ '?column?': 1 }], // the station reported CostLimitReached
-          [{ site_id: null }],
-        );
-
-        await emitReading();
-
-        expect(mockExtendFleetSessionCeiling).not.toHaveBeenCalled();
-      });
-
-      it('stops an OCPP 2.1 transaction still running past the ceiling without CostLimitReached', async () => {
-        await setup();
-        setupSqlResults(
-          ...base,
-          [accountSession('ocpp2.1', 24, 24)],
-          [], // no CostLimitReached (the station ignores or does not support maxCost)
-          [{ id: 'ses_1', driver_id: 'drv_1' }], // claim the stop
-          [],
-          [{ driver_id: 'drv_1', fleet_name: 'Acme', site_name: null }],
-          [{ site_id: null }],
-        );
-
-        await emitReading();
-
-        expect(findSql(/stopped_reason IS NULL/)?.values).toContain('AccountCreditLimit');
-        expect(stopCommands()).toHaveLength(1);
-      });
-
-      it('leaves an OCPP 2.1 transaction that reported CostLimitReached to the station', async () => {
-        await setup();
-        setupSqlResults(
-          ...base,
-          [accountSession('ocpp2.1', 24, 24)],
-          [{ '?column?': 1 }], // the station reported CostLimitReached
-          [{ site_id: null }],
-        );
 
         await emitReading();
 
@@ -4039,6 +3944,7 @@ describe('Event projections - coverage round 2', () => {
           capturedCents: 1250, // 12.50 -> cents
           status: undefined,
           statusInfo: null,
+          pspRef: null,
         },
         expect.objectContaining({ actor: { actor: 'ocpp', actorLabel: 'NotifySettlement' } }),
       );
@@ -4098,6 +4004,7 @@ describe('Event projections - coverage round 2', () => {
 
     function endedEvent() {
       return makeDomainEvent('ocpp.TransactionEvent', 'CS-1', {
+        stationId: 'CS-1',
         eventType: 'Ended',
         transactionId: 'tx-cap',
         triggerReason: 'StopAuthorized',
@@ -4130,7 +4037,6 @@ describe('Event projections - coverage round 2', () => {
       driverId: 'drv_1',
       capturedCents: 1500,
       shortfallCents: 0,
-      recorded: true,
       ...overrides,
     });
     const driverCalls = (eventType: string) =>
@@ -4189,8 +4095,8 @@ describe('Event projections - coverage round 2', () => {
       expect(driverCalls('session.PaymentReceived')[0]?.[3]).toMatchObject({ siteName: '' });
     });
 
-    it('captured but not recorded: no receipt and no failure notice', async () => {
-      mockSettleSessionPayment.mockResolvedValueOnce(captured({ recorded: false }));
+    it('not confirmed yet: no payment notice and no failure notice', async () => {
+      mockSettleSessionPayment.mockResolvedValueOnce(captured({ status: 'unconfirmed' }));
       await emitEndedSecondOnly([sessionRow()]);
       expect(driverCalls('session.PaymentReceived')).toHaveLength(0);
       expect(driverCalls('payment.CaptureFailed')).toHaveLength(0);
@@ -4462,3 +4368,12 @@ describe('Event projections - coverage round 2', () => {
     });
   });
 });
+
+/** The samples an INSERT INTO meter_values stores, null for any other statement. */
+function storedSamples(
+  strings: TemplateStringsArray | string[],
+  values: unknown[],
+): Record<string, unknown>[] | null {
+  if (!strings.join('?').includes('INSERT INTO meter_values')) return null;
+  return values.find((value) => Array.isArray(value)) as Record<string, unknown>[];
+}

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useEffect, useRef, useState } from 'react';
@@ -29,12 +29,12 @@ import { ALL_SESSIONS_SORT_KEYS, SessionsTable } from '@/components/SessionsTabl
 import { Pagination } from '@/components/ui/pagination';
 import { ScrollSnapRow } from '@/components/ui/scroll-snap-row';
 import type { Session, SessionSortKey } from '@/components/SessionsTable';
+import { zonedDay } from '@evtivity/lib/timezone';
 import { useUserTimezone } from '@/lib/timezone';
 import { PaymentBreakdownChart } from '@/components/charts/PaymentBreakdownChart';
 import { queryState, type QueryState } from '@/components/charts/ChartBody';
 import { DateRangeControl } from '@/components/DateRangeControl';
 import { useDateRange } from '@/hooks/useDateRange';
-import { localDateString } from '@/lib/date-range';
 import { useUpdateCheck } from '@/hooks/use-update-check';
 import { useListSort, type ListSort } from '@/hooks/use-list-sort';
 import { ActiveInsightsWidget } from '@/components/ai/insights/ActiveInsightsWidget';
@@ -173,7 +173,7 @@ interface PeakPoint {
 }
 
 interface UptimeStats {
-  uptimePercent: number;
+  uptimePercent: number | null;
   totalPorts: number;
   stationsBelowThreshold: number;
 }
@@ -194,6 +194,9 @@ interface FinancialStats {
   /** Account sessions whose fleet invoice is not paid yet (not revenue). */
   billedOnAccountCents?: number;
   billedOnAccountCount?: number;
+  uncollectedCents?: number;
+  uncollectedCount?: number;
+  otherCurrencies?: { currency: string; sessionCount: number }[];
   currency: string;
 }
 
@@ -314,7 +317,7 @@ function ModeToggle({
   range: ReturnType<typeof useDateRange>;
 }): React.JSX.Element {
   const { t } = useTranslation();
-  const today = localDateString(new Date());
+  const today = zonedDay(new Date(), useUserTimezone());
   // Bound the historical date picker to dates that actually have snapshots so
   // operators can't pick pre-history dates that would only render a "No Data"
   // overlay. The endpoint returns dates DESC, so [-1] is the oldest.
@@ -812,9 +815,7 @@ function DashboardBody({
     const energyWh = summary?.energyWh ?? 0;
     // One line under every card, so the row ends level whichever card carries the credit line.
     const cardNote = (text: string): React.JSX.Element => (
-      <span className="block truncate" title={text}>
-        {text}
-      </span>
+      <span className="block wrap-anywhere">{text}</span>
     );
     const period = t('dashboard.fleet.period', {
       from: formatCalendarDate(fleetRange.effectiveFrom),
@@ -1002,6 +1003,27 @@ function DashboardBody({
       </StatGrid>
     );
 
+    // Sessions nobody can be billed for: shown only while there are some.
+    const uncollectedCount = fin?.uncollectedCount ?? 0;
+    const uncollectedGrid = (
+      <StatGrid>
+        <StatCard
+          title={t('dashboard.uncollected')}
+          value={formatMoney(fin?.uncollectedCents ?? 0, liveCurrency)}
+          info={t('dashboard.info.uncollected')}
+          linkTo={canSeeSessions ? '/sessions?status=uncollected' : undefined}
+          linkLabel={t('dashboard.uncollectedLink')}
+        />
+        <StatCard
+          title={t('dashboard.uncollectedSessions')}
+          value={uncollectedCount}
+          info={t('dashboard.info.uncollectedSessions')}
+          linkTo={canSeeSessions ? '/sessions?status=uncollected' : undefined}
+          linkLabel={t('dashboard.uncollectedLink')}
+        />
+      </StatGrid>
+    );
+
     const totalStationsCard = (
       <StatCard
         title={t('dashboard.totalStations')}
@@ -1047,7 +1069,7 @@ function DashboardBody({
       <StatCard
         title={t('dashboard.uptime')}
         value={
-          uptime == null || uptime.totalPorts === 0
+          uptime?.uptimePercent == null || uptime.totalPorts === 0
             ? t('common.na')
             : `${formatNumberUpTo(uptime.uptimePercent, 2)}%`
         }
@@ -1074,6 +1096,8 @@ function DashboardBody({
         info={t('dashboard.info.faults')}
         positiveIsGood={false}
         state={statsState}
+        linkTo={canReadStations ? '/stations?status=faulted&onboardingStatus=accepted' : undefined}
+        linkLabel={t('dashboard.showFaultedStations')}
       />
     );
     const co2Card = (
@@ -1153,7 +1177,7 @@ function DashboardBody({
       />
     );
 
-    // Two health rows, then the money row (owner request 2026-12-17). The
+    // Two health rows, then the money row. The
     // station network: the counts (stations, their physical chargers, their
     // ports), their state and what charges now; Charging Units shows only while
     // a station of the user's sites has units (7 or 6 cards).
@@ -1199,9 +1223,25 @@ function DashboardBody({
               { id: 'tax', content: taxGrid },
               { id: 'cost', content: costGrid },
               ...(billedOnAccountCount > 0 ? [{ id: 'account', content: accountGrid }] : []),
+              ...(uncollectedCount > 0 ? [{ id: 'uncollected', content: uncollectedGrid }] : []),
             ]}
             gap="gap-4"
           />
+        )}
+        {operatorView && canSeeMoney && (fin?.otherCurrencies ?? []).length > 0 && (
+          <p className="text-sm text-muted-foreground" data-testid="dashboard-other-currencies">
+            {t('dashboard.otherCurrencies', {
+              currency: liveCurrency,
+              list: (fin?.otherCurrencies ?? [])
+                .map((other) =>
+                  t('dashboard.otherCurrencySessions', {
+                    currency: other.currency,
+                    count: other.sessionCount,
+                  }),
+                )
+                .join(', '),
+            })}
+          </p>
         )}
       </>
     );
@@ -1357,7 +1397,9 @@ function DashboardBody({
           />
           <StatCard
             title={t('dashboard.uptime')}
-            value={`${formatNumberUpTo(s.uptimePercent, 2)}%`}
+            value={
+              s.uptimePercent == null ? t('common.na') : `${formatNumberUpTo(s.uptimePercent, 2)}%`
+            }
             info={t('dashboard.historicalInfo.uptime', d)}
           />
           <StatCard
@@ -1437,10 +1479,10 @@ function DashboardBody({
 
     type NumericSnapshotKey = Exclude<keyof SnapshotData, 'hasData'>;
     const pluck = (key: NumericSnapshotKey): number[] => days.map((d) => d[key] ?? 0);
-    const avg = (key: NumericSnapshotKey): number => {
-      const vals = pluck(key);
-      return vals.reduce((a, b) => a + b, 0) / vals.length;
-    };
+    const mean = (vals: number[]): number => vals.reduce((a, b) => a + b, 0) / vals.length;
+    const avg = (key: NumericSnapshotKey): number => mean(pluck(key));
+    // A day without a recorded status has no uptime, never 0.
+    const uptimes = days.flatMap((d) => d.uptimePercent ?? []);
     const oldest = days[days.length - 1];
     const newest = days[0];
     const tr = {
@@ -1465,8 +1507,8 @@ function DashboardBody({
         />
         <TrendStatCard
           title={t('dashboard.uptime')}
-          value={`${formatNumberUpTo(avg('uptimePercent'), 1)}%`}
-          data={pluck('uptimePercent')}
+          value={uptimes.length === 0 ? t('common.na') : `${formatNumberUpTo(mean(uptimes), 1)}%`}
+          data={uptimes}
           info={t('dashboard.trendInfo.uptime', tr)}
         />
         <TrendStatCard
@@ -1988,7 +2030,7 @@ function useChartsAvailable(): boolean {
 }
 
 /**
- * The finance cards and panels: the Finance Manager's Dashboard only (owner 2026-12-13).
+ * The finance cards and panels: the Finance Manager's Dashboard only.
  * They need invoices:read and every site, as the finance routes do, and no operator
  * Dashboard (dashboard:read), so admins and operators never see them.
  */

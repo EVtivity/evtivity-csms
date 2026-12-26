@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -44,7 +44,8 @@ import { useTab } from '@/hooks/use-tab';
 import { api, ApiError } from '@/lib/api';
 import { useHasCompanyWidePermission, useHasPermission } from '@/lib/auth';
 import { formatCents } from '@/lib/formatting';
-import { formatDateTime, useUserTimezone } from '@/lib/timezone';
+import { useCompanyTimezone } from '@/hooks/use-company-timezone';
+import { formatDate, formatDateTime, useUserTimezone } from '@/lib/timezone';
 
 /** The ledger state of a payment, as the Payments list names it. */
 export function ledgerStatus(payment: Payment): string {
@@ -95,6 +96,7 @@ function ReceivedPaymentView({ payment }: { payment: Payment }): React.JSX.Eleme
   const { t } = useTranslation();
   const navigate = useNavigate();
   const timezone = useUserTimezone();
+  const companyTimezone = useCompanyTimezone();
   const canWrite = useHasCompanyWidePermission('payments:write');
   const canReadInvoices = useHasPermission('invoices:read');
   const canReadDrivers = useHasPermission('drivers:read');
@@ -206,6 +208,9 @@ function ReceivedPaymentView({ payment }: { payment: Payment }): React.JSX.Eleme
         <TabsList>
           <TabsTrigger value="details">{t('common.details')}</TabsTrigger>
           <TabsTrigger value="allocations">{t('finance.payments.allocationsTab')}</TabsTrigger>
+          {payment.refunds.length > 0 && (
+            <TabsTrigger value="refunds">{t('finance.payments.refundsTab')}</TabsTrigger>
+          )}
           {canReadAudit && <TabsTrigger value="history">{t('audit.history')}</TabsTrigger>}
         </TabsList>
 
@@ -234,7 +239,7 @@ function ReceivedPaymentView({ payment }: { payment: Payment }): React.JSX.Eleme
                 {money(payment.remainderCents)}
               </DescriptionItem>
               <DescriptionItem label={t('finance.payments.receivedAt')}>
-                {formatDateTime(payment.receivedAt, timezone)}
+                {formatDate(payment.receivedAt, companyTimezone)}
               </DescriptionItem>
               <DescriptionItem label={t('finance.payments.method')}>
                 {paymentMethodLabel(t, payment.method)}
@@ -246,16 +251,6 @@ function ReceivedPaymentView({ payment }: { payment: Payment }): React.JSX.Eleme
               <DescriptionItem label={t('finance.payments.note')}>
                 {payment.note ?? t('common.na')}
               </DescriptionItem>
-              {payment.refundedAt != null && (
-                <>
-                  <DescriptionItem label={t('finance.payments.refundDate')}>
-                    {formatDateTime(payment.refundedAt, timezone)}
-                  </DescriptionItem>
-                  <DescriptionItem label={t('finance.payments.refundReference')}>
-                    {payment.refundReference ?? t('common.na')}
-                  </DescriptionItem>
-                </>
-              )}
               <DescriptionItem label={t('finance.payments.recordedAt')}>
                 {formatDateTime(payment.createdAt, timezone)}
               </DescriptionItem>
@@ -345,6 +340,44 @@ function ReceivedPaymentView({ payment }: { payment: Payment }): React.JSX.Eleme
           </TabPanel>
         </TabsContent>
 
+        {payment.refunds.length > 0 && (
+          <TabsContent value="refunds">
+            <TabPanel
+              title={t('finance.payments.refundsTab')}
+              description={t('finance.payments.refundsDescription')}
+            >
+              <div className="overflow-x-auto">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>{t('finance.payments.refundDate')}</TableHead>
+                      <TableHead>{t('finance.payments.refundReference')}</TableHead>
+                      <TableHead>{t('finance.payments.refundRecordedBy')}</TableHead>
+                      <TableHead className="text-right">{t('finance.payments.amount')}</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {payment.refunds.map((refund) => (
+                      <TableRow key={refund.id} data-testid={`refund-row-${String(refund.id)}`}>
+                        <TableCell className="whitespace-nowrap">
+                          {formatDate(refund.refundedAt, companyTimezone)}
+                        </TableCell>
+                        <TableCell className="wrap-anywhere">
+                          {refund.reference ?? t('common.na')}
+                        </TableCell>
+                        <TableCell>{refund.recordedByName ?? t('common.na')}</TableCell>
+                        <TableCell className="whitespace-nowrap text-right">
+                          {money(refund.amountCents)}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+            </TabPanel>
+          </TabsContent>
+        )}
+
         {canReadAudit && (
           <TabsContent value="history">
             <EntityHistoryTab entityType="received_payment" entityId={payment.id} />
@@ -373,6 +406,7 @@ function ReceivedPaymentView({ payment }: { payment: Payment }): React.JSX.Eleme
         <RecordRefundDialog
           paymentId={payment.id}
           currency={payment.currency}
+          receivedAt={payment.receivedAt}
           remainderCents={payment.remainderCents}
           onOpenChange={close}
         />

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
@@ -19,7 +19,7 @@
  *   and policy, and the card shows the translated command. Without an
  *   equivalent the model gets a tool error naming the station's version.
  * - Every write tool aimed at a Local Controller is refused first
- *   (`writeTargetsLocalController`, security review AF-L1).
+ *   (`writeTargetsLocalController`).
  */
 
 import { findCommandStation } from '../../../lib/command-station.js';

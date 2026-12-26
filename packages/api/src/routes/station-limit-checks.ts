@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -22,6 +22,7 @@ import {
   type LimitCheckError,
   type LimitCheckOutcome,
 } from '@evtivity/services/station-limit-check.service';
+import { hideInvisibleUsers } from '../lib/user-management-scope.js';
 import { zodSchema } from '../lib/zod-schema.js';
 import { errorResponse, itemResponse, paginatedResponse } from '../lib/response-schemas.js';
 import { paginationQuery } from '../lib/pagination.js';
@@ -32,8 +33,8 @@ import { ID_PARAMS } from '../lib/id-validation.js';
 import { isAiToolRequest } from '../services/ai/tools/execute.js';
 
 // The Charging Limit Check of a station: which profile shape the station takes,
-// tried step by step on an idle station (owner decision D5), all sending steps
-// after one confirmation (owner decision 2026-11-28).
+// tried step by step on an idle station, all sending steps
+// after one confirmation.
 
 const stationParams = z.object({ id: ID_PARAMS.stationId.describe('Station ID') });
 const checkParams = stationParams.extend({
@@ -322,8 +323,15 @@ async function inScope(
   return false;
 }
 
-async function sendOutcome(reply: FastifyReply, outcome: LimitCheckOutcome): Promise<unknown> {
-  if (outcome.ok) return outcome.check;
+/** The fields of a run that name a user. */
+const CHECK_USERS = ['startedBy', 'appliedBy'] as const;
+
+async function sendOutcome(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  outcome: LimitCheckOutcome,
+): Promise<unknown> {
+  if (outcome.ok) return (await hideInvisibleUsers(request, [outcome.check], CHECK_USERS))[0];
   const e = ERROR_REPLIES[outcome.error];
   await reply.status(e.status).send({ error: e.error, code: e.code });
   return undefined;
@@ -355,7 +363,8 @@ export function stationLimitCheckRoutes(app: FastifyInstance): void {
       const { id } = request.params as z.infer<typeof stationParams>;
       const { page, limit } = request.query as { page: number; limit: number };
       if (!(await inScope(request, reply, id))) return;
-      return listLimitChecks(client, { stationId: id, page, limit });
+      const { data, total } = await listLimitChecks(client, { stationId: id, page, limit });
+      return { data: await hideInvisibleUsers(request, data, CHECK_USERS), total };
     },
   );
 
@@ -386,8 +395,9 @@ export function stationLimitCheckRoutes(app: FastifyInstance): void {
         return;
       }
       const showLoadManagement = await requestHasPermission(request, 'loadManagement:read');
+      const [shown = status] = await hideInvisibleUsers(request, [status], ['appliedBy']);
       return {
-        ...status,
+        ...shown,
         loadManagement: {
           enabled: context.enabled,
           onCircuit: context.circuitId != null,
@@ -417,19 +427,20 @@ export function stationLimitCheckRoutes(app: FastifyInstance): void {
     async (request, reply) => {
       const { id, checkId } = request.params as z.infer<typeof checkParams>;
       if (!(await inScope(request, reply, id))) return;
-      const check = isAiToolRequest()
+      const read = isAiToolRequest()
         ? await readLimitCheck(client, { stationId: id, checkId })
         : await getLimitCheck(defaultLimitCheckDeps(request.log), {
             stationId: id,
             checkId,
             actor: actorOf(request),
           });
-      if (check == null) {
+      if (read == null) {
         await reply
           .status(404)
           .send({ error: 'Charging Limit Check not found', code: 'LIMIT_CHECK_NOT_FOUND' });
         return;
       }
+      const [check = read] = await hideInvisibleUsers(request, [read], CHECK_USERS);
       if (check.appliedMethod == null) return { ...check, switchOver: null };
       return { ...check, switchOver: await stationLimitSwitchOver(client, id) };
     },
@@ -454,6 +465,7 @@ export function stationLimitCheckRoutes(app: FastifyInstance): void {
       const { id } = request.params as z.infer<typeof stationParams>;
       if (!(await inScope(request, reply, id))) return;
       return sendOutcome(
+        request,
         reply,
         await startLimitCheck(defaultLimitCheckDeps(request.log), {
           stationId: id,
@@ -484,6 +496,7 @@ export function stationLimitCheckRoutes(app: FastifyInstance): void {
       const body = (request.body ?? {}) as z.infer<typeof runBody>;
       if (!(await inScope(request, reply, id))) return;
       return sendOutcome(
+        request,
         reply,
         await runLimitCheck(defaultLimitCheckDeps(request.log), {
           stationId: id,
@@ -513,6 +526,7 @@ export function stationLimitCheckRoutes(app: FastifyInstance): void {
       const { id, checkId } = request.params as z.infer<typeof checkParams>;
       if (!(await inScope(request, reply, id))) return;
       return sendOutcome(
+        request,
         reply,
         await cancelLimitCheck(defaultLimitCheckDeps(request.log), {
           stationId: id,
@@ -544,6 +558,7 @@ export function stationLimitCheckRoutes(app: FastifyInstance): void {
       const body = request.body as z.infer<typeof applyBody>;
       if (!(await inScope(request, reply, id))) return;
       return sendOutcome(
+        request,
         reply,
         await applyLimitCheckMethod(defaultLimitCheckDeps(request.log), {
           stationId: id,

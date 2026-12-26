@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { parseAppliedAllocations } from '@evtivity/load-rules/load-limit-records';
@@ -69,7 +69,7 @@ export async function checkCounted(
     const might = mightEnforceKw(entry, { nowMs, storedLimit });
     const enforced = enforcedById.get(m.id) ?? 0;
     // A station held by a profile of another sender counts reserved at its rating,
-    // unbound (review L2): only the reservation bounds what it counts.
+    // unbound: only the reservation bounds what it counts.
     const status = view.stations.find((s) => s.id === m.id);
     const foreignReserved =
       status?.foreignProfile === true && isLimitReserved(status, entry, nowMs, storedLimit);

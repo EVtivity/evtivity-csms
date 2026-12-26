@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it } from 'vitest';
@@ -283,6 +283,28 @@ describe('AI redactor rules added by the data handling audit (A0)', () => {
     expect(v.site.meterValues[0]?.value).toBe('12.5');
     expect(v.entry.value).toBe(REDACTED);
     expect(v.entry.meta).toEqual({ value: 'kept', variableAttribute: [{ value: 'kept too' }] });
+  });
+
+  it("treats the token of a roaming partner's driver like an idToken", () => {
+    const uid = 'NL-SIM-TOKEN-0042';
+    const input = {
+      roaming: { partnerId: 'opr_1', partnerName: 'Peer', tokenUid: uid },
+      token_uid: uid,
+      sessions: [{ 'cdr.token_uid': uid }],
+    };
+    type Output = Omit<typeof input, 'sessions'> & { sessions: Record<string, string>[] };
+    for (const [surface, masked] of [
+      ['support', /^sha256:[0-9a-f]{12}$/],
+      ['driver', /^\*{4}0042$/],
+    ] as const) {
+      const out = redactToolValue(input, surface).value as Output;
+      expect(out.roaming.tokenUid).toMatch(masked);
+      expect(out.token_uid).toMatch(masked);
+      expect(out.sessions[0]?.['cdr.token_uid']).toMatch(masked);
+      expect(out.roaming.partnerName).toBe('Peer');
+      expect(JSON.stringify(out)).not.toContain(uid);
+    }
+    expect(isSecretShapedKey('tokenUid')).toBe(false);
   });
 
   it('treats the OCPP 1.6 idTag like an idToken', () => {

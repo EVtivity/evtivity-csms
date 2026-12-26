@@ -1,7 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import type { CsTestCase, StepResult } from '../../../../cs-types.js';
+import type { CsTestCase, CsTestContext, StepResult } from '../../../../cs-types.js';
 import { waitForChargingState } from '../../../../cs-test-helpers.js';
 
 function makeHandler(authStatus: string) {
@@ -15,6 +15,14 @@ function makeHandler(authStatus: string) {
     if (action === 'TransactionEvent') return { idTokenInfo: { status: authStatus } };
     return {};
   };
+}
+
+/** The state of these tests: the token is in the local list, and the CSMS is still asked (C14.FR.02). */
+function putInLocalList(ctx: CsTestContext, idToken: string, status: string): void {
+  ctx.station.setConfigValue('LocalAuthListCtrlr.Enabled', 'true');
+  ctx.station.setConfigValue('AuthCtrlr.LocalPreAuthorize', 'true');
+  ctx.station.setConfigValue('LocalAuthListCtrlr.DisablePostAuthorize', 'false');
+  ctx.station.addToLocalAuthList(idToken, status);
 }
 
 /**
@@ -39,6 +47,7 @@ export const TC_C_27_CS: CsTestCase = {
     ctx.server.setMessageHandler(makeHandler('Accepted'));
 
     // Step 1: Reusable State Authorized (Stored idToken)
+    putInLocalList(ctx, 'OCTT-LOCAL-VALID-010', 'Accepted');
     await ctx.station.authorize(1, 'OCTT-LOCAL-VALID-010');
 
     // Step 2: Reusable State EVConnectedPreSession
@@ -47,10 +56,8 @@ export const TC_C_27_CS: CsTestCase = {
     // Step 3: Reusable State EnergyTransferStarted
     await ctx.station.startCharging(1, 'OCTT-LOCAL-VALID-010');
     // Wait for charging state (drains StatusNotification, Authorize, and intermediate TransactionEvents)
-    await waitForChargingState(ctx.server, 'Charging', 10_000);
-
-    const tx = await ctx.server.waitForMessage('TransactionEvent', 10000);
-    const trigger = tx['triggerReason'] as string | undefined;
+    const tx = await waitForChargingState(ctx.server, 'Charging', 10_000);
+    const trigger = tx?.['triggerReason'] as string | undefined;
     steps.push({
       step: 1,
       description: 'Station authorizes from local auth list and starts energy transfer',
@@ -87,6 +94,7 @@ export const TC_C_28_CS: CsTestCase = {
     ctx.server.setMessageHandler(makeHandler('Invalid'));
 
     // Present invalid local list token
+    putInLocalList(ctx, 'OCTT-LOCAL-INVALID-010', 'Invalid');
     await ctx.station.authorize(1, 'OCTT-LOCAL-INVALID-010');
 
     // Station should send AuthorizeRequest (post-authorize)
@@ -140,6 +148,7 @@ export const TC_C_29_CS: CsTestCase = {
 
     ctx.server.setMessageHandler(makeHandler('Blocked'));
 
+    putInLocalList(ctx, 'OCTT-LOCAL-BLOCKED-010', 'Blocked');
     await ctx.station.authorize(1, 'OCTT-LOCAL-BLOCKED-010');
 
     const auth = await ctx.server.waitForMessage('Authorize', 10000);
@@ -191,6 +200,7 @@ export const TC_C_30_CS: CsTestCase = {
 
     ctx.server.setMessageHandler(makeHandler('Expired'));
 
+    putInLocalList(ctx, 'OCTT-LOCAL-EXPIRED-010', 'Expired');
     await ctx.station.authorize(1, 'OCTT-LOCAL-EXPIRED-010');
 
     const auth = await ctx.server.waitForMessage('Authorize', 10000);
@@ -246,6 +256,7 @@ export const TC_C_31_CS: CsTestCase = {
     ctx.server.setMessageHandler(makeHandler('Accepted'));
 
     // Step 1: Present invalid local token (CSMS overrides)
+    putInLocalList(ctx, 'OCTT-LOCAL-INVALID-011', 'Invalid');
     await ctx.station.authorize(1, 'OCTT-LOCAL-INVALID-011');
 
     // Step 2: EVConnectedPreSession
@@ -254,9 +265,7 @@ export const TC_C_31_CS: CsTestCase = {
     // Step 3: EnergyTransferStarted
     await ctx.station.startCharging(1, 'OCTT-LOCAL-INVALID-011');
     // Wait for charging state (drains StatusNotification, Authorize, and intermediate TransactionEvents)
-    await waitForChargingState(ctx.server, 'Charging', 10_000);
-
-    const tx = await ctx.server.waitForMessage('TransactionEvent', 10000);
+    const tx = await waitForChargingState(ctx.server, 'Charging', 10_000);
     steps.push({
       step: 1,
       description:

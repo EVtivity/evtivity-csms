@@ -1,28 +1,36 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
 
-const h = vi.hoisted(() => ({ get: vi.fn() }));
+const h = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), canWrite: false }));
 
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
+  useTranslation: () => ({
+    t: (key: string, values?: { total?: string; count?: number; days?: string }) =>
+      [key, values?.total, values?.count, values?.days].filter((v) => v != null).join(' '),
+    i18n: { language: 'en' },
+  }),
 }));
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
-  api: { get: h.get, post: vi.fn() },
+  api: { get: h.get, post: h.post },
 }));
 vi.mock('@/lib/auth', async () => {
   const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
-  const mocked = { useHasPermission: () => false };
+  const mocked = { useHasPermission: () => h.canWrite };
   return { ...mocked, useAuth: mockUseAuth(mocked) };
 });
-vi.mock('@/lib/timezone', () => ({ formatDateTime: (value: string) => value }));
+vi.mock('@/lib/timezone', () => ({
+  formatDateTime: (value: string) => value,
+  useUserTimezone: () => 'UTC',
+}));
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: vi.fn() }) }));
 
+import { ApiError } from '@/lib/api';
 import { DriverInvoicesTab } from '../DriverInvoicesTab';
 
 function renderTab(): void {
@@ -70,5 +78,109 @@ describe('DriverInvoicesTab', () => {
     expect(within(row).getByText('finance.paymentStates.partially_paid')).toBeDefined();
     expect(row.textContent).toContain('6.90');
     expect(screen.getByText('invoices.columns.outstanding')).toBeDefined();
+  });
+
+  it('warns about the missing address and issues one invoice on a double click (E3, E13)', async () => {
+    h.canWrite = true;
+    h.get.mockImplementation((path: string) =>
+      Promise.resolve(
+        path.endsWith('/billing-address')
+          ? { billingStreet: '', billingCity: null }
+          : path.startsWith('/v1/invoices/aggregated/preview')
+            ? { totalCents: 2970, currency: 'USD', sessionCount: 2, feeCount: 0 }
+            : { data: [], total: 0 },
+      ),
+    );
+    h.post.mockReturnValue(new Promise(() => {}));
+    renderTab();
+    fireEvent.click(await screen.findByText('invoices.generateInvoice'));
+    expect(await screen.findByTestId('invoice-recipient-address-missing')).toBeDefined();
+    const form = screen.getByRole('dialog').querySelector('form') as HTMLFormElement;
+    // First the total, then the question over it.
+    act(() => {
+      form.requestSubmit();
+    });
+    expect((await screen.findByTestId('invoice-total-question')).textContent).toContain('29.70');
+    expect(h.post).not.toHaveBeenCalled();
+    act(() => {
+      form.requestSubmit();
+      form.requestSubmit();
+    });
+    await waitFor(() => {
+      expect(h.post).toHaveBeenCalled();
+    });
+    expect(h.post).toHaveBeenCalledTimes(1);
+    expect(h.post.mock.calls[0]?.[1]).toMatchObject({ expectedTotalCents: 2970 });
+    h.canWrite = false;
+  });
+
+  it.each([
+    ['beside the total', 2, true],
+    ['without a total when nothing else is left to bill', 0, false],
+  ])('says how many sessions wait for the payment provider, %s', async (_, sessionCount, asks) => {
+    h.canWrite = true;
+    h.get.mockImplementation((path: string) =>
+      Promise.resolve(
+        path.startsWith('/v1/invoices/aggregated/preview')
+          ? {
+              totalCents: 2970,
+              currency: 'USD',
+              sessionCount,
+              feeCount: 0,
+              waitingSessionCount: 3,
+              waitingFrom: '2026-06-01',
+              waitingTo: '2026-06-05',
+            }
+          : { data: [], total: 0 },
+      ),
+    );
+    renderTab();
+    fireEvent.click(await screen.findByText('invoices.generateInvoice'));
+    const form = screen.getByRole('dialog').querySelector('form') as HTMLFormElement;
+    act(() => {
+      form.requestSubmit();
+    });
+    const note = await screen.findByText(/invoices\.waitingSessions/);
+    expect(note.textContent).toBe('invoices.waitingSessions 3 Jun 1 - Jun 5');
+    expect(screen.queryByTestId('invoice-total-question') != null).toBe(asks);
+    h.canWrite = false;
+  });
+
+  it('shows the new total and asks again when it changed meanwhile (review L7)', async () => {
+    h.canWrite = true;
+    h.get.mockImplementation((path: string) =>
+      Promise.resolve(
+        path.startsWith('/v1/invoices/aggregated/preview')
+          ? { totalCents: 2970, currency: 'USD', sessionCount: 2, feeCount: 0 }
+          : { data: [], total: 0 },
+      ),
+    );
+    h.post
+      .mockRejectedValueOnce(
+        new ApiError(409, {
+          code: 'INVOICE_TOTAL_CHANGED',
+          details: { totalCents: 3500, currency: 'USD' },
+        }),
+      )
+      .mockResolvedValueOnce({});
+    renderTab();
+    fireEvent.click(await screen.findByText('invoices.generateInvoice'));
+    const form = screen.getByRole('dialog').querySelector('form') as HTMLFormElement;
+    act(() => {
+      form.requestSubmit();
+    });
+    await screen.findByTestId('invoice-total-question');
+    act(() => {
+      form.requestSubmit();
+    });
+    expect(await screen.findByText(/invoices\.totalChanged .*35\.00/)).toBeDefined();
+    act(() => {
+      form.requestSubmit();
+    });
+    await waitFor(() => {
+      expect(h.post).toHaveBeenCalledTimes(2);
+    });
+    expect(h.post.mock.calls[1]?.[1]).toMatchObject({ expectedTotalCents: 3500 });
+    h.canWrite = false;
   });
 });

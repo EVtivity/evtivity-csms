@@ -1,8 +1,9 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import {
   DEFAULT_TAX_BASIS,
+  priceForDisplay,
   taxBreakdownByRate,
   taxLineForAmount,
   taxPerRate,
@@ -52,6 +53,12 @@ export interface CostBreakdown {
   billableIdleMinutes?: number;
 }
 
+/** A reservation fee billed on terms of its own, in the basis of the session's prices. */
+export interface ReservationFeeInput {
+  pricePerMinute: string;
+  taxRate: string | null;
+}
+
 export interface SplitCostBreakdown extends CostBreakdown {
   /**
    * Cost of each segment, in segment order, after the grace period was
@@ -60,7 +67,7 @@ export interface SplitCostBreakdown extends CostBreakdown {
    * segment carries its share of it, in proportion to its amount.
    */
   segments: CostBreakdown[];
-  /** The reservation holding fee, taxed with the first segment's rate (its share of that rate's tax). */
+  /** The reservation holding fee, taxed at its own rate or the first segment's (its share of that rate's tax). */
   reservationHolding: CostTaxLine;
 }
 
@@ -109,6 +116,29 @@ function price(field: keyof TariffInput, value: string | null): number {
 
 function dollarsToCents(dollars: number): number {
   return Math.round(Number((dollars * 100).toPrecision(12)));
+}
+
+/** Energy bought at one rate. */
+export interface RatedEnergy {
+  energyWh: number;
+  ratePerKwh: string;
+}
+
+/**
+ * Energy bought at several rates (the electricity cost of a session over a rate
+ * change), in cents: the parts are added first and rounded once, so one part
+ * costs what the same energy at that rate costs.
+ */
+export function ratedEnergyCents(parts: readonly RatedEnergy[]): number {
+  return dollarsToCents(
+    parts.reduce(
+      (sum, part) =>
+        sum +
+        (quantity('energyDeliveredWh', part.energyWh) / 1000) *
+          price('pricePerKwh', part.ratePerKwh),
+      0,
+    ),
+  );
 }
 
 /**
@@ -183,6 +213,8 @@ export function calculateSplitSessionCost(
   gracePeriodMinutes: number,
   reservationHoldingMinutes: number = 0,
   basis: TaxBasis = DEFAULT_TAX_BASIS,
+  /** The terms the reservation was booked on; absent: the first segment's tariff. */
+  reservationFee?: ReservationFeeInput | null,
 ): SplitCostBreakdown {
   if (segments.length === 0) {
     return {
@@ -244,15 +276,19 @@ export function calculateSplitSessionCost(
   );
 
   // Reservation holding fee is a session-level charge, not per-segment.
-  // Use the first segment's tariff rate (tariff active at session start) and
-  // tax it under that same first-segment rate for consistency with how the
-  // session fee is treated.
+  // It is billed on the terms the reservation was booked on, else on the first
+  // segment's tariff (active at session start) and that segment's tax rate.
   const firstTariff = segments[0]?.tariff;
   const reservationFeePerMinute = price(
     'reservationFeePerMinute',
-    firstTariff?.reservationFeePerMinute ?? null,
+    reservationFee != null
+      ? reservationFee.pricePerMinute
+      : (firstTariff?.reservationFeePerMinute ?? null),
   );
-  const firstTaxRate = price('taxRate', firstTariff?.taxRate ?? null);
+  const holdingTaxRate = price(
+    'taxRate',
+    reservationFee != null ? reservationFee.taxRate : (firstTariff?.taxRate ?? null),
+  );
   const reservationHoldingFeeCents = dollarsToCents(
     reservationHoldingMinutes * reservationFeePerMinute,
   );
@@ -268,7 +304,7 @@ export function calculateSplitSessionCost(
         taxRate: segmentRates[i] ?? 0,
         amountCents: amountInBasis(b),
       })),
-      { taxRate: firstTaxRate, amountCents: reservationHoldingFeeCents },
+      { taxRate: holdingTaxRate, amountCents: reservationHoldingFeeCents },
     ],
     basis,
   );
@@ -276,7 +312,7 @@ export function calculateSplitSessionCost(
     withTax(b, partTaxes[i] ?? { taxRate: segmentRates[i] ?? 0, netCents: 0, taxCents: 0 }),
   );
   const holdingTax = partTaxes[segmentAmounts.length] ?? {
-    taxRate: firstTaxRate,
+    taxRate: holdingTaxRate,
     netCents: 0,
     taxCents: 0,
   };
@@ -356,6 +392,29 @@ export interface SessionSegmentInput {
   idleMinutes: number;
 }
 
+/** A time the station paused the session at a cost limit of the CSMS; `to` null while it lasts. */
+export interface LimitPause {
+  from: Date;
+  to: Date | null;
+}
+
+/** The minutes from `from` to `to` without the pauses in between. */
+function minutesWithoutPauses(
+  from: Date,
+  to: Date,
+  at: Date,
+  pauses: readonly LimitPause[] | undefined,
+): number {
+  let ms = to.getTime() - from.getTime();
+  for (const pause of pauses ?? []) {
+    const start = Math.max(pause.from.getTime(), from.getTime());
+    const end = Math.min((pause.to ?? at).getTime(), to.getTime());
+    ms -= Math.max(0, end - start);
+  }
+  // Never below 0 for overlapping pauses; a negative span (a wrong clock) stays as it was.
+  return (to.getTime() >= from.getTime() ? Math.max(ms, 0) : ms) / 60000;
+}
+
 /** Everything a session is priced from, at one moment. */
 export interface SessionPricingInput {
   /** The tax basis the session's tariff prices were entered in. */
@@ -370,13 +429,33 @@ export interface SessionPricingInput {
   /** Idle minutes of the whole session at `at`. */
   idleMinutes: number;
   gracePeriodMinutes: number;
+  /** Times the CSMS held the car at a cost limit (`charging_sessions.limit_pauses`): no charging time. */
+  pauses?: readonly LimitPause[] | undefined;
   reservationHoldingMinutes: number;
+  /**
+   * The terms the reservation was booked on, in the basis they were stored in. Null or
+   * absent: the fee of the session's tariff.
+   */
+  reservationFee?: (ReservationFeeInput & { basis: TaxBasis }) | null;
   /**
    * The session's tariff segments in start order when split billing applies.
    * With more than one, each segment is priced from its own snapshot; with
    * one or none, the session snapshot prices the whole session.
    */
   segments: readonly SessionSegmentInput[];
+}
+
+/** The booked reservation fee in the basis of the session's prices: the gross price stays. */
+function bookedFee(input: SessionPricingInput): ReservationFeeInput | null {
+  const fee = input.reservationFee;
+  if (fee == null) return null;
+  if (fee.basis === input.basis) return fee;
+  const rate = price('taxRate', fee.taxRate);
+  const booked = price('reservationFeePerMinute', fee.pricePerMinute);
+  return {
+    pricePerMinute: priceForDisplay(booked, rate, input.basis, fee.basis).toFixed(12),
+    taxRate: fee.taxRate,
+  };
 }
 
 /**
@@ -394,6 +473,7 @@ export function calculateSessionCostAt(
   input: SessionPricingInput,
 ): CostBreakdown | SplitCostBreakdown {
   const { segments, at } = input;
+  const reservationFee = bookedFee(input);
   if (segments.length > 1) {
     const closedIdle = segments.reduce(
       (sum, seg) => (seg.endedAt != null ? sum + seg.idleMinutes : sum),
@@ -402,13 +482,12 @@ export function calculateSessionCostAt(
     const openIdle = Math.max(0, input.idleMinutes - closedIdle);
     const tariffSegments: TariffSegment[] = segments.map((seg, index) => {
       const isOpen = seg.endedAt == null;
-      const endMs = seg.endedAt != null ? seg.endedAt.getTime() : at.getTime();
       // A closed segment without an end reading counts as no energy rather
       // than a negative delta.
       const energyEnd = isOpen ? input.energyWh : (seg.energyWhEnd ?? seg.energyWhStart);
       return {
         tariff: seg.tariff,
-        durationMinutes: (endMs - seg.startedAt.getTime()) / 60000,
+        durationMinutes: minutesWithoutPauses(seg.startedAt, seg.endedAt ?? at, at, input.pauses),
         energyDeliveredWh: energyEnd - seg.energyWhStart,
         idleMinutes: isOpen ? openIdle : seg.idleMinutes,
         isFirstSegment: index === 0,
@@ -419,13 +498,40 @@ export function calculateSessionCostAt(
       input.gracePeriodMinutes,
       input.reservationHoldingMinutes,
       input.basis,
+      reservationFee,
+    );
+  }
+  const durationMinutes = minutesWithoutPauses(input.startedAt, at, at, input.pauses);
+  // A booked fee at another tax rate is a line of its own beside the session's prices.
+  if (
+    reservationFee != null &&
+    input.reservationHoldingMinutes > 0 &&
+    Number(reservationFee.pricePerMinute) > 0 &&
+    Number(reservationFee.taxRate ?? 0) !== Number(input.tariff.taxRate ?? 0)
+  ) {
+    return calculateSplitSessionCost(
+      [
+        {
+          tariff: input.tariff,
+          durationMinutes,
+          energyDeliveredWh: input.energyWh,
+          idleMinutes: input.idleMinutes,
+          isFirstSegment: true,
+        },
+      ],
+      input.gracePeriodMinutes,
+      input.reservationHoldingMinutes,
+      input.basis,
+      reservationFee,
     );
   }
 
   return calculateSessionCost(
-    input.tariff,
+    reservationFee != null
+      ? { ...input.tariff, reservationFeePerMinute: reservationFee.pricePerMinute }
+      : input.tariff,
     input.energyWh,
-    (at.getTime() - input.startedAt.getTime()) / 60000,
+    durationMinutes,
     input.idleMinutes,
     input.gracePeriodMinutes,
     input.reservationHoldingMinutes,

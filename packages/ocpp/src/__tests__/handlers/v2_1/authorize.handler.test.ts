@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
@@ -44,6 +44,9 @@ vi.mock('@evtivity/database', async () => ({
   // The real station token rule, on this file's mocked driverTokens.
   ...(await vi.importActual<Record<string, unknown>>(
     '../../../../../database/src/lib/station-token-match.js',
+  )),
+  ...(await vi.importActual<Record<string, unknown>>(
+    '../../../../../database/src/lib/pg-errors.js',
   )),
   // The company sessions-at-once setting at its default of 1.
   getSessionsAtOncePerCard: () => Promise.resolve(1),
@@ -466,7 +469,7 @@ describe('v2_1 Authorize handler', () => {
   });
 
   it('falls open to Accepted when the driver_tokens lookup throws', async () => {
-    whereQueue = [new Error('db down')];
+    whereQueue = [Object.assign(new Error('db down'), { code: 'ECONNREFUSED' })];
     const { ctx } = makeCtx({ idToken: { idToken: 'rfid-err', type: 'ISO14443' } });
     const response = await handleAuthorize(ctx);
 

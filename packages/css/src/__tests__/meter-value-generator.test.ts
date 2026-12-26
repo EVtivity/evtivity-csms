@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect } from 'vitest';
@@ -7,6 +7,7 @@ import {
   DEFAULT_BATTERY_KWH,
   MeterValueGenerator,
   batteryKwhFor,
+  meterTickSeconds,
 } from '../meter-value-generator.js';
 
 describe('MeterValueGenerator', () => {
@@ -24,6 +25,32 @@ describe('MeterValueGenerator', () => {
     gen.tick(false, null);
     const v2 = gen.generate(['Energy.Active.Import.Register'], false);
     expect(Number(v2[0]!.value)).toBeGreaterThan(Number(v1[0]!.value));
+  });
+
+  it('delivers the energy of the time between two readings', () => {
+    const gen = new MeterValueGenerator({
+      connectorType: 'ac_type2',
+      maxPowerW: 22_000,
+      voltage: 230,
+      phases: 3,
+    });
+    const wh = () => Number(gen.generate(['Energy.Active.Import.Register'], false)[0]!.value);
+    // The first reading comes at the start of the session.
+    gen.tick(false, null, meterTickSeconds(null, 0, 60_000));
+    const start = wh();
+    for (let minute = 1; minute <= 60; minute++) {
+      gen.tick(false, null, meterTickSeconds((minute - 1) * 60_000, minute * 60_000, 60_000));
+    }
+    // One hour at 97 to 100 percent of 22 kW, not a sixth of it.
+    expect(wh() - start).toBeGreaterThan(21_300);
+    expect(wh() - start).toBeLessThanOrEqual(22_000);
+  });
+
+  it('counts a fast interval as one 10 second tick, and a long sleep as two intervals', () => {
+    expect(meterTickSeconds(0, 10_000, 10_000)).toBe(10);
+    expect(meterTickSeconds(0, 1_000, 1_000)).toBe(10);
+    expect(meterTickSeconds(0, 60_000, 60_000)).toBe(60);
+    expect(meterTickSeconds(0, 8 * 3_600_000, 60_000)).toBe(120);
   });
 
   it('reports zero power when idle', () => {

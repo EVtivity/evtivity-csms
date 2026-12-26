@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -435,7 +435,8 @@ describe('reportFiltersError', () => {
   it('lists every station data type, and only those, in STATION_DATA_REPORT_TYPES', () => {
     const stationTypes = listReportTypes()
       .map(({ type }) => type)
-      .filter((type) => !reportCoversAllSites(type));
+      // The revenue report follows the money permissions (reportTypeWithinCeilings).
+      .filter((type) => !reportCoversAllSites(type) && type !== 'revenue');
     expect([...STATION_DATA_REPORT_TYPES].sort()).toEqual(stationTypes.sort());
   });
 

@@ -1,13 +1,13 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The payment ledger: the only writer of received_payments, received_payment_allocations,
-// invoices.amount_paid_cents and the invoice status moves between issued and paid. Every
+// received_payment_refunds, invoices.amount_paid_cents and the invoice status moves between issued and paid. Every
 // operation is one transaction that locks the invoices it touches (by id, ascending) and
 // then the payment, FOR UPDATE, so concurrent writers see each other's sums. Audit rows
 // are written after the commit and never undo a money change.
 
-import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
 import {
   db,
   invoices,
@@ -15,6 +15,7 @@ import {
   receivedPayments,
   receivedPaymentAllocations,
   receivedPaymentAuditLog,
+  receivedPaymentRefunds,
   receivedPaymentRequests,
   getCompanyCurrency,
   writeAudit,
@@ -23,7 +24,7 @@ import {
 } from '@evtivity/database';
 import type { AuditActor } from '@evtivity/database';
 import { AppError, createLogger } from '@evtivity/lib';
-import { isSupportedCurrency } from '@evtivity/lib/currency';
+import { centsToMajorInput, isSupportedCurrency } from '@evtivity/lib/currency';
 import type { ServiceLogger } from '@evtivity/lib';
 import { RECORDABLE_PAYMENT_METHODS } from '@evtivity/lib/invoice-payment-state';
 import type { ReceivedPaymentMethod } from '@evtivity/lib/invoice-payment-state';
@@ -58,6 +59,7 @@ export const LEDGER_ERROR_CODES = {
   providerPaymentLocked: 'PROVIDER_PAYMENT_LOCKED',
   payerMismatch: 'PAYMENT_PAYER_MISMATCH',
   requestIdReused: 'PAYMENT_REQUEST_ID_REUSED',
+  similarRecorded: 'PAYMENT_SIMILAR_RECORDED',
   currencyUnsupported: 'PAYMENT_CURRENCY_UNSUPPORTED',
   validation: 'VALIDATION_ERROR',
 } as const;
@@ -431,7 +433,7 @@ async function allocateLocked(
           allocationId: allocation.id,
           ...(otherPayer ? { otherPayerConfirmed: true } : {}),
         },
-        notes: `${String(request.amountCents)} to invoice ${invoice.invoiceNumber}${otherPayerNote}`,
+        notes: `${centsToMajorInput(request.amountCents)} ${payment.currency} to invoice ${invoice.invoiceNumber}${otherPayerNote}`,
       },
       {
         table: 'invoice',
@@ -444,7 +446,7 @@ async function allocateLocked(
           allocationId: allocation.id,
           ...(otherPayer ? { otherPayerConfirmed: true } : {}),
         },
-        notes: `${String(request.amountCents)} from payment ${payment.id}${otherPayerNote}`,
+        notes: `${centsToMajorInput(request.amountCents)} ${payment.currency} from payment ${payment.id}${otherPayerNote}`,
       },
     );
     allocated = allocatedAfter;
@@ -526,6 +528,8 @@ export interface RecordPaymentInput {
   allocations?: AllocationRequest[];
   /** See `AllocationOptions.confirmOtherPayerInvoiceIds`. */
   confirmOtherPayerInvoiceIds?: readonly string[];
+  /** A person records it: refuse the same payment again within minutes, to ask first. */
+  refuseSimilar?: boolean;
 }
 
 export interface LedgerResult {
@@ -586,6 +590,38 @@ function assertSameRecordRequest(
   }
 }
 
+/** The same payment again within this time is asked about first. */
+const SIMILAR_WITHIN = sql`interval '15 minutes'`;
+
+/**
+ * Whether the same payment (payer, amount, currency, reference, day) was recorded a few minutes
+ * ago: its answer was lost, and the form was opened again with a new request id.
+ */
+async function isRecordedAlready(
+  input: RecordPaymentInput,
+  reference: string | null,
+): Promise<boolean> {
+  const at = input.receivedAt.toISOString();
+  const [row] = await db
+    .select({ id: receivedPayments.id })
+    .from(receivedPayments)
+    .where(
+      and(
+        gt(receivedPayments.createdAt, sql`now() - ${SIMILAR_WITHIN}`),
+        isNull(receivedPayments.reversedAt),
+        eq(receivedPayments.amountCents, input.amountCents),
+        eq(receivedPayments.currency, input.currency),
+        sql`${receivedPayments.reference} IS NOT DISTINCT FROM ${reference}`,
+        sql`${receivedPayments.payerDriverId} IS NOT DISTINCT FROM ${input.payerDriverId ?? null}`,
+        sql`${receivedPayments.payerFleetId} IS NOT DISTINCT FROM ${input.payerFleetId ?? null}`,
+        sql`${receivedPayments.receivedAt} BETWEEN ${at}::timestamptz - ${SIMILAR_WITHIN}
+          AND ${at}::timestamptz + ${SIMILAR_WITHIN}`,
+      ),
+    )
+    .limit(1);
+  return row != null;
+}
+
 /**
  * Records money that arrived, and optionally allocates parts of it to invoices in the
  * same transaction. A repeat with the same requestId and the same request returns the
@@ -625,6 +661,10 @@ export async function recordPayment(
       assertSameRecordRequest(ledger, input, reference, note, requests);
       return { ...ledger, created: false };
     }
+  }
+
+  if (input.refuseSimilar === true && (await isRecordedAlready(input, reference))) {
+    refuse('similarRecorded', 409, 'The same payment was recorded a few minutes ago');
   }
 
   const audit: LedgerAuditEntry[] = [];
@@ -1007,7 +1047,7 @@ export interface RecordRefundInput {
 }
 
 /**
- * Records a refund of unallocated money made outside EVtivity. Refused above the
+ * Records a refund of unallocated money made outside EVtivity as a row of its own. Refused above the
  * payment's remainder (PAYMENT_REFUND_EXCEEDS_REMAINDER) and on a reversed payment.
  */
 export async function recordRefund(
@@ -1049,6 +1089,14 @@ async function refundOnce(
     if (input.amountCents > payment.amountCents - payment.refundedCents - allocated) {
       refuse('refundExceedsRemainder', 409, 'The refund is more than the payment has left');
     }
+    await tx.insert(receivedPaymentRefunds).values({
+      paymentId: payment.id,
+      amountCents: input.amountCents,
+      refundedAt: input.refundedAt,
+      reference,
+      recordedByUserId: actor.actorUserId ?? null,
+    });
+    announceLedgerChange();
     const [updated] = await tx
       .update(receivedPayments)
       .set({
@@ -1071,8 +1119,12 @@ async function refundOnce(
       entityId: payment.id,
       action: 'refund_recorded',
       before: paymentAmounts(payment, allocated),
-      after: { ...paymentAmounts(updated, allocated), refundedCentsNow: input.amountCents },
-      notes: reference,
+      after: {
+        ...paymentAmounts(updated, allocated),
+        refundedCentsNow: input.amountCents,
+        refundedAt: input.refundedAt,
+      },
+      notes: `${centsToMajorInput(input.amountCents)} ${payment.currency} refunded${reference == null ? '' : `, reference ${reference}`}`,
     });
     return updated;
   });

@@ -199,6 +199,63 @@ write_volume_secrets_to_env "$env" read_store > /dev/null 2>&1
 check "env file is mode 600 after write_volume_secrets_to_env" 600 "$(file_mode "$env")"
 
 
+# --- Database password (scripts/compose-secrets-env.sh) ---------------------------
+
+# DATABASE_URL of .env points at the Compose database with its password, encoded, on POSTGRES_PORT.
+env="$work/dburl.env"
+cp "$SCRIPT_DIR/../.env.example" "$env"
+out="$(write_database_url_to_env "$env" 'p@ss/w%1' 2>&1)"
+check "the example DATABASE_URL gets the password" 'postgres://evtivity:p%40ss%2Fw%251@localhost:5433/evtivity' "$(env_file_value "$env" DATABASE_URL)"
+check "writing DATABASE_URL prints no password" no "$([[ "$out" == *p@ss* || "$out" == *p%40* ]] && echo yes || echo no)"
+printf '%s\n' 'POSTGRES_PORT=15433' >> "$env"
+write_database_url_to_env "$env" second > /dev/null
+check "DATABASE_URL uses POSTGRES_PORT" postgres://evtivity:second@localhost:15433/evtivity "$(env_file_value "$env" DATABASE_URL)"
+for url in postgres://evtivity:x@db.example.com:5432/evtivity postgres://evtivity:x@localhost:5434/evtivity \
+  postgres://other:x@localhost:5433/evtivity postgres://evtivity:x@localhost:5433/other; do
+  printf 'DATABASE_URL=%s\n' "$url" > "$env"
+  write_database_url_to_env "$env" second > /dev/null
+  check "another database stays: $url" "$url" "$(env_file_value "$env" DATABASE_URL)"
+done
+: > "$env"
+write_database_url_to_env "$env" second > /dev/null
+check "a missing DATABASE_URL is written" postgres://evtivity:second@localhost:5433/evtivity "$(env_file_value "$env" DATABASE_URL)"
+
+# Quotes, a query string and Windows line ends, as Compose and Node read them.
+printf '%s\r\n' 'KEEP=1' 'POSTGRES_PORT="15433"' 'DATABASE_URL="postgres://evtivity:x@localhost:15433/evtivity?sslmode=disable"' > "$env"
+write_database_url_to_env "$env" second > /dev/null
+check "quoted URL with a query string and CRLF" 'postgres://evtivity:second@localhost:15433/evtivity?sslmode=disable' "$(env_file_value "$env" DATABASE_URL)"
+check "one DATABASE_URL line" 1 "$(grep -c '^DATABASE_URL=' "$env")"
+printf '%s\n' "A='x y'" 'B=""' 'C=a"b' > "$env"
+check "env_file_value without quotes" 'x y||a"b' "$(env_file_value "$env" A)|$(env_file_value "$env" B)|$(env_file_value "$env" C)"
+# The env file is replaced as a whole, through a link too, and no value is an argument of a program.
+mkdir "$work/real"
+printf 'A=1\nLAST=no line end' > "$work/real/file"
+ln -s real/file "$work/link.env"
+env_file_set "$work/link.env" A '\\n&"x"'
+env_file_set "$work/link.env" NEW value
+check "a linked env file stays a link" yes "$([ -L "$work/link.env" ] && echo yes || echo no)"
+check "values are written as they are" "$(printf '%s\n' 'A=\\n&"x"' 'LAST=no line end' NEW=value)" "$(cat "$work/real/file")"
+check "no temporary file is left" file "$(ls "$work/real")"
+seen="$(PATH="$work/none:$PATH"; awk() { echo "$*"; }; sed() { echo "$*"; }; env_file_set "$work/link.env" A top-secret; true)"
+check "env_file_set hands the value to no program" "" "$seen"
+if [ "$(id -u)" != 0 ]; then
+  chmod 500 "$work/real"
+  set +e
+  env_file_set "$work/link.env" A 2 2> /dev/null
+  status=$?
+  set -e
+  chmod 700 "$work/real"
+  check "an env file that cannot be written: fails and stays" "1 A=top-secret" "$status $(head -n 1 "$work/real/file")"
+fi
+
+# The services the change restarts are the ones that read the password.
+check "the restarted services are the readers of the password" "api ocpi ocpp simulator worker" \
+  "$(node -e 'import(process.argv[2]).then(({ GRANTS }) => console.log(Object.keys(GRANTS).filter((s) => GRANTS[s].includes("postgres_password_next") && s !== "migrate").sort().join(" ")))' -- x "$SCRIPT_DIR/../docker/compose-secrets/setup.mjs")"
+check "the list of the script" "api ocpi ocpp simulator worker" "$(printf '%s\n' "${COMPOSE_DATABASE_SERVICES[@]}" | sort | tr '\n' ' ' | sed 's/ $//')"
+check "docker-restart.sh runs secrets-setup before it starts a service without its dependencies" "secrets-setup up" \
+  "$(sed -n 's/^"${COMPOSE\[@\]}" run .* \(secrets-setup\).*/\1/p; s/^"${COMPOSE\[@\]}" \(up\) -d --no-deps.*/\1/p' "$SCRIPT_DIR/docker-restart.sh" | tr '\n' ' ' | sed 's/ $//')"
+check "docker-build.sh writes DATABASE_URL" 1 "$(grep -c 'compose-secrets-env.sh" --database-url' "$SCRIPT_DIR/docker-build.sh")"
+
 # lan_portal_url_default: network access with a LAN IP saves the portal URL on
 # the published portal port, an existing PORTAL_URL is kept, loopback saves nothing.
 env="$work/portal-lan.env"

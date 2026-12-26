@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { CsTestCase, CsTestContext, StepResult } from '../../../../cs-types.js';
@@ -127,7 +127,16 @@ export const TC_B_101_CS: CsTestCase = {
   execute: async (ctx) => {
     const steps: StepResult[] = [];
 
-    // Before: TxCtrlr.ResumptionTimeout = 0 (default in CSS)
+    // Before: TxCtrlr.ResumptionTimeout = 0
+    await ctx.server.sendCommand('SetVariables', {
+      setVariableData: [
+        {
+          component: { name: 'TxCtrlr' },
+          variable: { name: 'ResumptionTimeout' },
+          attributeValue: '0',
+        },
+      ],
+    });
     const resetRes = await ctx.server.sendCommand('Reset', { type: 'ImmediateAndResume' });
     const resetStatus = resetRes['status'] as string;
     steps.push({

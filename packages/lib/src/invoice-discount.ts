@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { allocateCents, taxOnNet } from './price-display.js';
@@ -180,7 +180,7 @@ export function applyInvoiceDiscount(
     return {
       sessionKey: line.sessionKey,
       netCents,
-      // Capped at the list tax: a discount never raises the gross (owner decision D-2).
+      // Capped at the list tax: a discount never raises the gross.
       taxCents:
         discountCents > 0
           ? Math.min(taxOnNet(netCents, line.taxRate), line.taxCents)

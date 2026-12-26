@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it } from 'vitest';
@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { VEHICLE_COLOR_HEX } from '@evtivity/lib/vehicle-appearance';
 import { CAR_BODY_TYPES, CAR_PROFILES, carRoofHeight, sceneCar } from '../site-layout-car';
 import { createCarKit, type CarMaterials } from '../site-layout-car-geometry';
+import { carPortLocal } from '../site-layout-cable';
 
 function materials(color = '#ff0000'): CarMaterials {
   const m = (name: string, c = '#888888') => {
@@ -16,6 +17,7 @@ function materials(color = '#ff0000'): CarMaterials {
   return {
     paint: m('paint', color),
     glass: m('glass'),
+    window: m('window'),
     tire: m('tire'),
     rim: m('rim'),
     trim: m('trim'),
@@ -88,7 +90,7 @@ describe('car kits', () => {
     const blue = meshes(kit.build(materials('#0000ff')));
     expect(red.map((m) => (m.material as THREE.Material).name)).toEqual([
       'paint',
-      'glass',
+      'window',
       'tire',
       'rim',
       'trim',
@@ -109,5 +111,21 @@ describe('car kits', () => {
     expect(trim.geometry.boundingBox!.max.z).toBeGreaterThan(
       CAR_PROFILES.pickup_truck.bed![1] - 0.05,
     );
+  });
+});
+
+describe('charge port places', () => {
+  // Saved layouts and their cables end here: a new front must not move a port.
+  it.each([
+    ['sedan', 0.55157, 0.0074],
+    ['hatchback', 0.55157, 0.0074],
+    ['suv', 0.63157, 0.00657],
+    ['pickup_truck', 0.70157, 0.00622],
+    ['van', 0.63157, 0.00662],
+  ] as const)('keeps the nose port of a %s in place', (kind, y, z) => {
+    const at = carPortLocal(CAR_PROFILES[kind], 'front_center');
+    expect(at.x).toBe(0);
+    expect(at.y).toBeCloseTo(y, 4);
+    expect(at.z).toBeCloseTo(z, 4);
   });
 });

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -30,7 +30,7 @@ vi.mock('@/lib/api', () => ({
 }));
 vi.mock('@/lib/auth', () => ({
   useAuth: (select: (s: unknown) => unknown) =>
-    select({ driver: { firstName: 'Ana', lastName: 'Lee' } }),
+    select({ driver: { firstName: 'Ana', lastName: 'Lee', emailVerified: true } }),
 }));
 vi.mock('@/hooks/use-portal-events', () => ({ usePortalEvents: () => undefined }));
 vi.mock('../AuthBranding', () => ({
@@ -40,11 +40,11 @@ vi.mock('../NotificationDrawer', () => ({ NotificationDrawer: () => null }));
 
 import { Layout } from '../Layout';
 
-function renderLayout(): void {
+function renderLayout(path = '/'): void {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[path]}>
         <Layout />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -74,5 +74,17 @@ describe('Portal header avatar', () => {
     renderLayout();
     const account = await screen.findByLabelText('nav.account', { selector: 'button' });
     expect(account.textContent).toBe('AL');
+  });
+
+  it('keeps Account marked on the pages reached from it', () => {
+    avatarState.value = null;
+    const tab = () => document.querySelector('nav a[href="/account"]')?.className ?? '';
+    for (const path of ['/support/new', '/payment-methods', '/rfid-cards', '/vehicles']) {
+      renderLayout(path);
+      expect(tab(), path).toContain('text-link');
+      cleanup();
+    }
+    renderLayout('/start');
+    expect(tab()).toContain('text-muted-foreground');
   });
 });

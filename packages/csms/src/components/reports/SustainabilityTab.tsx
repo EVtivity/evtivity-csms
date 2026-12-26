@@ -1,10 +1,10 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import ReactApexChart from 'react-apexcharts';
+import { ApexChart } from '@/components/ui/apex-chart';
 import type { ApexOptions } from 'apexcharts';
 import { Leaf, Zap, Activity, TreePine } from 'lucide-react';
 import { ExportButton } from '@/components/export-button';
@@ -24,10 +24,13 @@ import { api } from '@/lib/api';
 import { SiteCombobox } from '@/components/site-combobox';
 import { API_BASE_URL } from '@/lib/config';
 import { useAuth } from '@/lib/auth';
+import { presetRange } from '@/lib/date-range';
+import { useUserTimezone } from '@/lib/timezone';
 import { formatCo2, formatEnergy, formatNumber, uiLocale } from '@/lib/formatting';
 import { CHART_COLORS, getGridColor, phoneAxisResponsive } from '@/lib/chart-theme';
 import { LoadingLogo } from '@/components/loading-logo';
 import { EmptyState, TableStateRow } from '@/components/ui/content-state';
+import { InfoNote } from '@/components/ui/info-note';
 import { useCanPickSites } from '@/components/picker-lookups';
 
 interface SustainabilityReportData {
@@ -36,6 +39,8 @@ interface SustainabilityReportData {
     energyWh: number;
     sessionCount: number;
     treesEquivalent: number;
+    /** Sessions with energy at a site without a carbon region: no CO₂ figure. */
+    notCountedSessionCount?: number;
   };
   monthlySummary: {
     month: string;
@@ -57,11 +62,9 @@ export function SustainabilityTab(): React.JSX.Element {
   const isDark = useAuth((s) => s.theme) === 'dark';
   const canPickSites = useCanPickSites();
 
-  const today = new Date();
-  const thirtyDaysAgo = new Date();
-  thirtyDaysAgo.setDate(today.getDate() - 30);
-  const [fromDate, setFromDate] = useState(thirtyDaysAgo.toISOString().split('T')[0] ?? '');
-  const [toDate, setToDate] = useState(today.toISOString().split('T')[0] ?? '');
+  const lastMonth = presetRange(30, useUserTimezone());
+  const [fromDate, setFromDate] = useState(lastMonth.from);
+  const [toDate, setToDate] = useState(lastMonth.to);
   const [siteId, setSiteId] = useState('');
 
   const queryParams = new URLSearchParams();
@@ -74,6 +77,8 @@ export function SustainabilityTab(): React.JSX.Element {
     queryFn: () => api.get<SustainabilityReportData>(`/v1/carbon/report?${queryParams.toString()}`),
     enabled: fromDate !== '' && toDate !== '',
   });
+
+  const notCounted = report?.cumulativeTotal.notCountedSessionCount ?? 0;
 
   const chartOptions = useMemo<ApexOptions>(
     () => ({
@@ -166,7 +171,7 @@ export function SustainabilityTab(): React.JSX.Element {
           <DateRangeControl
             from={fromDate}
             to={toDate}
-            maxDate={today.toISOString().split('T')[0] ?? ''}
+            maxDate={lastMonth.to}
             onFromChange={setFromDate}
             onToChange={setToDate}
           />
@@ -208,11 +213,21 @@ export function SustainabilityTab(): React.JSX.Element {
 
       {report?.cumulativeTotal != null && (
         <>
+          {notCounted > 0 && (
+            <InfoNote tone="warning">
+              {t('sustainability.notCounted', { count: notCounted })}
+            </InfoNote>
+          )}
           <div className="grid gap-4 grid-cols-1 md:grid-cols-2 lg:grid-cols-4">
             <StatTile
               label={t('sustainability.totalCo2Avoided')}
               icon={<Leaf className="h-4 w-4 text-success" />}
-              value={formatCo2(report.cumulativeTotal.co2AvoidedKg)}
+              value={
+                // Nothing counted is not known, never 0 kg.
+                report.cumulativeTotal.sessionCount === 0 && notCounted > 0
+                  ? t('common.na')
+                  : formatCo2(report.cumulativeTotal.co2AvoidedKg)
+              }
               tone="success"
             />
             <StatTile
@@ -239,7 +254,8 @@ export function SustainabilityTab(): React.JSX.Element {
             </CardHeader>
             <CardContent>
               {report.monthlySummary.length > 0 ? (
-                <ReactApexChart
+                <ApexChart
+                  label={t('sustainability.monthlyTrend')}
                   options={chartOptions}
                   series={chartSeries}
                   type="area"

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The station Commands panel hides what the user cannot send: the commands
@@ -65,7 +65,7 @@ describe('StationCommands permissions', () => {
     renderCommands(permissionCatalog.defaultsFor('operator'));
     expect(screen.getByText('commands.hiddenByPermission')).toBeDefined();
     expect(screen.getByRole('button', { name: 'commands.reset' })).toBeDefined();
-    expect(screen.getByRole('button', { name: 'commands.startTransaction' })).toBeDefined();
+    expect(screen.getByRole('button', { name: 'commands.startSession' })).toBeDefined();
     expect(screen.queryByRole('button', { name: 'commands.setVariables' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'commands.updateFirmware' })).toBeNull();
     const options = advancedOptions();
@@ -82,7 +82,7 @@ describe('StationCommands permissions', () => {
   it('hides certificate, profile, reservation and session commands with stations:write alone', () => {
     renderCommands(['stations:read', 'stations:write'], 'ocpp1.6');
     expect(screen.getByRole('button', { name: 'commands.reset' })).toBeDefined();
-    expect(screen.queryByRole('button', { name: 'commands.remoteStartTransaction' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'commands.startSession' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'commands.changeConfiguration' })).toBeNull();
     const options = advancedOptions();
     for (const action of ['InstallCertificate', 'SetChargingProfile', 'ReserveNow']) {

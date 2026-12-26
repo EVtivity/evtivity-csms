@@ -1,11 +1,10 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect } from 'vitest';
 
 /**
- * A `text-sm` sub-heading renders through `SectionHeading` (owner decision 11 of
- * the UI consolidation: semibold), never a hand-built heading outside `components/ui`.
+ * A `text-sm` sub-heading renders through `SectionHeading` (semibold), never a hand-built heading outside `components/ui`.
  */
 
 const SOURCES = import.meta.glob<string>(['../../**/*.tsx', '!**/__tests__/**'], {

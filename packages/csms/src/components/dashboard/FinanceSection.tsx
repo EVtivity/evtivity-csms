@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useQuery } from '@tanstack/react-query';
@@ -20,7 +20,7 @@ export interface FinanceSummary {
   issuedCount: number;
   invoiced: { grossCents: number };
   creditNotes: { count: number; grossCents: number };
-  received: { totalCents: number };
+  received: { totalCents: number; otherCurrencyCount: number };
   outstandingCents: number;
   overdue: { cents: number; count: number };
   unpaidCount: number;
@@ -31,6 +31,8 @@ export interface FinanceSummary {
     recordedCents: number;
     recordedCount: number;
   } | null;
+  /** Fleet sessions no invoice holds yet; null without payments:read. */
+  notInvoiced: { cents: number; count: number } | null;
 }
 
 /** The default period: the last 30 days. */
@@ -147,7 +149,18 @@ export function FinanceSection({ canReadPayments }: FinanceSectionProps): React.
           info={t('dashboard.finance.receivedInfo', previousRange)}
           state={state}
           {...toPayments(links.received)}
-          extra={changeLine((s) => s.received.totalCents, 'finance-received-change')}
+          extra={
+            <>
+              {changeLine((s) => s.received.totalCents, 'finance-received-change')}
+              {(data?.received.otherCurrencyCount ?? 0) > 0 && (
+                <p data-testid="finance-received-other-currency">
+                  {t('dashboard.finance.otherCurrencyPayments', {
+                    count: data?.received.otherCurrencyCount ?? 0,
+                  })}
+                </p>
+              )}
+            </>
+          }
         />
         <StatCard
           title={t('dashboard.finance.outstanding')}
@@ -155,7 +168,19 @@ export function FinanceSection({ canReadPayments }: FinanceSectionProps): React.
           info={t('dashboard.finance.outstandingInfo')}
           state={state}
           {...toInvoices(links.outstanding)}
-          extra={t('dashboard.finance.openInvoices', { count: data?.unpaidCount ?? 0 })}
+          extra={
+            <>
+              <p>{t('dashboard.finance.openInvoices', { count: data?.unpaidCount ?? 0 })}</p>
+              {(data?.notInvoiced?.count ?? 0) > 0 && (
+                <p data-testid="finance-not-invoiced">
+                  {t('dashboard.finance.notInvoiced', {
+                    amount: money(data?.notInvoiced?.cents),
+                    count: data?.notInvoiced?.count ?? 0,
+                  })}
+                </p>
+              )}
+            </>
+          }
         />
         <StatCard
           title={t('dashboard.finance.overdue')}

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { createHash } from 'node:crypto';
@@ -32,10 +32,10 @@ import { resolvePdfLogo } from './pdf-branding.js';
  * the e-invoice format decided at issue is generated once from the snapshot
  * and frozen lines and stored, so every download and email returns the same
  * bytes. No other format is ever stored, and a void invoice gets no new
- * stored file (review L2). A failure never touches
+ * stored file. A failure never touches
  * the issued invoice or its PDF: it is logged at error, its problems are
  * recorded, nothing is stored, and the daily retry tries again (a data
- * problem only once a new release runs, review L3).
+ * problem only once a new release runs).
  */
 
 const logger = createLogger('einvoice-store');
@@ -282,7 +282,7 @@ export async function storedEInvoice(
 }
 
 /**
- * The files an invoice email carries (OD-15, review L2): the decided ZUGFeRD
+ * The files an invoice email carries (OD-15): the decided ZUGFeRD
  * PDF in place of the plain PDF, else the plain PDF and the decided XML file.
  * A format made on request is never attached. A file that cannot be made or
  * read is left out with an error log, so the email still goes out with the
@@ -336,7 +336,7 @@ export async function einvoiceStatus(
  * decided e-invoice is not stored yet, up to `limit` per run, the never
  * tried and longest waiting first. An invoice whose last failure named
  * missing data under this release is skipped: its snapshot and lines never
- * change, so only a new release can make it (review L3). Errors without
+ * change, so only a new release can make it. Errors without
  * named data (a database or font failure) are tried every run.
  */
 export async function retryMissingEInvoices(

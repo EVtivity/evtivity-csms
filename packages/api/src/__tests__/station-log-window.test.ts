@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
@@ -15,12 +15,12 @@ vi.mock('@evtivity/database', () => ({
 vi.mock('../lib/site-access.js', () => ({
   getUserSiteIds: vi.fn(() => Promise.resolve(mocks.siteIds)),
 }));
-vi.mock('../lib/site-layout-replay.js', () => ({
+vi.mock('@evtivity/services/station-site-windows', () => ({
   readStationSiteWindows: vi.fn(() => Promise.resolve(mocks.windows)),
 }));
 
 import { db } from '@evtivity/database';
-import { readStationSiteWindows } from '../lib/site-layout-replay.js';
+import { readStationSiteWindows } from '@evtivity/services/station-site-windows';
 import { sql } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import { inStationLogWindow, laterBound, stationLogSince } from '../lib/station-log-window.js';

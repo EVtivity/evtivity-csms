@@ -1,18 +1,20 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { randomUuidV4 } from '@evtivity/lib/uuid';
 import { centsToMajorInput, parseMajorInputToCents } from '@evtivity/lib/currency';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { DateTimeInput } from '@/components/ui/date-time-input';
+import { isRecordedAlready, PaymentAgainDialog } from '@/components/payments/PaymentAgainDialog';
+import { DateInput } from '@/components/ui/date-input';
 import { DecimalInput } from '@/components/ui/decimal-input';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/components/ui/toast';
+import { useCompanyTimezone } from '@/hooks/use-company-timezone';
+import { paymentDayError, usePaymentDay, usePaymentSubmission } from '@/lib/payment-day';
 import { api } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
 import { formatCents } from '@/lib/formatting';
@@ -37,12 +39,6 @@ interface RecordPaymentDialogProps {
   onOpenChange: (open: boolean) => void;
 }
 
-/** A Date as a `DateTimeInput` value (`YYYY-MM-DDTHH:mm`) in the browser time zone. */
-export function toDatetimeLocal(date: Date): string {
-  const pad = (n: number): string => String(n).padStart(2, '0');
-  return `${String(date.getFullYear())}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
-
 /**
  * Records money that arrived for one invoice and assigns it there. The part
  * above what the invoice still owes stays on the payment as credit. Mount it
@@ -54,17 +50,19 @@ export function RecordPaymentDialog({
   onOpenChange,
 }: RecordPaymentDialogProps): React.JSX.Element {
   const { t } = useTranslation();
+  const timezone = useCompanyTimezone();
   const { toast } = useToast();
   const queryClient = useQueryClient();
-  const [requestId] = useState(() => randomUuidV4());
+  const submission = usePaymentSubmission();
   const [amount, setAmount] = useState(() =>
     centsToMajorInput(Math.max(invoice.outstandingCents, 0)),
   );
-  const [receivedAt, setReceivedAt] = useState(() => toDatetimeLocal(new Date()));
+  const [receivedAt, setReceivedAt] = usePaymentDay(timezone);
   const [method, setMethod] = useState<string>('bank_transfer');
   const [reference, setReference] = useState('');
   const [note, setNote] = useState('');
   const [hasSubmitted, setHasSubmitted] = useState(false);
+  const [askOverpaid, setAskOverpaid] = useState(false);
 
   // Null for an empty or unreadable amount; parsed from the text, so no float rounding.
   const amountCents = parseMajorInputToCents(amount);
@@ -74,10 +72,11 @@ export function RecordPaymentDialog({
     if (amount === '') errors['amount'] = t('validation.required');
     else if (amountCents == null || amountCents < 1) {
       errors['amount'] = t('validation.min', { min: formatCents(1, invoice.currency) });
-    } else if (amountCents > MAX_CENTS) errors['amount'] = t('validation.invalidNumber');
-    if (receivedAt === '' || Number.isNaN(new Date(receivedAt).getTime())) {
-      errors['receivedAt'] = t('validation.required');
+    } else if (amountCents > MAX_CENTS) {
+      errors['amount'] = t('validation.max', { max: formatCents(MAX_CENTS, invoice.currency) });
     }
+    const dayError = paymentDayError(receivedAt, timezone, t);
+    if (dayError != null) errors['receivedAt'] = dayError;
     if (reference.trim().length > REFERENCE_MAX) {
       errors['reference'] = t('validation.maxLength', { max: REFERENCE_MAX });
     }
@@ -97,14 +96,16 @@ export function RecordPaymentDialog({
         : {};
 
   const mutation = useMutation({
-    mutationFn: (cents: number) => {
+    mutationFn: ({ cents, again = false }: { cents: number; again?: boolean }) => {
       const trimmedReference = reference.trim();
       const trimmedNote = note.trim();
       return api.post('/v1/received-payments', {
-        requestId,
+        requestId: submission.requestId,
         amountCents: cents,
+        // The first one may have been saved while its answer was lost: ask before a second.
+        ...(again ? {} : { refuseSimilar: true }),
         currency: invoice.currency,
-        receivedAt: new Date(receivedAt).toISOString(),
+        receivedAt: submission.instantOf(receivedAt, timezone),
         method,
         ...(trimmedReference !== '' ? { reference: trimmedReference } : {}),
         ...(trimmedNote !== '' ? { note: trimmedNote } : {}),
@@ -123,11 +124,48 @@ export function RecordPaymentDialog({
       onOpenChange(false);
     },
     onError: (err: unknown) => {
+      if (isRecordedAlready(err)) return;
       toast({ variant: 'destructive', title: getErrorMessage(err, t) });
     },
   });
 
+  if (amountCents != null && isRecordedAlready(mutation.error)) {
+    return (
+      <PaymentAgainDialog
+        isPending={mutation.isPending}
+        onCancel={() => {
+          mutation.reset();
+        }}
+        onConfirm={() => {
+          mutation.mutate({ cents: amountCents, again: true });
+        }}
+      />
+    );
+  }
+
   const overpaid = amountCents != null && amountCents > invoice.outstandingCents;
+
+  if (askOverpaid && amountCents != null) {
+    return (
+      <ConfirmDialog
+        open
+        onOpenChange={setAskOverpaid}
+        variant="default"
+        title={t('invoices.paymentOverTitle')}
+        description={t('invoices.paymentOverDescription', {
+          amount: formatCents(amountCents, invoice.currency),
+          outstanding: formatCents(invoice.outstandingCents, invoice.currency),
+        })}
+        confirmLabel={t('invoices.paymentOverConfirm')}
+        isPending={mutation.isPending}
+        onConfirm={() => {
+          setReceivedAt(receivedAt);
+          mutation.mutate({ cents: amountCents });
+          return false;
+        }}
+      />
+    );
+  }
 
   return (
     <ConfirmDialog
@@ -146,7 +184,12 @@ export function RecordPaymentDialog({
         if (Object.keys(errors).length > 0 || amountCents == null || mutation.isPending) {
           return false;
         }
-        mutation.mutate(amountCents);
+        if (overpaid) {
+          setAskOverpaid(true);
+          return false;
+        }
+        setReceivedAt(receivedAt);
+        mutation.mutate({ cents: amountCents });
         return false;
       }}
     >
@@ -169,7 +212,7 @@ export function RecordPaymentDialog({
           label={t('invoices.paymentDate')}
           error={hasSubmitted && errors['receivedAt'] != null ? errors['receivedAt'] : undefined}
         >
-          <DateTimeInput
+          <DateInput
             id="record-payment-date"
             value={receivedAt}
             onChange={setReceivedAt}

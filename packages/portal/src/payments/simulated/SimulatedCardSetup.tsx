@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -9,11 +9,11 @@ import type { CardSetupProps, SetupStepResult } from '../types';
 import { challengeMethodId, readTestCards, refusedMessage } from './cards';
 import { SimulatedChallenge, type ChallengeOutcome } from './SimulatedChallenge';
 import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
-import { TestCardSelect, TestModeNotice } from './TestCardSelect';
+import { SimulatedCardFields, useCardForm } from './SimulatedCardFields';
 import { CancelButton } from '@/components/cancel-button';
 import { FieldError, SaveError } from '@/components/ui/field-error';
 
-/** Card setup of the test provider: pick a test card, answer its challenge if it has one. */
+/** Card setup of the test provider: a card form, then the challenge of a card that has one. */
 export function SimulatedCardSetup({
   session,
   submit,
@@ -23,7 +23,7 @@ export function SimulatedCardSetup({
 }: CardSetupProps): React.JSX.Element {
   const { t } = useTranslation();
   const cards = readTestCards(session);
-  const [testCard, setTestCard] = useState(cards[0]?.number ?? '');
+  const form = useCardForm(cards);
   const [challenge, setChallenge] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -61,8 +61,15 @@ export function SimulatedCardSetup({
 
   function handleSubmit(e: React.SyntheticEvent): void {
     e.preventDefault();
-    if (loading || testCard === '') return;
-    void run(() => submit({ testCard }));
+    if (loading) return;
+    setError('');
+    const card = form.check();
+    if (card.status === 'invalid') return;
+    if (card.status === 'declined') {
+      setError(refusedMessage('card_declined', t));
+      return;
+    }
+    void run(() => submit({ testCard: card.testCard }));
   }
 
   function handleChallenge(outcome: ChallengeOutcome): void {
@@ -77,18 +84,11 @@ export function SimulatedCardSetup({
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
-      <TestModeNotice />
       {error !== '' && <SaveError>{error}</SaveError>}
       {challenge != null ? (
         <SimulatedChallenge busy={loading} onResolve={handleChallenge} />
       ) : (
-        <TestCardSelect
-          id="simulated-test-card"
-          cards={cards}
-          value={testCard}
-          disabled={loading}
-          onChange={setTestCard}
-        />
+        <SimulatedCardFields form={form} disabled={loading} />
       )}
       <div className="flex gap-2">
         {challenge == null && (

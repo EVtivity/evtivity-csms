@@ -1,16 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import {
-  pgTable,
-  pgEnum,
-  serial,
-  varchar,
-  integer,
-  timestamp,
-  jsonb,
-  index,
-} from 'drizzle-orm/pg-core';
+import { pgTable, pgEnum, serial, varchar, integer, timestamp, index } from 'drizzle-orm/pg-core';
+import { jsonb } from './jsonb.js';
 
 export const cronjobStatusEnum = pgEnum('cronjob_status', [
   'pending',

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import {
@@ -6,6 +6,7 @@ import {
   pgEnum,
   serial,
   varchar,
+  boolean,
   text,
   timestamp,
   integer,
@@ -62,6 +63,9 @@ export const pkiCsrRequests = pgTable(
     errorMessage: text('error_message'),
     submittedAt: timestamp('submitted_at', { withTimezone: true }),
     completedAt: timestamp('completed_at', { withTimezone: true }),
+    /** What the station said to the signed certificate: sent (no answer yet), installed, refused. */
+    stationStatus: varchar('station_status', { length: 16 }),
+    stationStatusReason: text('station_status_reason'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -90,6 +94,15 @@ export const stationCertificates = pgTable(
     }),
     source: varchar('source', { length: 50 }),
     status: certificateStatusEnum('status').notNull().default('active'),
+    /** When the station accepted the certificate or signed in with it; null while only sent. */
+    confirmedAt: timestamp('confirmed_at', { withTimezone: true }),
+    /**
+     * Revoked because the station refused it: only then may it become active
+     * again. False for a certificate somebody revoked.
+     */
+    refusedByStation: boolean('refused_by_station').notNull().default(false),
+    /** How often the CSMS sent this certificate since the station last refused it. */
+    sentCount: integer('sent_count').notNull().default(0),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },

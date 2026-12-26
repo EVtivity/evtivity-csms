@@ -1,11 +1,13 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
  * The minutes a reservation holds the connector, which the no-show fee is
  * charged for: from its start (an instant reservation without one: from its
- * creation) to its expiry, whole minutes rounded up, never below 0. The worker
- * charges the fee on it and the portal previews the fee with it.
+ * creation) to its expiry, to the nearest whole minute, at least one. The end of
+ * an instant reservation comes from the clock of the phone and its start from the
+ * server, so 60 minutes arrive as 60 minutes and a quarter of a second. This is the
+ * one count for the price before the booking, the reservation itself and the charge.
  */
 export function reservationHoldingMinutes(reservation: {
   startsAt: Date | string | null;
@@ -15,5 +17,5 @@ export function reservationHoldingMinutes(reservation: {
   const start = new Date(reservation.startsAt ?? reservation.createdAt).getTime();
   const holdingMs = new Date(reservation.expiresAt).getTime() - start;
   if (!Number.isFinite(holdingMs)) return 0;
-  return Math.max(0, Math.ceil(holdingMs / 60_000));
+  return holdingMs <= 0 ? 0 : Math.max(1, Math.round(holdingMs / 60_000));
 }

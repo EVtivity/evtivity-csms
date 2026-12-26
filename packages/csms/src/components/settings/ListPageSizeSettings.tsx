@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useMemo, useState } from 'react';
@@ -9,7 +9,7 @@ import { SaveButton } from '@/components/save-button';
 import { SavedMessage } from '@/components/saved-message';
 import { Input } from '@/components/ui/input';
 import { useLoadedValues, useSavedBaseline } from '@/hooks/use-loaded-values';
-import { api } from '@/lib/api';
+import { useSettingsSave, type SettingEntries } from '@/hooks/use-settings-save';
 import { getErrorMessage } from '@/lib/error-message';
 import {
   LIST_PAGE_SIZE_DEFAULT,
@@ -60,18 +60,23 @@ export function ListPageSizeSettings({ settings, canWrite }: Props): React.JSX.E
   }, [settings]);
   const [hasSubmitted, setHasSubmitted] = useState(false);
   // A settings reload replaces the values only while they are unedited.
-  const [values, setValues, takeNextLoad] = useLoadedValues(loaded, () => {
+  const [values, setValues, takeNextLoad, taken] = useLoadedValues(loaded, () => {
     setHasSubmitted(false);
   });
+  const saveSettings = useSettingsSave(taken);
+  const entriesOf = (sizes: Record<ListPageSizeDevice, string>): SettingEntries =>
+    Object.fromEntries(
+      LIST_PAGE_SIZE_DEVICES.map((device) => [
+        LIST_PAGE_SIZE_SETTING_KEYS[device],
+        sizeOf(sizes[device]),
+      ]),
+    );
   // The values stored now: the loaded ones, or what this card saved since.
   const [base, setSavedBase] = useSavedBaseline(loaded);
 
   const mutation = useMutation({
-    mutationFn: async (changes: Array<{ key: string; value: number }>) => {
-      for (const change of changes) {
-        await api.put(`/v1/settings/${change.key}`, { value: change.value });
-      }
-    },
+    mutationFn: (sent: Record<ListPageSizeDevice, string>) =>
+      saveSettings(entriesOf(sent), entriesOf(taken)),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['settings'] });
     },
@@ -93,14 +98,8 @@ export function ListPageSizeSettings({ settings, canWrite }: Props): React.JSX.E
   function handleSave(): void {
     setHasSubmitted(true);
     if (Object.keys(errors).length > 0) return;
-    const changes = LIST_PAGE_SIZE_DEVICES.filter(
-      (device) => sizeOf(values[device]) !== sizeOf(base[device]),
-    ).map((device) => ({
-      key: LIST_PAGE_SIZE_SETTING_KEYS[device],
-      value: sizeOf(values[device]),
-    }));
     const sent = { ...values };
-    mutation.mutate(changes, {
+    mutation.mutate(sent, {
       onSuccess: () => {
         takeNextLoad(sent);
         setSavedBase(sent);

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Charging requests of a depot system, checked and turned into what a
@@ -31,7 +31,7 @@ export const VDV463_REFUSAL_REASONS = [
 /**
  * The longest identifier EVtivity stores (request, process and charging point
  * ids, vehicle ids). VDV 463 sets no limit; a longer one refuses only its
- * request (security review L4).
+ * request.
  */
 export const VDV463_MAX_IDENTIFIER_LENGTH = 255;
 export type Vdv463RefusalReason = (typeof VDV463_REFUSAL_REASONS)[number];

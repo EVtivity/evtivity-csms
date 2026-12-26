@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useMemo, useState } from 'react';
@@ -31,7 +31,12 @@ const CURRENT_YEAR = new Date().getFullYear();
 const YEAR_OPTIONS: string[] = Array.from({ length: CURRENT_YEAR + 1 - 2010 + 1 }, (_, i) =>
   String(CURRENT_YEAR + 1 - i),
 );
-const YEAR_REGEX = /^\d{4}$/;
+const FIRST_YEAR = 1990;
+
+function validYear(value: string): boolean {
+  const year = Number(value);
+  return /^\d{4}$/.test(value) && year >= FIRST_YEAR && year <= CURRENT_YEAR + 1;
+}
 
 interface Vehicle {
   id: string;
@@ -118,7 +123,7 @@ export function AccountVehicles(): React.JSX.Element {
     return lookup.models.filter((m) => m.make.toLowerCase() === trimmed).map((m) => m.model);
   }, [lookup, make]);
 
-  const yearError = year.trim() !== '' && !YEAR_REGEX.test(year.trim());
+  const yearError = year.trim() !== '' && !validYear(year.trim());
 
   const addMutation = useMutation({
     mutationFn: (body: {
@@ -142,7 +147,7 @@ export function AccountVehicles(): React.JSX.Element {
       if (error instanceof ApiError) {
         const body = error.body as { code?: string } | null;
         if (body?.code === 'VALIDATION_ERROR' && yearError) {
-          setSubmitError(t('vehicles.yearFormat'));
+          setSubmitError(t('vehicles.yearFormat', { from: FIRST_YEAR, to: CURRENT_YEAR + 1 }));
           return;
         }
       }
@@ -357,7 +362,11 @@ export function AccountVehicles(): React.JSX.Element {
           }}
         />
 
-        {hasSubmitted && yearError && <FieldError>{t('vehicles.yearFormat')}</FieldError>}
+        {hasSubmitted && yearError && (
+          <FieldError>
+            {t('vehicles.yearFormat', { from: FIRST_YEAR, to: CURRENT_YEAR + 1 })}
+          </FieldError>
+        )}
         {submitError != null && <SaveError>{submitError}</SaveError>}
 
         <CreateButton

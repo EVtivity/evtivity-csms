@@ -1,8 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { createHash } from 'node:crypto';
-import { and, eq, lte, sql, type SQL } from 'drizzle-orm';
+import { and, eq, lte, ne, sql, type SQL } from 'drizzle-orm';
 import {
   chargingSessions,
   chargingStations,
@@ -14,6 +14,8 @@ import {
   guestSessions,
   LegalAcceptanceRequiredError,
   sessionFeeGrossCents,
+  sites,
+  pgConstraintName,
 } from '@evtivity/database';
 import {
   dispatchSystemNotification,
@@ -23,18 +25,31 @@ import {
   sessionReceiptVariables,
 } from '@evtivity/lib';
 import type { LegalAcceptanceInput, OwedLegalDocument } from '@evtivity/lib/legal-acceptance';
+import type { OpenPaymentCall } from '@evtivity/database';
 import type { PaymentContext } from './context.js';
-import { errorMessage, pendingRef } from './context.js';
-import { PaymentDeclinedError, PaymentProviderNotConfiguredError } from './errors.js';
-import { cancelKey, captureKey } from './idempotency-keys.js';
+import { errorMessage } from './context.js';
+import {
+  PaymentDeclinedError,
+  PaymentMethodOwnershipError,
+  PaymentProviderNotConfiguredError,
+  PaymentProviderPermissionError,
+  PaymentOutcomePendingError,
+  PaymentProviderUnavailableError,
+  PaymentResultMismatchError,
+  PaymentValidationError,
+} from './errors.js';
+import { EvseTakenError, evseTaken, lockEvseStarts, takeEvse } from './evse-start-claim.js';
+import { cancelKey } from './idempotency-keys.js';
+import { cancelCall, captureCall, driveOpenCall } from './open-calls.js';
+import type { OpenCallOutcome } from './open-calls.js';
 import { activeProvider, pinnedProvider } from './pinning.js';
 import {
+  keepHoldForOperator,
   findSessionRecord,
-  markCancelled,
-  markCaptured,
-  markHoldFailed,
+  openPaymentCall,
   recordGuestHold,
 } from './payment-records.js';
+import { holdLeftTo, unpricedSql } from './session-settler.js';
 import type { PaymentRecord } from './payment-records.js';
 import { PAYOUT_NOT_READY_REASON } from './payout-accounts.js';
 import { belowMinimumCaptureReason, belowMinimumCharge, holdTerms } from './session-payments.js';
@@ -102,7 +117,11 @@ export type GuestHoldOutcome =
    * `continueGuestHold`.
    */
   | { outcome: 'action_required'; action: ClientAction }
-  | { outcome: 'declined'; reason: string }
+  /**
+   * No start. `holdReleased` false: the provider did not answer or did not
+   * confirm the release, so a hold may still show on the card.
+   */
+  | { outcome: 'declined'; reason: string; code: string | null; holdReleased: boolean }
   | { outcome: 'not_configured' }
   /**
    * The site's payout account is not the one the card form was built for, so
@@ -114,12 +133,17 @@ export type GuestHoldOutcome =
    * A legal document was published after the early check: the hold is
    * cancelled and the guest answers the current versions again.
    */
-  | { outcome: 'legal_required'; owed: OwedLegalDocument[] };
+  | { outcome: 'legal_required'; owed: OwedLegalDocument[]; holdReleased: boolean }
+  /**
+   * Another guest's start, or a session, took the EVSE while this card was
+   * being held: the hold is cancelled and nothing is sent to the station.
+   */
+  | { outcome: 'evse_in_use'; holdReleased: boolean };
 
 /**
  * The guest's hold terms: the site (or global) hold, or, when that hold is
  * below the session fee with tax of the tariff a guest pays at the station,
- * the session fee plus the configured hold (owner decision 2026-10-04, N18).
+ * the session fee plus the configured hold.
  * The guest hold is the station's maxCost (no saved card for a top-up): a hold
  * below the fee, or equal to it, stops the session at the first reading with
  * CostLimitReached, so the configured amount stays available for energy on
@@ -192,7 +216,7 @@ export async function authorizeGuestHold(
       { siteId: input.siteId, sessionToken: input.sessionToken },
       'Guest hold refused: the payout account of the site is not ready',
     );
-    return { outcome: 'declined', reason: PAYOUT_NOT_READY_REASON };
+    return { outcome: 'declined', reason: PAYOUT_NOT_READY_REASON, code: null, holdReleased: true };
   }
   if (
     input.expectedPayoutAccountId !== undefined &&
@@ -232,7 +256,12 @@ export async function authorizeGuestHold(
     }
   } catch (err) {
     if (err instanceof PaymentProviderNotConfiguredError) return { outcome: 'not_configured' };
-    return { outcome: 'declined', reason: errorMessage(err, 'Payment failed') };
+    return {
+      outcome: 'declined',
+      reason: errorMessage(err, 'Payment failed'),
+      code: declineCode(err),
+      holdReleased: noHoldPlaced(err),
+    };
   }
 
   const paymentId = hold.paymentId;
@@ -242,6 +271,9 @@ export async function authorizeGuestHold(
         input.legalAnswers == null
           ? null
           : await guestLegalAcceptanceRecord(input.legalAnswers, tx);
+      // An authorized hold is a start: the first one recorded has the EVSE. A
+      // 3D Secure hold takes it only when its start is claimed.
+      if (hold.status === 'authorized') await takeEvse(tx, input);
       await tx.insert(guestSessions).values({
         stationOcppId: input.stationOcppId,
         evseId: input.evseId,
@@ -271,16 +303,26 @@ export async function authorizeGuestHold(
         { paymentId, sessionToken: input.sessionToken },
         'A legal document was published during the guest checkout; cancelling the hold',
       );
-      if (paymentId != null) {
-        await cancelQuietly(provider, paymentId, merchantReference, ctx);
-      }
-      return { outcome: 'legal_required', owed: err.owed };
+      const holdReleased =
+        paymentId == null || (await cancelQuietly(provider, paymentId, merchantReference, ctx));
+      return { outcome: 'legal_required', owed: err.owed, holdReleased };
+    }
+    if (err instanceof EvseTakenError) {
+      ctx.logger.info(
+        { paymentId, sessionToken: input.sessionToken },
+        'Another start took the EVSE during the guest checkout; cancelling the hold',
+      );
+      const holdReleased =
+        paymentId == null || (await cancelQuietly(provider, paymentId, merchantReference, ctx));
+      return { outcome: 'evse_in_use', holdReleased };
     }
     ctx.logger.error(
       { err, paymentId, sessionToken: input.sessionToken },
       'guest_sessions insert failed after the hold; cancelling it',
     );
-    if (paymentId != null) {
+    // On another guest session, it is not this one's to cancel.
+    const others = pgConstraintName(err) === 'uq_guest_sessions_provider_payment';
+    if (paymentId != null && !others) {
       await cancelQuietly(provider, paymentId, merchantReference, ctx);
     }
     throw err;
@@ -296,9 +338,16 @@ export async function authorizeGuestHold(
 export type GuestContinueOutcome =
   | { outcome: 'authorized'; paymentId: string; preAuthAmountCents: number }
   | { outcome: 'action_required'; action: ClientAction }
-  | { outcome: 'declined'; reason: string }
+  | { outcome: 'declined'; reason: string; code: string | null; holdReleased: boolean }
   /** No guest session waiting for its payment under this token (unknown, expired or finished). */
   | { outcome: 'not_pending' }
+  /** The session ended while the bank checked; its hold is cancelled when `holdReleased`. */
+  | { outcome: 'closed'; holdReleased: boolean }
+  /**
+   * The result is of another payment: nothing changed, neither the start, which still waits for
+   * its own result, nor the other payment.
+   */
+  | { outcome: 'other_payment' }
   | { outcome: 'not_configured' };
 
 /**
@@ -310,6 +359,10 @@ export type GuestContinueOutcome =
  * refusal fails it. Key `guest_details_<token>_<sha256(details)>` (P7): a
  * replay of the same details reaches the same provider answer. A hold
  * authorized for a session that expired meanwhile is cancelled.
+ *
+ * Every write asks for the state it was decided from. When none changed, somebody else (the
+ * webhook, a second request, the expiry) was first: the session is read again and answered
+ * as it is, so a hold a running session uses is never cancelled and never called refused.
  */
 export async function continueGuestHold(
   input: { sessionToken: string; details: unknown },
@@ -346,29 +399,51 @@ export async function continueGuestHold(
   try {
     hold = await provider.continueHold({
       paymentId: guest.providerPaymentId,
+      merchantReference: `${GUEST_REFERENCE_PREFIX}${input.sessionToken}`,
+      currency: await getCompanyCurrency(),
       details: input.details,
       idempotencyKey: `guest_details_${input.sessionToken}_${digest}`,
     });
   } catch (err) {
     if (err instanceof PaymentProviderNotConfiguredError) return { outcome: 'not_configured' };
+    if (err instanceof PaymentResultMismatchError) return otherPayment(guest.id, err, ctx);
     const reason = errorMessage(err, 'Payment failed');
     ctx.logger.warn({ err, guestSessionId: guest.id }, 'Guest 3DS authorisation declined');
-    await db
+    const failed = await db
       .update(guestSessions)
       .set({ status: 'failed', updatedAt: new Date() })
-      .where(and(eq(guestSessions.id, guest.id), eq(guestSessions.status, 'pending_payment')));
-    return { outcome: 'declined', reason };
+      .where(and(eq(guestSessions.id, guest.id), eq(guestSessions.status, 'pending_payment')))
+      .returning({ id: guestSessions.id });
+    if (failed.length === 0) {
+      const authorized = await authorizedElsewhere(guest.id);
+      if (authorized != null) return authorized;
+    }
+    return {
+      outcome: 'declined',
+      reason,
+      code: declineCode(err),
+      holdReleased: noHoldPlaced(err),
+    };
   }
 
+  // The second layer: whatever the provider said, one payment is on one guest session.
+  if (hold.paymentId != null && (await hasPayment(guest, hold.paymentId))) {
+    return otherPayment(guest.id, new Error('The payment is on another guest session'), ctx);
+  }
   if (hold.status !== 'authorized') {
     if (hold.paymentId != null && hold.paymentId !== guest.providerPaymentId) {
-      await db
+      const kept = await db
         .update(guestSessions)
         .set({
           providerPaymentId: hold.paymentId,
           updatedAt: new Date(),
         })
-        .where(and(eq(guestSessions.id, guest.id), eq(guestSessions.status, 'pending_payment')));
+        .where(and(eq(guestSessions.id, guest.id), eq(guestSessions.status, 'pending_payment')))
+        .returning({ id: guestSessions.id });
+      if (kept.length === 0) {
+        // Nothing is held while the bank still asks for a step.
+        return (await authorizedElsewhere(guest.id)) ?? { outcome: 'closed', holdReleased: true };
+      }
     }
     return { outcome: 'action_required', action: hold.action };
   }
@@ -390,18 +465,80 @@ export async function continueGuestHold(
     )
     .returning({ id: guestSessions.id });
   if (moved.length === 0) {
+    const authorized = await authorizedElsewhere(guest.id);
+    if (authorized?.outcome === 'authorized' && authorized.paymentId === paymentId) {
+      return authorized;
+    }
     ctx.logger.warn(
       { guestSessionId: guest.id, paymentId },
       'Guest hold authorized for a session that is no longer waiting; cancelling it',
     );
-    await cancelQuietly(provider, paymentId, `${GUEST_REFERENCE_PREFIX}${input.sessionToken}`, ctx);
-    return { outcome: 'not_pending' };
+    const holdReleased = await cancelQuietly(
+      provider,
+      paymentId,
+      `${GUEST_REFERENCE_PREFIX}${input.sessionToken}`,
+      ctx,
+    );
+    // The session runs on another hold: this one is gone, the session stays.
+    return authorized ?? { outcome: 'closed', holdReleased };
   }
   return {
     outcome: 'authorized',
     paymentId,
     preAuthAmountCents: guest.preAuthAmountCents ?? 0,
   };
+}
+
+function otherPayment(
+  guestSessionId: number,
+  err: Error,
+  ctx: PaymentContext,
+): GuestContinueOutcome {
+  ctx.logger.warn({ err, guestSessionId }, 'Guest 3DS result of another payment refused');
+  return { outcome: 'other_payment' };
+}
+
+/** Whether another guest session holds this payment. */
+async function hasPayment(
+  guest: { id: number; provider: string | null },
+  paymentId: string,
+): Promise<boolean> {
+  const [other] = await db
+    .select({ id: guestSessions.id })
+    .from(guestSessions)
+    .where(
+      and(
+        eq(guestSessions.providerPaymentId, paymentId),
+        sql`${guestSessions.provider} IS NOT DISTINCT FROM ${guest.provider}`,
+        ne(guestSessions.id, guest.id),
+      ),
+    )
+    .limit(1);
+  return other != null;
+}
+
+/** The hold another request or the webhook gave the session meanwhile, null without one. */
+async function authorizedElsewhere(
+  guestSessionId: number,
+): Promise<Extract<GuestContinueOutcome, { outcome: 'authorized' }> | null> {
+  const [now] = await db
+    .select({
+      status: guestSessions.status,
+      paymentId: guestSessions.providerPaymentId,
+      preAuthAmountCents: guestSessions.preAuthAmountCents,
+    })
+    .from(guestSessions)
+    .where(eq(guestSessions.id, guestSessionId));
+  if (now?.paymentId == null) return null;
+  return now.status === 'payment_authorized' ||
+    now.status === 'charging' ||
+    now.status === 'completed'
+    ? {
+        outcome: 'authorized',
+        paymentId: now.paymentId,
+        preAuthAmountCents: now.preAuthAmountCents ?? 0,
+      }
+    : null;
 }
 
 export type GuestAttachOutcome =
@@ -411,14 +548,16 @@ export type GuestAttachOutcome =
   | 'already_attached'
   /** No guest session with this token: it was never stored (its start rolled back). */
   | 'missing'
+  /** Another guest session holds this payment: it is not touched. */
+  | 'other_session'
   /** The session expired, failed or holds another payment: the authorisation is an orphan. */
   | 'orphan';
 
 /**
  * An authorisation the provider reports for a guest checkout (Adyen
  * `AUTHORISATION`, merchant reference `guest_<token>`), for a guest who
- * finished 3DS at the issuer but whose browser never sent the details (owner
- * decision O4). A session still waiting for its payment, not expired and
+ * finished 3DS at the issuer but whose browser never sent the details.
+ * A session still waiting for its payment, not expired and
  * pinned to the same provider, takes the hold (`payment_authorized`). The
  * caller cancels an orphan.
  */
@@ -436,6 +575,9 @@ export async function attachGuestAuthorisation(input: {
     .from(guestSessions)
     .where(eq(guestSessions.sessionToken, input.sessionToken));
   if (guest == null) return 'missing';
+  if (await hasPayment({ id: guest.id, provider: input.provider }, input.paymentId)) {
+    return 'other_session';
+  }
   const moved = await db
     .update(guestSessions)
     .set({
@@ -464,6 +606,11 @@ export type GuestStartClaim =
   | { claim: 'claimed'; stationOcppId: string; evseId: number; paymentId: string | null }
   /** Another request already sent it (a replayed details step); the session runs or failed. */
   | { claim: 'already_requested' }
+  /**
+   * Another start, or a session, has the EVSE: this guest session is
+   * failed and the caller cancels its hold (`rollbackGuestStart`).
+   */
+  | { claim: 'evse_in_use'; paymentId: string | null }
   /** No authorized, unexpired guest session under this token. */
   | { claim: 'not_startable' };
 
@@ -472,33 +619,53 @@ export type GuestStartClaim =
  * first caller sets `start_requested_at` and sends RequestStartTransaction;
  * every later caller (a reloaded return page, a second details post after the
  * webhook attached the hold) gets `already_requested`, so the station never
- * receives two starts for one guest (P7).
+ * receives two starts for one guest (P7). Decided under the EVSE's lock, so of
+ * two starts at the same moment only one is sent.
  */
 export async function claimGuestStart(sessionToken: string): Promise<GuestStartClaim> {
-  const [claimed] = await db
-    .update(guestSessions)
-    .set({ startRequestedAt: new Date(), updatedAt: new Date() })
-    .where(
-      and(
-        eq(guestSessions.sessionToken, sessionToken),
-        eq(guestSessions.status, 'payment_authorized'),
-        sql`${guestSessions.startRequestedAt} IS NULL`,
-        sql`${guestSessions.expiresAt} > now()`,
-      ),
-    )
-    .returning({
-      stationOcppId: guestSessions.stationOcppId,
-      evseId: guestSessions.evseId,
-      paymentId: guestSessions.providerPaymentId,
-    });
-  if (claimed != null) return { claim: 'claimed', ...claimed };
-  const [guest] = await db
-    .select({ startRequestedAt: guestSessions.startRequestedAt })
+  const own = eq(guestSessions.sessionToken, sessionToken);
+  const [place] = await db
+    .select({ stationOcppId: guestSessions.stationOcppId, evseId: guestSessions.evseId })
     .from(guestSessions)
-    .where(eq(guestSessions.sessionToken, sessionToken));
-  return guest?.startRequestedAt != null
-    ? { claim: 'already_requested' }
-    : { claim: 'not_startable' };
+    .where(own);
+  if (place == null) return { claim: 'not_startable' };
+  return db.transaction(async (tx): Promise<GuestStartClaim> => {
+    await lockEvseStarts(tx, place);
+    // Its own earlier request first: a start already sent is never undone here.
+    const startable = and(
+      own,
+      eq(guestSessions.status, 'payment_authorized'),
+      sql`${guestSessions.startRequestedAt} IS NULL`,
+      sql`${guestSessions.expiresAt} > now()`,
+    );
+    // Locked: the expiry job cannot fail this row between the check and the claim.
+    const [waiting] = await tx
+      .select({ paymentId: guestSessions.providerPaymentId })
+      .from(guestSessions)
+      .where(startable)
+      .for('update');
+    if (waiting == null) {
+      const [guest] = await tx
+        .select({ startRequestedAt: guestSessions.startRequestedAt })
+        .from(guestSessions)
+        .where(own);
+      return guest?.startRequestedAt != null
+        ? { claim: 'already_requested' }
+        : { claim: 'not_startable' };
+    }
+    if (await evseTaken(tx, { ...place, sessionToken })) {
+      await tx
+        .update(guestSessions)
+        .set({ status: 'failed', updatedAt: new Date() })
+        .where(startable);
+      return { claim: 'evse_in_use', paymentId: waiting.paymentId };
+    }
+    await tx
+      .update(guestSessions)
+      .set({ startRequestedAt: new Date(), updatedAt: new Date() })
+      .where(startable);
+    return { claim: 'claimed', ...place, paymentId: waiting.paymentId };
+  });
 }
 
 async function cancelQuietly(
@@ -506,35 +673,53 @@ async function cancelQuietly(
   paymentId: string,
   merchantReference: string,
   ctx: PaymentContext,
-): Promise<void> {
+): Promise<boolean> {
   try {
     await provider.cancelHold({
       paymentId,
       merchantReference,
       idempotencyKey: cancelKey(paymentId),
     });
+    return true;
   } catch (err) {
     // The hold expires by itself (Stripe: 7 days); P9 fail open.
     ctx.logger.warn({ err, paymentId }, 'Failed to cancel the guest hold');
+    return false;
   }
+}
+
+/** The provider's code of a declined card (`insufficient_funds`), null for any other error. */
+function declineCode(err: unknown): string | null {
+  return err instanceof PaymentDeclinedError ? err.code : null;
+}
+
+/** Whether the provider's refusal says that it placed no hold (an answer, not a lost one). */
+function noHoldPlaced(err: unknown): boolean {
+  return (
+    err instanceof PaymentDeclinedError ||
+    err instanceof PaymentValidationError ||
+    err instanceof PaymentMethodOwnershipError ||
+    err instanceof PaymentProviderPermissionError
+  );
 }
 
 /**
  * Undoes a guest start the station did not accept: the guest session is
- * deleted and its hold, if any, cancelled (best effort).
+ * deleted and its hold, if any, cancelled (best effort). Returns whether no
+ * hold is left on the card.
  */
 export async function rollbackGuestStart(
   input: { sessionToken: string; paymentId: string | null },
   ctx: PaymentContext,
-): Promise<void> {
+): Promise<boolean> {
   const [deleted] = await db
     .delete(guestSessions)
     .where(eq(guestSessions.sessionToken, input.sessionToken))
     .returning({ provider: guestSessions.provider });
-  if (input.paymentId == null) return;
+  if (input.paymentId == null) return true;
   try {
     const provider = await pinnedProvider(ctx.registry, deleted?.provider ?? null);
-    await cancelQuietly(
+    return await cancelQuietly(
       provider,
       input.paymentId,
       `${GUEST_REFERENCE_PREFIX}${input.sessionToken}`,
@@ -545,6 +730,7 @@ export async function rollbackGuestStart(
       { err, paymentId: input.paymentId },
       'Failed to cancel guest PaymentIntent after start failure',
     );
+    return false;
   }
 }
 
@@ -842,14 +1028,20 @@ export async function failGuestSessionOfFaultedSession(
 
 // Sticky terminal states (P5): a guest session already failed (CSMS fault,
 // declined capture) or expired is never turned back into completed.
-async function completeGuestSession(guestSessionId: number): Promise<void> {
+async function completeGuestSession(
+  guestSessionId: number,
+  options: { paidLate: boolean } = { paidLate: false },
+): Promise<void> {
   await db
     .update(guestSessions)
     .set({ status: 'completed', updatedAt: new Date() })
     .where(
       and(
         eq(guestSessions.id, guestSessionId),
-        sql`${guestSessions.status} NOT IN ('failed', 'expired')`,
+        // Failed after a day without an answer (`endGuestSessions`), paid after all.
+        options.paidLate
+          ? sql`${guestSessions.status} <> 'expired'`
+          : sql`${guestSessions.status} NOT IN ('failed', 'expired')`,
       ),
     );
 }
@@ -865,14 +1057,12 @@ async function completeGuestSession(guestSessionId: number): Promise<void> {
  * 0 cancels the hold.
  *
  * Failures (finding J7):
- * - A definitive decline (`PaymentDeclinedError`) marks the record failed,
- *   fails the guest session and releases the hold at once (P4). No retry.
- * - Any other error (provider 5xx or timeout, a database error, also one
- *   after the provider captured) leaves the record `pre_authorized` and
- *   rethrows, so the BullMQ retry captures again with the same `captureKey`
- *   (P7): the provider answers with the capture it already made, and the
- *   retry records it. After the last attempt the worker's failed hook runs
- *   `failExhaustedGuestCapture`.
+ * - A refusal of the provider marks the record failed, fails the guest session
+ *   and releases the hold at once (P4). No retry.
+ * - Anything else (provider 5xx or timeout, a database error, also one after
+ *   the provider captured) leaves the call open and throws, so the BullMQ retry
+ *   asks again with the same `captureKey` (P7). After the last attempt the
+ *   settlement job goes on: an outage is never a declined payment.
  *
  * Idempotent: a record already captured or cancelled is not sent to the
  * provider again; a retry only completes the guest session (and sends the
@@ -924,7 +1114,8 @@ async function finalizeGuestPayment(sessionId: string, deps: GuestEventDeps): Pr
     return;
   }
   if (record != null && (record.status === 'captured' || record.status === 'cancelled')) {
-    if (guest.status === 'charging') {
+    const paidLate = guest.status === 'failed' && record.status === 'captured';
+    if (guest.status === 'charging' || paidLate) {
       // An earlier run recorded the payment and stopped before completing the
       // guest session, so it sent no receipt either. A release below the
       // provider minimum (a cancel with a reason) charged nothing: no receipt.
@@ -934,7 +1125,7 @@ async function finalizeGuestPayment(sessionId: string, deps: GuestEventDeps): Pr
         { guestSessionId: guest.id, paymentRecordId: record.id, status: record.status },
         'Guest payment recorded earlier; completing the guest session',
       );
-      await completeGuestSession(guest.id);
+      await completeGuestSession(guest.id, { paidLate });
       if (
         (record.status === 'captured' && record.pendingOperation !== 'capture') ||
         (record.status === 'cancelled' && record.failureReason == null)
@@ -965,8 +1156,10 @@ async function finalizeGuestPayment(sessionId: string, deps: GuestEventDeps): Pr
       // captures the final cost at the terminal provider (C24.FR.10). An
       // unknown capture outcome leaves the guest session charging; the
       // reconciliation retries the capture with its key and finishes it.
+      let paidLate = false;
       if (deps.terminals != null && (await terminalTransactionOfSession(sessionId)) != null) {
         const settled = await settleTerminalSession(sessionId, deps);
+        paidLate = settled.kind === 'captured';
         if (settled.kind === 'pending' || settled.kind === 'not_ended') return;
         if (settled.kind === 'failed') {
           await db
@@ -984,7 +1177,7 @@ async function finalizeGuestPayment(sessionId: string, deps: GuestEventDeps): Pr
       // A third-party ad hoc payment: the payment terminal or provider that
       // authorized the card settles the session (OCPP 2.1 C24.FR.10,
       // C25.FR.40), so a cost is not a shortfall.
-      await completeGuestSession(guest.id);
+      await completeGuestSession(guest.id, { paidLate });
       deps.logger.info({ guestSessionId: guest.id }, 'Payment terminal guest session completed');
       await sendGuestReceipt(guest, sessionId, deps);
       return;
@@ -1016,130 +1209,134 @@ async function finalizeGuestPayment(sessionId: string, deps: GuestEventDeps): Pr
       finalCostCents: chargingSessions.finalCostCents,
       tariffTaxRate: chargingSessions.tariffTaxRate,
       costBreakdown: chargingSessions.costBreakdown,
-      siteId: chargingStations.siteId,
+      // The session's own site, not the one the station is at now.
+      siteId: sql<string | null>`COALESCE(${chargingSessions.siteId}, ${chargingStations.siteId})`,
+      onInvoice: sql<boolean>`${chargingSessions.invoiceId} IS NOT NULL`,
+      unpriced: unpricedSql(),
     })
     .from(chargingSessions)
     .innerJoin(chargingStations, eq(chargingStations.id, chargingSessions.stationId))
     .where(eq(chargingSessions.id, sessionId));
   if (session == null) return;
 
-  let provider: PaymentProvider;
-  try {
-    provider = await pinnedProvider(deps.registry, record.provider);
-  } catch (err) {
-    if (!(err instanceof PaymentProviderNotConfiguredError)) throw err;
-    deps.logger.error(
-      { guestSessionId: guest.id },
-      'No payment provider for guest payment capture',
+  const left =
+    record.openCall == null
+      ? holdLeftTo(record, { onInvoice: session.onInvoice, costKnown: !session.unpriced })
+      : record.openCall.stoppedAt != null
+        ? 'operator'
+        : null;
+  if (left != null) {
+    if (left === 'invoice') await keepHoldForOperator(record.id);
+    // The settlement job tells operators and ends the guest session (payment-watch.ts).
+    deps.logger.warn(
+      { guestSessionId: guest.id, paymentRecordId: record.id, left },
+      'Guest hold not settled: somebody else decides about it',
     );
-    await completeGuestSession(guest.id);
     return;
   }
 
-  const merchantReference = `sess_${sessionId}`;
-  try {
-    const finalCost = session.finalCostCents ?? 0;
-    const minimumCents =
-      finalCost > 0 ? belowMinimumCharge(provider, record.currency, finalCost) : null;
+  const outcome =
+    record.openCall != null
+      ? // An earlier run asked and got no answer: ask the same again.
+        await driveOpenCall(record, deps, { again: true })
+      : await askGuestHold(record, { ...session, id: sessionId }, guest.id, deps);
+  if (outcome.state === 'unknown') {
+    // The hold stays open with its call: BullMQ retries this job, and after its
+    // last attempt the settlement job goes on with the same key.
+    throw outcome.noAnswer
+      ? new PaymentProviderUnavailableError(outcome.reason)
+      : new PaymentOutcomePendingError(outcome.reason);
+  }
+  if (outcome.record.status === 'failed') {
+    // Definitive: a retry would be declined again.
+    deps.logger.error(
+      { guestSessionId: guest.id, reason: outcome.record.failureReason },
+      'Guest capture declined; failing the guest session and releasing the hold',
+    );
+    await failGuestSessionAndReleaseHold(sessionId, outcome.record, deps);
+    return;
+  }
+  await completeGuestSession(guest.id, { paidLate: outcome.record.status === 'captured' });
+  // An async capture is not final until the provider confirms it: the
+  // confirming webhook sends the receipt, a failure sends none (JB-3). A
+  // release below the provider minimum charged nothing: no receipt.
+  const { status, pendingOperation, failureReason } = outcome.record;
+  if (status === 'cancelled' ? failureReason == null : pendingOperation !== 'capture') {
+    await sendGuestReceipt(guest, sessionId, deps);
+  }
+}
+
+/** Stores and asks what settles a guest's hold at the final cost (`finalizeGuestPayment`). */
+async function askGuestHold(
+  record: PaymentRecord,
+  session: {
+    id: string;
+    finalCostCents: number | null;
+    tariffTaxRate: string | null;
+    costBreakdown: unknown;
+    siteId: string | null;
+  },
+  guestSessionId: number,
+  deps: GuestEventDeps,
+): Promise<OpenCallOutcome> {
+  const provider = await pinnedProvider(deps.registry, record.provider);
+  const merchantReference = `sess_${session.id}`;
+  const finalCost = session.finalCostCents ?? 0;
+  const minimumCents =
+    finalCost > 0 ? belowMinimumCharge(provider, record.currency, finalCost) : null;
+  let call: OpenPaymentCall;
+  if (minimumCents != null || finalCost <= 0) {
+    // The provider refuses a charge below its minimum, and every retry of a
+    // refused capture failed until the hold was released: release it now.
     if (minimumCents != null) {
-      // The provider refuses a charge this small, and every retry of a refused
-      // capture failed until the exhausted hook released the hold: release it now.
-      const cancelled = await provider.cancelHold({
-        paymentId,
-        merchantReference,
-        idempotencyKey: cancelKey(paymentId),
-      });
       deps.logger.warn(
-        { guestSessionId: guest.id, finalCost, minimumCents },
-        'Guest cost below the provider minimum charge; hold released, cost uncollected',
+        { guestSessionId, finalCost, minimumCents },
+        'Guest cost below the provider minimum charge; the hold is released, cost uncollected',
       );
-      await markCancelled(
-        record.id,
-        {
-          pendingRef: pendingRef(cancelled),
-          failureReason: belowMinimumCaptureReason(finalCost, minimumCents, record.currency),
-        },
-        deps,
-      );
-      // Nothing was charged, so no receipt.
-      await completeGuestSession(guest.id);
-      return;
     }
-    if (finalCost > 0) {
-      const holdCents = record.preAuthAmountCents ?? finalCost;
-      const captureCents = Math.min(finalCost, holdCents);
-      const shortfallCents = finalCost - captureCents;
-      const captured = await provider.capture({
-        paymentId,
-        amountCents: captureCents,
-        currency: record.currency,
-        merchantReference,
-        payoutAccountId: null,
-        feeTax: sessionChargeTax(session),
-        platformFeePercent: await getPlatformFeePercent(session.siteId),
-        idempotencyKey: captureKey(paymentId),
-      });
-      const failureReason =
+    call = cancelCall(record, {
+      merchantReference,
+      failureReason:
+        minimumCents != null
+          ? belowMinimumCaptureReason(finalCost, minimumCents, record.currency)
+          : null,
+      onRefusal: 'fail',
+    });
+  } else {
+    const holdCents = record.preAuthAmountCents ?? finalCost;
+    const captureCents = Math.min(finalCost, holdCents);
+    const shortfallCents = finalCost - captureCents;
+    const pricedCents = parseSessionCostBreakdown(session.costBreakdown)?.pricedGrossCents;
+    if (shortfallCents > 0) {
+      deps.logger.warn(
+        { guestSessionId, finalCost, holdCents, shortfallCents },
+        'Guest session cost exceeds the hold; capturing the hold, shortfall uncollected',
+      );
+    } else if (pricedCents != null) {
+      deps.logger.info(
+        { guestSessionId, amountCents: captureCents, pricedCents },
+        'Capturing the guest payment at the hold; the tariff price above it is not billed',
+      );
+    }
+    call = captureCall(record, {
+      feeTax: sessionChargeTax(session),
+      platformFeePercent: await getPlatformFeePercent(session.siteId),
+      amountCents: captureCents,
+      merchantReference,
+      authorizedCents: null,
+      failureReason:
         shortfallCents > 0
           ? `Guest shortfall: hold ${String(holdCents)}c captured, ${String(shortfallCents)}c uncollected (no saved card for a top-up)`
-          : null;
-      const pricedCents = parseSessionCostBreakdown(session.costBreakdown)?.pricedGrossCents;
-      if (shortfallCents > 0) {
-        deps.logger.warn(
-          { guestSessionId: guest.id, finalCost, holdCents, shortfallCents },
-          'Guest session cost exceeds the hold; captured the hold, shortfall uncollected',
-        );
-      } else if (pricedCents != null) {
-        deps.logger.info(
-          { guestSessionId: guest.id, amountCents: captureCents, pricedCents },
-          'Captured guest payment at the hold; the tariff price above it was not billed',
-        );
-      } else {
-        deps.logger.info(
-          { guestSessionId: guest.id, amountCents: captureCents },
-          'Captured guest payment',
-        );
-      }
-      const captureRef = pendingRef(captured);
-      await markCaptured(
-        record.id,
-        { capturedCents: captureCents, failureReason, pendingRef: captureRef },
-        deps,
-      );
-      await completeGuestSession(guest.id);
-      // An async capture is not final until the provider confirms it: the
-      // confirming webhook sends the receipt, a failure sends none (JB-3).
-      if (captureRef == null) await sendGuestReceipt(guest, sessionId, deps);
-      return;
-    } else {
-      const cancelled = await provider.cancelHold({
-        paymentId,
-        merchantReference,
-        idempotencyKey: cancelKey(paymentId),
-      });
-      deps.logger.info({ guestSessionId: guest.id }, 'Cancelled zero-cost guest payment intent');
-      await markCancelled(record.id, { pendingRef: pendingRef(cancelled) }, deps);
-    }
-    await completeGuestSession(guest.id);
-    await sendGuestReceipt(guest, sessionId, deps);
-  } catch (err) {
-    if (err instanceof PaymentDeclinedError) {
-      // Definitive: a retry would be declined again.
-      deps.logger.error(
-        { err, guestSessionId: guest.id },
-        'Guest capture declined; failing the guest session and releasing the hold',
-      );
-      await markHoldFailed(record.id, errorMessage(err, 'Capture declined'), deps);
-      await failGuestSessionAndReleaseHold(sessionId, record, deps);
-      return;
-    }
-    // Transient, or the capture went through and recording it failed: the
-    // record stays pre_authorized and BullMQ retries the job (3 attempts)
-    // with the same captureKey. After the last one the worker's failed hook
-    // fails the guest session and cancels the hold.
-    deps.logger.error({ err, guestSessionId: guest.id }, 'Failed to finalize guest payment');
-    throw err;
+          : null,
+      onRefusal: 'fail',
+      next: null,
+    });
   }
+  const opened = await openPaymentCall(record, call);
+  if (opened == null) {
+    throw new PaymentProviderUnavailableError('The guest payment is settled by another process');
+  }
+  return driveOpenCall(opened, deps);
 }
 
 /**
@@ -1185,12 +1382,13 @@ async function sendGuestReceipt(
           eq(chargingSessions.id, sessionId),
           sql`${chargingSessions.receiptNotifiedAt} IS NULL AND NOT EXISTS (
             SELECT 1 FROM (
-              SELECT pr.status, pr.pending_operation FROM payment_records pr
+              SELECT pr.status, pr.pending_operation, pr.open_call FROM payment_records pr
               WHERE pr.session_id = ${sessionId}
               ORDER BY pr.id LIMIT 1
             ) first_record
             WHERE first_record.status = 'failed'
               OR first_record.pending_operation IN ('capture', 'adjust')
+              OR first_record.open_call IS NOT NULL
           )`,
         ),
       )
@@ -1207,8 +1405,14 @@ async function sendGuestReceipt(
         currency: sql<string>`upper(${chargingSessions.currency})`,
         startedAt: chargingSessions.startedAt,
         endedAt: chargingSessions.endedAt,
+        siteName: sites.name,
       })
       .from(chargingSessions)
+      .leftJoin(chargingStations, eq(chargingStations.id, chargingSessions.stationId))
+      .leftJoin(
+        sites,
+        eq(sites.id, sql`COALESCE(${chargingSessions.siteId}, ${chargingStations.siteId})`),
+      )
       .where(eq(chargingSessions.id, sessionId));
     if (session == null) return;
     const startedAt = session.startedAt != null ? new Date(session.startedAt) : new Date();
@@ -1223,7 +1427,7 @@ async function sendGuestReceipt(
       // The guest's checkout language; null leaves the company language.
       { email: guest.guestEmail, ...(guest.language != null ? { language: guest.language } : {}) },
       sessionReceiptVariables({
-        siteName: null,
+        siteName: session.siteName,
         stationId: guest.stationOcppId,
         transactionId: session.transactionId,
         energyDeliveredWh:
@@ -1255,9 +1459,11 @@ async function sendGuestReceipt(
 }
 
 /**
- * After the last finalization attempt: the guest session fails, its open hold
- * is recorded failed and cancelled at once (P4) instead of waiting for the
- * provider's expiry. The cancel is best effort.
+ * After the last finalization attempt. A payment that is still open is left to
+ * the settlement job, which goes on with the same key: running out of attempts
+ * says nothing about the payment. A payment the provider refused gets its
+ * guest session failed and its hold released, should an attempt have stopped
+ * before that.
  */
 export async function failExhaustedGuestCapture(
   sessionId: string,
@@ -1266,13 +1472,13 @@ export async function failExhaustedGuestCapture(
 ): Promise<void> {
   const record = await findSessionRecord(sessionId);
   if (record?.status === 'pre_authorized') {
-    await markHoldFailed(record.id, `Capture worker exhausted retries: ${reason}`, ctx);
+    ctx.logger.error(
+      { sessionId, paymentRecordId: record.id, reason },
+      'Guest payment not settled by its job; the settlement job goes on',
+    );
+    return;
   }
-  await failGuestSessionAndReleaseHold(
-    sessionId,
-    record?.status === 'pre_authorized' || record?.status === 'failed' ? record : null,
-    ctx,
-  );
+  await failGuestSessionAndReleaseHold(sessionId, record?.status === 'failed' ? record : null, ctx);
 }
 
 /**

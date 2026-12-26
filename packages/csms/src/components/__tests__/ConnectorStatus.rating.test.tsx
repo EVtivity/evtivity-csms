@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -79,7 +79,8 @@ describe('ConnectorStatus decimal ratings', () => {
   it('edits an EVSE with decimal power and current', async () => {
     patchMock.mockResolvedValue({ evseId: 1, connectors: [] });
     renderTab();
-    fireEvent.click(screen.getByRole('button', { name: 'stations.editEvse' }));
+    fireEvent.click(screen.getByRole('button', { name: 'stations.evseActions' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'stations.editEvse' }));
     const power = await screen.findByLabelText('stations.maxPower');
     const current = screen.getByLabelText('stations.maxCurrent');
     expect((power as HTMLInputElement).value).toBe('7.4');

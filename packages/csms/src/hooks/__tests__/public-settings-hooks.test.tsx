@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -31,6 +31,18 @@ describe('useQrIcon', () => {
     });
     expect(getMock).toHaveBeenCalledWith('/v1/portal/branding');
     expect(getMock).not.toHaveBeenCalledWith('/v1/settings');
+  });
+
+  it('reads an icon with characters outside Latin-1', async () => {
+    const svg = '<svg><title>充电 ⚡ Ł</title></svg>';
+    getMock.mockResolvedValue({ name: 'Acme', qrCodeIcon: svg });
+    const { result } = renderHook(() => useQrIcon(), { wrapper });
+    await waitFor(() => {
+      expect(result.current.svgDataUri).not.toBeNull();
+    });
+    const base64 = result.current.svgDataUri?.split(',')[1] ?? '';
+    const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+    expect(new TextDecoder().decode(bytes)).toBe(svg);
   });
 
   it('returns null when no icon is set', async () => {

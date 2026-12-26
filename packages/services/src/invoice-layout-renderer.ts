@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import PDFDocument from 'pdfkit';
@@ -358,7 +358,8 @@ export function formatPeriod(periodStart: string | null, locale: string): string
   }).format(parsed);
 }
 
-function formatDate(value: Date | string | null, locale: string): string {
+/** A date in the invoice's timezone; an invoice issued before v0.1.57 has none (UTC). */
+function formatDate(value: Date | string | null, locale: string, timeZone: string | null): string {
   if (value == null) return '—';
   const date = typeof value === 'string' ? new Date(value) : value;
   if (Number.isNaN(date.getTime())) return '—';
@@ -366,17 +367,18 @@ function formatDate(value: Date | string | null, locale: string): string {
     year: 'numeric',
     month: 'short',
     day: 'numeric',
+    timeZone: timeZone ?? 'UTC',
   }).format(date);
 }
 
-function formatTime(value: string | null, locale: string): string {
+function formatTime(value: string | null, locale: string, timeZone: string | null): string {
   if (value == null) return '';
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return '';
   return new Intl.DateTimeFormat(locale, {
     hour: '2-digit',
     minute: '2-digit',
-    timeZone: 'UTC',
+    timeZone: timeZone ?? 'UTC',
   }).format(date);
 }
 
@@ -384,10 +386,11 @@ function formatTime(value: string | null, locale: string): string {
 export function formatServicePeriod(
   period: { start: string; end: string } | null,
   locale: string,
+  timeZone: string | null,
 ): string | null {
   if (period == null) return null;
-  const start = formatDate(period.start, locale);
-  const end = formatDate(period.end, locale);
+  const start = formatDate(period.start, locale, timeZone);
+  const end = formatDate(period.end, locale, timeZone);
   return start === end ? start : `${start} – ${end}`;
 }
 
@@ -446,7 +449,7 @@ function invoiceCellText(
   labels: InvoiceLabels,
 ): ReturnType<typeof createInvoiceCellText> {
   const { invoice } = input.detail;
-  const { language, numberFormat: format } = input.snapshot;
+  const { language, numberFormat: format, timeZone } = input.snapshot;
   return createInvoiceCellText({
     invoiceId: invoice.id,
     currency: invoice.currency,
@@ -455,8 +458,8 @@ function invoiceCellText(
     labels,
     document: input.document,
     formatters: {
-      date: (iso) => formatDate(iso, labels.locale),
-      time: (iso) => formatTime(iso, labels.locale),
+      date: (iso) => formatDate(iso, labels.locale, timeZone),
+      time: (iso) => formatTime(iso, labels.locale, timeZone),
       kwh: (wh) => `${formatInvoiceNumber(wh / 1000, 2, language, format)} kWh`,
     },
   });
@@ -513,7 +516,8 @@ export async function renderInvoiceLayout(input: InvoiceLayoutInput): Promise<Bu
       '{rate}',
       formatInvoiceNumberUpTo(vatPercentFromFraction(Number(taxRate)), 2, language, format),
     );
-  const date = (value: Date | string | null): string => formatDate(value, labels.locale);
+  const date = (value: Date | string | null): string =>
+    formatDate(value, labels.locale, snapshot.timeZone);
   const reverseCharge = snapshot.reverseCharge;
   const small = smallInvoiceApplies(document, { ...invoice, reverseCharge });
   // A reverse charge invoice prints both VAT IDs even when the template hides them.
@@ -600,7 +604,8 @@ export async function renderInvoiceLayout(input: InvoiceLayoutInput): Promise<Bu
     customerName: snapshot.billTo.name,
     invoiceNumber: invoice.invoiceNumber,
     issueDate: date(invoice.issuedAt),
-    serviceDate: formatServicePeriod(snapshot.servicePeriod, labels.locale) ?? '',
+    serviceDate:
+      formatServicePeriod(snapshot.servicePeriod, labels.locale, snapshot.timeZone) ?? '',
     periodLabel: formatPeriod(invoice.periodStart, labels.locale) ?? '',
     dueDate: invoice.dueAt != null ? date(invoice.dueAt) : '',
     total: money(invoice.totalCents),
@@ -678,7 +683,11 @@ export async function renderInvoiceLayout(input: InvoiceLayoutInput): Promise<Bu
     [labels.status, labels.statuses[snapshot.statusAtIssue]],
     [labels.issued, date(invoice.issuedAt)],
   ];
-  const servicePeriod = formatServicePeriod(snapshot.servicePeriod, labels.locale);
+  const servicePeriod = formatServicePeriod(
+    snapshot.servicePeriod,
+    labels.locale,
+    snapshot.timeZone,
+  );
   if (servicePeriod != null) metaRows.push([labels.servicePeriod, servicePeriod]);
   const period = formatPeriod(invoice.periodStart, labels.locale);
   if (period != null) metaRows.push([labels.period, period]);

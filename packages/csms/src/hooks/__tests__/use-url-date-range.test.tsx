@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -9,7 +9,10 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 
-import { dayRangeApiParams, useUrlDateRange, validDay } from '../use-url-date-range';
+vi.mock('@/lib/timezone', () => ({ useUserTimezone: () => 'America/New_York' }));
+
+import { useUrlDateRange } from '../use-url-date-range';
+import { dayRangeApiParams, validDay } from '@/lib/date-range';
 import { DateRangeControl } from '@/components/DateRangeControl';
 
 afterEach(() => {
@@ -26,11 +29,11 @@ describe('day helpers', () => {
   });
 
   it('sends the start of from and the end of to', () => {
-    expect(dayRangeApiParams('2026-10-01', '2026-10-02')).toEqual({
-      from: new Date('2026-10-01T00:00:00').toISOString(),
-      to: new Date('2026-10-02T23:59:59.999').toISOString(),
+    expect(dayRangeApiParams('2026-10-01', '2026-10-02', 'Europe/Berlin')).toEqual({
+      from: '2026-09-30T22:00:00.000Z',
+      to: '2026-10-02T21:59:59.999Z',
     });
-    expect(dayRangeApiParams('', '')).toEqual({});
+    expect(dayRangeApiParams('', '', 'UTC')).toEqual({});
   });
 });
 
@@ -48,7 +51,7 @@ describe('useUrlDateRange', () => {
     expect(params.get('tab')).toBe('api');
     expect(params.get('from')).toBe('2026-10-01');
     expect(params.get('to')).toBe('2026-10-03');
-    expect(result.current.apiParams['from']).toBe(new Date('2026-10-01T00:00:00').toISOString());
+    expect(result.current.apiParams['from']).toBe('2026-10-01T04:00:00.000Z');
     act(() => {
       result.current.clear();
     });

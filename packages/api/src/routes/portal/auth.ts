@@ -1,9 +1,9 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { eq, and, gt, isNull, isNotNull, or, sql } from 'drizzle-orm';
+import { eq, and, isNotNull, or, sql } from 'drizzle-orm';
 import argon2 from 'argon2';
 import { afterReply } from '../../lib/after-reply.js';
 import {
@@ -35,7 +35,7 @@ import {
   type LegalAcceptanceInput,
   type OwedLegalDocument,
 } from '@evtivity/lib/legal-acceptance';
-import { drivers, userTokens } from '@evtivity/database';
+import { drivers } from '@evtivity/database';
 import {
   dispatchDriverNotification,
   dispatchSystemNotification,
@@ -53,9 +53,15 @@ import { generatedAvatarProblem } from '@evtivity/lib/account-avatar';
 import { driverAvatarColumns, setGeneratedAvatar } from '../../services/driver-avatar.service.js';
 import { withAvatars } from '../../services/account-avatar.js';
 import { emailEquals } from '../../lib/email-match.js';
+import {
+  lockDriverEmail,
+  sameEmail,
+  storeDriverEmailLink,
+  useDriverEmailLink,
+  writeDriverEmail,
+} from '../../services/driver-email.service.js';
 import { resetLinkAllowed } from '../../lib/driver-email-reclaim.js';
 import { announceDriverSessionChange } from '../../lib/driver-active.js';
-import { generateUserToken, hashUserToken } from '../../lib/user-token.js';
 import {
   newPasswordSchema,
   validatePassword,
@@ -80,19 +86,14 @@ import { ERROR_CODES } from '../../lib/error-codes.generated.js';
 import { checkRecaptcha } from '../../lib/recaptcha-check.js';
 import { driverBillingAddressItem } from '../../lib/driver-billing-address-schema.js';
 import { driverBillingAddressColumns } from '../../services/driver-billing.service.js';
-import {
-  isPhoneRegistrationLimited,
-  registrationPhone,
-  verificationResendRetryAfter,
-} from '../../lib/signup-limits.js';
+import { isPhoneRegistrationLimited, registrationPhone } from '../../lib/signup-limits.js';
 import type { DriverJwtPayload } from '../../plugins/auth.js';
 import {
-  validateAndRotateRefreshToken,
   revokeRefreshToken,
   bumpDriverSessionVersion,
   endDriverSessions,
-  sessionRefreshTokenDriverId,
 } from '../../services/refresh-token.service.js';
+import { renewableTokenOwner, renewSession } from '../../services/session-renewal.service.js';
 import { config as apiConfig } from '../../lib/config.js';
 import { portalUrl } from '../../lib/portal-url.js';
 import { driverBillingSchema, toDriverBilling } from '../../lib/portal-billing.js';
@@ -111,7 +112,14 @@ import {
   takeSignInAttempt,
   takeUnknownSignInAttempt,
 } from '../../lib/sign-in-backoff.js';
-import { sendDriverEmailVerification } from '../../lib/driver-email-verification.js';
+import { checkCurrentPassword } from '../../lib/current-password.js';
+import { getAuditActor } from '../../lib/audit-actor.js';
+import {
+  confirmDriverEmail,
+  requestDriverEmailVerification,
+  sendDriverEmailVerification,
+  type VerificationRequestOutcome,
+} from '../../lib/driver-email-verification.js';
 import { mfaCodeDestination, mfaCodeRecipient } from '../../lib/mfa-contact.js';
 import {
   beginDriverMfa,
@@ -129,13 +137,7 @@ import {
   sendMfaTokenExpired,
 } from '../../lib/mfa-enrollment.js';
 import { INVALID_PHONE_REPLY, readPhoneInput } from '../../lib/phone-input.js';
-import {
-  MFA_FACTORS,
-  hasMfa,
-  mfaMethodGate,
-  passkeyGate,
-  usableFactors,
-} from '../../lib/mfa-factors.js';
+import { MFA_FACTORS, hasMfa, mfaMethodGate, needsNewFactor } from '../../lib/mfa-factors.js';
 import { accountAuditActor } from '../../lib/audit-actor.js';
 import { consumeRecoveryCode, mfaFactorCounts } from '../../services/mfa-factor.service.js';
 import {
@@ -194,6 +196,10 @@ const portalAuthLoginResponse = z
       .describe(
         'With mfaRequired: the factors the MFA step accepts (the method while it is usable, recovery_code while recovery codes are left)',
       ),
+    sentTo: z
+      .string()
+      .optional()
+      .describe('Where the sign-in code went, masked, such as a***@example.com'),
     mfaMethodDisabled: z
       .boolean()
       .optional()
@@ -204,7 +210,7 @@ const portalAuthLoginResponse = z
       .boolean()
       .optional()
       .describe(
-        'Required MFA (Settings > Security > MFA) covers drivers and this driver has none: no session is issued; set up MFA with enrollmentToken. Web clients only: a mobile client gets 403 MFA_ENROLLMENT_REQUIRED instead',
+        'Required MFA (Settings > Security > Two-Factor Authentication) covers drivers and this driver has none: no session is issued; set up MFA with enrollmentToken. Web clients only: a mobile client gets 403 MFA_ENROLLMENT_REQUIRED instead',
       ),
     enrollmentToken: z
       .string()
@@ -306,6 +312,38 @@ async function recordRefusedDriverLogin(request: FastifyRequest, email: string):
  * the attempt here instead. Email only, no account change, not awaited (the
  * answer must not take longer for a known email), fail-open with a log.
  */
+/** The one answer of the resend and the correction of an unverified address. */
+async function answerVerificationRequest(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  result: VerificationRequestOutcome,
+): Promise<void> {
+  switch (result.outcome) {
+    case 'sent':
+      if (result.ownerToTell != null) notifyRegistrationAttempt(result.ownerToTell, request);
+      await reply.send({ success: true });
+      return;
+    case 'not_found':
+      await reply.status(400).send({ error: 'Driver not found', code: 'DRIVER_NOT_FOUND' });
+      return;
+    case 'already_verified':
+      await reply.status(400).send({ error: 'Email already verified', code: 'ALREADY_VERIFIED' });
+      return;
+    case 'set_by_operator':
+      await reply.status(409).send({
+        error: 'The operator entered this email address. Ask the operator to change it.',
+        code: 'EMAIL_SET_BY_OPERATOR',
+      });
+      return;
+    case 'limited':
+      await reply.header('Retry-After', String(result.retryAfterSeconds)).status(429).send({
+        error: 'Too many verification emails. Wait before you request another one.',
+        code: 'VERIFICATION_RESEND_LIMITED',
+        retryAfterSeconds: result.retryAfterSeconds,
+      });
+  }
+}
+
 function notifyRegistrationAttempt(
   driver: {
     id: string;
@@ -317,11 +355,16 @@ function notifyRegistrationAttempt(
   request: FastifyRequest,
 ): void {
   if (driver.email == null) return;
-  // Sent with the token links, so it stays on PORTAL_URL (owner decision 2026-12-17).
+  // Sent with the token links, so it stays on PORTAL_URL.
   void dispatchSystemNotification(
     client,
     'driver.RegistrationAttempt',
-    { email: driver.email, firstName: driver.firstName, language: driver.language },
+    {
+      email: driver.email,
+      firstName: driver.firstName,
+      language: driver.language,
+      driverId: driver.id,
+    },
     {
       firstName: driver.firstName,
       lastName: driver.lastName,
@@ -723,6 +766,12 @@ export function portalAuthRoutes(app: FastifyInstance): void {
                 .string()
                 .optional()
                 .describe('MFA_ENROLLMENT_REQUIRED: the driver portal, where the driver finishes'),
+              reason: z
+                .enum(['enrollment', 'factor', 'method_disabled'])
+                .optional()
+                .describe(
+                  'MFA_ENROLLMENT_REQUIRED: no second factor yet, one the app cannot use, or the method was turned off',
+                ),
             },
           ),
           503: errorWith('MFA settings unavailable', [ERROR_CODES.MFA_POLICY_UNAVAILABLE]),
@@ -991,7 +1040,7 @@ export function portalAuthRoutes(app: FastifyInstance): void {
       // Required MFA reaches signed-in drivers here, before the token rotates, so a
       // settings read failure keeps the refresh token for the next try.
       if (rawToken) {
-        const holderId = await sessionRefreshTokenDriverId(rawToken, deviceId);
+        const holderId = await renewableTokenOwner({ rawToken, realm: 'driver', deviceId });
         const [holder] =
           holderId == null
             ? []
@@ -1034,31 +1083,25 @@ export function portalAuthRoutes(app: FastifyInstance): void {
 
       // A portal_refresh cookie whose signature does not verify is refused
       // like an unknown token: 401 INVALID_REFRESH_TOKEN and cleared cookies.
-      const result = rawToken
-        ? await validateAndRotateRefreshToken(rawToken, { realm: 'driver', deviceId })
-        : null;
-      if (result == null || result.driverId == null) {
+      const renewal = rawToken
+        ? await renewSession({ rawToken, realm: 'driver', deviceId }, request)
+        : ({ status: 'refused' } as const);
+      if (renewal.status !== 'renewed') {
         if (!mobile) clearAuthCookies('portal', reply, isSecureRequest(request));
         await reply
           .status(401)
-          .send({ error: 'Invalid refresh token', code: 'INVALID_REFRESH_TOKEN' });
-        return;
-      }
-
-      const [driver] = await db
-        .select({ id: drivers.id, isActive: drivers.isActive })
-        .from(drivers)
-        .where(eq(drivers.id, result.driverId));
-
-      if (!driver || !driver.isActive) {
-        if (!mobile) clearAuthCookies('portal', reply, isSecureRequest(request));
-        await reply.status(401).send({ error: 'Account disabled', code: 'ACCOUNT_DISABLED' });
+          .send(
+            renewal.status === 'account_disabled'
+              ? { error: 'Account disabled', code: 'ACCOUNT_DISABLED' }
+              : { error: 'Invalid refresh token', code: 'INVALID_REFRESH_TOKEN' },
+          );
         return;
       }
 
       // The renewal keeps the client of the refresh token, never the one the request names.
-      const tokens = await issueDriverTokens(app, request, reply, driver.id, {
-        client: result.client,
+      const tokens = await issueDriverTokens(app, request, reply, renewal.accountId, {
+        client: renewal.client,
+        renewed: { refreshToken: renewal.refreshToken, sessionVersion: renewal.sessionVersion },
       });
       return tokens ?? { success: true };
     },
@@ -1414,10 +1457,7 @@ export function portalAuthRoutes(app: FastifyInstance): void {
         ...factorCounts,
         recoveryCodesRemaining: recoveryCodesRemaining ?? recoveryCodesBefore,
       };
-      const enrollmentRequired =
-        usableFactors(factorsAfter, mfaReading).length === 0 &&
-        (mfaMethodGate(factorsAfter, mfaReading) === 'enrollment_required' ||
-          passkeyGate(factorsAfter, mfaReading) === 'enrollment_required');
+      const enrollmentRequired = needsNewFactor(factorsAfter, mfaReading);
       const enrollment = enrollmentRequired
         ? driverMfaEnrollmentAfterVerify(app, driver, mfaReading.config, {
             mobile: isMobileClient(request),
@@ -1583,7 +1623,7 @@ export function portalAuthRoutes(app: FastifyInstance): void {
       await dispatchSystemNotification(
         client,
         'mfa.VerificationCode',
-        mfaCodeRecipient(driver.mfaMethod, driver),
+        { ...mfaCodeRecipient(driver.mfaMethod, driver), driverId: driver.id },
         { code: challenge.code },
         ALL_TEMPLATES_DIRS,
       );
@@ -1665,7 +1705,7 @@ export function portalAuthRoutes(app: FastifyInstance): void {
             // A verified address, or an unverified one the driver registered
             // with in the portal (decided by resetLinkAllowed after the answer).
             // An address an operator set stays unverified until the driver
-            // confirms it and gets no link (security review AZ-I4).
+            // confirms it and gets no link.
             or(eq(drivers.emailVerified, true), eq(drivers.registrationSource, 'portal')),
           ),
         );
@@ -1675,30 +1715,24 @@ export function portalAuthRoutes(app: FastifyInstance): void {
         // time of an unknown one.
         void (async () => {
           if (!resetLinkAllowed(driver)) return;
-          // Revoke existing password_reset tokens for this driver
-          await db
-            .update(userTokens)
-            .set({ revokedAt: new Date() })
-            .where(
-              and(
-                eq(userTokens.driverId, driver.id),
-                eq(userTokens.type, 'password_reset'),
-                isNull(userTokens.revokedAt),
-              ),
-            );
-
-          // Generate token
-          const { raw: rawToken, hash: tokenHash } = generateUserToken();
-
-          await db.insert(userTokens).values({
-            driverId: driver.id,
-            tokenHash,
-            type: 'password_reset',
-            expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+          const { email: resetEmail } = driver;
+          if (resetEmail == null) return;
+          const rawToken = await db.transaction(async (tx) => {
+            // The address changed since the lookup: the link would go to the old one.
+            const current = await lockDriverEmail(tx, driver.id);
+            if (current == null || !current.isActive) return null;
+            if (!sameEmail(current.email, resetEmail) || !resetLinkAllowed(current)) return null;
+            return storeDriverEmailLink(tx, {
+              driverId: driver.id,
+              type: 'password_reset',
+              email: resetEmail,
+              ttlMs: 60 * 60 * 1000,
+            });
           });
+          if (rawToken == null) return;
 
           // Send email
-          // Links that carry a one-time token stay on PORTAL_URL (owner decision 2026-12-17).
+          // Links that carry a one-time token stay on PORTAL_URL.
           const resetUrl = `${apiConfig.PORTAL_URL}/reset-password?token=${rawToken}`;
 
           // Not awaited: waiting for the mail provider would make the answer
@@ -1711,14 +1745,15 @@ export function portalAuthRoutes(app: FastifyInstance): void {
             client,
             'driver.ForgotPassword',
             {
-              email: driver.email ?? undefined,
+              email: resetEmail,
               firstName: driver.firstName,
               language: driver.language,
+              driverId: driver.id,
             },
             {
               firstName: driver.firstName,
               lastName: driver.lastName,
-              email: driver.email ?? '',
+              email: resetEmail,
               resetUrl,
             },
             ALL_TEMPLATES_DIRS,
@@ -1778,6 +1813,11 @@ export function portalAuthRoutes(app: FastifyInstance): void {
   );
 
   // Reset password with token
+  const correctEmailBody = z.object({
+    email: z.email().max(255).describe('The corrected address'),
+    password: z.string().min(1).describe('The password of the account'),
+  });
+
   const resetPasswordBody = z.object({
     token: z.string().min(1),
     password: newPasswordSchema,
@@ -1845,22 +1885,11 @@ export function portalAuthRoutes(app: FastifyInstance): void {
       const now = new Date();
 
       const driverId = await db.transaction(async (tx) => {
-        // Consuming the token in the WHERE makes it single-use under
-        // concurrency: of two requests with the same link, one wins.
-        const [consumed] = await tx
-          .update(userTokens)
-          .set({ revokedAt: now })
-          .where(
-            and(
-              eq(userTokens.tokenHash, hashUserToken(token)),
-              eq(userTokens.type, 'password_reset'),
-              isNull(userTokens.revokedAt),
-              gt(userTokens.expiresAt, now),
-              isNotNull(userTokens.driverId),
-            ),
-          )
-          .returning({ driverId: userTokens.driverId });
-        if (consumed?.driverId == null) return null;
+        // Of two requests with the same link, one wins; a link sent to an address the
+        // driver no longer has is refused.
+        const link = await useDriverEmailLink(tx, token, 'password_reset');
+        if (link == null) return null;
+        const resetDriverId = link.driver.id;
 
         // A reset of an unverified address takes the account back from whoever
         // registered with it (resetLinkAllowed): their legal answers stop
@@ -1869,7 +1898,7 @@ export function portalAuthRoutes(app: FastifyInstance): void {
         const [before] = await tx
           .select({ emailVerified: drivers.emailVerified, round: drivers.legalAnswersRound })
           .from(drivers)
-          .where(eq(drivers.id, consumed.driverId))
+          .where(eq(drivers.id, resetDriverId))
           .for('update');
         const reclaimed = before != null && !before.emailVerified;
 
@@ -1880,15 +1909,21 @@ export function portalAuthRoutes(app: FastifyInstance): void {
           .update(drivers)
           .set({
             passwordHash,
-            emailVerified: true,
-            emailSetByOperator: false,
             failedLoginCount: 0,
             loginLockedUntil: null,
             ...(reclaimed ? { legalAnswersRound: sql`${drivers.legalAnswersRound} + 1` } : {}),
             updatedAt: now,
           })
-          .where(and(eq(drivers.id, consumed.driverId), eq(drivers.isActive, true)))
+          .where(and(eq(drivers.id, resetDriverId), eq(drivers.isActive, true)))
           .returning({ id: drivers.id, round: drivers.legalAnswersRound });
+        // The reset proved this address: a correction that waited is over.
+        if (updated != null) {
+          await writeDriverEmail(tx, updated.id, {
+            email: link.email,
+            verified: true,
+            setByOperator: false,
+          });
+        }
         if (updated != null && reclaimed) {
           await writeAudit(
             { table: driverAuditLog, idColumn: 'driver_id' },
@@ -1965,38 +2000,34 @@ export function portalAuthRoutes(app: FastifyInstance): void {
     async (request, reply) => {
       const { token } = request.body as z.infer<typeof verifyEmailBody>;
 
-      const now = new Date();
-      // Consuming the token in the WHERE makes it single-use: a double click
-      // verifies once and sends one welcome email.
-      const [tokenRow] = await db
-        .update(userTokens)
-        .set({ revokedAt: now })
-        .where(
-          and(
-            eq(userTokens.tokenHash, hashUserToken(token)),
-            eq(userTokens.type, 'email_verification'),
-            isNull(userTokens.revokedAt),
-            gt(userTokens.expiresAt, now),
-            isNotNull(userTokens.driverId),
-          ),
-        )
-        .returning({ driverId: userTokens.driverId });
-
-      if (tokenRow?.driverId == null) {
+      const confirmed = await confirmDriverEmail(token);
+      if (confirmed == null) {
         await reply
           .status(400)
           .send({ error: 'Invalid or expired verification link', code: 'INVALID_TOKEN' });
         return;
       }
-
-      await db
-        .update(drivers)
-        .set({ emailVerified: true, emailSetByOperator: false, updatedAt: now })
-        .where(eq(drivers.id, tokenRow.driverId));
+      if (confirmed.emailBefore !== confirmed.email) {
+        await writeAudit(
+          { table: driverAuditLog, idColumn: 'driver_id' },
+          {
+            entityId: confirmed.driverId,
+            entityIdSnapshot: confirmed.driverId,
+            action: 'updated',
+            actor: 'driver',
+            actorDriverId: confirmed.driverId,
+            before: { email: confirmed.emailBefore },
+            after: { email: confirmed.email },
+            notes: 'Mistyped email address corrected, confirmed by the link sent to the new one',
+          },
+          db,
+          request.log,
+        );
+      }
 
       await recordAuthAudit(request, {
         kind: 'driver',
-        accountId: tokenRow.driverId,
+        accountId: confirmed.driverId,
         action: 'email_verified',
         method: 'verification_token',
       });
@@ -2010,7 +2041,7 @@ export function portalAuthRoutes(app: FastifyInstance): void {
           email: drivers.email,
         })
         .from(drivers)
-        .where(eq(drivers.id, tokenRow.driverId));
+        .where(eq(drivers.id, confirmed.driverId));
 
       if (driver != null) {
         void dispatchDriverNotification(
@@ -2061,45 +2092,74 @@ export function portalAuthRoutes(app: FastifyInstance): void {
     },
     async (request, reply) => {
       const { driverId } = request.user as DriverJwtPayload;
-
+      await answerVerificationRequest(
+        request,
+        reply,
+        await requestDriverEmailVerification(driverId, null, request.log),
+      );
+    },
+  );
+  app.post(
+    '/portal/auth/correct-email',
+    {
+      onRequest: [app.authenticateDriver],
+      schema: {
+        tags: ['Portal Auth'],
+        summary: 'Correct the email address of an account that is not verified yet',
+        description:
+          'For a driver who mistyped the address at registration and never gets the verification link: emails a link to the new address, which replaces the old one only when that link is opened (pendingEmail until then). Every link sent to the old address ends at once, a password reset included. Needs the password. Only while the address is unverified and was entered by the driver (409 EMAIL_SET_BY_OPERATOR otherwise). An address that belongs to another account answers and reads the same and counts the same; its owner gets the notice of a registration attempt instead. Shares the limit of the resend: at most one verification email a minute and five in 24 hours.',
+        operationId: 'portalCorrectUnverifiedEmail',
+        security: [{ bearerAuth: [] }],
+        body: zodSchema(correctEmailBody),
+        response: {
+          200: successResponse,
+          400: errorWith('Bad request', [
+            ERROR_CODES.ALREADY_VERIFIED,
+            ERROR_CODES.DRIVER_NOT_FOUND,
+            ERROR_CODES.INVALID_PASSWORD,
+          ]),
+          409: errorWith('The operator entered the address', [ERROR_CODES.EMAIL_SET_BY_OPERATOR]),
+          429: errorWith('Too many verification emails', [ERROR_CODES.VERIFICATION_RESEND_LIMITED]),
+        },
+      },
+      config: { rateLimit: { max: 3, timeWindow: '1 minute' } },
+    },
+    async (request, reply) => {
+      const { driverId } = request.user as DriverJwtPayload;
+      const body = request.body as z.infer<typeof correctEmailBody>;
       const [driver] = await db
-        .select({
-          id: drivers.id,
-          firstName: drivers.firstName,
-          lastName: drivers.lastName,
-          email: drivers.email,
-          language: drivers.language,
-          emailVerified: drivers.emailVerified,
-        })
+        .select({ passwordHash: drivers.passwordHash, loginLockedUntil: drivers.loginLockedUntil })
         .from(drivers)
         .where(eq(drivers.id, driverId));
-
       if (driver == null) {
         await reply.status(400).send({ error: 'Driver not found', code: 'DRIVER_NOT_FOUND' });
         return;
       }
-
-      if (driver.emailVerified) {
-        await reply.status(400).send({ error: 'Email already verified', code: 'ALREADY_VERIFIED' });
+      if (!(await checkCurrentPassword(request, { driverId }, driver, body.password))) {
+        await reply
+          .status(400)
+          .send({ error: 'Current password is incorrect', code: 'INVALID_PASSWORD' });
         return;
       }
-
-      // Per-account cap on top of the per-IP rate limit: one email a minute, five a day.
-      const retryAfterSeconds = await verificationResendRetryAfter(driverId);
-      if (retryAfterSeconds != null) {
-        await reply.header('Retry-After', String(retryAfterSeconds)).status(429).send({
-          error: 'Too many verification emails. Wait before you request another one.',
-          code: 'VERIFICATION_RESEND_LIMITED',
-          retryAfterSeconds,
-        });
-        return;
+      const result = await requestDriverEmailVerification(driverId, body.email, request.log);
+      if (result.outcome === 'sent') {
+        // The history of the account; the notices sent there are found by the driver's id.
+        await writeAudit(
+          { table: driverAuditLog, idColumn: 'driver_id' },
+          {
+            entityId: driverId,
+            entityIdSnapshot: driverId,
+            action: 'updated',
+            ...getAuditActor(request),
+            before: { pendingEmail: result.pendingBefore },
+            after: { pendingEmail: body.email },
+            notes: 'Corrected an unverified email address; it counts once its link is opened',
+          },
+          db,
+          request.log,
+        );
       }
-
-      if (driver.email != null) {
-        await sendDriverEmailVerification({ ...driver, email: driver.email }, request.log);
-      }
-
-      return { success: true };
+      await answerVerificationRequest(request, reply, result);
     },
   );
 }

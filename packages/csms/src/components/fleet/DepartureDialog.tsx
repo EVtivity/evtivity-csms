@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -22,7 +22,7 @@ import {
 import { api } from '@/lib/api';
 import { LoadingState } from '@/components/ui/content-state';
 import { getErrorMessage } from '@/lib/error-message';
-import { depotLocalToIso, isoToDepotLocal } from '@/lib/depot-time';
+import { depotLocalToIso, formatDepotDateTime, isoToDepotLocal } from '@/lib/depot-time';
 import {
   TargetFields,
   targetBody,
@@ -34,6 +34,7 @@ import {
 import { useSavedToast } from '@/components/saved-message';
 import {
   fleetDepartureKeys,
+  targetWithMaxLabel,
   vehicleLabel,
   type Departure,
   type DepotSite,
@@ -42,9 +43,11 @@ import {
 import { CancelButton } from '@/components/cancel-button';
 import { FieldError, SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
+import { InfoNote } from '@/components/ui/info-note';
 
 const MIN_AHEAD_MS = 5 * 60_000;
 const MAX_AHEAD_MS = 30 * 86_400_000;
+const SAME_DEPARTURE_MS = 10 * 60_000;
 
 interface DepartureDialogProps {
   fleetId: string;
@@ -187,6 +190,23 @@ function DepartureForm({
   if (socValue != null && (!Number.isInteger(socValue) || socValue < 0 || socValue > 100)) {
     errors['arrivalSoc'] = t('fleets.departures.arrivalSocRange');
   }
+  // Two departures close together are allowed (a split shift), but one entered twice is
+  // more likely: the same 10 minutes the CSV import takes as the same departure.
+  const near = useQuery({
+    queryKey: [...fleetDepartureKeys.all(fleetId), 'near', vehicleId, departureAt],
+    queryFn: () => {
+      const at = new Date(departureAt ?? '').getTime();
+      const query = new URLSearchParams({
+        vehicleId,
+        status: 'scheduled',
+        from: new Date(at - SAME_DEPARTURE_MS).toISOString(),
+        to: new Date(at + SAME_DEPARTURE_MS).toISOString(),
+      });
+      return api.get<{ data: Departure[] }>(`/v1/fleets/${fleetId}/departures?${query.toString()}`);
+    },
+    enabled: vehicleId !== '' && departureAt != null && errors['when'] == null,
+  });
+  const other = near.data?.data.find((d) => d.id !== departure?.id && d.departureAt != null);
   const shown = (key: string): string | null => (hasSubmitted ? (errors[key] ?? null) : null);
 
   function handleSubmit(e: React.SyntheticEvent): void {
@@ -281,9 +301,19 @@ function DepartureForm({
         </FormField>
       </div>
       <p className="text-xs text-muted-foreground">
-        {t('fleets.departures.depotTimeZone', { timezone: timezone ?? 'UTC' })}
+        {timezone == null
+          ? t('fleets.departures.depotTimeHelp')
+          : t('fleets.departures.depotTimeZone', { timezone })}
       </p>
       {shown('when') != null && <FieldError>{shown('when')}</FieldError>}
+      {other?.departureAt != null && (
+        <InfoNote tone="warning">
+          {t('fleets.departures.sameDeparture', {
+            time: formatDepotDateTime(other.departureAt, other.siteTimezone ?? timezone),
+            target: targetWithMaxLabel(t, other),
+          })}
+        </InfoNote>
+      )}
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 items-start">
         <FormField id="departure-arrival-date" label={t('fleets.departures.arrivalDate')}>

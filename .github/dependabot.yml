@@ -37,3 +37,20 @@ updates:
       actions:
         patterns:
           - '*'
+  # npm packages are updated by hand for each release, so no version updates here.
+  # The entry holds what a security update must leave alone too; with a
+  # target-branch it would not apply to those.
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+    ignore:
+      # Version 5 is not free software: stay on 4.7.0.
+      - dependency-name: apexcharts
+      # @simplewebauthn/server 14 uses version 2 of the certificate libraries (asn1js 3).
+      # A second version beside it breaks every certificate the API signs.
+      - dependency-name: '@peculiar/*'
+        update-types: ['version-update:semver-major']
+      - dependency-name: asn1js
+        update-types: ['version-update:semver-major']

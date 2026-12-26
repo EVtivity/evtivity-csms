@@ -1,7 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { standingPaymentSql } from '../lib/standing-payment.js';
 import type postgres from 'postgres';
 
 const { getCompanyCurrency, getSystemTimezone } = vi.hoisted(() => ({
@@ -21,7 +22,6 @@ const {
   loadFleetCreditExposure,
   checkFleetCreditLimit,
   readFleetCreditLimit,
-  fleetCreditRemaining,
   loadDriverAccountCredit,
   claimFleetCreditLimitNotice,
   loadFleetBillingContacts,
@@ -46,6 +46,7 @@ function makeSql(answers: Array<[string, Record<string, unknown>[]]> = []): {
     const match = answers.find(([fragment]) => text.includes(fragment));
     return Promise.resolve(match?.[1] ?? []);
   };
+  (fn as unknown as { unsafe: unknown }).unsafe = (text: string) => ({ text });
   (fn as unknown as { begin: unknown }).begin = async (
     work: (tx: unknown) => Promise<unknown>,
   ): Promise<unknown> => {
@@ -105,7 +106,16 @@ describe('loadFleetCreditExposure', () => {
     expect(text).toContain('NOT EXISTS (SELECT 1 FROM payment_records');
     // A draft invoice is not paid either: counted with the issued ones.
     expect(text).toContain("i.status IN ('draft', 'issued')");
-    expect(calls[0]?.values).toEqual(['flt_1', 'EUR', 'ses_1', 'ses_1', null, null, null]);
+    expect(calls[0]?.values).toEqual([
+      'flt_1',
+      'EUR',
+      'ses_1',
+      'ses_1',
+      null,
+      null,
+      null,
+      { text: standingPaymentSql('pr') },
+    ]);
   });
 
   it('is zero for a fleet without account sessions', async () => {
@@ -165,7 +175,7 @@ describe('checkFleetCreditLimit', () => {
     expect(await checkFleetCreditLimit(sql, 'flt_gone')).toBeNull();
   });
 
-  it('counts active sessions at their ceiling in the remaining credit', async () => {
+  it('says what is really left: running sessions at their cost, not at what they reserve', async () => {
     const { sql } = makeSql([
       [
         'FROM fleets',
@@ -176,67 +186,10 @@ describe('checkFleetCreditLimit', () => {
         [{ unbilled: '2000', invoiced: '1000', running: '500', reserved: '4000' }],
       ],
     ]);
-    const check = await checkFleetCreditLimit(sql, 'flt_1');
-    // Level from the running cost (3500 of 10000), credit from the reservations.
-    expect(check).toMatchObject({ level: 'ok', remainingCents: 3000, ceilingCents: null });
-  });
-
-  it('reserves the remaining credit as the session ceiling under the lock when it is below the slice', async () => {
-    const mock = makeSql([
-      [
-        'FROM fleets',
-        [{ name: 'Acme', credit_limit_cents: 10_000, credit_limit_warning_percent: 80 }],
-      ],
-      [
-        'FROM charging_sessions',
-        [{ unbilled: '2000', invoiced: '0', running: '100', reserved: '3000' }],
-      ],
-      ['UPDATE charging_sessions', [{ cost_ceiling_cents: 5000 }]],
-    ]);
-    const check = await checkFleetCreditLimit(mock.sql, 'flt_1', {
-      reserveForSessionId: 'ses_7',
+    expect(await checkFleetCreditLimit(sql, 'flt_1')).toMatchObject({
+      level: 'ok',
+      remainingCents: 6500,
     });
-    expect(mock.begins).toBe(1);
-    expect(check).toMatchObject({ remainingCents: 5000, ceilingCents: 5000 });
-    const exposureCall = mock.calls.find((c) => c.text.includes('FROM charging_sessions'));
-    expect(exposureCall?.values).toEqual(['flt_1', 'EUR', 'ses_7', 'ses_7', null, null, null]);
-    const update = mock.calls.find((c) => c.text.includes('UPDATE charging_sessions'));
-    expect(update?.text).toContain('COALESCE(cost_ceiling_cents');
-    expect(update?.text).toContain("billing_mode = 'account'");
-    expect(update?.values).toEqual([5000, 'ses_7', 'flt_1']);
-  });
-
-  it('returns the stored ceiling of an earlier run', async () => {
-    const { sql } = makeSql([
-      [
-        'FROM fleets',
-        [{ name: 'Acme', credit_limit_cents: 10_000, credit_limit_warning_percent: 80 }],
-      ],
-      ['FROM charging_sessions', [{ unbilled: '0', invoiced: '0', running: '0', reserved: '0' }]],
-      ['UPDATE charging_sessions', [{ cost_ceiling_cents: '2500' }]],
-    ]);
-    const check = await checkFleetCreditLimit(sql, 'flt_1', { reserveForSessionId: 'ses_7' });
-    expect(check?.ceilingCents).toBe(2500);
-  });
-
-  it('reserves nothing for a fleet without a limit', async () => {
-    const { sql, calls } = makeSql([
-      [
-        'FROM fleets',
-        [{ name: 'Acme', credit_limit_cents: null, credit_limit_warning_percent: 80 }],
-      ],
-    ]);
-    expect(await checkFleetCreditLimit(sql, 'flt_1', { reserveForSessionId: 'ses_7' })).toBeNull();
-    expect(calls).toHaveLength(1);
-  });
-});
-
-describe('fleetCreditRemaining', () => {
-  it('is the limit minus ended sessions and reservations, never below 0', () => {
-    expect(fleetCreditRemaining(10_000, { unbilledCents: 1000, invoicedCents: 2000 }, 3000)).toBe(
-      4000,
-    );
-    expect(fleetCreditRemaining(10_000, { unbilledCents: 6000, invoicedCents: 0 }, 6000)).toBe(0);
   });
 });
 
@@ -255,7 +208,7 @@ describe('readFleetCreditLimit', () => {
     const check = await readFleetCreditLimit(mock.sql, 'flt_1');
     expect(mock.begins).toBe(0);
     expect(mock.calls[0]?.text).not.toContain('FOR UPDATE');
-    expect(check).toMatchObject({ level: 'warning', remainingCents: 0, ceilingCents: null });
+    expect(check).toMatchObject({ level: 'warning', remainingCents: 500 });
   });
 });
 
@@ -300,7 +253,16 @@ describe('loadDriverAccountCredit', () => {
     const exposure = calls.find((c) => c.text.includes('FROM charging_sessions'));
     expect(exposure?.text).toContain('FROM charging_stations st');
     expect(exposure?.text).toContain('cs.transaction_id = ?::text');
-    expect(exposure?.values).toEqual(['flt_1', 'EUR', null, null, 'CS-001', 'CS-001', '42']);
+    expect(exposure?.values).toEqual([
+      'flt_1',
+      'EUR',
+      null,
+      null,
+      'CS-001',
+      'CS-001',
+      '42',
+      { text: standingPaymentSql('pr') },
+    ]);
     expect(calls).toHaveLength(2);
   });
 

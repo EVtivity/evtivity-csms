@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // A CSV file built in the browser from data the page already holds, for an
@@ -34,7 +34,7 @@ export function buildCsvText(headers: readonly string[], rows: readonly unknown[
 }
 
 /** Downloads a file the API builds (an export route) and saves it under `fileName`. */
-export async function downloadApiFile(url: string, fileName: string): Promise<void> {
+export async function downloadApiFile(url: string, fileName: string): Promise<Headers> {
   const res = await fetch(url, { credentials: 'include' });
   if (!res.ok) throw new ApiError(res.status, await res.json().catch(() => null));
   const link = document.createElement('a');
@@ -42,6 +42,7 @@ export async function downloadApiFile(url: string, fileName: string): Promise<vo
   link.download = fileName;
   link.click();
   URL.revokeObjectURL(link.href);
+  return res.headers;
 }
 
 /** Saves the CSV text as a file. */

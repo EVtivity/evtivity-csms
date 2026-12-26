@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it } from 'vitest';
@@ -8,7 +8,7 @@ import {
   type FloorWindowState,
 } from './helpers/lm-property/floor-window.js';
 
-// The R9 window the property test allows (owner decision 2026-12-01): a breach
+// The R9 window the property test allows: a breach
 // larger than the floors or longer than the next cycle fails; it needs no record.
 
 function state(cyclesEnded: number): FloorWindowState {

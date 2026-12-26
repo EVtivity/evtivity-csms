@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // One plain case per rule of the decision module, and the failure cases the
@@ -23,6 +23,7 @@ import {
   idleLimits,
   nextPause,
   PAUSE_HOLD_MS,
+  pauseHeldUntilMs,
   pauseMayLift,
   pauseRecords,
   pausesForDecision,
@@ -173,6 +174,10 @@ describe('R3 too many cars', () => {
   it('holds a pause 15 minutes unless a session under its root ended, never one being ended', () => {
     const active = new Set(['x', 'y']);
     const p = pause('y', NOW, { rootSessionIds: ['x'] });
+    // The page shows the end of the hold, and nothing once it may lift.
+    expect(pauseHeldUntilMs(p, NOW + 1)).toBe(NOW + PAUSE_HOLD_MS);
+    expect(pauseHeldUntilMs(p, NOW + PAUSE_HOLD_MS)).toBeNull();
+    expect(pauseHeldUntilMs({ ...p, held: false }, NOW + 1)).toBeNull();
     expect(pauseMayLift(p, active, NOW + PAUSE_HOLD_MS - 1)).toBe(false);
     expect(pauseMayLift(p, active, NOW + PAUSE_HOLD_MS)).toBe(true);
     expect(pauseMayLift(p, new Set(['y']), NOW + 1)).toBe(true);
@@ -901,7 +906,7 @@ describe('R3 the two pause views and the in-force rule live in the rules (review
       retryBoundKw: new Map(),
     });
     expect(views.capacity).toEqual([]);
-    // A unit box binds its own station alone (review M1).
+    // A unit box binds its own station alone.
     expect(views.send).toEqual([
       { stationDbId: 's1', unitId: 'u1', shortKw: 6, node: { id: 's1', stationIds: ['s1'] } },
     ]);

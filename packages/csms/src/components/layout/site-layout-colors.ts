@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Model paint of the 3D site layout (the ground, the lot, the building and the models, not
@@ -7,14 +7,14 @@
 // the AC and DC accents without loading three.js.
 export const SCENE_COLORS = {
   light: {
-    asphalt: '#4a515c',
-    grass: '#5d8a3a',
-    grassDark: '#4f7a30',
+    asphalt: '#707274',
+    grass: '#6b8546',
+    grassDark: '#527436',
     grassLight: '#6f9c48',
-    haze: '#7d9a6a',
-    concrete: '#b9bec6',
-    curb: '#c9ccd1',
-    paint: '#f4f4f2',
+    haze: '#9db985',
+    concrete: '#aaa9a3',
+    curb: '#b2b1ab',
+    paint: '#ebeae5',
     shell: '#e8ebef',
     signPlate: '#f8fafc',
     signText: '#1f2937',
@@ -29,19 +29,37 @@ export const SCENE_COLORS = {
     building: '#d9d3c7',
     buildingBase: '#8f8a82',
     buildingTrim: '#5b6470',
-    window: '#3a5873',
-    sidewalk: '#c4c7cc',
+    window: '#4a5b66',
+    // Weathered granule surfaced roll roofing.
+    roofMembrane: '#8b8c89',
+    sidewalk: '#afaea8',
+    // Building types of the layout designer: asphalt shingles, house siding,
+    // brick, ribbed metal cladding, painted doors.
+    roofShingle: '#5c5a57',
+    siding: '#dcd9cf',
+    sidingAlt: '#b9c4cc',
+    brick: '#9b5a44',
+    metalCladding: '#aab3bc',
+    houseDoor: '#6e3f2c',
+    rollDoor: '#c3c8cd',
     battery: '#e5e7eb',
     batteryVent: '#9ca3af',
     solarCell: '#1e3a5f',
     solarFrame: '#cbd5e1',
+    // Landscaping of the layout designer: bark mulch, pond water deep and shallow.
+    bark: '#75675a',
+    leaves: '#5f733d',
+    fencePost: '#7d5a38',
+    mulch: '#5a4030',
+    water: '#1f4e63',
+    waterShallow: '#8aa889',
   },
   dark: {
-    asphalt: '#2b313b',
-    grass: '#2f4a25',
+    asphalt: '#3a3e43',
+    grass: '#43542f',
     grassDark: '#273f1f',
     grassLight: '#3a5730',
-    haze: '#34432f',
+    haze: '#3a4a34',
     concrete: '#6f7783',
     curb: '#7d848f',
     paint: '#d9dbd8',
@@ -57,25 +75,43 @@ export const SCENE_COLORS = {
     building: '#6e6a63',
     buildingBase: '#55524d',
     buildingTrim: '#3b424b',
-    window: '#1d2c3a',
+    window: '#1a242c',
+    roofMembrane: '#4f5253',
     sidewalk: '#737a84',
+    roofShingle: '#2e3136',
+    siding: '#77736a',
+    sidingAlt: '#5f6a72',
+    brick: '#5e372a',
+    metalCladding: '#626a72',
+    houseDoor: '#45281c',
+    rollDoor: '#6f757b',
     battery: '#b8bec7',
     batteryVent: '#6b7280',
     solarCell: '#16304f',
     solarFrame: '#94a3b8',
+    bark: '#4a4139',
+    leaves: '#33481f',
+    fencePost: '#4d3a28',
+    mulch: '#3a2a20',
+    water: '#12303d',
+    waterShallow: '#4b6650',
   },
   bollard: '#d4a017',
-  dark1: '#20252d',
-  rubber: '#15181d',
+  // Dark grey powder coat and plastic: about 5 percent reflectance, never black, so
+  // door edges, vents and sleeves show on it. `seam` is the gap between two panels.
+  dark1: '#3a3f46',
+  seam: '#15181c',
+  rubber: '#2b2e32',
   // Connector handles: charcoal housing, black face insert, silver plated
   // contacts, a mid grey latch, ring or button, and the holster housing.
-  connectorShell: '#3d434b',
-  connectorInsert: '#0b0c0e',
+  connectorShell: '#4a5058',
+  connectorInsert: '#17191c',
   connectorContact: '#d3d7dc',
   connectorTrim: '#6b737d',
-  holster: '#2a2e34',
+  holster: '#3b4047',
   glass: '#0b1220',
-  carGlass: '#22364a',
+  carGlass: '#3a4650',
+  carWindow: '#1c262d',
   screenGlow: '#1d3a6e',
   rim: '#b8bec7',
   headlight: '#f1f5f9',
@@ -85,7 +121,7 @@ export const SCENE_COLORS = {
   signBorder: '#f97316',
   cone: '#f26a1b',
   coneBand: '#f4f4f2',
-  signPost: '#6b7280',
+  signPost: '#838a92',
   /**
    * Hot-dip galvanized steel of the solar carport frame (matte zinc gray; a
    * screen approximation, no source gives a color).
@@ -95,6 +131,11 @@ export const SCENE_COLORS = {
   insulator: '#7a8088',
   // Bare copper contact pads and shoes.
   copper: '#b87333',
+  /** Bloom of the flowering shrubs and a park bench's wood slats (screen colors). */
+  bloom: '#c2577a',
+  benchWood: '#9a6a3f',
+  /** Wash brush cloth of the designer's bus wash bay (a screen color, no source gives one). */
+  washBrush: '#2f6fb3',
   /** The back of a sign blank (bare aluminum). */
   signBack: '#9ca3af',
   /**
@@ -107,6 +148,15 @@ export const SCENE_COLORS = {
   signRegulatoryRed: '#c8102e',
   /** The black legend of the California tow-away sign (the statute sets no color). */
   signInk: '#111111',
+  /**
+   * The blue ground of the European parking sign (Zeichen 314, E-12.1): the
+   * fill of the official StVO drawing, RAL 5017 traffic blue (screen value).
+   */
+  signParkingBlue: '#154889',
+  /** The ring of a prohibition sign (a screen approximation of RAL 3020 traffic red). */
+  signRed: '#c1121c',
+  /** The white of the European parking sign faces and plates. */
+  signFaceWhite: '#ffffff',
   warning: '#facc15',
   /** Lit interiors behind the building windows in the dark theme. */
   windowLight: '#f3d9a4',

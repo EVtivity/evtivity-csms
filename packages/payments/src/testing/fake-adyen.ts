@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // A fake Adyen Checkout API behind a fetch function. Default answers follow
@@ -45,8 +45,10 @@ export interface FakeAdyen {
   last(): RecordedCall;
 }
 
-function defaultAnswer(call: RecordedCall): FakeAnswer {
-  const { method, path, body } = call;
+function defaultAnswer(call: RecordedCall, lastPayment?: RecordedCall['body']): FakeAnswer {
+  const { method, path } = call;
+  // The result of a 3D Secure step names the payment it is of, not the call that sent it.
+  const body = path.endsWith('/payments/details') ? lastPayment : call.body;
   if (method === 'POST' && path.endsWith('/paymentMethods')) {
     return {
       body: { paymentMethods: [{ type: 'scheme', name: 'Cards', brands: ['visa', 'mc'] }] },
@@ -202,12 +204,19 @@ export function fakeAdyen(fakeOptions: FakeAdyenOptions = {}): FakeAdyen {
           ? (JSON.parse(init.body) as Record<string, unknown>)
           : undefined,
     };
+    const lastPayment = calls.filter((c) => c.path.endsWith('/payments')).at(-1)?.body;
     calls.push(call);
     const key = call.headers['idempotency-key'];
     const replayed =
       fakeOptions.idempotencyReplay === true && key != null ? answered.get(key) : undefined;
-    const answer = replayed ?? queue.shift() ?? defaultAnswer(call);
-    if (fakeOptions.idempotencyReplay === true && key != null && replayed == null) {
+    const answer = replayed ?? queue.shift() ?? defaultAnswer(call, lastPayment);
+    // A lost connection is no answer, so there is nothing to replay.
+    if (
+      fakeOptions.idempotencyReplay === true &&
+      key != null &&
+      replayed == null &&
+      answer.networkError !== true
+    ) {
       answered.set(key, answer);
     }
     if (answer.networkError === true) return Promise.reject(new TypeError('fetch failed'));

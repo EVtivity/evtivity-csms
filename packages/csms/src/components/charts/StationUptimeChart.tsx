@@ -1,8 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useMemo } from 'react';
-import ReactApexChart from 'react-apexcharts';
+import { ApexChart } from '@/components/ui/apex-chart';
 import type { ApexOptions } from 'apexcharts';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useTranslation } from 'react-i18next';
@@ -88,7 +88,13 @@ export function StationUptimeChart({ data }: StationUptimeChartProps): React.JSX
         <CardTitle className="text-base">{t('charts.uptimePerDay')}</CardTitle>
       </CardHeader>
       <CardContent>
-        <ReactApexChart options={options} series={series} type="area" height={300} />
+        <ApexChart
+          label={t('charts.uptimePerDay')}
+          options={options}
+          series={series}
+          type="area"
+          height={300}
+        />
       </CardContent>
     </Card>
   );

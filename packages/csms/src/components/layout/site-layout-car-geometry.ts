@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The cars of the 3D site layout, built in code from the side profiles of
@@ -13,25 +13,28 @@
 
 import * as THREE from 'three';
 import { carPortLocal, type CarPort } from './site-layout-cable';
-import {
-  CAR_PROFILES,
-  ROOF_THICKNESS_M,
-  type CarBodyType,
-  type CarProfile,
-  type ProfilePoint,
-} from './site-layout-car';
+import { CAR_PROFILES, type CarBodyType, type CarProfile } from './site-layout-car';
 import { plugYaw, type ConnectorKind } from './site-layout-connectors';
-import { createCarDoorDetailKit } from './site-layout-model-car-doors';
-import { createVehicleInletKit } from './site-layout-model-vehicle-inlet';
+import { createCarBody } from './regions/generic/site-layout-model-car-body';
+import {
+  bPillarAt,
+  carBodyDetails,
+  carGreenhouse,
+} from './regions/generic/site-layout-model-car-doors';
+import { createVehicleInletKit } from './regions/generic/site-layout-model-vehicle-inlet';
 import { defaultPlugOf, type VehicleInletKind } from './site-layout-vehicle-inlet';
 import type { Vec3 } from './site-layout-model-kit';
-import { carMirrorStalk } from './site-layout-model-vehicle-mirror';
+import { softNormals } from './site-layout-soft-normals';
+import { carMirrorStalk } from './regions/generic/site-layout-model-vehicle-mirror';
 import type { VehicleBodyType } from '@evtivity/lib/vehicle-appearance';
 
 export interface CarMaterials {
   /** The body paint, tinted to the vehicle color. */
   paint: THREE.Material;
+  /** Dark opaque glass of a large vehicle. */
   glass: THREE.Material;
+  /** The see-through windows of a car, its cabin behind them. */
+  window: THREE.Material;
   tire: THREE.Material;
   rim: THREE.Material;
   /** Grille, B pillars, bumper trim, mirror caps' arms, bed liner. */
@@ -50,6 +53,7 @@ export interface CarMaterials {
 export const CAR_MATERIAL_SLOTS = [
   'paint',
   'glass',
+  'window',
   'tire',
   'rim',
   'trim',
@@ -72,7 +76,6 @@ export interface CarKit {
 }
 
 export const TIRE_WIDTH_M = 0.24;
-const BODY_BEVEL_M = 0.1;
 
 /**
  * An extruded side profile across the car's width: the profile's u runs along
@@ -100,81 +103,6 @@ export function extrudeProfile(
   // so the faces keep their winding.
   g.applyMatrix4(new THREE.Matrix4().set(0, 0, -1, depth / 2, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1));
   return g;
-}
-
-/**
- * Pulls the vertices of an extruded profile toward the middle by `inset(v)`
- * meters at height v: the greenhouse narrowing toward the roof.
- */
-function taper(g: THREE.BufferGeometry, inset: (v: number) => number): THREE.BufferGeometry {
-  const pos = g.getAttribute('position') as THREE.BufferAttribute;
-  for (let i = 0; i < pos.count; i += 1) {
-    const x = pos.getX(i);
-    const d = inset(pos.getY(i));
-    pos.setX(i, Math.sign(x) * Math.max(0, Math.abs(x) - d));
-  }
-  pos.needsUpdate = true;
-  g.computeVertexNormals();
-  return g;
-}
-
-function vec(points: readonly ProfilePoint[]): THREE.Vector2[] {
-  return points.map(([u, v]) => new THREE.Vector2(u, v));
-}
-
-/** The lower body: the profile over the top, then the bottom with an arch over each axle. */
-function bodyShape(p: CarProfile): THREE.Shape {
-  const shape = new THREE.Shape();
-  const first = p.body[0];
-  const last = p.body[p.body.length - 1];
-  if (first == null || last == null) return shape;
-  shape.moveTo(first[0] + 0.12, p.bottom);
-  shape.lineTo(first[0], first[1]);
-  shape.splineThru(vec(p.body.slice(1)));
-  shape.lineTo(last[0] - 0.12, p.bottom);
-  const r = p.wheelRadius;
-  const arch = r + 0.07;
-  // The arch meets the bottom line below the axle (the bottom is lower than the axle).
-  const a0 = Math.asin(Math.max(-1, Math.min(1, (p.bottom - r) / arch)));
-  for (const axle of [p.rearAxle, p.frontAxle]) {
-    shape.lineTo(axle + arch * Math.cos(a0), p.bottom);
-    shape.absarc(axle, r, arch, a0, Math.PI - a0, false);
-  }
-  shape.lineTo(first[0] + 0.12, p.bottom);
-  return shape;
-}
-
-/** The greenhouse: windshield, side windows and rear window, closed along the beltline. */
-function glassShape(p: CarProfile): THREE.Shape {
-  const shape = new THREE.Shape();
-  const pts = vec(p.glass);
-  const start = pts[0];
-  const end = pts[pts.length - 1];
-  if (start == null || end == null) return shape;
-  // Down into the body a little, so no gap shows at the beltline.
-  shape.moveTo(start.x, start.y - 0.04);
-  shape.lineTo(start.x, start.y);
-  shape.splineThru(pts.slice(1));
-  shape.lineTo(end.x, end.y - 0.04);
-  shape.lineTo(start.x, start.y - 0.04);
-  return shape;
-}
-
-/** The painted roof: the glass top between the windshield and the rear window, thickened upward. */
-function roofShape(p: CarProfile): THREE.Shape {
-  const top = vec(p.glass.slice(1, -1));
-  const shape = new THREE.Shape();
-  const lifted = top.map((pt) => new THREE.Vector2(pt.x, pt.y + ROOF_THICKNESS_M));
-  const lowered = [...top].reverse().map((pt) => new THREE.Vector2(pt.x, pt.y - 0.02));
-  const first = lifted[0];
-  if (first == null) return shape;
-  shape.moveTo(first.x, first.y);
-  shape.splineThru(lifted.slice(1));
-  const back = lowered[0];
-  if (back != null) shape.lineTo(back.x, back.y);
-  shape.splineThru(lowered.slice(1));
-  shape.lineTo(first.x, first.y);
-  return shape;
 }
 
 /** A tire: a lathed tread with rounded shoulders around the x axis. */
@@ -210,9 +138,7 @@ export function roundedBox(w: number, h: number, d: number, r: number): THREE.Bu
   shape.quadraticCurveTo(-d / 2, h / 2, -d / 2, h / 2 - c);
   shape.lineTo(-d / 2, -h / 2 + c);
   shape.quadraticCurveTo(-d / 2, -h / 2, -d / 2 + c, -h / 2);
-  const g = extrudeProfile(shape, w, c * 0.6, 2, 1);
-  g.computeVertexNormals();
-  return g;
+  return softNormals(extrudeProfile(shape, w, c * 0.6, 2, 1));
 }
 
 /** Non-indexed position and normal geometries joined into one. */
@@ -242,6 +168,8 @@ export function concat(parts: readonly THREE.BufferGeometry[]): THREE.BufferGeom
 export function mergeAssembly(
   assemble: (materials: CarMaterials) => THREE.Group,
   parts: readonly THREE.BufferGeometry[],
+  /** Bends each merged geometry once (the bowed front of a large vehicle). */
+  bend?: (geometry: THREE.BufferGeometry) => THREE.BufferGeometry,
 ): { build: (materials: CarMaterials) => THREE.Group; geometries: THREE.BufferGeometry[] } {
   const placeholders = Object.fromEntries(
     CAR_MATERIAL_SLOTS.map((slot) => [slot, new THREE.MeshBasicMaterial({ name: slot })]),
@@ -264,7 +192,8 @@ export function mergeAssembly(
   for (const slot of CAR_MATERIAL_SLOTS) {
     const list = bySlot.get(slot) ?? [];
     if (list.length === 0) continue;
-    merged.set(slot, concat(list));
+    const whole = concat(list);
+    merged.set(slot, bend == null ? whole : bend(whole));
     for (const part of list) part.dispose();
   }
   for (const part of parts) part.dispose();
@@ -327,6 +256,91 @@ export function inletMiddleSide(port: CarPort): -1 | 1 {
   return (port.startsWith('front') ? -towardNose : towardNose) as -1 | 1;
 }
 
+/** The rim: a dished barrel, a bright lip, ten spokes in pairs and the hub, for a wheel on the +x side. */
+function rimParts(rimR: number): THREE.BufferGeometry[] {
+  const ring = (points: ReadonlyArray<readonly [number, number]>, segments: number) =>
+    new THREE.LatheGeometry(
+      points.map(([r, x]) => new THREE.Vector2(r, x)),
+      segments,
+    ).rotateZ(-Math.PI / 2);
+  // Radius and distance out from the wheel's middle.
+  const lip = ring(
+    [
+      [rimR * 0.9, 0.055],
+      [rimR * 0.93, 0.088],
+      [rimR * 1.02, 0.096],
+      [rimR * 1.02, 0.07],
+    ],
+    28,
+  );
+  const hub = ring(
+    [
+      [rimR * 0.27, 0.045],
+      [rimR * 0.24, 0.074],
+      [rimR * 0.13, 0.08],
+      [0, 0.082],
+    ],
+    14,
+  );
+  const spokes: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < 10; i += 1) {
+    // Pairs: each spoke leans toward its partner at the rim.
+    const lean = (i % 2 === 0 ? 1 : -1) * 0.15;
+    const s = new THREE.BoxGeometry(0.03, rimR * 0.76, rimR * 0.16);
+    const pos = s.getAttribute('position') as THREE.BufferAttribute;
+    for (let k = 0; k < pos.count; k += 1) {
+      const out = pos.getY(k) > 0;
+      // Narrow at the rim, dished: the hub end stands further out than the rim end is deep.
+      pos.setZ(k, pos.getZ(k) * (out ? 1.15 : 0.8) + (out ? lean * rimR : 0));
+      pos.setX(k, pos.getX(k) + (out ? 0.074 : 0.056));
+    }
+    s.computeVertexNormals();
+    s.translate(0, rimR * 0.56, 0);
+    s.rotateX((Math.floor(i / 2) / 5) * Math.PI * 2 + (i % 2 === 0 ? -0.2 : 0.2));
+    spokes.push(s);
+  }
+  return [lip, hub, ...spokes];
+}
+
+/** An exterior mirror head: a rounded shell, broad at the glass and drawn in at the front, 0.2 by 0.11 by 0.09 m. */
+function mirrorHead(): THREE.BufferGeometry {
+  const g = new THREE.SphereGeometry(1, 12, 7);
+  const pos = g.getAttribute('position') as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i += 1) {
+    const [x, y, z] = [pos.getX(i), pos.getY(i), pos.getZ(i)];
+    // A boxy oval across, cut flat behind (the mirror glass faces the driver, +z).
+    const box = (v: number): number => Math.sign(v) * Math.abs(v) ** 0.72;
+    pos.setXYZ(i, box(x) * 0.1, box(y) * 0.055, Math.min(z, 0.35) * 0.066 + 0.021);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
+/** The body of a type (geometry per slot), made once: every port and plug of the type shares it. */
+const carBodies = new Map<CarBodyType, ReturnType<typeof createCarBody>>();
+
+function carBody(bodyType: CarBodyType): ReturnType<typeof createCarBody> {
+  let body = carBodies.get(bodyType);
+  if (body == null) {
+    const p = CAR_PROFILES[bodyType];
+    const glassBase = Math.min(...p.glass.map((pt) => pt[1]));
+    // Where the roof starts: the lowest roof point (the glass leans in up to it).
+    const roofTop = Math.min(...p.glass.slice(1, -1).map((pt) => pt[1]));
+    // The greenhouse: 90 percent of the width at the beltline, leaning in 11 percent each side.
+    const lean = p.width * 0.11;
+    const edgeAt = (v: number): number =>
+      p.width * 0.45 - lean * ((v - glassBase) / (roofTop - glassBase));
+    body = createCarBody(
+      p,
+      bodyType,
+      carGreenhouse(bodyType, p, edgeAt),
+      carBodyDetails({ bodyType, profile: p, bPillarU: bPillarAt(p) }),
+    );
+    carBodies.set(bodyType, body);
+  }
+  return body;
+}
+
 export function createCarKit(
   bodyType: CarBodyType,
   chargePort: CarPort = 'front_left',
@@ -336,47 +350,34 @@ export function createCarKit(
   const p = CAR_PROFILES[bodyType];
   const W = p.width;
   const r = p.wheelRadius;
-  const rimR = r * 0.66;
-  const beltTop = Math.max(...p.body.map((pt) => pt[1]));
-  const glassBase = Math.min(...p.glass.map((pt) => pt[1]));
-  // Where the roof starts: the lowest roof point (the glass leans in up to it).
-  const roofTop = Math.min(...p.glass.slice(1, -1).map((pt) => pt[1]));
-  // Glass width at the beltline and at the roof (the greenhouse leans in).
-  const glassW = W * 0.9;
-  const roofLean = W * 0.11;
-  const body = extrudeProfile(bodyShape(p), W, BODY_BEVEL_M);
-  body.computeVertexNormals();
-  const glass = taper(
-    extrudeProfile(glassShape(p), glassW, 0.035),
-    // Linear in height, so each side window stays one flat plane.
-    (v) => roofLean * Math.min(1, Math.max(0, (v - glassBase) / (roofTop - glassBase))),
+  const rimR = r * 0.68;
+  const body = carBody(bodyType).map(({ slot, geometry }) => ({
+    slot,
+    geometry: geometry.clone(),
+  }));
+  const tire = tireGeometry(r, TIRE_WIDTH_M, 22);
+  const rim = rimParts(rimR);
+  const barrel = new THREE.CylinderGeometry(rimR, rimR, 0.03, 20).rotateZ(Math.PI / 2);
+  const disc = new THREE.CylinderGeometry(rimR * 0.72, rimR * 0.72, 0.02, 18).rotateZ(Math.PI / 2);
+  const mirror = mirrorHead();
+  const mirrorGlass = new THREE.CircleGeometry(1, 14).scale(0.082, 0.042, 1);
+  const fin = new THREE.ConeGeometry(0.035, 0.055, 4).scale(0.35, 1, 1.6);
+  const rail = roundedBox(
+    0.028,
+    0.03,
+    Math.max(0.5, (p.glass.at(-2)?.[0] ?? 3) - (p.glass[1]?.[0] ?? 2) - 0.3),
+    0.012,
   );
-  const roof = taper(extrudeProfile(roofShape(p), glassW - 2 * roofLean + 0.04, 0.03), () => 0);
-  const tire = tireGeometry(r);
-  const rimLip = new THREE.TorusGeometry(rimR * 0.94, 0.028, 6, 20).rotateY(Math.PI / 2);
-  const hub = new THREE.CylinderGeometry(rimR * 0.22, rimR * 0.26, 0.05, 10).rotateZ(Math.PI / 2);
-  const spoke = new THREE.BoxGeometry(0.035, rimR * 0.9, rimR * 0.16);
-  const disc = new THREE.CylinderGeometry(rimR * 0.8, rimR * 0.8, 0.02, 14).rotateZ(Math.PI / 2);
-  const lamp = roundedBox(0.36, 0.09, 0.08, 0.03);
-  const mirror = roundedBox(0.2, 0.11, 0.09, 0.035);
-  const grille = roundedBox(W * 0.5, 0.12, 0.06, 0.03);
-  const pillar = new THREE.BoxGeometry(0.06, 1, 0.07);
-  const bedLength = p.bed != null ? p.bed[1] - p.bed[0] : 0;
-  const bed = p.bed != null ? roundedBox(W - 0.22, 0.05, bedLength, 0.02) : null;
   const parts: THREE.BufferGeometry[] = [
-    body,
-    glass,
-    roof,
+    ...body.map((b) => b.geometry),
     tire,
-    rimLip,
-    hub,
-    spoke,
+    ...rim,
+    barrel,
     disc,
-    lamp,
     mirror,
-    grille,
-    pillar,
-    ...(bed != null ? [bed] : []),
+    mirrorGlass,
+    fin,
+    rail,
   ];
   // The mirror heads at the windshield base, each on a stalk from the door top
   // (site-layout-model-vehicle-mirror.ts).
@@ -384,26 +385,10 @@ export function createCarKit(
   const stalk = new THREE.BoxGeometry(...(mirrorParts[0]?.stalk.size ?? [0.05, 0.08, 0.05]));
   parts.push(stalk);
 
-  const glassPts = p.glass;
-  const windshieldBase = glassPts[0] ?? [1.5, 1];
-  const roofFront = glassPts[1] ?? [2.2, 1.4];
-  const roofRear = glassPts[glassPts.length - 2] ?? [3.5, 1.4];
-  const rearBase = glassPts[glassPts.length - 1] ?? [4.2, 1];
+  const roofFront = p.glass[1] ?? [2.2, 1.4];
+  const roofRear = p.glass[p.glass.length - 2] ?? [3.5, 1.4];
   const portAt = carPortLocal(p, chargePort);
   const port = new THREE.Vector3(portAt.x, portAt.y, portAt.z);
-  // The greenhouse edge at height v (it leans in toward the roof).
-  const edgeAt = (v: number): number =>
-    glassW / 2 -
-    roofLean * Math.min(1, Math.max(0, (v - glassBase) / (roofTop - glassBase))) +
-    0.005;
-  const bU = (windshieldBase[0] + rearBase[0]) / 2 - 0.1;
-  const doors = createCarDoorDetailKit({
-    bodyType,
-    profile: p,
-    edgeAt,
-    bPillarU: bU,
-  });
-  parts.push(...doors.geometries);
   // The charge inlet at the port (site-layout-model-vehicle-inlet.ts), in the
   // plugged handle's frame: turned by the handle's yaw, its door hinged toward
   // the car's middle and a CHAdeMO car's AC inlet toward the car's end.
@@ -419,88 +404,54 @@ export function createCarKit(
 
   function assemble(m: CarMaterials): THREE.Group {
     const g = new THREE.Group();
-    const add = (geometry: THREE.BufferGeometry, material: THREE.Material): THREE.Mesh => {
+    const add = (
+      geometry: THREE.BufferGeometry,
+      material: THREE.Material,
+      to: THREE.Object3D = g,
+    ): THREE.Mesh => {
       const mesh = new THREE.Mesh(geometry, material);
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      g.add(mesh);
+      to.add(mesh);
       return mesh;
     };
-    add(body, m.paint);
-    add(glass, m.glass);
-    add(roof, m.paint);
-    // A pillars along the windshield edges, the last pillars along the rear
-    // window, a dark B pillar between the doors.
-    const up = new THREE.Vector3(0, 1, 0);
-    const strut = (
-      from: ProfilePoint,
-      to: ProfilePoint,
-      side: number,
-      material: THREE.Material,
-    ) => {
-      const a = new THREE.Vector3(side * edgeAt(from[1]), from[1], from[0]);
-      const b = new THREE.Vector3(side * edgeAt(to[1]), to[1], to[0]);
-      const dir = b.clone().sub(a);
-      const s = add(pillar, material);
-      s.scale.set(1, dir.length(), 1);
-      s.position.copy(a.add(b).multiplyScalar(0.5));
-      s.quaternion.setFromUnitVectors(up, dir.normalize());
-    };
-    const bTop = (roofFront[1] + roofRear[1]) / 2;
-    for (const side of [-1, 1]) {
-      strut(windshieldBase, roofFront, side, m.paint);
-      strut(roofRear, rearBase, side, m.paint);
-      strut([bU, windshieldBase[1]], [bU, bTop], side, m.trim);
-      // Mirrors at the windshield base, each on its stalk.
-      const mp = mirrorParts[side < 0 ? 0 : 1];
-      if (mp != null) {
-        add(mirror, m.paint).position.set(...mp.head.center);
-        add(stalk, m.trim).position.set(...mp.stalk.center);
-      }
-      // Lights at the front and the back.
-      const head = add(lamp, m.headlight);
-      head.position.set(side * (W / 2 - 0.32), p.head[1], p.head[0] + 0.01);
-      const tail = add(lamp, m.taillight);
-      tail.position.set(side * (W / 2 - 0.3), p.tail[1], p.tail[0] - 0.01);
+    for (const b of body) add(b.geometry, m[b.slot]);
+    for (const mp of mirrorParts) {
+      // Mirrors at the windshield base, each on its stalk, the glass toward the driver.
+      add(mirror, m.paint).position.set(...mp.head.center);
+      add(stalk, m.trim).position.set(...mp.stalk.center);
+      add(mirrorGlass, m.rim).position.set(
+        mp.head.center[0],
+        mp.head.center[1],
+        mp.head.center[2] + 0.0455,
+      );
     }
-    const grilleMesh = add(grille, m.trim);
-    grilleMesh.position.set(0, (p.body[0]?.[1] ?? 0.3) + 0.12, 0.02);
-    // Wheels: tire, a brake disc behind the rim, the rim lip, five spokes, the hub.
+    // The antenna fin at the back of the roof, and an SUV's roof rails.
+    const roofY = Math.max(roofFront[1], roofRear[1]);
+    if (p.bed == null) {
+      add(fin, m.trim).position.set(0, roofRear[1] + 0.058, roofRear[0] - 0.22);
+    }
+    if (bodyType === 'suv') {
+      for (const side of [-1, 1]) {
+        add(rail, m.rim).position.set(
+          side * (W * 0.34 - 0.07),
+          roofY + 0.045,
+          (roofFront[0] + roofRear[0]) / 2 + 0.05,
+        );
+      }
+    }
+    // Wheels: tire, a dark barrel, a brake disc behind the spokes, the rim.
     for (const axle of [p.frontAxle, p.rearAxle]) {
       for (const side of [-1, 1]) {
         const wheel = new THREE.Group();
-        const outer = side * 0.06;
-        const t = new THREE.Mesh(tire, m.tire);
-        const d = new THREE.Mesh(disc, m.trim);
-        d.position.x = -side * 0.03;
-        const face = new THREE.Mesh(rimLip, m.rim);
-        face.position.x = outer - side * 0.02;
-        const h = new THREE.Mesh(hub, m.rim);
-        h.position.x = outer;
-        wheel.add(t, d, face, h);
-        for (let i = 0; i < 5; i += 1) {
-          const s = new THREE.Mesh(spoke, m.rim);
-          const a = (i / 5) * Math.PI * 2;
-          s.position.set(outer, Math.cos(a) * rimR * 0.48, Math.sin(a) * rimR * 0.48);
-          s.rotation.x = a;
-          wheel.add(s);
-        }
-        wheel.traverse((o) => {
-          if (o instanceof THREE.Mesh) {
-            o.castShadow = true;
-            o.receiveShadow = true;
-          }
-        });
-        wheel.position.set(side * (W / 2 - TIRE_WIDTH_M / 2 - 0.03), r, axle);
+        add(tire, m.tire, wheel);
+        add(barrel, m.tire, wheel).position.x = -0.04;
+        add(disc, m.trim, wheel).position.x = -0.005;
+        for (const part of rim) add(part, m.rim, wheel);
+        // The wheel is built for the +x side: a half turn faces it out on the other.
+        if (side < 0) wheel.rotation.y = Math.PI;
+        wheel.position.set(side * (W / 2 - TIRE_WIDTH_M / 2 - 0.02), r, axle);
         g.add(wheel);
       }
     }
-    if (bed != null && p.bed != null) {
-      const liner = add(bed, m.trim);
-      liner.position.set(0, beltTop + 0.004, (p.bed[0] + p.bed[1]) / 2);
-    }
-    // Door gaps, handles, window trim and the open port door.
-    g.add(doors.build(m));
     // The charge inlet at the port (`carPortLocal`).
     const inletGroup = inletKit.build(m);
     inletGroup.position.copy(port);

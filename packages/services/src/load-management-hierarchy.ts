@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { eq, sql, asc, inArray } from 'drizzle-orm';
@@ -23,7 +23,10 @@ import {
   applyLocalGeneration,
   applyEnergyAssets,
 } from './load-management-energy-assets.js';
-import { chargingRateUnitFor } from '@evtivity/load-rules/load-management-rate-units';
+import {
+  chargingRateUnitFor,
+  hasOnlyDcEvses,
+} from '@evtivity/load-rules/load-management-rate-units';
 import {
   ownFixedKw,
   circuitPhaseShare,
@@ -43,7 +46,7 @@ import {
  * Batteries and solar give their supply (`energyAssetSupply`) where they
  * connect: their load counts at the connection node (and so above it), their
  * credit on the strict ancestors of a load-side panel and on a supply-side
- * transformer only (owner decision D8). A failed read of the readings counts
+ * transformer only. A failed read of the readings counts
  * every asset as without data (no credit, a battery that may charge from the
  * grid as a load, D9): a security control never turns off on a read error.
  * A failed read of the assets themselves: see `applyEnergyAssets`.
@@ -185,7 +188,11 @@ export async function buildSiteHierarchyWithAssets(
       const singleOnThree = station.supplyPhases === 1 && conductorPhases === 3;
       const stationPhases = singleOnThree ? 1 : conductorPhases;
       if (station.supportedRateUnits != null && station.supportedRateUnits.length > 0) {
-        station.rateUnit = chargingRateUnitFor(station.supportedRateUnits);
+        station.rateUnit = chargingRateUnitFor(
+          station.supportedRateUnits,
+          false,
+          hasOnlyDcEvses(station),
+        );
       }
       station.circuitVoltageV = circuitVoltageV;
       station.circuitPhases = stationPhases;

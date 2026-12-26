@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance, FastifyRequest } from 'fastify';
@@ -19,7 +19,7 @@ import {
 } from './energy-assets.js';
 
 // The reading an external EMS, BMS or gateway pushes for a battery or solar
-// array of the site (owner decisions D6, D7): `loadManagement:write`, an API
+// array of the site: `loadManagement:write`, an API
 // key scoped to it or a session. Only an asset with `api` telemetry takes it;
 // the load management cycle credits it, capped at the asset nameplate, while
 // it is fresh (`@evtivity/lib/energy-supply`). features/load-management.md,

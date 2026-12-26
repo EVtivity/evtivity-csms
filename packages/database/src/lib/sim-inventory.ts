@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import {
@@ -455,7 +455,7 @@ export async function closeAttachment(
 }
 
 /**
- * A station moved from `fromSiteId` to another site (release review AZ-M2):
+ * A station moved from `fromSiteId` to another site:
  * its SIM history so far belongs to the old site. In the caller's
  * transaction, after the station row changed: stamps `fromSiteId` on every
  * attachment row of the station that has no site (a station attachment
@@ -846,7 +846,7 @@ function simWithRef(simId: string, providerRef: string) {
 
 /** The begin of the open session as a time; null when missing or not a valid time. */
 /**
- * Clears every cached lookup miss (owner decision 2026-12-15): called when a
+ * Clears every cached lookup miss: called when a
  * SIM provider is switched on or its credentials change, so the next Refresh
  * asks the providers again without Look Up Again. Touches only the miss
  * columns; a stored provider match and the fetch state stay. Returns the

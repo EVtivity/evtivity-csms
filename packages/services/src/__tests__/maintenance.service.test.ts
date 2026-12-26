@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -842,7 +842,7 @@ describe('enterMaintenance', () => {
           id: 'rsv_1',
           stationId: 'sta_1',
           driverId: 'drv_1',
-          startsAt: null, // exercises startsAt ?? createdAt fallback
+          startsAt: null,
           createdAt: new Date('2026-06-01T00:00:00Z'),
         },
       ],
@@ -855,11 +855,9 @@ describe('enterMaintenance', () => {
 
     await enterMaintenance('mne_1', SYSTEM_ACTOR);
 
-    // helper called with the createdAt fallback for startsAt
     expect(h.applyReservationCancellation).toHaveBeenCalledWith(
       expect.objectContaining({
         reservationDbId: 'rsv_1',
-        startsAt: new Date('2026-06-01T00:00:00Z'),
       }),
     );
     // no notification and no reservations_cancelled audit when not cancelled
@@ -1455,7 +1453,8 @@ describe('runMaintenanceFanout', () => {
     setSelect('chargingStations', [{ id: 'sta_1', stationId: 'CS-001', ocppProtocol: 'ocpp2.1' }]);
     h.sendOcppCommandAndWait.mockResolvedValueOnce({
       commandId: 'c1',
-      error: 'Station CS-001 is not connected',
+      error: 'Station offline, command queued',
+      queued: true,
     });
 
     await runMaintenanceFanout({
@@ -1468,7 +1467,7 @@ describe('runMaintenanceFanout', () => {
     const rows = tracking[0]?.values as Array<Record<string, unknown>>;
     expect(rows[0]).toMatchObject({
       commandStatus: 'offline',
-      error: 'Station CS-001 is not connected',
+      error: 'Station offline, command queued',
     });
   });
 

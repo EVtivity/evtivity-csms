@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { Sql } from 'postgres';
@@ -133,7 +133,7 @@ export async function clearStationMessage(
 /**
  * The `station_message_pushes` slot that marks an OCPP 2.x station that answered
  * SetDisplayMessage or ClearDisplayMessage with CALLERROR NotImplemented: no
- * station message goes to it until its next boot (owner decision 2026-12-19).
+ * station message goes to it until its next boot.
  * The station message service writes and clears it; no display message uses id 0.
  */
 export const STATION_MESSAGE_NOT_IMPLEMENTED_SLOT = 0;

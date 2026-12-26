@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { SimState } from '../types.js';
@@ -17,8 +17,8 @@ export const ONENCE_CONNECTIVITY_STATES: readonly string[] = Object.freeze([
 const PROVIDER_STATE_MAX_LENGTH = 64;
 
 /**
- * The CSMS state of a 1NCE SIM. `Disabled` reads as suspended (owner decision
- * 2026-10-29): the customer can enable it again in the 1NCE Portal. A quota
+ * The CSMS state of a 1NCE SIM. `Disabled` reads as suspended:
+ * the customer can enable it again in the 1NCE Portal. A quota
  * that is used up or expired does not change the state; it shows in the usage
  * and the alerts.
  */

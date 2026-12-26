@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vitest';
@@ -163,6 +163,7 @@ describe('api refresh and action logging', () => {
     const b = api.get('/v1/b').catch((e: unknown) => e);
     await vi.waitFor(() => {
       expect(calledUrls().filter((u) => u.endsWith('/v1/b'))).toHaveLength(1);
+      expect(calledUrls().filter((u) => u.endsWith('/v1/auth/refresh'))).toHaveLength(1);
     });
     resolveRefresh(res(500));
     await Promise.all([a, b]);

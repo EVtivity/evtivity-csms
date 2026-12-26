@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Where sign-in returns a visitor: a guest who signs in from a charger page
@@ -34,6 +34,16 @@ export function rememberReturnPath(raw: string | null | undefined): void {
   } catch (err) {
     // fail-open: without storage, sign-in returns to the home page
     console.warn('Keeping the sign-in return path failed', err);
+  }
+}
+
+/** Forgets the return path at sign-out: the next driver goes to the home page. */
+export function forgetReturnPath(): void {
+  try {
+    sessionStorage.removeItem(STORAGE_KEY);
+  } catch (err) {
+    // fail-open: without storage, nothing was kept
+    console.warn('Removing the sign-in return path failed', err);
   }
 }
 

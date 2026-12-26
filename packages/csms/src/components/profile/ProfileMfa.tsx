@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -84,9 +84,11 @@ export function ProfileMfa(): React.JSX.Element {
         ...(needsProof && setupProof != null ? { proof: setupProof } : {}),
       });
     } catch (err) {
-      // Each proof works once. The proof field sits on the method step, so Cancel there
-      // opens it again with a fresh proof.
-      setSetupProof(null);
+      // A password proves the account again with the next code. A passkey or a code works
+      // once, and a refused proof never: the code step then asks for a fresh one.
+      if (setupProof?.kind !== 'password' || proofRejection(err).code === 'INVALID_PASSWORD') {
+        setSetupProof(null);
+      }
       throw err;
     }
   }
@@ -95,7 +97,12 @@ export function ProfileMfa(): React.JSX.Element {
     mfaStatus == null ? null : (
       <MfaSetupForm
         availableMethods={mfaStatus.availableMethods}
-        setup={(method) => api.post<MfaSetupResponse>('/v1/users/me/mfa/setup', { method })}
+        setup={(method) =>
+          api.post<MfaSetupResponse>('/v1/users/me/mfa/setup', {
+            method,
+            ...(setupProof?.kind === 'password' ? { proof: setupProof } : {}),
+          })
+        }
         confirm={confirmWithProof}
         onConfirmed={(data) => {
           setSetupProof(null);
@@ -106,6 +113,22 @@ export function ProfileMfa(): React.JSX.Element {
           }
         }}
         proofReady={!needsProof || setupProof != null}
+        proofField={
+          needsProof && (
+            <FactorProofField
+              idPrefix="mfa-setup-proof"
+              kinds={proofKinds}
+              codeMethod={mfaStatus.mfaMethod}
+              description={
+                proofKinds.length === 1 && proofKinds[0] === 'password'
+                  ? t('profile.mfaSetupPasswordHint')
+                  : t('factorProof.addFactorHint')
+              }
+              onChange={setSetupProof}
+              showMissing={proofAsked}
+            />
+          )
+        }
         onProofMissing={() => {
           setProofAsked(true);
         }}
@@ -116,20 +139,6 @@ export function ProfileMfa(): React.JSX.Element {
           <div className="flex items-center gap-2">
             <Badge variant="destructive">{t('profile.mfaDisabled')}</Badge>
           </div>
-        )}
-        {needsProof && (
-          <FactorProofField
-            idPrefix="mfa-setup-proof"
-            kinds={proofKinds}
-            codeMethod={mfaStatus.mfaMethod}
-            description={
-              proofKinds.length === 1 && proofKinds[0] === 'password'
-                ? t('profile.mfaSetupPasswordHint')
-                : t('factorProof.addFactorHint')
-            }
-            onChange={setSetupProof}
-            showMissing={proofAsked}
-          />
         )}
       </MfaSetupForm>
     );

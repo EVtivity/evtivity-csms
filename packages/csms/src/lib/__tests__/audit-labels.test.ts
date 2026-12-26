@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect } from 'vitest';
@@ -141,7 +141,9 @@ describe('audit labels', () => {
 
   it('falls back to the humanized code when the key is missing', () => {
     const t = ((key: string, opts?: { defaultValue?: string }) =>
-      key === 'audit.actions.created' ? 'Created' : (opts?.defaultValue ?? key)) as TFunction;
+      key === 'audit.actions.created'
+        ? 'Created'
+        : (opts?.defaultValue ?? key)) as unknown as TFunction;
     expect(auditActionLabel(t, 'created')).toBe('Created');
     expect(auditActionLabel(t, 'brand_new_thing')).toBe('Brand new thing');
     expect(auditEntityLabel(t, 'new_entity')).toBe('New entity');

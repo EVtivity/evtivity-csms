@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { and, eq, isNull, sql } from 'drizzle-orm';
@@ -15,7 +15,12 @@ import { tokenLabelProblem } from '../lib/token-label.js';
 import * as tokenService from './token.service.js';
 
 export type FleetCardImportField = 'idToken' | 'tokenType' | 'label' | 'memberEmail';
-export type FleetCardImportReason = 'missing' | 'invalid' | 'duplicate' | 'not_found';
+export type FleetCardImportReason =
+  | 'missing'
+  | 'invalid'
+  | 'duplicate'
+  | 'not_found'
+  | 'not_allowed';
 
 /** A refused row: its line in the file (the header is line 1), the field and why. Never the value. */
 export interface FleetCardImportRefusal {
@@ -164,16 +169,12 @@ export async function importFleetCards(
 
   // A fleet user never matches a member by email: a created or refused row
   // would tell it which address belongs to a member (security case 449). It
-  // gives cards to members on the RFID Cards tab, where it picks them by name.
-  if (scope.byFleetUser && dataRows.some(({ cells }) => cellOf(cells, 'memberEmail') !== '')) {
-    throw new ValidationError(
-      'Fleet users give imported cards to members on the RFID Cards tab, not by member email',
-      { field: 'memberEmail' },
-    );
-  }
-  const members: Map<string, string> = columns.has('memberEmail')
-    ? await deps.memberEmails(scope.fleetId)
-    : new Map<string, string>();
+  // gives cards to members on the RFID Cards tab, where it picks them by name. A row with an
+  // address is refused as such, whoever the address belongs to.
+  const members: Map<string, string> =
+    columns.has('memberEmail') && !scope.byFleetUser
+      ? await deps.memberEmails(scope.fleetId)
+      : new Map<string, string>();
   const seen = new Set<string>();
   const result: FleetCardImportResult = { created: 0, refused: [] };
   for (const { cells, line } of dataRows) {
@@ -196,6 +197,7 @@ export async function importFleetCards(
         throw new RowRefusal('label', 'invalid');
       }
       const email = cellOf(cells, 'memberEmail').toLowerCase();
+      if (email !== '' && scope.byFleetUser) throw new RowRefusal('memberEmail', 'not_allowed');
       let driverId: string | null = null;
       if (email !== '') {
         driverId = members.get(email) ?? null;

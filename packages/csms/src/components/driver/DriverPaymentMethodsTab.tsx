@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -70,6 +70,7 @@ export function DriverPaymentMethodsTab({
   const canWrite = hasPaymentsWrite && ceilingReachesDrivers;
 
   const deletePaymentMethodMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: (pmId: string) =>
       api.delete(`/v1/drivers/${driverId}/payment-methods/${encodeURIComponent(pmId)}`),
     onSuccess: () => {
@@ -78,6 +79,7 @@ export function DriverPaymentMethodsTab({
   });
 
   const setDefaultMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: (pmId: string) =>
       api.patch(`/v1/drivers/${driverId}/payment-methods/${encodeURIComponent(pmId)}/default`, {}),
     onSuccess: () => {

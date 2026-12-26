@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect } from 'vitest';
@@ -34,6 +34,7 @@ describe('stationDisplayState', () => {
       'offline',
       'reserved',
       'charging',
+      'ev_connected',
       'available',
       'online',
     ]);
@@ -79,6 +80,9 @@ describe('stationDisplayState', () => {
       'reserved',
     );
     expect(stationDisplayState(station({ status: 'charging' }, ['charging']))).toBe('charging');
+    expect(stationDisplayState(station({ status: 'ev_connected' }, ['ev_connected']))).toBe(
+      'ev_connected',
+    );
     expect(stationDisplayState(station())).toBe('available');
     expect(stationDisplayState(station({ status: 'unknown' }, []))).toBe('online');
   });
@@ -127,7 +131,15 @@ describe('evseDisplayState', () => {
 
   it('counts a plugged-in cable as in use, and shows online without a known status', () => {
     expect(evseDisplayState({ connectors: [{ status: 'Available', isPluggedIn: true }] })).toBe(
+      'ev_connected',
+    );
+    // A session on the connector (its energy is set) is charging, a stopped one is not.
+    const paused = { status: 'suspended_ev', isPluggedIn: true };
+    expect(evseDisplayState({ connectors: [{ ...paused, energyDeliveredWh: 1200 }] })).toBe(
       'charging',
+    );
+    expect(evseDisplayState({ connectors: [{ ...paused, energyDeliveredWh: null }] })).toBe(
+      'ev_connected',
     );
     expect(evseDisplayState(evse())).toBe('online');
     expect(evseDisplayState(evse('Unknown'))).toBe('online');

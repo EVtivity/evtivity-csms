@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { departureRateW } from '@evtivity/lib/ev-charging-needs-limit';
@@ -13,7 +13,7 @@ export interface TxProfileStation {
   loadLimitMethod: string | null;
   /**
    * A member of a Local Controller's zone (its controller has a delegated
-   * panel): the controller alone sets its limits (plan I4, CSMS review L6).
+   * panel): the controller alone sets its limits (plan I4).
    */
   zoneMember?: boolean;
 }

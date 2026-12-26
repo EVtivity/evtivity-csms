@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -39,6 +39,7 @@ const ROW = {
   siteName: 'Depot',
   driverId: null,
   driverName: null,
+  cardLabel: 'Van 12',
   transactionId: null,
   status: 'completed',
   startedAt: '2026-01-01T10:00:00Z',
@@ -67,8 +68,39 @@ function renderTab(): void {
             driverName: null,
             driverErased: h.erased,
             cardLabel: 'Van 12',
+            ...(h.payments
+              ? {
+                  currency: 'USD',
+                  finalCostCents: 224,
+                  stoppedReason: 'AccountCreditLimit',
+                  cost: {
+                    totalCents: 224,
+                    netCents: 204,
+                    taxLines: [{ taxRate: 0.1, taxCents: 20 }],
+                    costLines: [
+                      { part: 'energy', grossCents: 102 },
+                      { part: 'session', grossCents: 110 },
+                    ],
+                  },
+                  prices: [
+                    {
+                      startedAt: null,
+                      pricePerKwh: '0.20',
+                      pricePerMinute: null,
+                      pricePerSession: '1.00',
+                      idleFeePricePerMinute: null,
+                      taxRate: 0.1,
+                      taxBasis: 'net',
+                    },
+                  ],
+                }
+              : {}),
           }
-        : { data: [ROW], total: 1 },
+        : {
+            data: [ROW],
+            total: 1,
+            sums: { energyWh: 12000, ...(h.payments ? { costCents: 224, currency: 'USD' } : {}) },
+          },
     ),
   );
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -117,12 +149,13 @@ describe('FleetSessionsTab for a fleet user', () => {
     expect(await within(dialog).findByText('drivers.erasedName')).toBeTruthy();
   });
 
-  it('leaves out the driver, vehicle, guest, CO2 and, without payments:read, cost columns', async () => {
+  it('names who charged and leaves out the vehicle, guest, CO2 and, without payments:read, cost columns', async () => {
     renderTab();
     await screen.findByTestId('session-row-ses_1');
     const headers = screen.getAllByRole('columnheader').map((th) => th.textContent);
+    expect(headers).toContain('sessions.driverName');
+    expect(within(screen.getByTestId('session-row-ses_1')).getByText('Van 12')).toBeTruthy();
     for (const key of [
-      'sessions.driverName',
       'vehicles.vehicle',
       'sessions.guestSession',
       'sessions.co2Avoided',
@@ -130,6 +163,25 @@ describe('FleetSessionsTab for a fleet user', () => {
     ]) {
       expect(headers).not.toContain(key);
     }
+  });
+
+  it('shows the parts of the cost, the prices and why the session stopped', async () => {
+    h.payments = true;
+    renderTab();
+    expect((await screen.findByTestId('fleet-sessions-sums')).textContent).toBe(
+      'fleets.sessionSumsCost',
+    );
+    fireEvent.click(
+      within(await screen.findByTestId('session-row-ses_1')).getByTestId('row-click-target'),
+    );
+    const cost = await screen.findByTestId('session-cost-card');
+    expect(cost.textContent).toContain('$1.02');
+    expect(cost.textContent).toContain('$2.24');
+    // The unit prices with tax: 0.20 plus 10 %.
+    const prices = screen.getByTestId('fleet-session-prices');
+    expect(prices.textContent).toContain('$0.22');
+    expect(prices.textContent).toContain('$1.10');
+    expect(screen.getByText('sessions.stoppedReason')).toBeTruthy();
   });
 
   it('keeps the session page link for operators', async () => {

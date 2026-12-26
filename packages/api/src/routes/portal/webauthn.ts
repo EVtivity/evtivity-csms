@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -810,7 +810,7 @@ export function portalWebauthnRoutes(app: FastifyInstance): void {
       await dispatchSystemNotification(
         client,
         'mfa.VerificationCode',
-        mfaCodeRecipient(method, driver),
+        { ...mfaCodeRecipient(method, driver), driverId },
         { code: challenge.code, forAccountDeletion: forDeletion },
         ALL_TEMPLATES_DIRS,
       );
@@ -987,7 +987,7 @@ export function portalWebauthnRoutes(app: FastifyInstance): void {
         tags: ['Portal Auth'],
         summary: 'Start a passkey sign-in',
         description:
-          'Only while Settings > Security > MFA allows passkey sign-in. Returns the options for navigator.credentials.get at the portal relying party without a credential list (the browser offers the discoverable passkeys of the relying party) and with user verification required. The challenge is valid for 5 minutes and one response.',
+          'Only while Settings > Security > Two-Factor Authentication allows passkey sign-in. Returns the options for navigator.credentials.get at the portal relying party without a credential list (the browser offers the discoverable passkeys of the relying party) and with user verification required. The challenge is valid for 5 minutes and one response.',
         operationId: 'portalGetPasskeyLoginOptions',
         security: [],
         response: {

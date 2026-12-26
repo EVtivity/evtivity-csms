@@ -1,9 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The shared icon-only action button: ghost, named by its title, and the title
-// shows in the shared tooltip on hover and on keyboard focus (owner decision
-// 2026-12-12).
+// shows in the shared tooltip on hover and on keyboard focus.
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';

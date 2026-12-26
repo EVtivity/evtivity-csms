@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
@@ -114,9 +114,12 @@ const cases: Case[] = [
     name: 'Marketing',
     Card: MarketingSettings,
     id: 'gtag-portal',
-    stored: (n) => ({ 'marketing.gtagPortal': `G-${String(n)}`, 'marketing.gtagCsms': '' }),
-    shown: (n) => `G-${String(n)}`,
-    typed: 'G-7',
+    stored: (n) => ({
+      'marketing.gtagPortal': `G-${String(n).padStart(4, '0')}`,
+      'marketing.gtagCsms': '',
+    }),
+    shown: (n) => `G-${String(n).padStart(4, '0')}`,
+    typed: 'G-0007',
     savedStored: 7,
   },
   {

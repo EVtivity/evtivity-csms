@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The Security Events card of the Live dashboard: OCPP station security events
@@ -11,7 +11,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { EntityLink } from '@/components/entity-link';
 import { useQuery } from '@tanstack/react-query';
-import ReactApexChart from 'react-apexcharts';
+import { ApexChart } from '@/components/ui/apex-chart';
 import type { ApexOptions } from 'apexcharts';
 import { useTranslation } from 'react-i18next';
 import { SECURITY_SEVERITIES, type SecuritySeverity } from '@evtivity/lib/security-severity';
@@ -223,7 +223,8 @@ export function SecurityEventsCard(): React.JSX.Element {
       >
         <div className="grid gap-6 lg:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
           <div data-testid="security-events-donut">
-            <ReactApexChart
+            <ApexChart
+              label={t('dashboard.securityEvents.title')}
               options={options}
               series={series}
               type="donut"

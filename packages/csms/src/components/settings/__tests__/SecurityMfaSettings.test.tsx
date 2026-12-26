@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -11,13 +11,15 @@ vi.mock('react-i18next', () => ({
 
 const { putMock, getMock } = vi.hoisted(() => ({ putMock: vi.fn(), getMock: vi.fn() }));
 
-vi.mock('@/lib/api', () => ({
+vi.mock('@/lib/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/api')>()),
   api: {
     get: getMock,
     put: putMock,
   },
 }));
 
+import { ApiError } from '@/lib/api';
 import { SecurityMfaSettings, type SecuritySettingsResponse } from '../SecurityMfaSettings';
 
 // The viewer holds the write permissions of the controls under test, at every site.
@@ -58,6 +60,43 @@ function renderWith(
 function switchState(label: string): string | null {
   return screen.getByRole('switch', { name: label }).getAttribute('aria-checked');
 }
+
+describe('a switch that takes the only method of an account', () => {
+  it('asks with the counts and saves once accepted', async () => {
+    putMock.mockRejectedValueOnce(
+      new ApiError(409, {
+        code: 'MFA_METHOD_IN_USE',
+        operators: 2,
+        drivers: 5,
+      }),
+    );
+    putMock.mockResolvedValueOnce({ success: true });
+    renderWith({ mfa: { emailEnabled: true, totpEnabled: true, smsEnabled: false } });
+    fireEvent.click(screen.getByRole('switch', { name: 'settings.mfaTotp' }));
+    fireEvent.click(screen.getByRole('button', { name: 'common.toggleOff.confirm' }));
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+    expect(await screen.findByText('settings.mfaAffected')).toBeTruthy();
+    expect(putMock.mock.calls[0]?.[1]).not.toHaveProperty('acceptAffected');
+    fireEvent.click(screen.getByRole('button', { name: 'settings.mfaAffectedConfirm' }));
+    await waitFor(() => {
+      expect(putMock).toHaveBeenCalledTimes(2);
+    });
+    expect(putMock.mock.calls[1]?.[1]).toMatchObject({ totpEnabled: false, acceptAffected: true });
+    expect(await screen.findByTestId('saved-message')).toBeTruthy();
+  });
+
+  it('says what to set up first when it is the own method, without a question', async () => {
+    putMock.mockRejectedValueOnce(
+      new ApiError(409, { code: 'MFA_OWN_METHOD_REQUIRED', error: 'Set up another method first' }),
+    );
+    renderWith({ mfa: { emailEnabled: true, totpEnabled: true, smsEnabled: false } });
+    fireEvent.click(screen.getByRole('switch', { name: 'settings.mfaTotp' }));
+    fireEvent.click(screen.getByRole('button', { name: 'common.toggleOff.confirm' }));
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+    expect(await screen.findByText('Set up another method first')).toBeTruthy();
+    expect(screen.queryByText('settings.mfaAffected')).toBeNull();
+  });
+});
 
 describe('SecurityMfaSettings', () => {
   it('shows the switches the server applies when no key is stored', () => {

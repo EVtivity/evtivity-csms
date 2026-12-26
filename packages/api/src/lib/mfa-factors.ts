@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { MfaConfig, MfaConfigReading } from '@evtivity/database';
@@ -89,6 +89,25 @@ export function passkeyGate(account: MfaFactorAccount, reading: MfaConfigReading
 /** Whether the account has MFA: a primary method, or a passkey or security key. */
 export function hasMfa(account: MfaFactorAccount): boolean {
   return (account.mfaEnabled && account.mfaMethod != null) || (account.passkeyCount ?? 0) > 0;
+}
+
+/**
+ * The factors that stay: a switched-on method and accepted passkeys. Recovery codes are used
+ * up, so an account with nothing else must set up a new method. After a failed settings read
+ * the codes count too: nobody then knows what the admin switched off (fail closed).
+ */
+export function lastingFactors(account: MfaFactorAccount, reading: MfaConfigReading): MfaFactor[] {
+  const usable = usableFactors(account, reading);
+  return reading.fallback ? usable : usable.filter((factor) => factor !== 'recovery_code');
+}
+
+/**
+ * Whether a sign-in that proved a factor sign-in accepts (a recovery code, or the switched-off
+ * method while it is the only factor) must set up an allowed one before it gets a session: an
+ * admin switched off everything lasting the account holds.
+ */
+export function needsNewFactor(account: MfaFactorAccount, reading: MfaConfigReading): boolean {
+  return hasMfa(account) && lastingFactors(account, reading).length === 0;
 }
 
 /**

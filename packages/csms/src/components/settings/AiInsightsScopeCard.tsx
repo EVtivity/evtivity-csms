@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { Radio } from '@/components/ui/radio';
@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { AiInsightScopeMode } from '@evtivity/lib/ai-insights';
+import { useUnsavedChanges } from '@/lib/unsaved-changes';
 import { SaveButton } from '@/components/save-button';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -182,6 +183,7 @@ export function AiInsightsScopeCard({
   const dirty =
     storedMode != null &&
     (mode !== storedMode || (mode === 'selected' && (siteDraft.size > 0 || stationDraft.size > 0)));
+  useUnsavedChanges(dirty);
 
   const changeSite = (site: ScopeSite, selected: boolean): void => {
     setSiteDraft((prev) => {

@@ -1,12 +1,14 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { RECEIVED_PAYMENT_METHODS } from '@evtivity/lib/invoice-payment-state';
-import { validDay } from '@/hooks/use-url-date-range';
-import { endOfDay, startOfDay } from '@/lib/invoice-list-filters';
+import { validDay } from '@/lib/date-range';
+import { zonedDayEnd, zonedDayStart } from '@evtivity/lib/timezone';
 
 /** The row sources of `GET /v1/finance/payments`. */
-export const PAYMENT_SOURCES = ['ledger', 'provider', 'refund'] as const;
+export const PAYMENT_SOURCES = ['ledger', 'provider', 'prepaid', 'refund'] as const;
+/** The methods of the list: the ledger's, and money debited from a prepaid RFID card. */
+export const PAYMENT_LIST_METHODS = [...RECEIVED_PAYMENT_METHODS, 'prepaid'] as const;
 export type PaymentSource = (typeof PAYMENT_SOURCES)[number];
 
 /** The state of a recorded payment (ledger row). */
@@ -34,7 +36,7 @@ export const REFUND_STATUSES = ['pending', 'succeeded', 'failed'] as const;
 /** The status values the filter offers for a source; every value without one. */
 export function statusesForSource(source: PaymentSource | undefined): readonly string[] {
   if (source === 'ledger') return LEDGER_PAYMENT_STATUSES;
-  if (source === 'provider') return PROVIDER_PAYMENT_STATUSES;
+  if (source === 'provider' || source === 'prepaid') return PROVIDER_PAYMENT_STATUSES;
   if (source === 'refund') return REFUND_STATUSES;
   return [
     ...new Set<string>([
@@ -53,6 +55,10 @@ export interface PaymentFilters {
   from?: string;
   to?: string;
   unassigned?: true;
+  /** Only the payments an operator has to act on (the link of the notice). */
+  needsAttention?: true;
+  /** Also lists the ledger rows of credit card payments an invoice took. */
+  assignments?: true;
 }
 
 /** Every filter key the page keeps in the URL (the search is kept as `search`). */
@@ -63,6 +69,8 @@ export const PAYMENT_FILTER_KEYS = [
   'from',
   'to',
   'unassigned',
+  'needsAttention',
+  'assignments',
 ] as const satisfies ReadonlyArray<keyof PaymentFilters>;
 
 /**
@@ -76,7 +84,7 @@ export function readPaymentFilters(params: URLSearchParams): PaymentFilters {
     filters.source = source as PaymentSource;
   }
   const method = params.get('method');
-  if (method != null && (RECEIVED_PAYMENT_METHODS as readonly string[]).includes(method)) {
+  if (method != null && (PAYMENT_LIST_METHODS as readonly string[]).includes(method)) {
     filters.method = method;
   }
   const status = params.get('status');
@@ -88,17 +96,24 @@ export function readPaymentFilters(params: URLSearchParams): PaymentFilters {
   const to = validDay(params.get('to'));
   if (to !== '') filters.to = to;
   if (params.get('unassigned') === 'true') filters.unassigned = true;
+  if (params.get('needsAttention') === 'true') filters.needsAttention = true;
+  if (params.get('assignments') === 'true') filters.assignments = true;
   return filters;
 }
 
-/** The query parameters of `GET /v1/finance/payments`: whole days as instants of the browser. */
-export function paymentListApiParams(filters: PaymentFilters): Record<string, string> {
+/** The query parameters of `GET /v1/finance/payments`: whole days in the user's time zone. */
+export function paymentListApiParams(
+  filters: PaymentFilters,
+  timezone: string,
+): Record<string, string> {
   const params: Record<string, string> = {};
   if (filters.source != null) params['source'] = filters.source;
   if (filters.method != null) params['method'] = filters.method;
   if (filters.status != null) params['status'] = filters.status;
-  if (filters.from != null) params['from'] = startOfDay(filters.from);
-  if (filters.to != null) params['to'] = endOfDay(filters.to);
+  if (filters.from != null) params['from'] = zonedDayStart(filters.from, timezone).toISOString();
+  if (filters.to != null) params['to'] = zonedDayEnd(filters.to, timezone).toISOString();
   if (filters.unassigned === true) params['unassigned'] = 'true';
+  if (filters.needsAttention === true) params['needsAttention'] = 'true';
+  if (filters.assignments !== true) params['hideInvoiceAssignments'] = 'true';
   return params;
 }

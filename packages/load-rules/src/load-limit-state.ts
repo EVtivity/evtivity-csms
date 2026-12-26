@@ -1,5 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
+
+import { LOAD_MANAGEMENT_CYCLE_MS } from './load-management-model.js';
 
 /**
  * What the CSMS knows about one load management limit at a station (the
@@ -72,6 +74,19 @@ export interface LimitRecord {
    * answer to the newest send.
    */
   cutUnanswered?: true;
+  /**
+   * For the warning of a station above its limit only: the highest limit the
+   * station may hold and since when it holds none higher, kept while a refresh or
+   * a raise is sent. Absent: `sentKw` since `acceptedAtMs` (`heldLimitOf`). No
+   * allocation reads it.
+   */
+  heldLimit?: HeldLimit;
+}
+
+/** The highest limit a station may hold (kW), and since when it holds none higher (epoch ms). */
+export interface HeldLimit {
+  kw: number;
+  sinceMs: number;
 }
 
 /** One meter reading of an EVSE, converted to the terms its limit counts in. */
@@ -374,6 +389,49 @@ function provesFollow(
   );
 }
 
+/** The bound of a record for the warning: its `heldLimit`, else its accepted limit; undefined: none. */
+export function heldLimitOf(record: LimitRecord): HeldLimit | undefined {
+  if (record.heldLimit != null) return record.heldLimit;
+  return record.state === 'accepted' && record.sentKw != null && record.acceptedAtMs != null
+    ? { kw: record.sentKw, sinceMs: record.acceptedAtMs }
+    : undefined;
+}
+
+/**
+ * How long after a limit took hold a reading proves the draw stays above it:
+ * the window of a breach (R9), the cycle that reads it and the next.
+ */
+export const ABOVE_LIMIT_AFTER_MS = 2 * LOAD_MANAGEMENT_CYCLE_MS;
+
+/**
+ * The share a draw may lie above its limit: a station that holds an A limit
+ * draws up to 10 percent more power on a supply at the top of its voltage band
+ * (EN 50160, 230 V plus or minus 10 percent).
+ */
+export const ABOVE_LIMIT_VOLTAGE_SHARE = 0.1;
+
+/** True when a draw of `reading` proves that the station does not hold `held`. Display only. */
+export function readingAboveHeld(held: HeldLimit, reading: EvseReading): boolean {
+  const toleranceKw = Math.max(EVSE_FOLLOW_TOLERANCE_KW, ABOVE_LIMIT_VOLTAGE_SHARE * held.kw);
+  return reading.atMs >= held.sinceMs + ABOVE_LIMIT_AFTER_MS && reading.kw > held.kw + toleranceKw;
+}
+
+/** The held limit after a send of `kw` (absent: a clear, no bound until it is accepted). */
+function heldAfterSend(
+  record: LimitRecord,
+  kw: number | undefined,
+): Pick<LimitRecord, 'heldLimit'> {
+  const held = heldLimitOf(record);
+  if (held == null || kw == null) return {};
+  return { heldLimit: { kw: Math.max(held.kw, kw), sinceMs: held.sinceMs } };
+}
+
+/** The held limit after `kw` was accepted: a refresh or a raise keeps its start, a lower limit starts anew. */
+function heldAfterAccepted(record: LimitRecord, kw: number): Pick<LimitRecord, 'heldLimit'> {
+  const held = record.heldLimit;
+  return held != null && kw >= held.kw ? { heldLimit: { kw, sinceMs: held.sinceMs } } : {};
+}
+
 /** The record is accepted and its acceptance was at or before `atMs`. */
 function acceptedBy(record: LimitRecord, atMs: number): boolean {
   return (
@@ -440,8 +498,8 @@ function isEvseRecord(record: LimitRecord): boolean {
 
 /**
  * What an unanswered send leaves the record bounded at: the higher of what was
- * sent and what the station might hold before it (owner decisions 2026-12-07,
- * issue 76): the station holds one of the two, and only a boot, a refusal or a
+ * sent and what the station might hold before it:
+ * the station holds one of the two, and only a boot, a refusal or a
  * cleared profile may leave it with none. An unanswered clear has no bound.
  */
 function unansweredBoundKw(record: LimitRecord): number | null {
@@ -489,6 +547,7 @@ export function limitTransition(record: LimitRecord, event: LimitEvent): LimitRe
             }
           : {}),
         ...(cutUnansweredOver(record) ? { cutUnanswered: true as const } : {}),
+        ...heldAfterSend(record, event.kw),
       };
     case 'accepted':
       if (!answers(record, event.commandId)) return record;
@@ -506,6 +565,7 @@ export function limitTransition(record: LimitRecord, event: LimitEvent): LimitRe
         // An EVSE limit keeps when it went out: an equal limit skipped later is sent again at the refresh.
         ...(isEvseRecord(record) && record.sentAtMs != null ? { sentAtMs: record.sentAtMs } : {}),
         ...evseOf(record),
+        ...heldAfterAccepted(record, record.sentKw),
       };
     case 'read':
       return readTransition(record, event);
@@ -522,6 +582,7 @@ export function limitTransition(record: LimitRecord, event: LimitEvent): LimitRe
       delete refused.priorLimitKw;
       delete refused.cutUnanswered;
       delete refused.clearCommandIds;
+      delete refused.heldLimit;
       return refused;
     }
     case 'timeout': {
@@ -557,6 +618,7 @@ export function limitTransition(record: LimitRecord, event: LimitEvent): LimitRe
       if (event.answered === true && record.state === 'awaiting') {
         const rest: LimitRecord = { ...record, mightKw: null };
         delete rest.mightInW;
+        delete rest.heldLimit;
         return rest;
       }
       // Only an accepted reply or a boot ends the backoff of a refusing station.
@@ -633,6 +695,12 @@ export function parseLimitRecord(value: unknown): LimitRecord {
   }
   if ((state === 'awaiting' || state === 'lost') && v['cutUnanswered'] === true) {
     record.cutUnanswered = true;
+  }
+  const held = v['heldLimit'];
+  if (held != null && typeof held === 'object' && state !== 'unknown' && state !== 'refused') {
+    const kw = num((held as Record<string, unknown>)['kw']);
+    const sinceMs = num((held as Record<string, unknown>)['sinceMs']);
+    if (kw != null && sinceMs != null) record.heldLimit = { kw, sinceMs };
   }
   const clearIds = v['clearCommandIds'];
   if ((state === 'awaiting' || state === 'lost') && sentKw == null && Array.isArray(clearIds)) {

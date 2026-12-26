@@ -1,21 +1,31 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { add, jobQueue, publishOcppCommand, dispatchOneShotStationMessage, writeCsmsSessionAudit } =
-  vi.hoisted(() => {
-    const addFn = vi.fn();
-    return {
-      add: addFn,
-      jobQueue: vi.fn(() => ({ add: addFn, addBulk: vi.fn() })),
-      publishOcppCommand: vi.fn(),
-      dispatchOneShotStationMessage: vi.fn(),
-      writeCsmsSessionAudit: vi.fn(),
-    };
-  });
+const {
+  add,
+  jobQueue,
+  publishOcppCommand,
+  dispatchOneShotStationMessage,
+  writeCsmsSessionAudit,
+  recordSessionStopRequested,
+} = vi.hoisted(() => {
+  const addFn = vi.fn();
+  return {
+    add: addFn,
+    jobQueue: vi.fn(() => ({ add: addFn, addBulk: vi.fn() })),
+    publishOcppCommand: vi.fn(),
+    dispatchOneShotStationMessage: vi.fn(),
+    writeCsmsSessionAudit: vi.fn(),
+    recordSessionStopRequested: vi.fn().mockResolvedValue(undefined),
+  };
+});
 
-vi.mock('@evtivity/database', () => ({ writeCsmsSessionAudit }));
+vi.mock('@evtivity/database', () => ({
+  writeCsmsSessionAudit,
+  recordSessionStopRequested,
+}));
 vi.mock('@evtivity/lib', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@evtivity/lib')>()),
   publishOcppCommand,
@@ -109,6 +119,11 @@ describe('runRefusedStartStop', () => {
     const h = makeDeps([]);
     await expect(runRefusedStartStop(h.deps, target)).resolves.toBe('stopped');
     expect(h.calls).toEqual(['ended-check']);
+    // Recorded first: a stop that gets lost is asked for again.
+    expect(recordSessionStopRequested).toHaveBeenCalledWith(h.deps.sql, 'sess-1');
+    expect(recordSessionStopRequested.mock.invocationCallOrder[0]).toBeLessThan(
+      publishOcppCommand.mock.invocationCallOrder[0] ?? 0,
+    );
     expect(publishOcppCommand).toHaveBeenCalledWith(h.pubsub, {
       stationId: 'KEBA-1',
       action: 'RequestStopTransaction',

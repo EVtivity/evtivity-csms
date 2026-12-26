@@ -1,9 +1,9 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { eq, and, count, isNotNull, asc, inArray, ne, max, exists, sql } from 'drizzle-orm';
+import { eq, and, count, isNotNull, asc, inArray, ne, not, max, exists, sql } from 'drizzle-orm';
 import {
   db,
   chargingProfileTemplates,
@@ -19,6 +19,7 @@ import {
   PG_UNIQUE_VIOLATION,
   isOperatorStation,
 } from '@evtivity/database';
+import { isLimitCheckProfileId } from '@evtivity/lib/charging-limit-check';
 import { getAuditActor } from '../lib/audit-actor.js';
 import { parseZodRequest, zodSchema } from '../lib/zod-schema.js';
 import { paginationQuery } from '../lib/pagination.js';
@@ -53,7 +54,10 @@ import {
 import { authorize } from '../middleware/rbac.js';
 import { templateStateError } from '../lib/charging-profile-template-rules.js';
 import { chargingProfileTemplateCondition } from '../lib/template-protocols.js';
-import { assertNotLimitCheckProfileId } from '../lib/charging-profile-id.js';
+import {
+  assertNotLimitCheckProfileId,
+  loadManagedStationCondition,
+} from '../lib/charging-profile-id.js';
 
 // OCPP 2.1 ChargingProfilePurposeEnumType minus the two purposes excluded from
 // templates: TxProfile (needs a transactionId per station) and
@@ -215,6 +219,7 @@ const filterOptionsItem = z
       )
       .describe('All vendors'),
     models: z.array(z.string()).describe('Distinct station model names'),
+    nextProfileId: z.number().describe('The lowest profile ID no template uses yet'),
   })
   .loose();
 
@@ -331,6 +336,19 @@ async function resolveTemplateTargetStations(
     .select({ id: chargingStations.id, stationId: chargingStations.stationId })
     .from(chargingStations)
     .where(and(...conditions));
+}
+
+const FIRST_TEMPLATE_PROFILE_ID = 100;
+
+/** The lowest profile id from 100 on that no template uses and no limit check reserves. */
+async function nextFreeProfileId(): Promise<number> {
+  const rows = await db
+    .select({ profileId: chargingProfileTemplates.profileId })
+    .from(chargingProfileTemplates);
+  const used = new Set(rows.map((r) => r.profileId));
+  let next = FIRST_TEMPLATE_PROFILE_ID;
+  while (used.has(next) || isLimitCheckProfileId(next)) next += 1;
+  return next;
 }
 
 const schedulePeriodSchema = z.object({
@@ -461,7 +479,13 @@ const updateTemplateBody = z
 
 const templateListQuery = paginationQuery.extend(chargingProfileTemplateListSort.query);
 
-const matchingStationsQuery = paginationQuery.extend(matchingStationListSort.query);
+const matchingStationsQuery = paginationQuery.extend({
+  ...matchingStationListSort.query,
+  loadManaged: z
+    .enum(['true', 'false'])
+    .optional()
+    .describe('Only the stations load management controls (true) or does not control (false)'),
+});
 
 const pushListQuery = paginationQuery.extend(chargingProfilePushListSort.query);
 
@@ -487,7 +511,7 @@ export function smartChargingRoutes(app: FastifyInstance): void {
       const accessibleSiteIds = await getUserSiteIds(userId);
 
       const siteQuery = db.select({ id: sites.id, name: sites.name }).from(sites);
-      const [siteRows, vendorRows, modelRows] = await Promise.all([
+      const [siteRows, vendorRows, modelRows, nextProfileId] = await Promise.all([
         accessibleSiteIds != null
           ? siteQuery.where(inArray(sites.id, accessibleSiteIds)).orderBy(asc(sites.name))
           : siteQuery.orderBy(asc(sites.name)),
@@ -505,12 +529,14 @@ export function smartChargingRoutes(app: FastifyInstance): void {
               : and(isNotNull(chargingStations.model), isOperatorStation()),
           )
           .orderBy(asc(chargingStations.model)),
+        nextFreeProfileId(),
       ]);
 
       return {
         sites: siteRows,
         vendors: vendorRows,
         models: modelRows.map((r) => r.model as string),
+        nextProfileId,
       };
     },
   );
@@ -675,6 +701,7 @@ export function smartChargingRoutes(app: FastifyInstance): void {
         await reply.status(409).send({
           error: `profileId ${String(body.profileId)} is already used by another template`,
           code: 'PROFILE_ID_IN_USE',
+          details: { profileId: body.profileId },
         });
         return;
       }
@@ -724,6 +751,7 @@ export function smartChargingRoutes(app: FastifyInstance): void {
           await reply.status(409).send({
             error: `profileId ${String(body.profileId)} is already used by another template`,
             code: 'PROFILE_ID_IN_USE',
+            details: { profileId: body.profileId },
           });
           return;
         }
@@ -816,6 +844,7 @@ export function smartChargingRoutes(app: FastifyInstance): void {
           await reply.status(409).send({
             error: `profileId ${String(body.profileId)} is already used by another template`,
             code: 'PROFILE_ID_IN_USE',
+            details: { profileId: body.profileId },
           });
           return;
         }
@@ -873,6 +902,7 @@ export function smartChargingRoutes(app: FastifyInstance): void {
           await reply.status(409).send({
             error: `profileId ${String(body.profileId)} is already used by another template`,
             code: 'PROFILE_ID_IN_USE',
+            details: { profileId: body.profileId },
           });
           return;
         }
@@ -1079,6 +1109,10 @@ export function smartChargingRoutes(app: FastifyInstance): void {
         return { data: [], total: 0 };
       if (accessibleSiteIds != null)
         conditions.push(inArray(chargingStations.siteId, accessibleSiteIds));
+      if (query.loadManaged != null) {
+        const managed = loadManagedStationCondition(chargingStations.id);
+        conditions.push(query.loadManaged === 'true' ? managed : not(managed));
+      }
 
       const whereClause = and(...conditions);
 
@@ -1133,7 +1167,7 @@ export function smartChargingRoutes(app: FastifyInstance): void {
       const accessibleSiteIds = await getUserSiteIds(userId);
       const template = await findScopedChargingProfileTemplate(id, accessibleSiteIds);
       // A company-wide template reaches every site: pushing it needs access
-      // to every site (owner decision 2026-10-09).
+      // to every site.
       if (
         template == null ||
         isRestrictedCompanyWideWrite(accessibleSiteIds, template.targetFilter)

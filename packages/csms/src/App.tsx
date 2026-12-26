@@ -1,20 +1,21 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { lazy, Suspense, useEffect } from 'react';
-import { BrowserRouter, Routes, Route } from 'react-router';
+import { createBrowserRouter, RouterProvider, Routes, Route } from 'react-router';
 import { QueryClientProvider } from '@tanstack/react-query';
+import { UnsavedChangesQuestion } from '@/components/UnsavedChangesQuestion';
 import { queryClient } from '@/lib/query';
 import { useAuth } from '@/lib/auth';
 import { ServerDown } from '@/components/ServerDown';
 import { useGtag } from '@/hooks/use-gtag';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { ToastProvider } from '@/components/ui/toast';
+import { MutationErrorToasts } from '@/components/MutationErrorToasts';
 import { Layout } from '@/components/Layout';
 import { ProtectedRoute } from '@/components/ProtectedRoute';
 import { AdminRoute } from '@/components/AdminRoute';
 import { AllSiteRoute } from '@/components/AllSiteRoute';
-import { FleetUserRoute } from '@/components/FleetUserRoute';
 import { Login } from '@/pages/Login';
 import { ForgotPassword } from '@/pages/ForgotPassword';
 import { ResetPassword } from '@/pages/ResetPassword';
@@ -311,6 +312,444 @@ function GtagLoader(): null {
   return null;
 }
 
+function AppRoutes(): React.JSX.Element {
+  return (
+    <>
+      <GtagLoader />
+      <Suspense fallback={SuspenseFallback}>
+        <Routes>
+          <Route path="/login" element={<Login />} />
+          <Route path="/forgot-password" element={<ForgotPassword />} />
+          <Route path="/reset-password" element={<ResetPassword />} />
+          <Route path="/set-password" element={<SetPassword />} />
+          <Route path="/mfa-setup" element={<MfaSetup />} />
+          <Route path="/privacy-policy" element={<PrivacyPolicy />} />
+          <Route path="/terms-of-service" element={<TermsOfService />} />
+          <Route
+            element={
+              <ProtectedRoute>
+                <Layout />
+              </ProtectedRoute>
+            }
+          >
+            <Route index element={<Dashboard />} />
+            <Route path="sites" element={<Sites />} />
+            <Route
+              path="sites/new"
+              element={
+                <AdminRoute requiredPermission="sites:write">
+                  <AllSiteRoute>
+                    <SiteCreate />
+                  </AllSiteRoute>
+                </AdminRoute>
+              }
+            />
+            <Route path="sites/:id" element={<SiteDetail />} />
+            <Route path="sites/:id/pricing/add" element={<SiteAssignPricing />} />
+            <Route
+              path="sites/:siteId/maintenance/:eventId"
+              element={<MaintenanceEventStations />}
+            />
+            <Route path="stations" element={<Stations />} />
+            <Route path="stations/new" element={<StationCreate />} />
+            <Route path="stations/:id" element={<StationDetail />} />
+            <Route path="stations/:id/pricing/add" element={<StationAssignPricing />} />
+            <Route
+              path="sims"
+              element={
+                <AdminRoute requiredPermission="sims:read">
+                  <Sims />
+                </AdminRoute>
+              }
+            />
+            <Route
+              path="sims/:id"
+              element={
+                <AdminRoute requiredPermission="sims:read">
+                  <SimDetail />
+                </AdminRoute>
+              }
+            />
+            <Route
+              path="local-controllers"
+              element={
+                <AdminRoute requiredPermission="stations:read">
+                  <LocalControllers />
+                </AdminRoute>
+              }
+            />
+            <Route
+              path="local-controllers/new"
+              element={
+                <AdminRoute requiredPermission="stations:write">
+                  <LocalControllerNew />
+                </AdminRoute>
+              }
+            />
+            <Route
+              path="local-controllers/:id"
+              element={
+                <AdminRoute requiredPermission="stations:read">
+                  <LocalControllerDetail />
+                </AdminRoute>
+              }
+            />
+            <Route
+              path="payment-terminals"
+              element={
+                <AdminRoute requiredPermission="paymentTerminals:read">
+                  <PaymentTerminals />
+                </AdminRoute>
+              }
+            />
+            <Route
+              path="payment-terminals/new"
+              element={
+                <AdminRoute requiredPermission="paymentTerminals:write">
+                  <PaymentTerminalNew />
+                </AdminRoute>
+              }
+            />
+            <Route
+              path="payment-terminals/:id"
+              element={
+                <AdminRoute requiredPermission="paymentTerminals:read">
+                  <PaymentTerminalDetail />
+                </AdminRoute>
+              }
+            />
+            <Route path="sessions" element={<Sessions />} />
+            <Route path="sessions/:id" element={<SessionDetail />} />
+            <Route
+              path="invoices"
+              element={
+                <AdminRoute requiredPermission="invoices:read">
+                  <Invoices />
+                </AdminRoute>
+              }
+            />
+            <Route
+              path="invoices/:id"
+              element={
+                <AdminRoute requiredPermission="invoices:read">
+                  <InvoiceDetail />
+                </AdminRoute>
+              }
+            />
+            <Route
+              path="payments"
+              element={
+                <AdminRoute requiredPermission="payments:read">
+                  <Payments />
+                </AdminRoute>
+              }
+            />
+            <Route
+              path="payments/received/new"
+              element={
+                <AdminRoute requiredPermission="payments:write">
+                  <ReceivedPaymentNew />
+                </AdminRoute>
+              }
+            />
+            <Route
+              path="payments/received/:id"
+              element={
+                <AdminRoute requiredPermission="payments:read">
+                  <ReceivedPaymentDetail />
+                </AdminRoute>
+              }
+            />
+            <Route path="reservations" element={<Reservations />} />
+            <Route path="reservations/new" element={<ReservationCreate />} />
+            <Route path="reservations/:id" element={<ReservationDetail />} />
+            <Route path="drivers" element={<Drivers />} />
+            <Route path="drivers/new" element={<DriverCreate />} />
+            <Route path="drivers/:id" element={<DriverDetail />} />
+            <Route path="payments/return" element={<PaymentReturn />} />
+            <Route path="drivers/:id/pricing/add" element={<DriverAssignPricing />} />
+            <Route
+              path="drivers/:id/tokens/new"
+              element={
+                <AdminRoute requiredPermission="tokens:write">
+                  <DriverTokenCreate />
+                </AdminRoute>
+              }
+            />
+            <Route
+              path="drivers/:id/vehicles/new"
+              element={
+                <AdminRoute requiredPermission="drivers:write">
+                  <VehicleCreate />
+                </AdminRoute>
+              }
+            />
+            <Route path="drivers/:id/vehicles/:vehicleId" element={<VehicleDetail />} />
+            <Route path="pricing" element={<Pricing />} />
+            <Route path="pricing/new" element={<PricingGroupCreate />} />
+            <Route path="pricing/holidays" element={<PricingHolidays />} />
+            <Route path="pricing/:id" element={<PricingGroupDetail />} />
+            <Route path="pricing/:id/tariffs/new" element={<TariffCreate />} />
+            <Route path="pricing/:id/tariffs/:tariffId" element={<TariffDetail />} />
+            <Route path="fleets" element={<Fleets />} />
+            <Route path="fleets/new" element={<FleetCreate />} />
+            <Route path="fleets/:id" element={<FleetDetail />} />
+            <Route path="fleets/:id/vehicles/add" element={<FleetAddVehicle />} />
+            <Route path="fleets/:id/drivers/add" element={<FleetAddDriver />} />
+            <Route path="fleets/:id/stations/add" element={<FleetAddStation />} />
+            <Route path="fleets/:id/pricing/add" element={<FleetAssignPricing />} />
+            <Route
+              path="tokens"
+              element={
+                <AdminRoute requiredPermission="tokens:read">
+                  <Tokens />
+                </AdminRoute>
+              }
+            />
+            <Route
+              path="tokens/new"
+              element={
+                <AdminRoute requiredPermission="tokens:write">
+                  <TokenCreate />
+                </AdminRoute>
+              }
+            />
+            <Route
+              path="tokens/authorize-log"
+              element={
+                <AdminRoute requiredPermission="tokens:read">
+                  <AuthorizeLog />
+                </AdminRoute>
+              }
+            />
+            <Route
+              path="tokens/:id"
+              element={
+                <AdminRoute requiredPermission="tokens:read">
+                  <TokenDetail />
+                </AdminRoute>
+              }
+            />
+            <Route
+              path="users"
+              element={
+                <AdminRoute requiredPermission="users:read">
+                  <UsersPage />
+                </AdminRoute>
+              }
+            />
+            <Route
+              path="users/new"
+              element={
+                <AdminRoute requiredPermission="users:write">
+                  <UserCreate />
+                </AdminRoute>
+              }
+            />
+            <Route
+              path="users/:id"
+              element={
+                <AdminRoute requiredPermission="users:read">
+                  <UserDetail />
+                </AdminRoute>
+              }
+            />
+            <Route
+              path="reports"
+              element={
+                <AdminRoute requiredPermission="reports:read">
+                  <Reports />
+                </AdminRoute>
+              }
+            />
+            <Route path="support-cases" element={<SupportCases />} />
+            <Route path="support-cases/new" element={<SupportCaseCreate />} />
+            <Route path="support-cases/:id" element={<SupportCaseDetail />} />
+            <Route
+              path="ai/insights"
+              element={
+                <AdminRoute requiredPermission="aiInsights:read">
+                  <AiInsights />
+                </AdminRoute>
+              }
+            />
+            <Route
+              path="ai/insights/:id"
+              element={
+                <AdminRoute requiredPermission="aiInsights:read">
+                  <AiInsightDetail />
+                </AdminRoute>
+              }
+            />
+            <Route path="roaming" element={<RoamingLayout />}>
+              <Route
+                index
+                element={
+                  <AllSiteRoute fallbackTo="/roaming/locations">
+                    <RoamingPartners />
+                  </AllSiteRoute>
+                }
+              />
+              <Route
+                path="partners"
+                element={
+                  <AllSiteRoute fallbackTo="/roaming/locations">
+                    <RoamingPartners />
+                  </AllSiteRoute>
+                }
+              />
+              <Route path="locations" element={<RoamingLocations />} />
+              <Route path="sessions" element={<RoamingSessions />} />
+              <Route path="cdrs" element={<RoamingCdrs />} />
+              <Route
+                path="tariffs"
+                element={
+                  <AllSiteRoute fallbackTo="/roaming/locations">
+                    <RoamingTariffs />
+                  </AllSiteRoute>
+                }
+              />
+              <Route path="history" element={<RoamingHistory />} />
+            </Route>
+            <Route
+              path="roaming/partners/new"
+              element={
+                <AdminRoute requiredPermission="roaming:write">
+                  <AllSiteRoute>
+                    <RoamingPartnerCreate />
+                  </AllSiteRoute>
+                </AdminRoute>
+              }
+            />
+            <Route
+              path="roaming/partners/:id"
+              element={
+                <AllSiteRoute>
+                  <RoamingPartnerDetail />
+                </AllSiteRoute>
+              }
+            />
+            <Route
+              path="roaming/tariffs/new"
+              element={
+                <AdminRoute requiredPermission="roaming:write">
+                  <AllSiteRoute>
+                    <RoamingTariffMappingCreate />
+                  </AllSiteRoute>
+                </AdminRoute>
+              }
+            />
+            <Route
+              path="roaming/tariffs/:id"
+              element={
+                <AllSiteRoute>
+                  <RoamingTariffMappingDetail />
+                </AllSiteRoute>
+              }
+            />
+            <Route path="firmware-campaigns/new" element={<FirmwareCampaignCreate />} />
+            <Route path="firmware-campaigns/:id" element={<FirmwareCampaignDetail />} />
+            <Route
+              path="firmware-campaigns/:id/progress"
+              element={<FirmwareCampaignProgressDetail />}
+            />
+            <Route path="smart-charging" element={<SmartChargingTemplates />} />
+            <Route path="smart-charging/new" element={<SmartChargingTemplateCreate />} />
+            <Route path="smart-charging/:id" element={<SmartChargingTemplateDetail />} />
+            <Route path="smart-charging/pushes/:pushId" element={<SmartChargingPushDetail />} />
+            <Route path="station-configurations/new" element={<ConfigTemplateCreate />} />
+            <Route path="station-configurations/:id" element={<ConfigTemplateDetail />} />
+            <Route
+              path="station-configuration-pushes/:pushId"
+              element={<ConfigTemplatePushDetail />}
+            />
+            <Route path="conformance/:runId" element={<ConformanceDetail />} />
+            <Route path="certificates" element={<Certificates />} />
+            <Route path="notifications" element={<NotificationRules />} />
+            <Route
+              path="logs"
+              element={
+                <AllSiteRoute>
+                  <AccessLogs />
+                </AllSiteRoute>
+              }
+            />
+            <Route path="audit" element={<Audit />} />
+            <Route
+              path="settings"
+              element={
+                <AdminRoute>
+                  <Settings />
+                </AdminRoute>
+              }
+            />
+            <Route
+              path="settings/invoice-templates"
+              element={
+                <AllSiteRoute>
+                  <AdminRoute requiredPermission="settings.invoiceTemplates:read">
+                    <InvoiceTemplates />
+                  </AdminRoute>
+                </AllSiteRoute>
+              }
+            />
+            <Route
+              path="settings/invoice-templates/new"
+              element={
+                <AllSiteRoute>
+                  <AdminRoute requiredPermission="settings.invoiceTemplates:write">
+                    <InvoiceTemplateNew />
+                  </AdminRoute>
+                </AllSiteRoute>
+              }
+            />
+            <Route
+              path="settings/invoice-templates/:id"
+              element={
+                <AllSiteRoute>
+                  <AdminRoute requiredPermission="settings.invoiceTemplates:read">
+                    <InvoiceTemplateDetail />
+                  </AdminRoute>
+                </AllSiteRoute>
+              }
+            />
+
+            <Route
+              path="settings/legal-documents/:key"
+              element={
+                <AllSiteRoute>
+                  <AdminRoute requiredPermission="legalDocuments:read">
+                    <LegalDocumentDetail />
+                  </AdminRoute>
+                </AllSiteRoute>
+              }
+            />
+            <Route
+              path="settings/legal-documents/:key/versions/:number"
+              element={
+                <AllSiteRoute>
+                  <AdminRoute requiredPermission="legalDocuments:read">
+                    <LegalDocumentVersion />
+                  </AdminRoute>
+                </AllSiteRoute>
+              }
+            />
+
+            <Route path="profile" element={<Profile />} />
+            <Route path="*" element={<NotFound />} />
+          </Route>
+          <Route path="*" element={<NotFound />} />
+        </Routes>
+      </Suspense>
+      <UnsavedChangesQuestion />
+    </>
+  );
+}
+
+// One route for the whole app: the pages stay in `AppRoutes`. A router object (not
+// BrowserRouter) lets the page ask before a navigation leaves unsaved changes.
+const router = createBrowserRouter([{ path: '*', element: <AppRoutes /> }]);
+
 export function App(): React.JSX.Element {
   const hydrate = useAuth((s) => s.hydrate);
   const apiDown = useAuth((s) => s.apiDown);
@@ -327,430 +766,8 @@ export function App(): React.JSX.Element {
     <ErrorBoundary>
       <QueryClientProvider client={queryClient}>
         <ToastProvider>
-          <GtagLoader />
-          <BrowserRouter>
-            <Suspense fallback={SuspenseFallback}>
-              <Routes>
-                <Route path="/login" element={<Login />} />
-                <Route path="/forgot-password" element={<ForgotPassword />} />
-                <Route path="/reset-password" element={<ResetPassword />} />
-                <Route path="/set-password" element={<SetPassword />} />
-                <Route path="/mfa-setup" element={<MfaSetup />} />
-                <Route path="/privacy-policy" element={<PrivacyPolicy />} />
-                <Route path="/terms-of-service" element={<TermsOfService />} />
-                <Route
-                  element={
-                    <ProtectedRoute>
-                      <FleetUserRoute>
-                        <Layout />
-                      </FleetUserRoute>
-                    </ProtectedRoute>
-                  }
-                >
-                  <Route index element={<Dashboard />} />
-                  <Route path="sites" element={<Sites />} />
-                  <Route
-                    path="sites/new"
-                    element={
-                      <AllSiteRoute>
-                        <SiteCreate />
-                      </AllSiteRoute>
-                    }
-                  />
-                  <Route path="sites/:id" element={<SiteDetail />} />
-                  <Route path="sites/:id/pricing/add" element={<SiteAssignPricing />} />
-                  <Route
-                    path="sites/:siteId/maintenance/:eventId"
-                    element={<MaintenanceEventStations />}
-                  />
-                  <Route path="stations" element={<Stations />} />
-                  <Route path="stations/new" element={<StationCreate />} />
-                  <Route path="stations/:id" element={<StationDetail />} />
-                  <Route path="stations/:id/pricing/add" element={<StationAssignPricing />} />
-                  <Route
-                    path="sims"
-                    element={
-                      <AdminRoute requiredPermission="sims:read">
-                        <Sims />
-                      </AdminRoute>
-                    }
-                  />
-                  <Route
-                    path="sims/:id"
-                    element={
-                      <AdminRoute requiredPermission="sims:read">
-                        <SimDetail />
-                      </AdminRoute>
-                    }
-                  />
-                  <Route
-                    path="local-controllers"
-                    element={
-                      <AdminRoute requiredPermission="stations:read">
-                        <LocalControllers />
-                      </AdminRoute>
-                    }
-                  />
-                  <Route
-                    path="local-controllers/new"
-                    element={
-                      <AdminRoute requiredPermission="stations:write">
-                        <LocalControllerNew />
-                      </AdminRoute>
-                    }
-                  />
-                  <Route
-                    path="local-controllers/:id"
-                    element={
-                      <AdminRoute requiredPermission="stations:read">
-                        <LocalControllerDetail />
-                      </AdminRoute>
-                    }
-                  />
-                  <Route
-                    path="payment-terminals"
-                    element={
-                      <AdminRoute requiredPermission="paymentTerminals:read">
-                        <PaymentTerminals />
-                      </AdminRoute>
-                    }
-                  />
-                  <Route
-                    path="payment-terminals/new"
-                    element={
-                      <AdminRoute requiredPermission="paymentTerminals:write">
-                        <PaymentTerminalNew />
-                      </AdminRoute>
-                    }
-                  />
-                  <Route
-                    path="payment-terminals/:id"
-                    element={
-                      <AdminRoute requiredPermission="paymentTerminals:read">
-                        <PaymentTerminalDetail />
-                      </AdminRoute>
-                    }
-                  />
-                  <Route path="sessions" element={<Sessions />} />
-                  <Route path="sessions/:id" element={<SessionDetail />} />
-                  <Route
-                    path="invoices"
-                    element={
-                      <AdminRoute requiredPermission="invoices:read">
-                        <Invoices />
-                      </AdminRoute>
-                    }
-                  />
-                  <Route
-                    path="invoices/:id"
-                    element={
-                      <AdminRoute requiredPermission="invoices:read">
-                        <InvoiceDetail />
-                      </AdminRoute>
-                    }
-                  />
-                  <Route
-                    path="payments"
-                    element={
-                      <AdminRoute requiredPermission="payments:read">
-                        <Payments />
-                      </AdminRoute>
-                    }
-                  />
-                  <Route
-                    path="payments/received/new"
-                    element={
-                      <AdminRoute requiredPermission="payments:write">
-                        <ReceivedPaymentNew />
-                      </AdminRoute>
-                    }
-                  />
-                  <Route
-                    path="payments/received/:id"
-                    element={
-                      <AdminRoute requiredPermission="payments:read">
-                        <ReceivedPaymentDetail />
-                      </AdminRoute>
-                    }
-                  />
-                  <Route path="reservations" element={<Reservations />} />
-                  <Route path="reservations/new" element={<ReservationCreate />} />
-                  <Route path="reservations/:id" element={<ReservationDetail />} />
-                  <Route path="drivers" element={<Drivers />} />
-                  <Route path="drivers/new" element={<DriverCreate />} />
-                  <Route path="drivers/:id" element={<DriverDetail />} />
-                  <Route path="payments/return" element={<PaymentReturn />} />
-                  <Route path="drivers/:id/pricing/add" element={<DriverAssignPricing />} />
-                  <Route
-                    path="drivers/:id/tokens/new"
-                    element={
-                      <AdminRoute requiredPermission="tokens:write">
-                        <DriverTokenCreate />
-                      </AdminRoute>
-                    }
-                  />
-                  <Route path="drivers/:id/vehicles/new" element={<VehicleCreate />} />
-                  <Route path="drivers/:id/vehicles/:vehicleId" element={<VehicleDetail />} />
-                  <Route path="pricing" element={<Pricing />} />
-                  <Route path="pricing/new" element={<PricingGroupCreate />} />
-                  <Route path="pricing/holidays" element={<PricingHolidays />} />
-                  <Route path="pricing/:id" element={<PricingGroupDetail />} />
-                  <Route path="pricing/:id/tariffs/new" element={<TariffCreate />} />
-                  <Route path="pricing/:id/tariffs/:tariffId" element={<TariffDetail />} />
-                  <Route path="fleets" element={<Fleets />} />
-                  <Route path="fleets/new" element={<FleetCreate />} />
-                  <Route path="fleets/:id" element={<FleetDetail />} />
-                  <Route path="fleets/:id/vehicles/add" element={<FleetAddVehicle />} />
-                  <Route path="fleets/:id/drivers/add" element={<FleetAddDriver />} />
-                  <Route path="fleets/:id/stations/add" element={<FleetAddStation />} />
-                  <Route path="fleets/:id/pricing/add" element={<FleetAssignPricing />} />
-                  <Route
-                    path="tokens"
-                    element={
-                      <AdminRoute requiredPermission="tokens:read">
-                        <Tokens />
-                      </AdminRoute>
-                    }
-                  />
-                  <Route
-                    path="tokens/new"
-                    element={
-                      <AdminRoute requiredPermission="tokens:write">
-                        <TokenCreate />
-                      </AdminRoute>
-                    }
-                  />
-                  <Route
-                    path="tokens/authorize-log"
-                    element={
-                      <AdminRoute requiredPermission="tokens:read">
-                        <AuthorizeLog />
-                      </AdminRoute>
-                    }
-                  />
-                  <Route
-                    path="tokens/:id"
-                    element={
-                      <AdminRoute requiredPermission="tokens:read">
-                        <TokenDetail />
-                      </AdminRoute>
-                    }
-                  />
-                  <Route
-                    path="users"
-                    element={
-                      <AdminRoute requiredPermission="users:read">
-                        <UsersPage />
-                      </AdminRoute>
-                    }
-                  />
-                  <Route
-                    path="users/new"
-                    element={
-                      <AdminRoute requiredPermission="users:write">
-                        <UserCreate />
-                      </AdminRoute>
-                    }
-                  />
-                  <Route
-                    path="users/:id"
-                    element={
-                      <AdminRoute requiredPermission="users:read">
-                        <UserDetail />
-                      </AdminRoute>
-                    }
-                  />
-                  <Route
-                    path="reports"
-                    element={
-                      <AdminRoute requiredPermission="reports:read">
-                        <Reports />
-                      </AdminRoute>
-                    }
-                  />
-                  <Route path="support-cases" element={<SupportCases />} />
-                  <Route path="support-cases/new" element={<SupportCaseCreate />} />
-                  <Route path="support-cases/:id" element={<SupportCaseDetail />} />
-                  <Route
-                    path="ai/insights"
-                    element={
-                      <AdminRoute requiredPermission="aiInsights:read">
-                        <AiInsights />
-                      </AdminRoute>
-                    }
-                  />
-                  <Route
-                    path="ai/insights/:id"
-                    element={
-                      <AdminRoute requiredPermission="aiInsights:read">
-                        <AiInsightDetail />
-                      </AdminRoute>
-                    }
-                  />
-                  <Route path="roaming" element={<RoamingLayout />}>
-                    <Route
-                      index
-                      element={
-                        <AllSiteRoute fallbackTo="/roaming/locations">
-                          <RoamingPartners />
-                        </AllSiteRoute>
-                      }
-                    />
-                    <Route
-                      path="partners"
-                      element={
-                        <AllSiteRoute fallbackTo="/roaming/locations">
-                          <RoamingPartners />
-                        </AllSiteRoute>
-                      }
-                    />
-                    <Route path="locations" element={<RoamingLocations />} />
-                    <Route path="sessions" element={<RoamingSessions />} />
-                    <Route path="cdrs" element={<RoamingCdrs />} />
-                    <Route
-                      path="tariffs"
-                      element={
-                        <AllSiteRoute fallbackTo="/roaming/locations">
-                          <RoamingTariffs />
-                        </AllSiteRoute>
-                      }
-                    />
-                    <Route path="history" element={<RoamingHistory />} />
-                  </Route>
-                  <Route
-                    path="roaming/partners/new"
-                    element={
-                      <AdminRoute requiredPermission="roaming:write">
-                        <AllSiteRoute>
-                          <RoamingPartnerCreate />
-                        </AllSiteRoute>
-                      </AdminRoute>
-                    }
-                  />
-                  <Route
-                    path="roaming/partners/:id"
-                    element={
-                      <AllSiteRoute>
-                        <RoamingPartnerDetail />
-                      </AllSiteRoute>
-                    }
-                  />
-                  <Route
-                    path="roaming/tariffs/new"
-                    element={
-                      <AdminRoute requiredPermission="roaming:write">
-                        <AllSiteRoute>
-                          <RoamingTariffMappingCreate />
-                        </AllSiteRoute>
-                      </AdminRoute>
-                    }
-                  />
-                  <Route
-                    path="roaming/tariffs/:id"
-                    element={
-                      <AllSiteRoute>
-                        <RoamingTariffMappingDetail />
-                      </AllSiteRoute>
-                    }
-                  />
-                  <Route path="firmware-campaigns/new" element={<FirmwareCampaignCreate />} />
-                  <Route path="firmware-campaigns/:id" element={<FirmwareCampaignDetail />} />
-                  <Route
-                    path="firmware-campaigns/:id/progress"
-                    element={<FirmwareCampaignProgressDetail />}
-                  />
-                  <Route path="smart-charging" element={<SmartChargingTemplates />} />
-                  <Route path="smart-charging/new" element={<SmartChargingTemplateCreate />} />
-                  <Route path="smart-charging/:id" element={<SmartChargingTemplateDetail />} />
-                  <Route
-                    path="smart-charging/pushes/:pushId"
-                    element={<SmartChargingPushDetail />}
-                  />
-                  <Route path="station-configurations/new" element={<ConfigTemplateCreate />} />
-                  <Route path="station-configurations/:id" element={<ConfigTemplateDetail />} />
-                  <Route
-                    path="station-configuration-pushes/:pushId"
-                    element={<ConfigTemplatePushDetail />}
-                  />
-                  <Route path="conformance/:runId" element={<ConformanceDetail />} />
-                  <Route path="certificates" element={<Certificates />} />
-                  <Route path="notifications" element={<NotificationRules />} />
-                  <Route
-                    path="logs"
-                    element={
-                      <AllSiteRoute>
-                        <AccessLogs />
-                      </AllSiteRoute>
-                    }
-                  />
-                  <Route path="audit" element={<Audit />} />
-                  <Route
-                    path="settings"
-                    element={
-                      <AdminRoute>
-                        <Settings />
-                      </AdminRoute>
-                    }
-                  />
-                  <Route
-                    path="settings/invoice-templates"
-                    element={
-                      <AllSiteRoute>
-                        <AdminRoute requiredPermission="settings.invoiceTemplates:read">
-                          <InvoiceTemplates />
-                        </AdminRoute>
-                      </AllSiteRoute>
-                    }
-                  />
-                  <Route
-                    path="settings/invoice-templates/new"
-                    element={
-                      <AllSiteRoute>
-                        <AdminRoute requiredPermission="settings.invoiceTemplates:write">
-                          <InvoiceTemplateNew />
-                        </AdminRoute>
-                      </AllSiteRoute>
-                    }
-                  />
-                  <Route
-                    path="settings/invoice-templates/:id"
-                    element={
-                      <AllSiteRoute>
-                        <AdminRoute requiredPermission="settings.invoiceTemplates:read">
-                          <InvoiceTemplateDetail />
-                        </AdminRoute>
-                      </AllSiteRoute>
-                    }
-                  />
-
-                  <Route
-                    path="settings/legal-documents/:key"
-                    element={
-                      <AllSiteRoute>
-                        <AdminRoute requiredPermission="legalDocuments:read">
-                          <LegalDocumentDetail />
-                        </AdminRoute>
-                      </AllSiteRoute>
-                    }
-                  />
-                  <Route
-                    path="settings/legal-documents/:key/versions/:number"
-                    element={
-                      <AllSiteRoute>
-                        <AdminRoute requiredPermission="legalDocuments:read">
-                          <LegalDocumentVersion />
-                        </AdminRoute>
-                      </AllSiteRoute>
-                    }
-                  />
-
-                  <Route path="profile" element={<Profile />} />
-                  <Route path="*" element={<NotFound />} />
-                </Route>
-                <Route path="*" element={<NotFound />} />
-              </Routes>
-            </Suspense>
-          </BrowserRouter>
+          <MutationErrorToasts />
+          <RouterProvider router={router} />
         </ToastProvider>
       </QueryClientProvider>
     </ErrorBoundary>

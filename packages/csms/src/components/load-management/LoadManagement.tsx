@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { Checkbox } from '@/components/ui/checkbox';
@@ -54,6 +54,9 @@ import {
   type LoadManagementTab,
 } from './load-management-tabs';
 import { UnboundBreachAlert, type UnboundBreachStation } from './UnboundBreachAlert';
+import { AboveLimitAlert } from './AboveLimitAlert';
+import { SafetyMarginAlert } from './SafetyMarginAlert';
+import { nodesWithoutLimit } from './safety-margin';
 import { StationLiveView, type LiveSession } from './StationLiveView';
 import { SiteSimulationCard } from './SiteSimulationCard';
 import type { EvseLimitView } from './evse-limit-text';
@@ -313,6 +316,8 @@ function groupAllocationRows(rows: readonly AllocationLogRow[]): AllocationStati
 
 interface LoadManagementProps {
   siteId: string;
+  /** The Fleet Readiness tab shows on sites of type Depot only. */
+  hasFleetReadiness?: boolean;
 }
 
 /** The chart of the Allocation tab: it loads on first open, with its own loading state. */
@@ -339,7 +344,10 @@ const LOAD_MANAGEMENT_TAB_LABELS = {
   allocations: 'loadManagement.tabs.allocation',
 } as const satisfies Record<LoadManagementTab, string>;
 
-export function LoadManagement({ siteId }: LoadManagementProps): React.JSX.Element {
+export function LoadManagement({
+  siteId,
+  hasFleetReadiness = true,
+}: LoadManagementProps): React.JSX.Element {
   const timezone = useUserTimezone();
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -594,6 +602,7 @@ export function LoadManagement({ siteId }: LoadManagementProps): React.JSX.Eleme
             {strategy === 'departure_aware' && (
               <p className="text-xs text-muted-foreground">
                 {t('loadManagement.departureAwareHelp')}
+                {!hasFleetReadiness && ` ${t('loadManagement.departureAwareNotDepot')}`}
               </p>
             )}
           </div>
@@ -643,6 +652,8 @@ export function LoadManagement({ siteId }: LoadManagementProps): React.JSX.Eleme
         </form>
       </TabPanel>
 
+      {isEnabled && <SafetyMarginAlert nodes={nodesWithoutLimit(hierarchy)} />}
+
       <Tabs value={activeTab} onValueChange={setSub}>
         <TabsList>
           {LOAD_MANAGEMENT_TABS.map((id) => (
@@ -683,6 +694,7 @@ export function LoadManagement({ siteId }: LoadManagementProps): React.JSX.Eleme
                 stations={data.unboundBreach.stations}
               />
             )}
+            {isEnabled && data != null && <AboveLimitAlert stations={data.stations} />}
             <div className="grid items-start gap-4 lg:relative lg:min-h-[60vh] lg:grid-cols-[minmax(0,19rem)_minmax(0,1fr)]">
               <div className="min-w-0 max-h-[60vh] overflow-y-auto pr-1 lg:absolute lg:inset-y-0 lg:left-0 lg:max-h-none lg:w-[19rem]">
                 <PanelTree

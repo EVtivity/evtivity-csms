@@ -1,6 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import type { TFunction } from 'i18next';
+import { stateText } from '@/lib/state-text';
 import { ListPageHeader } from '@/components/ui/list-page-header';
 import { useEffect, useState } from 'react';
 import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -53,7 +55,7 @@ function runsUrl(page: number, pageSize: number): string {
   return `/v1/octt/runs?limit=${String(pageSize)}&offset=${String(offset)}`;
 }
 
-function statusBadge(status: string): React.JSX.Element {
+function statusBadge(t: TFunction, status: string): React.JSX.Element {
   const variants: Record<string, 'success' | 'destructive' | 'secondary' | 'warning' | 'default'> =
     {
       completed: 'success',
@@ -61,13 +63,13 @@ function statusBadge(status: string): React.JSX.Element {
       pending: 'secondary',
       running: 'warning',
     };
-  return <Badge variant={variants[status] ?? 'default'}>{status}</Badge>;
+  return <Badge variant={variants[status] ?? 'default'}>{stateText(t, status)}</Badge>;
 }
 
 /** Pass rate over the tests that apply: the PICS excludes notApplicable tests. */
 function passRate(run: OcttRun): string {
   const applicable = run.totalTests - run.notApplicable;
-  if (applicable <= 0) return 'n/a';
+  if (applicable <= 0) return '-';
   return `${formatNumber((run.passed / applicable) * 100, 1)}%`;
 }
 
@@ -83,7 +85,7 @@ function EnvironmentWarning(): React.JSX.Element {
 }
 
 function formatDuration(ms: number | null): string {
-  if (ms == null) return 'n/a';
+  if (ms == null) return '-';
   if (ms < 1000) return `${String(ms)}ms`;
   const seconds = Math.floor(ms / 1000);
   if (seconds < 60) return `${String(seconds)}s`;
@@ -264,7 +266,7 @@ export function Conformance({ embedded }: { embedded?: boolean } = {}): React.JS
                       <TableCell className="text-xs">
                         {run.sutType === 'cs' ? t('conformance.sutCs') : t('conformance.sutCsms')}
                       </TableCell>
-                      <TableCell>{statusBadge(run.status)}</TableCell>
+                      <TableCell>{statusBadge(t, run.status)}</TableCell>
                       <TableCell className="text-right text-success">{run.passed}</TableCell>
                       <TableCell className="text-right text-destructive">{run.failed}</TableCell>
                       <TableCell className="text-right text-warning-text">

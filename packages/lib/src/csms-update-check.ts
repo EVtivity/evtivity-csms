@@ -1,10 +1,10 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
  * The CSMS update check: the worker reads the latest stable release from the
  * EVtivity website at most once a day, so the browsers of CSMS users never
- * contact the website (security review case 385). The operator turns it off
+ * contact the website. The operator turns it off
  * with the `system.updateCheckEnabled` setting.
  */
 

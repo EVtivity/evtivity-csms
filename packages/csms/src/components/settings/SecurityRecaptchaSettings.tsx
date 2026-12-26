@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useMemo, useState } from 'react';
@@ -8,17 +8,26 @@ import { AlertTriangle } from 'lucide-react';
 import { SaveButton } from '@/components/save-button';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { DecimalInput } from '@/components/ui/decimal-input';
 import { Input } from '@/components/ui/input';
 import { PasswordInput } from '@/components/ui/password-input';
-import { useLoadedValues } from '@/hooks/use-loaded-values';
-import { api } from '@/lib/api';
+import { useLoadedValues, useSavedBaseline } from '@/hooks/use-loaded-values';
+import { api, getApiErrorCode, ApiError } from '@/lib/api';
+import { formatNumberUpTo } from '@/lib/formatting';
+import { executeRecaptcha, RecaptchaError } from '@/lib/recaptcha';
 import { useHasCompanyWidePermission } from '@/lib/auth';
 import { SavedMessage } from '@/components/saved-message';
 import { getErrorMessage } from '@/lib/error-message';
 import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
 import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
+import { parseNumberText } from '@evtivity/lib/number-settings';
+import {
+  NumberSettingField,
+  numberSettingText,
+  numberSettingTextError,
+} from './NumberSettingField';
+
+const THRESHOLD_KEY = 'security.recaptcha.threshold';
 
 interface Props {
   settings: Record<string, unknown> | undefined;
@@ -31,15 +40,15 @@ export function SecurityRecaptchaSettings({ settings }: Props): React.JSX.Elemen
 
   const loaded = useMemo(() => {
     const key = settings?.['security.recaptcha.siteKey'];
-    const th = settings?.['security.recaptcha.threshold'];
     return {
       enabled: settings?.['security.recaptcha.enabled'] === true,
       siteKey: typeof key === 'string' ? key : '',
-      threshold: typeof th === 'number' ? String(th) : '0.5',
+      threshold: numberSettingText(settings, THRESHOLD_KEY),
     };
   }, [settings]);
   // A settings reload replaces the values only while they are unedited.
   const [values, setValues, takeNextLoad] = useLoadedValues(loaded);
+  const [baseline, setBaseline] = useSavedBaseline(loaded);
   const { enabled, siteKey, threshold } = values;
   const setSiteKey = (siteKey: string): void => {
     setValues((v) => ({ ...v, siteKey }));
@@ -49,41 +58,106 @@ export function SecurityRecaptchaSettings({ settings }: Props): React.JSX.Elemen
   };
   const [secretKey, setSecretKey] = useState('');
 
-  // The stored state, not the unsaved toggle: the warning says what protects sign-up now.
-  const savedEnabled = settings?.['security.recaptcha.enabled'] === true;
+  const [submitted, setSubmitted] = useState(false);
+
+  // The state in effect, not the unsaved toggle: the warning says what protects sign-up now.
+  const status = settings?.['recaptchaStatus'];
+  const inEffect =
+    typeof status === 'string'
+      ? status === 'on'
+      : settings?.['security.recaptcha.enabled'] === true;
 
   // The GET never returns the secret (security case 759); the flag says
   // whether one is stored.
   const hasSavedSecret = settings?.['security.recaptcha.secretKeyConfigured'] === true;
 
+  const siteKeyError =
+    enabled && siteKey.trim() === '' ? t('errors.RECAPTCHA_SITE_KEY_REQUIRED') : undefined;
+  const secretKeyError =
+    enabled && secretKey.trim() === '' && !hasSavedSecret
+      ? t('errors.RECAPTCHA_SECRET_REQUIRED')
+      : undefined;
+  const thresholdError = numberSettingTextError(THRESHOLD_KEY, threshold, t);
+
+  const unsaved = JSON.stringify(values) !== JSON.stringify(baseline) || secretKey !== '';
+
   const mutation = useMutation({
-    mutationFn: (vals: {
+    mutationFn: async (vals: {
       enabled: boolean;
       siteKey: string;
       secretKey?: string;
       threshold: number;
-    }) => api.put<{ success: boolean }>('/v1/security/recaptcha', vals),
+    }) => {
+      // Wrong keys refuse every sign-in, so this browser proves them before they are saved.
+      const checkToken = vals.enabled
+        ? await executeRecaptcha(vals.siteKey, 'settings_check')
+        : undefined;
+      return api.put<{ success: boolean }>('/v1/security/recaptcha', {
+        ...vals,
+        ...(checkToken != null ? { checkToken } : {}),
+      });
+    },
     onSuccess: () => {
+      setSecretKey('');
+      setSubmitted(false);
       void queryClient.invalidateQueries({ queryKey: ['security-settings'] });
+      // The sign-in page reads the keys from the public settings.
+      void queryClient.invalidateQueries({ queryKey: ['security-public'] });
     },
   });
 
   function handleSave(): void {
-    const th = parseFloat(threshold);
-    const sent = values;
+    setSubmitted(true);
+    if (siteKeyError != null || secretKeyError != null || thresholdError != null) {
+      mutation.reset();
+      return;
+    }
+    const sent = { ...values, siteKey: siteKey.trim() };
+    setValues(sent);
     mutation.mutate(
       {
         enabled,
-        siteKey,
-        ...(secretKey !== '' ? { secretKey } : {}),
-        threshold: Number.isNaN(th) ? 0.5 : Math.min(1, Math.max(0, th)),
+        siteKey: sent.siteKey,
+        ...(secretKey.trim() !== '' ? { secretKey: secretKey.trim() } : {}),
+        threshold: parseNumberText(threshold),
       },
       {
         onSuccess: () => {
           takeNextLoad(sent);
+          setBaseline(sent);
         },
       },
     );
+  }
+
+  function saveErrorText(error: unknown): string {
+    if (error instanceof RecaptchaError) {
+      return error.reason === 'refused'
+        ? t('settings.recaptchaCheckFailed.siteKey', { host: window.location.hostname })
+        : t('settings.recaptchaCheckFailed.browser');
+    }
+    if (error instanceof ApiError && getApiErrorCode(error) === 'RECAPTCHA_CHECK_FAILED') {
+      const { details } = error.body as {
+        details?: { reason?: string; hostname?: string; score?: number };
+      };
+      const values = {
+        hostname: details?.hostname ?? '',
+        score: formatNumberUpTo(details?.score ?? 0, 2),
+      };
+      switch (details?.reason) {
+        case 'unreachable':
+          return t('settings.recaptchaCheckFailed.unreachable');
+        case 'secret_key':
+          return t('settings.recaptchaCheckFailed.secret_key');
+        case 'web_address':
+          return t('settings.recaptchaCheckFailed.web_address', values);
+        case 'score':
+          return t('settings.recaptchaCheckFailed.score', values);
+        case 'keys':
+          return t('settings.recaptchaCheckFailed.keys');
+      }
+    }
+    return getErrorMessage(error, t, 'settings.recaptchaSaveFailed');
   }
 
   return (
@@ -92,13 +166,22 @@ export function SecurityRecaptchaSettings({ settings }: Props): React.JSX.Elemen
         <CardTitle>{t('settings.recaptcha')}</CardTitle>
       </CardHeader>
       <CardContent>
-        {settings != null && !savedEnabled && (
+        {settings != null && !inEffect && (
           <Alert variant="warning" className="mb-4" data-testid="recaptcha-off-warning">
             <AlertTriangle className="h-4 w-4" />
-            <AlertDescription>{t('settings.recaptchaOffWarning')}</AlertDescription>
+            <AlertDescription>
+              {status === 'incomplete'
+                ? t('settings.recaptchaIncomplete')
+                : status === 'disabled_by_environment'
+                  ? t('settings.recaptchaDisabledByEnvironment')
+                  : t('settings.recaptchaOffWarning')}
+            </AlertDescription>
           </Alert>
         )}
         <form
+          onChange={() => {
+            if (!mutation.isPending) mutation.reset();
+          }}
           onSubmit={(e) => {
             e.preventDefault();
             handleSave();
@@ -107,6 +190,7 @@ export function SecurityRecaptchaSettings({ settings }: Props): React.JSX.Elemen
           className="space-y-4"
         >
           <p className="text-sm text-muted-foreground">{t('settings.recaptchaDescription')}</p>
+          <p className="text-sm text-muted-foreground">{t('settings.recaptchaCheckHint')}</p>
 
           <SettingToggleRow
             label={t('settings.recaptchaEnabled')}
@@ -117,10 +201,15 @@ export function SecurityRecaptchaSettings({ settings }: Props): React.JSX.Elemen
             }}
           />
 
-          <FormField id="recaptcha-site-key" label={t('settings.recaptchaSiteKey')}>
+          <FormField
+            id="recaptcha-site-key"
+            label={t('settings.recaptchaSiteKey')}
+            error={submitted ? siteKeyError : undefined}
+          >
             <Input
               id="recaptcha-site-key"
               value={siteKey}
+              disabled={!canWrite}
               onChange={(e) => {
                 setSiteKey(e.target.value);
               }}
@@ -131,10 +220,12 @@ export function SecurityRecaptchaSettings({ settings }: Props): React.JSX.Elemen
             id="recaptcha-secret-key"
             label={t('settings.recaptchaSecretKey')}
             help={t('settings.recaptchaSecretHint')}
+            error={submitted ? secretKeyError : undefined}
           >
             <PasswordInput
               id="recaptcha-secret-key"
               value={secretKey}
+              disabled={!canWrite}
               onChange={(e) => {
                 setSecretKey(e.target.value);
               }}
@@ -142,22 +233,26 @@ export function SecurityRecaptchaSettings({ settings }: Props): React.JSX.Elemen
             />
           </FormField>
 
-          <FormField
+          <NumberSettingField
+            settingKey={THRESHOLD_KEY}
             id="recaptcha-threshold"
             label={t('settings.recaptchaThreshold')}
             help={t('settings.recaptchaThresholdHint')}
-          >
-            <DecimalInput id="recaptcha-threshold" value={threshold} onChange={setThreshold} />
-          </FormField>
+            value={threshold}
+            onChange={setThreshold}
+            submitted={submitted}
+            disabled={!canWrite}
+          />
 
           <SaveButton access={canWrite} isPending={mutation.isPending} />
-
-          {mutation.isSuccess && <SavedMessage>{t('settings.recaptchaSaved')}</SavedMessage>}
-          {mutation.isError && (
-            <SaveError>
-              {getErrorMessage(mutation.error, t, 'settings.recaptchaSaveFailed')}
-            </SaveError>
+          {canWrite && unsaved && (
+            <p className="text-sm text-muted-foreground">{t('settings.unsavedChanges')}</p>
           )}
+
+          {mutation.isSuccess && !unsaved && (
+            <SavedMessage>{t('settings.recaptchaSaved')}</SavedMessage>
+          )}
+          {mutation.isError && <SaveError>{saveErrorText(mutation.error)}</SaveError>}
         </form>
       </CardContent>
     </Card>

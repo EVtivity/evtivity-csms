@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useNavigate } from 'react-router';
@@ -237,7 +237,7 @@ export function TokensTable({
                 {isVisible('expiresAt') && (
                   <TableCell>
                     {(() => {
-                      if (token.expiresAt == null) return 'n/a';
+                      if (token.expiresAt == null) return '-';
                       const ms = new Date(token.expiresAt).getTime();
                       const days = Math.ceil((ms - Date.now()) / 86_400_000);
                       const text = formatDate(token.expiresAt, timezone);

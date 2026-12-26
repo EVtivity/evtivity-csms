@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect } from 'vitest';
@@ -14,7 +14,6 @@ import {
   layoutRowLengths,
   lotExtentM,
   positionToBay,
-  sameLayoutSettings,
   withSiteType,
   type SiteLayoutSettings,
 } from '../site-layout.js';
@@ -94,8 +93,6 @@ describe('parking lot charger placement', () => {
     expect(effectiveLayoutSettings(lot(3, 'lot_edge')).chargerPlacement).toBe('lot_edge');
     const office = withSiteType(effectiveLayoutSettings(lot(3, 'lot_edge')), 'office_retail', 2);
     expect(effectiveLayoutSettings(office).chargerPlacement).toBeUndefined();
-    expect(sameLayoutSettings(lot(3), lot(3, 'islands'))).toBe(true);
-    expect(sameLayoutSettings(lot(3), lot(3, 'lot_edge'))).toBe(false);
   });
 
   it('accepts the placement on a parking lot and refuses it on other site types', () => {

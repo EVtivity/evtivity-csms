@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The openings of the office or retail building facade (windows, the
@@ -6,7 +6,7 @@
 // facade parts from these, and every item mounted on the facade (wall box,
 // sign, wall panelboard, conduit) keeps clear of them.
 
-import { facadeDoorSize } from './site-layout-model-facade-door';
+import { facadeDoorSize } from './regions/generic/site-layout-model-facade-door';
 import { buildingBox, type Lot } from './site-layout-grid';
 
 /** The facade layout: the ground floor window strip, the upper window band and the entrance canopy. */

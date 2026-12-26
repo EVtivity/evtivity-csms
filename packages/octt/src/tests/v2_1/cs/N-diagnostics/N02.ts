@@ -1,7 +1,13 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { CsTestCase, StepResult } from '../../../../cs-types.js';
+import { monitorChanges } from '../../../../cs-test-helpers.js';
+
+const AVAILABILITY_STATES = [
+  { component: { name: 'ChargingStation' }, variable: { name: 'AvailabilityState' } },
+  { component: { name: 'EVSE', evse: { id: 1 } }, variable: { name: 'AvailabilityState' } },
+];
 
 export const TC_N_01_CS: CsTestCase = {
   id: 'TC_N_01_CS',
@@ -73,12 +79,10 @@ export const TC_N_02_CS: CsTestCase = {
     'To test that Charging Station supports reporting for a given list of components and variables.',
   execute: async (ctx) => {
     const steps: StepResult[] = [];
+    await monitorChanges(ctx, AVAILABILITY_STATES);
     const res = await ctx.server.sendCommand('GetMonitoringReport', {
       requestId: 4,
-      componentVariable: [
-        { component: { name: 'ChargingStation' }, variable: { name: 'AvailabilityState' } },
-        { component: { name: 'EVSE', evse: { id: 1 } }, variable: { name: 'AvailabilityState' } },
-      ],
+      componentVariable: AVAILABILITY_STATES,
     });
     steps.push({
       step: 1,
@@ -102,10 +106,8 @@ export const TC_N_03_CS: CsTestCase = {
   purpose: 'To test that Charging Station supports combined criteria and component filtering.',
   execute: async (ctx) => {
     const steps: StepResult[] = [];
-    const cv = [
-      { component: { name: 'ChargingStation' }, variable: { name: 'AvailabilityState' } },
-      { component: { name: 'EVSE', evse: { id: 1 } }, variable: { name: 'AvailabilityState' } },
-    ];
+    await monitorChanges(ctx, AVAILABILITY_STATES);
+    const cv = AVAILABILITY_STATES;
     const res1 = await ctx.server.sendCommand('GetMonitoringReport', {
       requestId: 5,
       monitoringCriteria: ['ThresholdMonitoring'],

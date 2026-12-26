@@ -52,7 +52,8 @@
     "sheets": {
       "byDay": "Por día",
       "bySite": "Por ubicación",
-      "payments": "Pagos"
+      "payments": "Pagos",
+      "notes": "Notas"
     },
     "columns": {
       "revenue": "Ingresos",
@@ -60,6 +61,7 @@
       "electricityCost": "Coste de electricidad",
       "profit": "Beneficio",
       "billedOnAccount": "Facturado a la flota (pendiente)",
+      "uncollected": "No cobrable (nadie a quien facturar)",
       "paymentStatus": "Estado del pago",
       "sessionsWithoutElectricityCost": "Sesiones sin coste de electricidad (fuera del beneficio)"
     },
@@ -70,9 +72,11 @@
       "totalElectricityCost": "Coste total de electricidad",
       "totalProfit": "Beneficio total",
       "totalBilledOnAccount": "Total facturado a la flota (pendiente)",
+      "totalUncollected": "Total no cobrable (nadie a quien facturar)",
       "totalSessions": "Sesiones totales",
       "totalSessionsWithoutElectricityCost": "Total de sesiones sin coste de electricidad (fuera del beneficio)"
-    }
+    },
+    "profitNote": "Beneficio: Ingresos totales sin impuestos menos el costo total de electricidad. No se incluyen las sesiones sin costo de electricidad ni las sesiones de cuenta impagas hasta que se pague su factura. Tampoco se incluyen las sesiones que no se pueden facturar a nadie."
   },
   "energy": {
     "title": "Informe de energía",
@@ -329,7 +333,8 @@
       "card_external": "Tarjeta de crédito (fuera de EVtivity)",
       "provider": "Proveedor de pagos",
       "other": "Otro",
-      "mixed": "Mixto"
+      "mixed": "Mixto",
+      "prepaid": "Saldo prepago"
     },
     "refundSources": {
       "provider": "Proveedor de pagos",

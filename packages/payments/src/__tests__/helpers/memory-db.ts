@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // A small in-memory stand-in for the drizzle `db` client and operators, for
@@ -49,7 +49,7 @@ function isCol(v: unknown): v is ColumnRef {
 
 type Cond =
   | { op: 'and' | 'or'; args: Array<Cond | undefined> }
-  | { op: 'eq' | 'lt'; a: unknown; b: unknown }
+  | { op: 'eq' | 'lt' | 'gt'; a: unknown; b: unknown }
   | { op: 'inArray'; a: unknown; values: unknown[] }
   | { op: 'isNull' | 'isNotNull'; a: unknown }
   | { op: 'sql'; text: string };
@@ -75,6 +75,8 @@ export function evaluate(cond: Cond | undefined, combo: Combo): boolean {
       return cond.args.some((c) => evaluate(c, combo));
     case 'eq':
       return cmp(value(cond.a, combo)) === cmp(value(cond.b, combo));
+    case 'gt':
+      return evaluate({ op: 'lt', a: cond.b, b: cond.a }, combo);
     case 'lt': {
       const a = value(cond.a, combo);
       const b = value(cond.b, combo);
@@ -97,6 +99,8 @@ export const drizzleOperators = {
   or: (...args: Array<Cond | undefined>): Cond => ({ op: 'or', args }),
   eq: (a: unknown, b: unknown): Cond => ({ op: 'eq', a, b }),
   lt: (a: unknown, b: unknown): Cond => ({ op: 'lt', a, b }),
+  gt: (a: unknown, b: unknown): Cond => ({ op: 'gt', a, b }),
+  asc: (a: unknown): unknown => a,
   inArray: (a: unknown, values: unknown[]): Cond => ({ op: 'inArray', a, values }),
   isNull: (a: unknown): Cond => ({ op: 'isNull', a }),
   isNotNull: (a: unknown): Cond => ({ op: 'isNotNull', a }),

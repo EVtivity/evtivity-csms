@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { eq, and, inArray } from 'drizzle-orm';
@@ -228,14 +228,14 @@ export async function computeSiteAllocation(
     },
   );
   // A panel delegated to a Local Controller is one load: the controller (safety spec 10.6).
-  const zones = await readDelegatedZones(siteId);
+  const zones = await readDelegatedZones(siteId, siteRoots, options.log);
   const delegated = withDelegatedZones(
     siteRoots,
     zones,
     nowMs,
     (panel) => zoneConfigOf(panel, strategy).hash,
   );
-  // A lowered budget its controller has not confirmed holds every raise (CSMS review M1).
+  // A lowered budget its controller has not confirmed holds every raise.
   const zoneBudgetPending = zones.some((zone) => zoneBudgetUnconfirmed(zone, previous));
   const hierarchy = delegated.roots;
   const zoneConfigs = zones.flatMap((zone) => {

@@ -1,7 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { standingPaymentSql } from '../lib/standing-payment.js';
 import type postgres from 'postgres';
 
 const { getCompanyCurrency, getSystemTimezone, getSlice } = vi.hoisted(() => ({
@@ -15,11 +16,8 @@ vi.mock('../lib/fleet-credit-settings.js', () => ({ getFleetCreditReservationCen
 const {
   readUsageLimits,
   checkUsageLimits,
-  spendLeftCents,
   energyLeftWh,
   energyLimitReached,
-  sessionSpendLeftCents,
-  usageSpendBindsSession,
   claimFleetUsageLimitNotice,
   USAGE_PENDING_WINDOW_MS,
 } = await import('../lib/fleet-usage-limits.js');
@@ -52,6 +50,7 @@ function makeSql(answers: Answer[] = []): {
     const rows = match.sets.length > 1 ? match.sets.shift() : match.sets[0];
     return Promise.resolve(rows ?? []);
   };
+  (fn as unknown as { unsafe: unknown }).unsafe = (text: string) => ({ text });
   (fn as unknown as { begin: unknown }).begin = async (
     work: (tx: unknown) => Promise<unknown>,
   ): Promise<unknown> => {
@@ -201,9 +200,9 @@ describe('readUsageLimits', () => {
     const fleetWhere = calls.filter((c) => c.text.includes("cs.billing_mode = 'account'"));
     expect(fleetWhere.length).toBeGreaterThanOrEqual(2);
     expect(fleetWhere[0]?.text).toContain(
-      'NOT EXISTS (SELECT 1 FROM payment_records pr WHERE pr.session_id = cs.id)',
+      'NOT EXISTS (SELECT 1 FROM payment_records pr WHERE pr.session_id = cs.id AND ?)',
     );
-    expect(fleetWhere[0]?.values).toEqual(['flt_a']);
+    expect(fleetWhere[0]?.values).toEqual(['flt_a', { text: standingPaymentSql('pr') }]);
   });
 
   it('counts today and running sessions, the month energy and spend in the company currency', async () => {
@@ -218,15 +217,16 @@ describe('readUsageLimits', () => {
       { excludeSessionId: 'ses_9' },
     );
     const q = useCalls(calls)[0];
-    expect(q?.text).toContain("date_trunc('day'");
-    expect(q?.text).toContain("date_trunc('month'");
+    const parts = calls.map((c) => c.text).join('\n');
+    expect(parts).toContain("date_trunc('day'");
+    expect(parts).toContain("(cs.status = 'active' OR cs.ended_at >= ");
     expect(q?.text).toMatch(/WHERE cs\.status = 'active' AND NOT \?\s*\) AS concurrent/);
-    // A running session counts at its reserved ceiling, a finished one at its final cost.
-    expect(q?.text).toContain('COALESCE(cs.cost_ceiling_cents');
+    // A running session counts at its cost so far, a finished one at its final cost.
+    expect(q?.text).toMatch(/THEN GREATEST\(COALESCE\(cs\.current_cost_cents, 0\), 0\)\s+ELSE/);
     expect(q?.text).toContain('GREATEST(COALESCE(cs.final_cost_cents, 0), 0)');
-    expect(q?.text).toContain('upper(cs.currency) = ?');
+    expect(q?.text).not.toContain('cost_ceiling_cents');
     expect(q?.values).toContain('EUR');
-    expect(q?.values).toContain('Europe/Berlin');
+    expect(calls.flatMap((c) => c.values)).toContain('Europe/Berlin');
     // The session being decided is left out.
     expect(q?.text).toContain('cs.id <> ?::text');
     expect(q?.values.filter((v) => v === 'ses_9')).toHaveLength(2);
@@ -250,27 +250,8 @@ describe('readUsageLimits', () => {
   });
 });
 
-describe('spendLeftCents and energyLeftWh', () => {
-  const base = { reached: null, alertPercent: 80, ceilingCents: null, energyLimitWh: null };
-
-  it('is the smallest left of the pool and member limits, null without one', () => {
-    expect(
-      spendLeftCents({
-        ...base,
-        states: [
-          { kind: 'pool_spend', scope: 'fleet', limit: 10_000, used: 7_000 },
-          { kind: 'member_spend', scope: 'member', limit: 2_000, used: 500 },
-          { kind: 'energy', scope: 'fleet', limit: 10, used: 9 },
-        ],
-      }),
-    ).toBe(1_500);
-    expect(
-      spendLeftCents({
-        ...base,
-        states: [{ kind: 'energy', scope: 'fleet', limit: 10, used: 0 }],
-      }),
-    ).toBeNull();
-  });
+describe('energyLeftWh', () => {
+  const base = { reached: null, alertPercent: 80, energyLimitWh: null };
 
   it('is the smallest energy left of the card and fleet, null without one', () => {
     expect(
@@ -367,19 +348,15 @@ describe('checkUsageLimits', () => {
     expect(calls.find((c) => c.text.includes('FOR UPDATE'))?.values[0]).toEqual(['flt_a']);
   });
 
-  it('stamps the ceiling at the spend left and the energy limit, the session left out', async () => {
+  it('stamps the slot and the energy left, the session left out', async () => {
     const card = { ...NO_CARD_LIMITS, fleet_id: 'flt_a', monthly_energy_limit_kwh: 20 };
-    const fleet = {
-      ...NO_FLEET_LIMITS,
-      monthly_spend_limit_cents: 10_000,
-      member_monthly_spend_limit_cents: 3_000,
-    };
+    const fleet = { ...NO_FLEET_LIMITS, monthly_spend_limit_cents: 10_000 };
     const { sql, calls } = makeSql([
       ['FROM driver_tokens', [[card]]],
       ['FROM fleets WHERE id = ?', [[fleet]]],
-      // card, fleet, member
-      [USE_SQL, [use(0, 0, 15_000, 0), use(0, 0, 0, 7_000), use(0, 0, 0, 1_000)]],
-      ['UPDATE charging_sessions', [[{ cost_ceiling_cents: '500', energy_limit_wh: '5000' }]]],
+      // card, fleet
+      [USE_SQL, [use(0, 0, 15_000, 0), use(0, 0, 0, 7_000)]],
+      ['UPDATE charging_sessions', [[{ energy_limit_wh: '5000' }]]],
     ]);
     const check = await checkUsageLimits(
       sql,
@@ -388,32 +365,13 @@ describe('checkUsageLimits', () => {
     );
     for (const c of useCalls(calls)) expect(c.values).toContain('ses_1');
     const update = calls.find((c) => c.text.includes('UPDATE charging_sessions'));
-    expect(update?.text).toContain('LEAST(COALESCE(cost_ceiling_cents, ?::int)');
+    // The cost ceiling comes from startUnderLimits.
+    expect(update?.text).not.toContain('cost_ceiling_cents');
     expect(update?.text).toContain('LEAST(COALESCE(energy_limit_wh, ?::bigint), ?::bigint)');
     // The slot is taken in the same locked update (I7).
     expect(update?.text).toContain('usage_slot_at = COALESCE(usage_slot_at, now())');
-    // Spend left: min(pool 3000, member 2000) = 2000; a session without a
-    // ceiling gets one slice (500) at most; energy left 20000 - 15000.
-    expect(update?.values).toEqual([2000, 500, 2000, 5000, 5000, 5000, 'ses_1']);
-    expect(check?.ceilingCents).toBe(500);
+    expect(update?.values).toEqual([5000, 5000, 5000, 'ses_1']);
     expect(check?.energyLimitWh).toBe(5000);
-  });
-
-  it('keeps the ceiling and energy limit when no spend or energy limit applies', async () => {
-    const card = { ...NO_CARD_LIMITS, fleet_id: 'flt_a', daily_session_limit: 5 };
-    const { sql, calls } = makeSql([
-      ['FROM driver_tokens', [[card]]],
-      [USE_SQL, [use(1, 0, 0, 0)]],
-      ['UPDATE charging_sessions', [[{ cost_ceiling_cents: null, energy_limit_wh: null }]]],
-    ]);
-    const check = await checkUsageLimits(
-      sql,
-      { tokenId: 'dtk_1', fleetId: null, driverId: null },
-      { reserveForSessionId: 'ses_1' },
-    );
-    const update = calls.find((c) => c.text.includes('UPDATE charging_sessions'));
-    expect(update?.values).toEqual([null, 0, null, null, null, null, 'ses_1']);
-    expect(check?.ceilingCents).toBeNull();
   });
 
   it('stamps nothing when a limit is reached', async () => {
@@ -438,47 +396,6 @@ describe('checkUsageLimits', () => {
     await expect(
       checkUsageLimits(sql, { tokenId: null, fleetId: 'flt_a', driverId: null }),
     ).rejects.toThrow('db down');
-  });
-});
-
-describe('sessionSpendLeftCents and usageSpendBindsSession', () => {
-  const fleet = { ...NO_FLEET_LIMITS, monthly_spend_limit_cents: 10_000 };
-
-  it('is null for a session without a billing fleet', async () => {
-    const { sql } = makeSql([
-      [
-        'FROM charging_sessions WHERE id',
-        [[{ token_id: 'dtk_1', billing_fleet_id: null, driver_id: null }]],
-      ],
-    ]);
-    expect(await sessionSpendLeftCents(sql, 'ses_1')).toBeNull();
-    expect(await usageSpendBindsSession(sql, 'ses_1', 100)).toBe(false);
-  });
-
-  it('is the pool spend left with the session left out', async () => {
-    const { sql, calls } = makeSql([
-      [
-        'FROM charging_sessions WHERE id',
-        [[{ token_id: null, billing_fleet_id: 'flt_a', driver_id: 'drv_1' }]],
-      ],
-      ['FROM fleets WHERE id = ?', [[fleet]]],
-      [USE_SQL, [use(0, 0, 0, 9_000)]],
-    ]);
-    expect(await sessionSpendLeftCents(sql, 'ses_1')).toBe(1_000);
-    expect(useCalls(calls)[0]?.values).toContain('ses_1');
-  });
-
-  it('binds the session when the spend left is not above its ceiling', async () => {
-    const answers: Answer[] = [
-      [
-        'FROM charging_sessions WHERE id',
-        [[{ token_id: null, billing_fleet_id: 'flt_a', driver_id: null }]],
-      ],
-      ['FROM fleets WHERE id = ?', [[fleet]]],
-      [USE_SQL, [use(0, 0, 0, 9_000)]],
-    ];
-    expect(await usageSpendBindsSession(makeSql(answers).sql, 'ses_1', 1_000)).toBe(true);
-    expect(await usageSpendBindsSession(makeSql(answers).sql, 'ses_1', 999)).toBe(false);
   });
 });
 

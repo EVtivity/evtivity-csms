@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // New User with the fresh proof an admin-equivalent user takes (a fleet
@@ -17,16 +17,19 @@ const { getMock, postMock, startAuthenticationMock, state } = vi.hoisted(() => (
   state: { proofKinds: ['passkey'] as string[] },
 }));
 
-vi.mock('@/lib/auth', () => ({
-  useHasAllSiteAccess: () => true,
-  useAuth: (select: (s: Record<string, unknown>) => unknown) =>
-    select({
-      permissions: ['sites:read', 'fleets:read', 'users:write'],
-      hasAllSiteAccess: true,
-      accessScope: 'sites',
-      fleetIds: [],
-    }),
-}));
+vi.mock('@/lib/auth', async () => {
+  const { permissionCatalog } = await import('@evtivity/lib/permissions');
+  return {
+    useHasAllSiteAccess: () => true,
+    useAuth: (select: (s: Record<string, unknown>) => unknown) =>
+      select({
+        permissions: permissionCatalog.all(),
+        hasAllSiteAccess: true,
+        accessScope: 'sites',
+        fleetIds: [],
+      }),
+  };
+});
 vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: () => undefined },
   useTranslation: () => ({
@@ -63,6 +66,7 @@ import { UserCreate } from '../UserCreate';
 const ROLES = [
   { id: 'rol_admin', name: 'admin' },
   { id: 'rol_fleet', name: 'fleet_manager' },
+  { id: 'rol_finance', name: 'finance_manager' },
 ];
 const OPTIONS = { challenge: 'chal-1', allowCredentials: [] };
 const CREDENTIAL = {
@@ -181,6 +185,21 @@ describe('UserCreate proof', () => {
     expect(createCalls()[0]).toMatchObject({
       roleId: 'rol_admin',
       proof: { kind: 'passkey', credential: CREDENTIAL },
+    });
+  });
+
+  it('asks for the proof of a finance manager, whose permissions are not admin-equivalent', async () => {
+    state.proofKinds = ['password'];
+    answerPosts(() => Promise.resolve({ id: 'usr_7' }));
+    renderCreate('/users/new?role=finance_manager');
+    fillNames();
+    fireEvent.change(await screen.findByLabelText('profile.currentPassword'), {
+      target: { value: 'secret' },
+    });
+    await submitCreate();
+    expect(createCalls()[0]).toMatchObject({
+      roleId: 'rol_finance',
+      proof: { kind: 'password', password: 'secret' },
     });
   });
 

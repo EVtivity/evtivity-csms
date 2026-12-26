@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type postgres from 'postgres';
@@ -54,23 +54,28 @@ export async function loadLiveSessionNames(
   };
 }
 
-/** The Station Live View sessions of one station, in EVSE order. */
+/**
+ * The Station Live View sessions of one station, in EVSE order. `pauses`: each paused
+ * session with the time until which its pause holds (epoch ms), null once it may lift.
+ */
 export function liveSessions(
   sessions: readonly EvseSessionInfo[],
-  pausedSessionIds: ReadonlySet<string>,
+  pauses: ReadonlyMap<string, number | null>,
   names: LiveSessionNames,
   show: { pricing: boolean; drivers: boolean },
 ): Array<Record<string, unknown>> {
   return [...sessions]
     .sort((a, b) => a.evseNumber - b.evseNumber)
     .map((s) => {
+      const heldUntilMs = pauses.get(s.sessionId);
       const tariffName = s.tariffId != null ? names.tariffs.get(s.tariffId) : undefined;
       return {
         sessionId: s.sessionId,
         evseNumber: s.evseNumber,
         startedAt: s.startedAt.toISOString(),
         drawKw: s.drawKw ?? null,
-        paused: pausedSessionIds.has(s.sessionId),
+        paused: pauses.has(s.sessionId),
+        pauseHeldUntil: heldUntilMs == null ? null : new Date(heldUntilMs).toISOString(),
         ...(show.pricing
           ? {
               tariff:

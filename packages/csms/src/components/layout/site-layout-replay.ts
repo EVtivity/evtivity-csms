@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Day replay of the site Layout tab: the station states, charging and power
@@ -254,9 +254,11 @@ export function replayFrame(
         ? 'unavailable'
         : statuses.includes('reserved')
           ? 'reserved'
-          : session != null || statuses.includes('occupied')
+          : session != null
             ? 'charging'
-            : 'available';
+            : statuses.includes('occupied')
+              ? 'ev_connected'
+              : 'available';
     power.set(station.id, {
       currentDrawKw: online ? powerAt(r.power, at) : 0,
       allocatedLimitKw: null,
@@ -273,13 +275,6 @@ export function replayFrame(
     };
   });
   return { stations: frame, power };
-}
-
-/** The local date (YYYY-MM-DD) of a time, for the day picker. */
-export function localDate(ms: number): string {
-  const d = new Date(ms);
-  const pad = (n: number): string => String(n).padStart(2, '0');
-  return `${String(d.getFullYear())}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
 /** The moment of `minute` (0 to 1439) into a replayed day. */

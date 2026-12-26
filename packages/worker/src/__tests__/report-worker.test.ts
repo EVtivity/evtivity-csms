@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -12,7 +12,11 @@ const mockLog = vi.hoisted(() => ({
 }));
 vi.mock('@evtivity/lib', () => ({ createLogger: vi.fn(() => mockLog) }));
 
-const { mockGenerate } = vi.hoisted(() => ({ mockGenerate: vi.fn() }));
+const { mockGenerate, mockEmail } = vi.hoisted(() => ({
+  mockGenerate: vi.fn(),
+  mockEmail: vi.fn(),
+}));
+vi.mock('../handlers/report-email.js', () => ({ emailScheduledReport: mockEmail }));
 vi.mock('@evtivity/services/report.service', () => ({
   REPORT_GENERATE_CHANNEL: 'report_generate',
   generateReport: mockGenerate,
@@ -64,6 +68,14 @@ import {
   setReportQueue,
   startReportBridge,
 } from '../report-worker.js';
+
+/** What the API decided: these recipients of schedule 7. */
+const EMAIL = {
+  scheduleId: 7,
+  recipients: ['a@example.com'],
+  reportName: 'Weekly',
+  reportPeriod: 'custom' as const,
+};
 
 function bridgeWith(): {
   deliver: (payload: string) => void;
@@ -182,5 +194,48 @@ describe('createReportWorker', () => {
     bull.onFailed?.(job as unknown as Job, new Error('db down'));
     bull.onFailed?.(undefined, new Error('ignored'));
     expect(mockLog.error).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('Run Now of a schedule', () => {
+  const run = (data: Record<string, unknown>): Promise<void> =>
+    bull.processor?.({ id: 'job', name: 'report-generate', data } as unknown as Job) ??
+    Promise.reject(new Error('no processor'));
+
+  beforeEach(() => {
+    mockGenerate.mockReset().mockResolvedValue(undefined);
+    mockEmail.mockReset().mockResolvedValue(undefined);
+    createReportWorker({});
+  });
+
+  it('emails the generated report to the recipients of the schedule', async () => {
+    await run({ reportId: 'rpt_1', email: EMAIL });
+    expect(mockEmail).toHaveBeenCalledWith(EMAIL, 'rpt_1', expect.anything());
+    expect(mockGenerate.mock.invocationCallOrder[0]).toBeLessThan(
+      mockEmail.mock.invocationCallOrder[0] ?? 0,
+    );
+  });
+
+  it('emails nothing for a report without an email that was allowed', async () => {
+    await run({ reportId: 'rpt_1' });
+    expect(mockEmail).not.toHaveBeenCalled();
+  });
+
+  it('does not run the job again, and email twice, when an email fails', async () => {
+    mockEmail.mockRejectedValue(new Error('smtp down'));
+    await expect(run({ reportId: 'rpt_1', email: EMAIL })).resolves.toBeUndefined();
+  });
+
+  it('carries the allowed recipients from the message to the job', async () => {
+    const add = vi.fn().mockResolvedValue(undefined);
+    setReportQueue({ add } as unknown as Queue);
+    const bridge = bridgeWith();
+    await bridge.start();
+    bridge.deliver(JSON.stringify({ reportId: 'rpt_1', email: EMAIL }));
+    expect(add).toHaveBeenCalledWith(
+      'report-generate',
+      { reportId: 'rpt_1', email: EMAIL },
+      { jobId: 'report-rpt_1' },
+    );
   });
 });

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it } from 'vitest';
@@ -7,7 +7,7 @@ import { tailwindClassContrast } from '@evtivity/lib/testing/tailwind-contrast';
 import { connectorStatusClassName, stationStatusClassName } from '../status-variants';
 
 // Status badges are UI components: their label meets 3:1 on the badge fill
-// (WCAG 2.2 SC 1.4.11, owner decision 2026-11-13).
+// (WCAG 2.2 SC 1.4.11).
 const STATUSES = [
   'available',
   'occupied',

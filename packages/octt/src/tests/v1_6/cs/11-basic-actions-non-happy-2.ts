@@ -1,6 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { waitForConnectorStatus } from '../../../cs-test-helpers.js';
 import type { CsTestCase, StepResult } from '../../../cs-types.js';
 
 export const TC_023_5_CS: CsTestCase = {
@@ -43,13 +44,13 @@ export const TC_023_5_CS: CsTestCase = {
     // Plug in cable
     await ctx.station.plugIn(1);
 
-    const sn = await ctx.server.waitForMessage('StatusNotification', 10_000);
+    const snStatus = await waitForConnectorStatus(ctx.server, 'Preparing');
     steps.push({
       step: 5,
       description: 'StatusNotification Preparing',
-      status: (sn['status'] as string) === 'Preparing' ? 'passed' : 'failed',
+      status: snStatus === 'Preparing' ? 'passed' : 'failed',
       expected: 'status = Preparing',
-      actual: `status = ${String(sn['status'])}`,
+      actual: `status = ${String(snStatus)}`,
     });
 
     const allPassed = steps.every((s) => s.status === 'passed');
@@ -123,13 +124,13 @@ export const TC_024_CS: CsTestCase = {
     }
 
     // Steps 7-8: StatusNotification Preparing.
-    const preparing = await ctx.server.waitForMessage('StatusNotification', 10_000);
+    const preparingStatus = await waitForConnectorStatus(ctx.server, 'Preparing');
     steps.push({
       step: 7,
       description: 'StatusNotification.req status is Preparing',
-      status: preparing['status'] === 'Preparing' ? 'passed' : 'failed',
+      status: preparingStatus === 'Preparing' ? 'passed' : 'failed',
       expected: 'status = Preparing',
-      actual: `status = ${String(preparing['status'])}`,
+      actual: `status = ${String(preparingStatus)}`,
     });
 
     // Manual Action: the EV driver plugs in the cable halfway.

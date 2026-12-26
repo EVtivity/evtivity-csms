@@ -1,7 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useCanOpenPath } from '@/navigation/route-access';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -23,14 +23,23 @@ import { useToast } from '@/components/ui/toast';
 import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
-import { formatCents } from '@/lib/formatting';
+import { formatCalendarDate, formatCents } from '@/lib/formatting';
+import { InfoNote } from '@/components/ui/info-note';
+import { zonedDay } from '@evtivity/lib/timezone';
 import { formatDateTime } from '@/lib/timezone';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
 import { CancelButton } from '@/components/cancel-button';
 import { useListSort, type ListSort } from '@/hooks/use-list-sort';
+import { changedInvoiceTotal, type InvoiceTotalQuestion } from '@/lib/invoice-total';
+import { InvoiceTotalChanged } from '@/components/invoices/InvoiceTotalChanged';
+import {
+  RecipientAddressWarning,
+  useDriverAddressMissing,
+} from '@/components/invoices/RecipientAddressWarning';
 import { PaymentStateBadge } from '@/components/invoices/PaymentStateBadge';
 import type { InvoicePaymentState } from '@/components/invoices/payment-labels';
+import { useCompanyTimezone } from '@/hooks/use-company-timezone';
 import { useListPage } from '@/hooks/use-list-page';
 import { driverInvoicesKey } from '@/lib/list-query-keys';
 
@@ -84,9 +93,29 @@ interface DriverInvoiceRow extends DriverInvoice {
   paymentState?: InvoicePaymentState | null;
 }
 
+/** What `GET /v1/invoices/aggregated/preview` answers. */
+interface InvoicePreview {
+  totalCents: number;
+  currency: string;
+  sessionCount: number;
+  feeCount: number;
+  /** Sessions left out because the payment provider has not said whether they are paid. */
+  waitingSessionCount: number;
+  /** The first and last day they ended on. */
+  waitingFrom: string | null;
+  waitingTo: string | null;
+}
+
 interface Props {
   driverId: string;
   timezone: string;
+}
+
+/** One day, or the first and the last. */
+function dayRange(from: string, to: string): string {
+  return from === to
+    ? formatCalendarDate(from)
+    : `${formatCalendarDate(from)} - ${formatCalendarDate(to)}`;
 }
 
 export function DriverInvoicesTab({ driverId, timezone }: Props): React.JSX.Element {
@@ -95,6 +124,8 @@ export function DriverInvoicesTab({ driverId, timezone }: Props): React.JSX.Elem
   const canOpen = useCanOpenPath();
   const queryClient = useQueryClient();
   const { toast } = useToast();
+  // The API bills days of the company time zone.
+  const companyTimezone = useCompanyTimezone();
   const canWrite = useHasPermission('invoices:write');
   const { page, setPage, pageSize: limit, pageCount } = useListPage();
   const urlSort = useListSort(INVOICE_SORT_KEYS);
@@ -112,6 +143,10 @@ export function DriverInvoicesTab({ driverId, timezone }: Props): React.JSX.Elem
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [hasSubmitted, setHasSubmitted] = useState(false);
+  const generating = useRef(false);
+  /** The question before the invoice is issued, over the total it names. */
+  const [question, setQuestion] = useState<InvoiceTotalQuestion | null>(null);
+  const addressMissing = useDriverAddressMissing(driverId, generateOpen);
 
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: [...driverInvoicesKey(driverId), page, limit, urlSort.params],
@@ -125,11 +160,13 @@ export function DriverInvoicesTab({ driverId, timezone }: Props): React.JSX.Elem
   });
 
   const generateMutation = useMutation({
-    mutationFn: () =>
+    mutationFn: (expectedTotalCents: number) =>
       api.post('/v1/invoices/aggregated', {
         driverId,
-        startDate: new Date(startDate).toISOString(),
-        endDate: new Date(`${endDate}T23:59:59.999`).toISOString(),
+        // Calendar days: the API bills them in the company time zone.
+        startDate,
+        endDate,
+        expectedTotalCents,
       }),
     onSuccess: () => {
       toast({ variant: 'success', title: t('invoices.generateSuccess') });
@@ -137,11 +174,32 @@ export function DriverInvoicesTab({ driverId, timezone }: Props): React.JSX.Elem
       void queryClient.invalidateQueries({ queryKey: driverInvoicesKey(driverId) });
     },
     onError: (err: unknown) => {
-      toast({ variant: 'destructive', title: getErrorMessage(err, t) });
+      const changed = changedInvoiceTotal(err);
+      if (changed != null) setQuestion({ ...changed, changed: true });
+      else toast({ variant: 'destructive', title: getErrorMessage(err, t) });
     },
   });
 
+  // The total is read before the question, so the user confirms an amount.
+  const previewMutation = useMutation({
+    mutationFn: () =>
+      api.get<InvoicePreview>(
+        `/v1/invoices/aggregated/preview?${new URLSearchParams({ driverId, startDate, endDate }).toString()}`,
+      ),
+    onSuccess: ({ totalCents, currency, sessionCount, feeCount }) => {
+      // Every session of the days waits for the payment provider: nothing to confirm.
+      if (sessionCount + feeCount > 0) setQuestion({ totalCents, currency, changed: false });
+    },
+    onError: (err: unknown) => {
+      toast({ variant: 'destructive', title: getErrorMessage(err, t) });
+    },
+  });
+  const waiting = previewMutation.data;
+  const isPending = generateMutation.isPending || previewMutation.isPending;
+
   function resetGenerate(): void {
+    setQuestion(null);
+    previewMutation.reset();
     setGenerateOpen(false);
     setStartDate('');
     setEndDate('');
@@ -150,8 +208,7 @@ export function DriverInvoicesTab({ driverId, timezone }: Props): React.JSX.Elem
   }
 
   function openGenerate(): void {
-    // YYYY-MM-DD in the browser's local timezone (en-CA formats as ISO-like).
-    const today = new Date().toLocaleDateString('en-CA');
+    const today = zonedDay(new Date(), companyTimezone);
     setStartDate(today);
     setEndDate(today);
     setGenerateOpen(true);
@@ -162,7 +219,7 @@ export function DriverInvoicesTab({ driverId, timezone }: Props): React.JSX.Elem
     if (startDate === '') errs['startDate'] = t('validation.required');
     if (endDate === '') errs['endDate'] = t('validation.required');
     // Same-day ranges are valid: the end date is inclusive of the whole day.
-    if (startDate !== '' && endDate !== '' && new Date(endDate) < new Date(startDate)) {
+    if (startDate !== '' && endDate !== '' && endDate < startDate) {
       errs['endDate'] = t('validation.invalidValue');
     }
     return errs;
@@ -173,8 +230,16 @@ export function DriverInvoicesTab({ driverId, timezone }: Props): React.JSX.Elem
   function handleGenerate(e: React.SyntheticEvent): void {
     e.preventDefault();
     setHasSubmitted(true);
-    if (Object.keys(errors).length > 0) return;
-    generateMutation.mutate();
+    // The ref answers a double click before the pending state is on the page.
+    if (Object.keys(errors).length > 0 || generating.current) return;
+    generating.current = true;
+    const settled = {
+      onSettled: () => {
+        generating.current = false;
+      },
+    };
+    if (question == null) previewMutation.mutate(undefined, settled);
+    else generateMutation.mutate(question.totalCents, settled);
   }
 
   const totalPages = pageCount(data?.total ?? 0);
@@ -311,17 +376,42 @@ export function DriverInvoicesTab({ driverId, timezone }: Props): React.JSX.Elem
               labels={{ from: t('invoices.startDate'), to: t('invoices.endDate') }}
               from={startDate}
               to={endDate}
-              onFromChange={setStartDate}
-              onToChange={setEndDate}
+              onFromChange={(day) => {
+                setStartDate(day);
+                setQuestion(null);
+                previewMutation.reset();
+              }}
+              onToChange={(day) => {
+                setEndDate(day);
+                setQuestion(null);
+                previewMutation.reset();
+              }}
               errors={
                 hasSubmitted ? { from: errors['startDate'], to: errors['endDate'] } : undefined
               }
             />
+            {question?.changed === true && <InvoiceTotalChanged question={question} />}
+            {question != null && (
+              <p data-testid="invoice-total-question">
+                {t('invoices.generateConfirm', {
+                  total: formatCents(question.totalCents, question.currency),
+                })}
+              </p>
+            )}
+            {waiting?.waitingFrom != null && waiting.waitingTo != null && (
+              <InfoNote tone="warning" role="status">
+                {t('invoices.waitingSessions', {
+                  count: waiting.waitingSessionCount,
+                  days: dayRange(waiting.waitingFrom, waiting.waitingTo),
+                })}
+              </InfoNote>
+            )}
+            {addressMissing && <RecipientAddressWarning />}
             <DialogFooter>
-              <CancelButton onClick={resetGenerate} disabled={generateMutation.isPending} />
-              <Button type="submit" disabled={generateMutation.isPending} className="relative">
-                <ButtonPendingLabel pending={generateMutation.isPending}>
-                  {t('invoices.generateInvoice')}
+              <CancelButton onClick={resetGenerate} disabled={isPending} />
+              <Button type="submit" disabled={isPending} className="relative">
+                <ButtonPendingLabel pending={isPending}>
+                  {question == null ? t('invoices.showTotal') : t('invoices.generateInvoice')}
                 </ButtonPendingLabel>
               </Button>
             </DialogFooter>

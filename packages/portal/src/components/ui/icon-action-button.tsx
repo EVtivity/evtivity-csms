@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { LucideIcon } from 'lucide-react';
@@ -34,7 +34,7 @@ export interface IconActionButtonProps extends Omit<NamedIconButtonProps, 'onCli
 }
 
 /**
- * The one icon-only action button (owner decision 2026-12-12): a ghost `Button`
+ * The one icon-only action button: a ghost `Button`
  * with a Lucide icon, named by `title`, which also shows in the shared `Tooltip`
  * on hover and keyboard focus. The named icon buttons (`RemoveIconButton`,
  * `EditIconButton`, ...) wrap it with their icon.

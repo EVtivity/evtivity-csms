@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useQuery, type UseQueryResult } from '@tanstack/react-query';
@@ -26,6 +26,8 @@ export interface PortalFeatures {
   driverAiNoticeVersion?: number;
   reservationCancellationWindowMinutes?: number;
   reservationMaxHours?: number;
+  /** A reservation that starts within these hours needs a port that is free now. */
+  reservationBusyCheckHours?: number;
   currency?: string;
   avatarUploadEnabled?: boolean;
   /** OCPI roaming is on (roaming.enabled): the charger search offers the Partner Network tab. */

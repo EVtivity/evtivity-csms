@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Received payments (GitHub discussion 80, the payment ledger): money that arrived outside
@@ -16,7 +16,9 @@ import {
   fleets,
   invoices,
   receivedPaymentAllocations,
+  receivedPaymentRefunds,
   receivedPayments,
+  users,
 } from '@evtivity/database';
 import { escapeLikePattern } from '@evtivity/lib';
 import {
@@ -31,6 +33,8 @@ import {
   reversePayment,
 } from '@evtivity/services/invoice-payment.service';
 import type { RecordPaymentInput } from '@evtivity/services/invoice-payment.service';
+import { refundItem } from './finance.js';
+import { listRefunds } from '@evtivity/services/finance-summary.service';
 import { authorize, requestHasPermission } from '../middleware/rbac.js';
 import { zodSchema } from '../lib/zod-schema.js';
 import { ID_PARAMS } from '../lib/id-validation.js';
@@ -69,7 +73,7 @@ const receivedPaymentItem = z
       .number()
       .int()
       .describe(
-        'Unallocated money: amount less the active allocations and the recorded refund, in cents. Zero for a reversed payment. For a provider payment it is card money a credit note released, held for the re-bill of its sessions and never assignable',
+        'Unallocated money: amount less the active allocations and the recorded refunds, in cents. Zero for a reversed payment. For a provider payment it is card money a credit note released, held for the re-bill of its sessions and never assignable',
       ),
     receivedAt: z.coerce.date().describe('When the money arrived'),
     method: z.enum(RECEIVED_PAYMENT_METHODS).describe('How the money arrived'),
@@ -80,9 +84,12 @@ const receivedPaymentItem = z
     refundedCents: z
       .number()
       .int()
-      .describe('Unallocated money refunded outside EVtivity, in cents'),
-    refundedAt: z.coerce.date().nullable().describe('When the last refund was made'),
-    refundReference: z.string().nullable().describe('Reference of the last refund'),
+      .describe('Unallocated money refunded outside EVtivity, the sum of every refund, in cents'),
+    refundedAt: z.coerce
+      .date()
+      .nullable()
+      .describe('When the refund recorded last was made; the detail lists every refund'),
+    refundReference: z.string().nullable().describe('Reference of the refund recorded last'),
     reversedAt: z.coerce
       .date()
       .nullable()
@@ -112,12 +119,31 @@ const allocationItem = z
   })
   .loose();
 
+const paymentRefundItem = z
+  .object({
+    id: z.number().int().describe('Refund ID'),
+    amountCents: z.number().int().describe('Refunded amount, in cents'),
+    refundedAt: z.coerce.date().describe('When the refund was made'),
+    reference: z.string().nullable().describe('Reference of the refund'),
+    recordedByUserId: z
+      .string()
+      .nullable()
+      .describe('User who recorded the refund, null when unknown'),
+    recordedByName: z
+      .string()
+      .nullable()
+      .describe('Name of that user, else the email address, null when unknown'),
+    createdAt: z.coerce.date().describe('When the refund was recorded'),
+  })
+  .loose();
+
 const receivedPaymentDetail = receivedPaymentItem
   .extend({
     payerName: z.string().nullable().describe('Fleet name, else driver name, of the payer'),
     allocations: z
       .array(allocationItem)
       .describe('Every allocation of the payment, active and released, oldest first'),
+    refunds: z.array(paymentRefundItem).describe('Every recorded refund, by date, oldest first'),
   })
   .loose();
 
@@ -215,6 +241,12 @@ const createBody = z.object({
     .optional()
     .describe('Parts to allocate to invoices in the same transaction; needs invoices:read'),
   confirmOtherPayerInvoiceIds,
+  refuseSimilar: z
+    .boolean()
+    .optional()
+    .describe(
+      'true: 409 PAYMENT_SIMILAR_RECORDED when the same payment (payer, amount, currency, reference, day) was recorded in the last 15 minutes, so a form can ask first. Default false',
+    ),
 });
 
 /** The client's id of a hand write, created once per form: a retry repeats it. */
@@ -318,7 +350,23 @@ async function loadPaymentDetail(id: string) {
     .innerJoin(invoices, eq(invoices.id, receivedPaymentAllocations.invoiceId))
     .where(eq(receivedPaymentAllocations.paymentId, id))
     .orderBy(asc(receivedPaymentAllocations.id));
-  return { ...withRemainder(row), allocations };
+  const refunds = await db
+    .select({
+      id: receivedPaymentRefunds.id,
+      amountCents: receivedPaymentRefunds.amountCents,
+      refundedAt: receivedPaymentRefunds.refundedAt,
+      reference: receivedPaymentRefunds.reference,
+      recordedByUserId: receivedPaymentRefunds.recordedByUserId,
+      recordedByName: sql<
+        string | null
+      >`COALESCE(NULLIF(trim(concat_ws(' ', ${users.firstName}, ${users.lastName})), ''), ${users.email})`,
+      createdAt: receivedPaymentRefunds.createdAt,
+    })
+    .from(receivedPaymentRefunds)
+    .leftJoin(users, eq(users.id, receivedPaymentRefunds.recordedByUserId))
+    .where(eq(receivedPaymentRefunds.paymentId, id))
+    .orderBy(asc(receivedPaymentRefunds.refundedAt), asc(receivedPaymentRefunds.id));
+  return { ...withRemainder(row), allocations, refunds };
 }
 
 /** The detail after a write; the payment exists, the service just wrote it. */
@@ -473,7 +521,7 @@ export function receivedPaymentRoutes(app: FastifyInstance): void {
         summary: 'Record a received payment',
         operationId: 'recordReceivedPayment',
         description:
-          'Records money that arrived (bank transfer, cash, direct debit, a card payment outside EVtivity, other) and optionally allocates parts of it to issued invoices in the same transaction. An invoice whose allocated sum reaches its total moves to paid. Allocations need invoices:read, naming the payer driver drivers:read and the payer fleet fleets:read (403 INSUFFICIENT_PERMISSIONS, the same for an unknown id). A repeat with the same requestId and the same request returns the first payment with 200 and records nothing; the requestId sent with another request is 409 PAYMENT_REQUEST_ID_REUSED. 400 PAYMENT_CURRENCY_MISMATCH when an invoice is in another currency, 400 PAYMENT_CURRENCY_UNSUPPORTED for a currency that is neither the company currency nor a supported code, 409 PAYMENT_PAYER_MISMATCH for an invoice of another payer not listed in confirmOtherPayerInvoiceIds, 409 when an allocation is above what an invoice still owes or what the payment has left, or the invoice cannot take a payment.',
+          'Records money that arrived (bank transfer, cash, direct debit, a card payment outside EVtivity, other) and optionally allocates parts of it to issued invoices in the same transaction. An invoice whose allocated sum reaches its total moves to paid. Allocations need invoices:read, naming the payer driver drivers:read and the payer fleet fleets:read (403 INSUFFICIENT_PERMISSIONS, the same for an unknown id). A repeat with the same requestId and the same request returns the first payment with 200 and records nothing; the requestId sent with another request is 409 PAYMENT_REQUEST_ID_REUSED. With refuseSimilar the same payment recorded in the last 15 minutes is 409 PAYMENT_SIMILAR_RECORDED. 400 PAYMENT_CURRENCY_MISMATCH when an invoice is in another currency, 400 PAYMENT_CURRENCY_UNSUPPORTED for a currency that is neither the company currency nor a supported code, 409 PAYMENT_PAYER_MISMATCH for an invoice of another payer not listed in confirmOtherPayerInvoiceIds, 409 when an allocation is above what an invoice still owes or what the payment has left, or the invoice cannot take a payment.',
         security: [{ bearerAuth: [] }],
         body: zodSchema(createBody),
         response: {
@@ -493,7 +541,11 @@ export function receivedPaymentRoutes(app: FastifyInstance): void {
           ]),
           409: errorWith(
             'The allocation cannot be made, or the requestId was used for another payment',
-            [...LEDGER_409, ERROR_CODES.PAYMENT_REQUEST_ID_REUSED],
+            [
+              ...LEDGER_409,
+              ERROR_CODES.PAYMENT_REQUEST_ID_REUSED,
+              ERROR_CODES.PAYMENT_SIMILAR_RECORDED,
+            ],
           ),
         },
       },
@@ -545,6 +597,7 @@ export function receivedPaymentRoutes(app: FastifyInstance): void {
           payerFleetId: body.payerFleetId ?? null,
           allocations,
           confirmOtherPayerInvoiceIds: body.confirmOtherPayerInvoiceIds ?? [],
+          refuseSimilar: body.refuseSimilar === true,
         },
         getAuditActor(request),
         request.log,
@@ -756,6 +809,37 @@ export function receivedPaymentRoutes(app: FastifyInstance): void {
         .innerJoin(receivedPayments, eq(receivedPayments.id, receivedPaymentAllocations.paymentId))
         .where(eq(receivedPaymentAllocations.invoiceId, id))
         .orderBy(asc(receivedPaymentAllocations.id));
+    },
+  );
+
+  app.get(
+    '/invoices/:id/refunds',
+    {
+      onRequest: [authorize('invoices:read', 'payments:read')],
+      schema: {
+        tags: ['Received Payments'],
+        summary: 'Refunds of the payments on an invoice',
+        operationId: 'listInvoiceRefunds',
+        description:
+          'The credit card refunds of the sessions and reservation fees the invoice bills, newest first (at most 100). A refund pays money back and never changes the issued invoice. Invoices span sites, so a user restricted to some sites gets 404 INVOICE_NOT_FOUND.',
+        security: [{ bearerAuth: [] }],
+        params: zodSchema(invoiceParams),
+        response: { 200: arrayResponse(refundItem), 404: invoiceNotFound },
+      },
+    },
+    async (request, reply) => {
+      if (!(await requireAllSiteAccess(request, reply, invoiceAccessDenied))) return;
+      const { id } = request.params as z.infer<typeof invoiceParams>;
+      const [invoice] = await db
+        .select({ id: invoices.id })
+        .from(invoices)
+        .where(eq(invoices.id, id));
+      if (invoice == null) {
+        await reply.status(404).send(invoiceAccessDenied);
+        return;
+      }
+      const { data } = await listRefunds({ range: {}, invoiceId: id, page: 1, limit: 100 });
+      return data;
     },
   );
 }

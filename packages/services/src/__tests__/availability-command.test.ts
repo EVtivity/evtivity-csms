@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // ChangeAvailability through the shared command path: the canonical 2.1
@@ -48,16 +48,19 @@ describe('sendAvailabilityCommand', () => {
   });
 
   it('reports an offline station and a failed command with a warning', async () => {
-    send.mockResolvedValueOnce({ error: 'Station CS-1 is not connected' });
+    send.mockResolvedValueOnce({ error: 'Station offline, command queued', queued: true });
     expect(await sendAvailabilityCommand('CS-1', 'Inoperative', logger as never)).toEqual({
       command: 'ChangeAvailability(Inoperative)',
       commandStatus: 'offline',
-      error: 'Station CS-1 is not connected',
+      error: 'Station offline, command queued',
     });
     send.mockResolvedValueOnce({ error: 'timeout' });
     expect(
       (await sendAvailabilityCommand('CS-1', 'Inoperative', logger as never)).commandStatus,
     ).toBe('failed');
+    // A station's own error text never makes it offline.
+    send.mockResolvedValueOnce({ error: 'CALLERROR InternalError: EV is not connected' });
+    expect((await sendAvailabilityCommand('CS-1', 'Inoperative')).commandStatus).toBe('failed');
     expect(logger.warn).toHaveBeenCalledTimes(2);
     expect(logger.warn).toHaveBeenCalledWith(
       { stationId: 'CS-1', error: 'timeout' },

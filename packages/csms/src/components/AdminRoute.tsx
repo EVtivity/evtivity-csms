@@ -1,8 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { Navigate } from 'react-router';
 import { hasPermission } from '@evtivity/lib/permissions';
+import { AccessRefused } from '@/components/AccessRefused';
 import { useAuth } from '@/lib/auth';
 
 interface AdminRouteProps {
@@ -18,7 +18,7 @@ export function AdminRoute({ children, requiredPermission }: AdminRouteProps): R
   const permissions = useAuth((s) => s.permissions);
 
   if (requiredPermission != null && !hasPermCheck(permissions, requiredPermission)) {
-    return <Navigate to="/" replace />;
+    return <AccessRefused reason="permission" />;
   }
 
   // When no specific permission is required, check if user has any settings permission
@@ -26,7 +26,7 @@ export function AdminRoute({ children, requiredPermission }: AdminRouteProps): R
   if (requiredPermission == null) {
     const hasAnySettings = permissions.some((p) => p.startsWith('settings.'));
     if (!hasAnySettings) {
-      return <Navigate to="/" replace />;
+      return <AccessRefused reason="permission" />;
     }
   }
 

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The load management panels and links of the 3D site layout, without
@@ -32,6 +32,7 @@
 // end of the rows (`panelFrame`), then mirrors every point back.
 // Points are lot coordinates in meters (site-layout-grid.ts).
 
+import { ROW_REACH_M } from '@evtivity/lib/site-layout';
 import type { Box, Point } from './site-layout-grid';
 
 export interface LinkStation {
@@ -45,28 +46,6 @@ export interface LinkCircuit {
   breakerRatingAmps: number;
   maxContinuousKw: number;
   stations: LinkStation[];
-}
-
-export interface LinkPanel {
-  id: string;
-  name: string;
-  breakerRatingAmps: number;
-  maxContinuousKw: number;
-  circuits: LinkCircuit[];
-  childPanels: LinkPanel[];
-  /**
-   * A top-level panel: the service transformer that feeds it
-   * (`panels.transformer_id`, `linkHierarchy`), so its switchboard stands at
-   * that transformer; null or absent: the placement rule from before
-   * transformer links (`equipmentGroups`).
-   */
-  transformerId?: string | null | undefined;
-  /**
-   * A step-down transformer between a panel and the sub-panels it feeds
-   * (`linkHierarchy`): drawn as the dry-type model next to the panelboard it
-   * feeds, fed from its switchboard. `kva` is its nameplate rating.
-   */
-  stepDown?: { kva: number | null } | undefined;
 }
 
 /**
@@ -94,6 +73,28 @@ export interface HierarchyLinkNode {
         supply: { state: 'fresh' | 'stale' | 'none'; creditKw: number };
       }>
     | undefined;
+}
+
+export interface LinkPanel {
+  id: string;
+  name: string;
+  breakerRatingAmps: number;
+  maxContinuousKw: number;
+  circuits: LinkCircuit[];
+  childPanels: LinkPanel[];
+  /**
+   * A top-level panel: the service transformer that feeds it
+   * (`panels.transformer_id`, `linkHierarchy`), so its switchboard stands at
+   * that transformer; null or absent: the placement rule from before
+   * transformer links (`equipmentGroups`).
+   */
+  transformerId?: string | null | undefined;
+  /**
+   * A step-down transformer between a panel and the sub-panels it feeds
+   * (`linkHierarchy`): drawn as the dry-type model next to the panelboard it
+   * feeds, fed from its switchboard. `kva` is its nameplate rating.
+   */
+  stepDown?: { kva: number | null } | undefined;
 }
 
 function isTransformerNode(node: HierarchyLinkNode): boolean {
@@ -258,8 +259,7 @@ export interface PanelPlacement {
   kva?: number | null | undefined;
   /**
    * A switchboard (or cabinet) in the row at a service transformer on the
-   * layout: that transformer's id. Edit Layout drags the transformer when it
-   * is grabbed (the row follows the transformer).
+   * layout: that transformer's id (the row follows the transformer).
    */
   atTransformerId?: string | undefined;
   /**
@@ -340,7 +340,7 @@ export function withSplitCabinets(
  * continues along the row behind the chargers with a short branch to each
  * other unit (the trunk and branch of a circuit's stations, `loadLinks`;
  * ids `<station id>#u<n>`, the split dispenser pattern). The circuit still
- * feeds the station as one load (owner decision O1 A: no circuit per unit);
+ * feeds the station as one load (no circuit per unit);
  * a run per unit breaker is not drawn (derived: the master meters and
  * shares the power of its extenders, GitHub discussion 59). Other circuits
  * stay as they are.
@@ -569,12 +569,15 @@ function isGroupPanel(
  */
 const NEAR_PAD_M = 8;
 
+/** A rack past the lot edge stands this far from the curb: 3 ft of working space (NEC 110.26). */
+const RACK_OUTSIDE_M = 0.91;
+
 /**
  * The routing groups of a site. Per equipment group (`equipmentGroups`): the
  * transformer's row of switchboards, and every group panel
  * (`isGroupPanel`: an AC panelboard or a DC distribution switchboard) whose
- * stations stand away from it in a row of its own beside them (owner rule
- * 2026-11-01: every equipment item next to the group it feeds), on the row
+ * stations stand away from it in a row of its own beside them (every equipment item next to the
+ * group it feeds), on the row
  * line that holds most of them (an island's middle or an edge row's curb
  * line). An AC panelboard stands on a rack (`panelboard`) on the island or
  * curb strip at the row end nearest the equipment pad, inside the lot
@@ -596,6 +599,7 @@ function panelGroups(
   stations: ReadonlyMap<string, LinkStationPoint>,
   acStations: ReadonlySet<string>,
   pads: readonly Box[] = [],
+  wholeRows = false,
 ): PanelGroup[] {
   const out: PanelGroup[] = [];
   const mid = (ground.minX + ground.maxX) / 2;
@@ -611,16 +615,19 @@ function panelGroups(
         return p != null ? [p.charger.x] : [];
       });
       const mean = xs.reduce((a, b) => a + b, 0) / Math.max(1, xs.length);
-      // An AC panelboard stands at the row end nearest the equipment pad (the
+      // In rows longer than one reach every panel stands at the end nearer its
+      // chargers. An AC panelboard else stands at the row end nearest the equipment pad (the
       // transformer's end), so its feeder is the shortest; a DC group
       // switchboard at the end its stations lie nearer.
-      const side: Side = isAc(panel)
-        ? frame.side
-        : Math.abs(mean - mid) < 1e-6
+      const wide = wholeRows && ground.maxX - ground.minX > ROW_REACH_M;
+      const side: Side =
+        isAc(panel) && !wide
           ? frame.side
-          : mean > mid
-            ? 'right'
-            : 'left';
+          : Math.abs(mean - mid) < 1e-6
+            ? frame.side
+            : mean > mid
+              ? 'right'
+              : 'left';
       const end = panelFrame(ground, {
         x: side === 'right' ? ground.maxX + 1 : ground.minX - 1,
         z: (ground.minZ + ground.maxZ) / 2,
@@ -770,11 +777,18 @@ function panelGroups(
         };
         const atRowEnd = end.ground.minX + RACK_INSET_M;
         const atRun = runStart - RACK_TURNED_HALF_M - RACK_CHARGER_CLEAR_M - span;
-        const firstX = fits(atRowEnd, true)
+        const inside = fits(atRowEnd, true)
           ? atRowEnd
           : atRun > atRowEnd && fits(atRun, false)
             ? atRun
             : null;
+        // Whole rows start at the row end: the racks then stand past the lot edge, in line with
+        // the island, one behind the other away from the lot.
+        const outside =
+          inside == null && wholeRows
+            ? end.ground.minX - RACK_TURNED_HALF_M - RACK_OUTSIDE_M
+            : null;
+        const firstX = inside ?? outside;
         const blocked = firstX == null;
         if (blocked) {
           for (const e of row.list) away.delete(e.panel);
@@ -786,8 +800,8 @@ function panelGroups(
           model: 'panelboard',
           remote: true,
           firstX,
-          // Inward, away from the lot edge.
-          pitch: -PANELBOARD_PITCH_M,
+          // Inward, away from the lot edge; outside it, away from the lot.
+          pitch: outside == null ? -PANELBOARD_PITCH_M : PANELBOARD_PITCH_M,
         });
         continue;
       }
@@ -862,8 +876,18 @@ export function placePanels(
   acStations: ReadonlySet<string> = new Set(),
   /** The equipment pads (transformers, batteries) a panelboard rack keeps off. */
   pads: readonly Box[] = [],
+  /** The chargers stand in whole rows (`SiteLayoutSettings.wholeRows`). */
+  wholeRows = false,
 ): PanelPlacement[] {
-  return panelGroups(hierarchy, ground, transformers, stations, acStations, pads).flatMap((g) =>
+  return panelGroups(
+    hierarchy,
+    ground,
+    transformers,
+    stations,
+    acStations,
+    pads,
+    wholeRows,
+  ).flatMap((g) =>
     g.flat.map(({ panel, parentId }, i) => ({
       id: panel.id,
       parentId,
@@ -985,9 +1009,18 @@ export function loadLinks(
   acStations: ReadonlySet<string> = new Set(),
   /** The equipment pads (transformers, batteries) the feeders keep outside of. */
   pads: readonly Box[] = [],
+  wholeRows = false,
 ): LoadLinks {
   const out: LoadLinks = { segments: [], labels: [] };
-  const groups = panelGroups(hierarchy, ground, transformers, stations, acStations, pads);
+  const groups = panelGroups(
+    hierarchy,
+    ground,
+    transformers,
+    stations,
+    acStations,
+    pads,
+    wholeRows,
+  );
   for (const g of groups) {
     const links = groupLinks(g, panels, stations);
     out.segments.push(...links.segments);
@@ -1139,7 +1172,7 @@ function feederLinks(
 export type SupplyAsset = { id: string; point: Point } | { id: string; rowZ: number };
 
 /**
- * The battery and solar cable runs (owner decision D8): one run on the
+ * The battery and solar cable runs: one run on the
  * ground from each asset to its connection point (`assetConnections`): the
  * switchboard or panelboard of a load-side connection (NEC 705.12), the
  * service transformer of a supply-side one (705.11). `targets` holds each

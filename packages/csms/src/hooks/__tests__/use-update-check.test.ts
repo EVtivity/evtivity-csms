@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -44,7 +44,7 @@ describe('useUpdateCheck', () => {
   });
 
   afterEach(() => {
-    // The browser never contacts the EVtivity website (security review case 385).
+    // The browser never contacts the EVtivity website.
     expect(browserFetch).not.toHaveBeenCalled();
     vi.unstubAllGlobals();
   });

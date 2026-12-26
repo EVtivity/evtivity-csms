@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { customAlphabet } from 'nanoid';
@@ -82,6 +82,7 @@ export const ID_PREFIXES = {
   depotSystem: 'dms',
   unit: 'unt',
   siteSimulationRun: 'ssr',
+  siteFloorPlan: 'sfp',
 } as const;
 
 export type EntityType = keyof typeof ID_PREFIXES;

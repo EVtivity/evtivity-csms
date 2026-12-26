@@ -1,8 +1,9 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { DEFAULT_DATA_PLAN } from '@evtivity/lib';
 import type { DataPlan } from '@evtivity/lib';
+import type { StationQueue } from './station-queue.js';
 
 export interface SessionState {
   stationId: string;
@@ -23,6 +24,8 @@ export interface SessionState {
   /** When the CSMS last pinged this connection; unset until the first ping. */
   lastPingAt?: Date;
   pendingMessages: Map<string, PendingMessage>;
+  /** The transaction messages the station may still have queued (station-queue.ts); unset without a database. */
+  queue?: StationQueue;
   /** A Local Controller's own connection: station-scoped messages are refused on it. */
   localController?: boolean;
   /** Pinged on the short link watch (a Local Controller and its members): see link-watch.ts. */

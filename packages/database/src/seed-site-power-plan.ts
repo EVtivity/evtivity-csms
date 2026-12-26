@@ -1,8 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The electrical setup of a demo site sized as an engineer would size it
-// (owner decision 2026-11-01: every site has enough power equipment for its
+// (every site has enough power equipment for its
 // connected load), as plain data so the seed and its tests read one plan. No
 // database import.
 //
@@ -65,7 +65,7 @@ export const SWITCHBOARD_MAIN_AMPS = [800, 1000, 1200, 1600, 2000, 2500, 3000, 4
 
 /**
  * AC panelboard sizes of the plan: 225 A or 400 A, 42 spaces, 208Y/120 V
- * three-phase (owner decision 2026-11-01; the NEMA 3R 225 A 42-space
+ * three-phase (the NEMA 3R 225 A 42-space
  * panelboard of the Schneider Electric NQ442L2C data sheet is the 225 A one,
  * https://cdn.shopify.com/s/files/1/0571/5899/2039/files/NQ442L2C_document.pdf).
  */
@@ -83,7 +83,7 @@ const round2 = (v: number): number => Math.round(v * 100) / 100;
 export const GROUP_MAX_KW = computeMaxContinuousKw(4000, V480, 3, NEC_CONTINUOUS_LOAD_PERCENT);
 
 /** The most transformers (groups) a site layout holds. */
-export const MAX_GROUPS = 10;
+export const MAX_GROUPS = 40;
 
 /**
  * The datasheet input of the base seed's DC models that publish one, by
@@ -104,8 +104,8 @@ export const DC_DATASHEET_INPUTS: Readonly<
 
 /**
  * A dual-port AC pedestal's one circuit: 32 A continuous shared by both ports
- * on one 2-pole 40 A branch circuit with power sharing (owner rule
- * 2026-11-01). ChargePoint CT4000 datasheet, General Specifications,
+ * on one 2-pole 40 A branch circuit with power sharing.
+ * ChargePoint CT4000 datasheet, General Specifications,
  * Electrical Input, dual port "Standard Power Share": input current 32 A,
  * "One 40 A branch circuit", "40 A dual pole" breaker; NFPA 70 (NEC) 2023,
  * 625.42(A): with load management the load is the one the system permits.
@@ -386,32 +386,4 @@ function tryGroup(stations: readonly PowerStation[]): PlannedGroup | null {
     // fail-open: a group past the largest main is refused; the caller tries more groups.
     return null;
   }
-}
-
-/**
- * Where each group's transformer stands: on the grass `clearanceM` past the
- * lot's right edge (where a site without stored settings has its default
- * transformer and its DC group, `defaultTransformer`), level with the middle
- * of its group's spots, at least `pitchM` from the one before so the pads and
- * switchboard rows stay apart.
- */
-export function groupTransformerPoints(
-  groups: ReadonlyArray<{ stationIds: readonly string[] }>,
-  spots: ReadonlyMap<string, { x: number; z: number }>,
-  lot: { width: number; depth: number },
-  clearanceM: number,
-  pitchM = 6,
-): Array<{ x: number; z: number }> {
-  const out: Array<{ x: number; z: number }> = [];
-  for (const g of groups) {
-    const zs = g.stationIds.flatMap((id) => {
-      const p = spots.get(id);
-      return p != null ? [p.z] : [];
-    });
-    let z = zs.length > 0 ? zs.reduce((a, b) => a + b, 0) / zs.length : lot.depth / 2;
-    const prev = out[out.length - 1];
-    if (prev != null) z = Math.max(z, prev.z + pitchM);
-    out.push({ x: round2(lot.width + clearanceM), z: Math.round(z * 10) / 10 });
-  }
-  return out;
 }

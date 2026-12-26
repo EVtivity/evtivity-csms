@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
@@ -33,7 +33,9 @@ const {
   mockFailGuestSessionOfFaultedSession,
   mockSessionAudit,
   mockOcpiSessionPush,
+  mockStopRequested,
 } = vi.hoisted(() => ({
+  mockStopRequested: vi.fn().mockResolvedValue(undefined),
   mockFailGuestSessionOfFaultedSession: vi.fn().mockResolvedValue(false),
   mockOcpiSessionPush: vi.fn().mockResolvedValue(undefined),
   mockSessionAudit: vi.fn().mockResolvedValue(undefined),
@@ -72,6 +74,7 @@ vi.mock('@evtivity/database', async () => ({
   writeReservationAudit: mockWriteReservationAudit,
   closeSegmentsAt: mockCloseSegmentsAt,
   faultUnbilledSession: mockFaultUnbilledSession,
+  recordSessionStopRequested: mockStopRequested,
   writeCsmsSessionAudit: mockSessionAudit,
   publishOcpiSessionPush: mockOcpiSessionPush,
   STALE_CLEANUP_IN_TRANSACTION_STATUSES: ['charging'],
@@ -353,7 +356,7 @@ describe('staleSessionCleanupHandler', () => {
     expect(log.info).toHaveBeenCalledWith({ count: 1 }, 'Stale session cleanup complete');
   });
 
-  it('publishes RequestStopTransaction with version to ocpp_commands for an online station', async () => {
+  it('leaves the translation of the stop to the OCPP server (finding F12)', async () => {
     setStaleSessions([
       baseSession({ stationIsOnline: true, ocppProtocol: 'ocpp1.6', transactionId: 'tx-99' }),
     ]);
@@ -362,6 +365,8 @@ describe('staleSessionCleanupHandler', () => {
     const { staleSessionCleanupHandler } = mod;
     await staleSessionCleanupHandler(log);
 
+    // Recorded, so a stop that gets lost is asked for again.
+    expect(mockStopRequested).toHaveBeenCalledWith(mockClient, 'ses_1');
     expect(mockPublish).toHaveBeenCalledTimes(1);
     const [channel, raw] = mockPublish.mock.calls[0] as [string, string];
     expect(channel).toBe('ocpp_commands');
@@ -370,22 +375,12 @@ describe('staleSessionCleanupHandler', () => {
       stationId: 'CS-001',
       action: 'RequestStopTransaction',
       payload: { transactionId: 'tx-99' },
-      version: 'ocpp1.6',
     });
+    // A `version` marks a payload in that version's own form: a 1.6 station
+    // would get RequestStopTransaction, which it does not know.
+    expect(body).not.toHaveProperty('version');
     expect(typeof body.commandId).toBe('string');
     expect((body.commandId as string).length).toBeGreaterThan(0);
-  });
-
-  it('omits the version field when the station has no ocppProtocol', async () => {
-    setStaleSessions([baseSession({ stationIsOnline: true, ocppProtocol: null })]);
-    const log = makeLog();
-
-    const { staleSessionCleanupHandler } = mod;
-    await staleSessionCleanupHandler(log);
-
-    const raw = (mockPublish.mock.calls[0] as [string, string])[1];
-    const body = JSON.parse(raw) as Record<string, unknown>;
-    expect(body).not.toHaveProperty('version');
   });
 
   it('does not abort the loop when the stop publish throws (fail-open)', async () => {

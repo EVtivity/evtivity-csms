@@ -1,6 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { STATION_IDENTITY } from '@evtivity/lib/station-identity';
 import type { FastifyBaseLogger } from 'fastify';
 import { eq, ilike, and, asc, inArray, sql } from 'drizzle-orm';
 import { siteSearchCondition } from '../lib/site-search.js';
@@ -11,8 +12,7 @@ import {
   setStationDisabled,
   isOperatorStation,
   siteInsightsSuppressedSql,
-  moveStationLayout,
-  placeStationOnLayout,
+  markStationMoved,
   setStationUsesUnits,
   stationUnitsFeatureOnInTx,
   stationUnits,
@@ -289,7 +289,7 @@ export async function importSitesCsv(
     }
 
     // A NACS, GB/T or Tesla connector needs its maximum power: it decides AC
-    // or DC, and so the tariffs that price it (owner decision 2026-11-13).
+    // or DC, and so the tariffs that price it.
     if (connectorNeedsMaxPower(row.connectorType) && row.maxPowerKw == null) {
       result.errors.push(
         `Row ${String(i + 1)}: maxPowerKw: ${CONNECTOR_MAX_POWER_REQUIRED_MESSAGE}`,
@@ -503,6 +503,16 @@ export async function importSitesCsv(
           continue;
         }
 
+        // A new station needs a name it can connect under; one that exists keeps its name.
+        if (previous == null && !STATION_IDENTITY.test(stationId)) {
+          for (const entry of stationRows) {
+            result.errors.push(
+              `Row ${String(entry.index + 1)}: stationId "${stationId}": use 1 to 128 letters, digits and * - _ = : + | @ . so the station can connect`,
+            );
+          }
+          continue;
+        }
+
         // A local controller and its members keep their site: remove the
         // station from its controller first (plan 8.2).
         if (
@@ -573,11 +583,10 @@ export async function importSitesCsv(
             // A new station gets its bound config template, like POST /v1/stations
             // (idempotent for one that already has it).
             if (previous == null) await createStationConfigTemplate(tx, station);
-            // A new station takes the first free slot of its site layout; a
-            // moved one leaves the old site's layout for a free slot here.
-            if (previous == null) await placeStationOnLayout(tx, siteId, station.id);
-            else if (previous.siteId !== siteId) await moveStationLayout(tx, station.id, siteId);
-            // The SIM history so far stays with the old site (release review AZ-M2).
+            if (previous != null && previous.siteId !== siteId) {
+              await markStationMoved(tx, station.id);
+            }
+            // The SIM history so far stays with the old site.
             if (previous != null && previous.siteId !== siteId) {
               await handOffStationSimOnSiteMove(
                 station.id,
@@ -619,7 +628,6 @@ export async function importSitesCsv(
               await applyImportedUsesUnits(tx, station, usesUnits);
               await auditImportedStation(tx, actor, null, station);
               await createStationConfigTemplate(tx, station);
-              await placeStationOnLayout(tx, siteId, station.id);
               if (requestedStatus != null) {
                 operatorDisableByUuid.set(station.id, requestedStatus === 'unavailable');
               }

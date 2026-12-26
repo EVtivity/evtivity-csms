@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState, useEffect, useRef } from 'react';
@@ -30,6 +30,7 @@ import {
 } from '@/lib/webauthn';
 import { api, ApiError } from '@/lib/api';
 import { isRateLimited } from '@/lib/error-message';
+import { RecaptchaError } from '@/lib/recaptcha';
 import { useRecaptchaToken } from '@/hooks/use-recaptcha-token';
 import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
 import { MfaChallenge } from '@/components/MfaChallenge';
@@ -47,6 +48,9 @@ const DEV_AUTO_LOGIN = import.meta.env.VITE_CSMS_AUTO_LOGIN;
 type LoginErrorKey =
   | 'auth.invalidCredentials'
   | 'auth.recaptchaFailed'
+  | 'auth.recaptchaUnavailable'
+  | 'errors.networkError'
+  | 'errors.unknown'
   | 'auth.ssoNoEmail'
   | 'auth.ssoAccountDisabled'
   | 'auth.ssoUserNotFound'
@@ -63,7 +67,7 @@ interface SecurityPublic {
   recaptchaSiteKey: string;
   mfaMethods: string[];
   ssoEnabled: boolean;
-  /** Passwordless sign-in with a passkey (Settings > Security > MFA). */
+  /** Passwordless sign-in with a passkey (Settings > Security > Two-Factor Authentication). */
   passkeyLoginEnabled?: boolean;
 }
 
@@ -355,6 +359,9 @@ export function Login(): React.JSX.Element {
       }
       if (isRateLimited(err)) {
         setError('errors.RATE_LIMITED');
+      } else if (err instanceof RecaptchaError) {
+        console.warn('The reCAPTCHA check could not run', err);
+        setError('auth.recaptchaUnavailable');
       } else if (err instanceof ApiError) {
         const body = err.body as { code?: string } | null;
         if (body?.code === 'RECAPTCHA_REQUIRED' || body?.code === 'RECAPTCHA_FAILED') {
@@ -364,10 +371,12 @@ export function Login(): React.JSX.Element {
         } else if (body?.code === 'MFA_POLICY_UNAVAILABLE') {
           setError('errors.MFA_POLICY_UNAVAILABLE');
         } else {
-          setError('auth.invalidCredentials');
+          // Only a refused sign-in speaks of the password, never a failure of the server.
+          setError(err.status >= 500 ? 'errors.unknown' : 'auth.invalidCredentials');
         }
       } else {
-        setError('auth.invalidCredentials');
+        console.warn('The sign-in request failed', err);
+        setError('errors.networkError');
       }
     } finally {
       setLoading(false);

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import crypto from 'node:crypto';
@@ -16,6 +16,7 @@ import { eq } from 'drizzle-orm';
 import type { PubSubClient, Subscription } from '@evtivity/lib';
 import { drainListener, trackListenerWork } from '../lib/listener-drain.js';
 import { getOutboundToken } from '../lib/outbound-token.js';
+import { partnerMayUse } from '../lib/partner-roles.js';
 import { config } from '../lib/config.js';
 import type { OcpiCommandType, OcpiCommandResult, OcpiCommandResultType } from '../types/ocpi.js';
 
@@ -269,13 +270,18 @@ export class OcpiCommandCallbackService {
         .select({
           allowPrivateNetwork: ocpiPartners.allowPrivateNetwork,
           allowRawToken: ocpiPartners.allowRawToken,
+          status: ocpiPartners.status,
+          approvedRoles: ocpiPartners.approvedRoles,
         })
         .from(ocpiPartners)
         .where(eq(ocpiPartners.id, partnerId))
         .limit(1);
+      if (partner == null || !partnerMayUse(partner, 'cpo/commands')) {
+        logger.warn({ partnerId }, 'The partner may not be sent command results now');
+        return;
+      }
       // A partner with the raw token flag gets the token without Base64.
-      const encoded =
-        partner?.allowRawToken === true ? token : Buffer.from(token).toString('base64');
+      const encoded = partner.allowRawToken ? token : Buffer.from(token).toString('base64');
       headers['Authorization'] = `Token ${encoded}`;
 
       // Cap the partner callback at 30s, so a slow partner cannot hold the
@@ -291,7 +297,7 @@ export class OcpiCommandCallbackService {
           headers,
           body: JSON.stringify(commandResult),
           signal: controller.signal,
-          allowPrivateNetworks: partner?.allowPrivateNetwork ?? false,
+          allowPrivateNetworks: partner.allowPrivateNetwork,
         });
       } finally {
         clearTimeout(timer);

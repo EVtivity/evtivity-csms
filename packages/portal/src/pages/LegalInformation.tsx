@@ -1,6 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { AnalyticsChoiceLink } from '@/components/AnalyticsConsent';
 import { useTranslation } from 'react-i18next';
 import { toUiLanguage } from '@evtivity/lib/languages';
 import { Badge } from '@/components/ui/badge';
@@ -79,6 +80,7 @@ export function LegalInformation(): React.JSX.Element {
           ),
         )
       )}
+      <AnalyticsChoiceLink />
     </div>
   );
 }

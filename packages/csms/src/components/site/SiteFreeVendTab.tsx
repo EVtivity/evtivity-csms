@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -12,6 +12,7 @@ import { api } from '@/lib/api';
 import { useHasAllSiteAccess, useHasPermission } from '@/lib/auth';
 import { SaveError } from '@/components/ui/field-error';
 import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
+import { FreeVendPushResult } from '@/components/site/FreeVendPushResult';
 import { InfoNote } from '@/components/ui/info-note';
 
 interface Site {
@@ -54,6 +55,7 @@ export function SiteFreeVendTab({ site, siteId }: SiteFreeVendTabProps): React.J
     onSuccess: () => {
       setConfirmOpen(false);
       void queryClient.invalidateQueries({ queryKey: ['sites'] });
+      void queryClient.invalidateQueries({ queryKey: ['config-template-pushes', 'free-vend'] });
     },
   });
 
@@ -77,6 +79,23 @@ export function SiteFreeVendTab({ site, siteId }: SiteFreeVendTabProps): React.J
             setConfirmOpen(true);
           }}
           disabled={!canWrite || feeBlocksEnable || freeVendMutation.isPending}
+        />
+        <FreeVendPushResult
+          enabled={site.freeVendEnabled}
+          templates={[
+            {
+              id: site.freeVendEnabled
+                ? site.freeVendTemplateId21
+                : site.freeVendRestoreTemplateId21,
+              version: '2.x',
+            },
+            {
+              id: site.freeVendEnabled
+                ? site.freeVendTemplateId16
+                : site.freeVendRestoreTemplateId16,
+              version: '1.6',
+            },
+          ]}
         />
         {freeVendMutation.isError && !confirmOpen && (
           <SaveError error={freeVendMutation.error} className="mt-3" />

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -13,6 +13,7 @@ import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { SaveError } from '@/components/ui/field-error';
 import { api } from '@/lib/api';
 import { useHasCompanyWidePermission } from '@/lib/auth';
 import { formatDateTime } from '@/lib/timezone';
@@ -57,6 +58,7 @@ export function PricingGroupDetailsTab({
   });
 
   const deleteMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: () => api.delete<undefined>(`/v1/pricing-groups/${group.id}`),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['pricing-groups'] });
@@ -68,6 +70,7 @@ export function PricingGroupDetailsTab({
     setName(group.name);
     setDescription(group.description ?? '');
     setHasSubmitted(false);
+    updateMutation.reset();
     setEditing(true);
   }
 
@@ -134,6 +137,7 @@ export function PricingGroupDetailsTab({
                 }}
               />
             </FormField>
+            {updateMutation.isError && <SaveError error={updateMutation.error} />}
             <div className="flex justify-end gap-2">
               <CancelButton
                 onClick={() => {
@@ -148,10 +152,10 @@ export function PricingGroupDetailsTab({
           <DescriptionList layout="grid">
             <DescriptionItem label={t('common.name')}>{group.name}</DescriptionItem>
             <DescriptionItem label={t('common.description')}>
-              {group.description ?? 'n/a'}
+              {group.description ?? '-'}
             </DescriptionItem>
             <DescriptionItem label={t('common.default')} valueClassName="font-normal">
-              {group.isDefault ? <Badge variant="default">{t('common.default')}</Badge> : 'n/a'}
+              {group.isDefault ? <Badge variant="default">{t('common.default')}</Badge> : '-'}
             </DescriptionItem>
             <DescriptionItem label={t('common.created')}>
               {formatDateTime(group.createdAt, timezone)}

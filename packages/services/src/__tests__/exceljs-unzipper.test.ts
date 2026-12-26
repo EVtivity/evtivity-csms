@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // exceljs 4.4.0 pins unzipper ^0.10, which carries the Zip Slip advisory GHSA-2756-j7rr-9464.

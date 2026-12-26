@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
@@ -305,6 +305,8 @@ export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   getDriverNeighbors: N,
   getDriverPricingGroup: R,
   getDriverVehicle: R,
+  // Only the delete question of the dashboard asks it.
+  getDriverVehicleUsage: N,
   inviteDriverToPortal: N,
   listDriverPncContracts: N,
   listDriverReservations: R,
@@ -316,9 +318,10 @@ export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   // The driver's picture: setting or removing it is an operator decision only.
   removeDriverPricingGroup: N,
   revokePncContract: N,
-  // The invoice template choice stays a person's decision in the CSMS (security case 605).
+  // The invoice template choice stays a person's decision in the CSMS (security case 605), and so
+  // does bringing back the RFID cards revoked with the driver.
   updateDriver: {
-    ...write({ omit: ['email', 'phone', 'invoiceTemplateId'] }),
+    ...write({ omit: ['email', 'phone', 'invoiceTemplateId', 'reactivateTokenIds'] }),
     redactedFields: ['seed'],
   },
   updateDriverBillingAddress: N,
@@ -409,6 +412,7 @@ export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   listFleetSessions: R,
   getFleetSession: R,
   exportFleetSessions: N,
+  exportSessions: N,
   listFleetStations: R,
   listFleetVehicles: R,
   listFleets: R,
@@ -430,6 +434,7 @@ export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   getAppleAppSiteAssociation: N,
   // Invoices
   createAggregatedInvoice: N,
+  previewAggregatedInvoice: N,
   createCreditNote: N,
   createSessionInvoice: N,
   downloadInvoice: N,
@@ -454,6 +459,7 @@ export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   getReceivedPayment: R,
   getReceivedPaymentNeighbors: N,
   listInvoicePayments: R,
+  listInvoiceRefunds: R,
   listReceivedPayments: R,
   recordReceivedPayment: N,
   recordReceivedPaymentRefund: N,
@@ -525,9 +531,14 @@ export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   setLocalControllerStationCertificateOrganization: N,
   retryLocalControllerHeldMessages: N,
   updateLocalControllerFirmware: N,
+  createLocalControllerSetupCode: N,
+  revokeLocalControllerSetupCode: N,
+  redeemLocalControllerSetupCode: N,
   getLocalControllerCa: N,
   generateLocalControllerCa: N,
   uploadLocalControllerCa: N,
+  getLocalControllerCsmsRootCa: N,
+  setLocalControllerCsmsRootCa: N,
   updateTransformer: N,
   deleteTransformer: N,
   listEnergyAssets: R,
@@ -605,6 +616,12 @@ export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   createOcpiCreditCdr: N,
   reissueOcpiCdr: N,
   retryOcpiCdrPush: N,
+  // Money owed to or by a partner: a person decides.
+  settleOcpiCreditCdr: N,
+  resolveHeldOcpiCredits: N,
+  getOcpiDriverCharges: N,
+  listHeldOcpiCredits: R,
+  listOcpiSessionsWithoutCost: R,
   createOcpiPartner: N,
   createOcpiTariffMapping: N,
   deleteOcpiPartner: N,
@@ -749,6 +766,7 @@ export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   refundSessionPayment: N,
   registerStripePaymentMethodDomain: N,
   retryPaymentCapture: N,
+  settlePaymentRequest: N,
   runReconciliation: N,
   setDefaultDriverPaymentMethod: N,
   startAdHocPayment: N,
@@ -857,6 +875,7 @@ export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   portalRegister: N,
   portalResendMfa: N,
   portalResendVerification: N,
+  portalCorrectUnverifiedEmail: N,
   portalResetPassword: N,
   portalVerifyEmail: N,
   portalVerifyMfa: N,
@@ -866,6 +885,7 @@ export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   portalCreateReservation: N,
   portalGetChargerEvse: N,
   portalGetChargerPricing: N,
+  portalGetReservationQuote: N,
   portalGetLocationDetail: N,
   portalGetLocationImageDownloadUrl: N,
   portalGetLocationImages: N,
@@ -920,11 +940,13 @@ export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   portalStreamEvents: N,
   // Portal Guest
   guestCheckConnectorStatus: N,
+  portalGuestChangeReceiptEmail: N,
   portalGuestContinuePayment: N,
   portalGuestGetChargerConfig: N,
   portalGuestGetEnergyHistory: N,
   portalGuestGetPowerHistory: N,
   portalGuestGetSessionStatus: N,
+  portalGuestGetStartResult: N,
   portalGuestStartCharging: N,
   portalGuestStopCharging: N,
   portalGuestValidateQrCode: N,
@@ -1040,6 +1062,8 @@ export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   assignSessionVehicle: N,
   // Turns Autocharge on for a vehicle (station security): operator only.
   claimSessionVehicleId: N,
+  // Says that a person looked at the billing: never through the assistant.
+  checkSessionBilling: N,
   // Ends an offline station's session with its normal billing, as the
   // station's stop would: proposed, runs only after the user confirms.
   endSession: W,
@@ -1118,6 +1142,12 @@ export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   getSiteFilterOptions: R,
   // seed: the DiceBear seed of the session driver's avatar; the redactor drops the whole avatar.
   getSiteLayout: { ...R, redactedFields: ['seed'] },
+  // The layout design is the designer's own document, drawn and saved in the browser.
+  confirmSiteFloorPlanUpload: N,
+  getSiteFloorPlanDownloadUrl: N,
+  getSiteFloorPlanUploadUrl: N,
+  getSiteLayoutDesign: N,
+  saveSiteLayoutDesign: N,
   // seed: the DiceBear seed of a replayed session driver's avatar; the redactor drops the whole avatar.
   getSiteLayoutReplay: { ...R, redactedFields: ['seed'] },
   getSiteMeterValues: R,
@@ -1140,6 +1170,8 @@ export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   lookupStations: N,
   // Writes billing data (session electricity cost, so profit): operator only.
   recalculateSiteElectricityCost: N,
+  countSiteStoredElectricityCosts: N,
+  replaceSiteElectricityCosts: N,
   removeSitePricingGroup: N,
   toggleSiteFreeVend: N,
   // AI budget and insight switches are AI settings, 'never' elsewhere. A data
@@ -1149,7 +1181,6 @@ export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   }),
   updateSiteCarbonRegion: W,
   updateSiteElectricityRate: W,
-  updateSiteLayout: W,
   // Smart Charging
   clearChargingProfileTemplate: W,
   createChargingProfileTemplate: W,
@@ -1215,12 +1246,16 @@ export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   deleteStationMonitoringRule: W,
   disableStationWebPayments: N,
   enableStationWebPayments: N,
+  // Dynamic QR codes of a site: payment setup, like the station routes above.
+  changeSiteWebPayments: N,
+  listSiteWebPayments: N,
   getConfigTemplateNeighbors: N,
   getFirmwareCampaignNeighbors: N,
   getSmartChargingTemplateNeighbors: N,
   getStation: supportRead({ id: 'case.stationId' }),
   getStationCompositeSchedule: W,
   getStationEnergyHistory: R,
+  listStationFaults: R,
   getStationImageDownloadUrl: N,
   getStationImageUploadUrl: N,
   getStationMeterValues: R,
@@ -1273,6 +1308,8 @@ export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   setStationCredentials: N,
   stopActiveEvseSession: W,
   unblockStation: W,
+  blockStation: W,
+  deleteUnusedStation: W,
   // A data plan change pushes station configuration variables, which are 'never'.
   // A site move or a connector type change can still change the effective plan or
   // the AC/DC kind and push the plan's values: accepted, the confirmed tool call
@@ -1285,7 +1322,8 @@ export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   updateStationEvse: W,
   updateStationImage: W,
   // Support Cases
-  addSupportCaseMessage: W,
+  // The model attaches no files and repeats no message.
+  addSupportCaseMessage: write({ omit: ['sendId', 'attachments'] }),
   confirmSupportCaseAttachment: N,
   createSupportCase: W,
   deleteSupportCaseAttachment: N,
@@ -1293,6 +1331,7 @@ export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   getSupportCase: supportRead({ id: 'case.id' }),
   getSupportCaseAttachmentDownloadUrl: N,
   getSupportCaseAttachmentUploadUrl: N,
+  getSupportCaseDraftUploadUrl: N,
   getSupportCaseNeighbors: N,
   getUnassignedSupportCaseCount: R,
   getUnreadSupportCaseCount: R,
@@ -1306,6 +1345,8 @@ export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   // A prepaid balance is stored value that pays for charging, a fleet card's
   // monthly limit, usage limits and charge scope decide how much and where it
   // may charge, and a card's fleet decides whose account its sessions charge.
+  // Money onto an RFID card: a person does that.
+  addTokenPrepaidMoney: N,
   createToken: write({ omit: ['prepaidBalanceCents', ...FLEET_CARD_AI_OMIT] }),
   deleteToken: W,
   exportTokens: N,
@@ -1358,8 +1399,10 @@ export const AI_TOOL_POLICY: Readonly<Record<string, ToolPolicy>> = {
   resendUserInvite: N,
   resetPassword: N,
   resetUserDashboardLayout: N,
+  resetDriverMfa: N,
   resetUserMfa: N,
   resetUserPassword: N,
+  unlockUser: N,
   setupMfa: N,
   updateCurrentUser: N,
   startPhoneVerification: N,
@@ -1590,6 +1633,7 @@ export const AI_MCP_EXPOSURE: Readonly<Record<string, boolean>> = {
   // Received Payments
   getReceivedPayment: false,
   listInvoicePayments: false,
+  listInvoiceRefunds: false,
   listReceivedPayments: false,
   // Load Management
   assignStationCircuit: false,
@@ -1659,6 +1703,8 @@ export const AI_MCP_EXPOSURE: Readonly<Record<string, boolean>> = {
   getOcpiLocation: true,
   getOcpiPartner: true,
   getOcpiTariffMapping: true,
+  listHeldOcpiCredits: true,
+  listOcpiSessionsWithoutCost: true,
   listOcpiCdrs: true,
   listOcpiLocations: true,
   listOcpiPartners: true,
@@ -1795,7 +1841,6 @@ export const AI_MCP_EXPOSURE: Readonly<Record<string, boolean>> = {
   updateSite: false,
   updateSiteCarbonRegion: false,
   updateSiteElectricityRate: false,
-  updateSiteLayout: false,
   // Smart Charging
   clearChargingProfileTemplate: false,
   createChargingProfileTemplate: false,
@@ -1841,6 +1886,7 @@ export const AI_MCP_EXPOSURE: Readonly<Record<string, boolean>> = {
   listStationEvChargingSchedules: true,
   listStationEventAlerts: true,
   listStationEvents: true,
+  listStationFaults: true,
   listStationImages: true,
   listStationMeterValues: true,
   listStationMonitoringRules: true,
@@ -1867,6 +1913,8 @@ export const AI_MCP_EXPOSURE: Readonly<Record<string, boolean>> = {
   setMainStationImage: false,
   stopActiveEvseSession: false,
   unblockStation: false,
+  blockStation: false,
+  deleteUnusedStation: false,
   updateStation: false,
   updateStationEvse: false,
   updateStationImage: false,

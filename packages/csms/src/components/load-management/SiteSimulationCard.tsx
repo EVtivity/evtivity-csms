@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -132,6 +132,7 @@ export function SiteSimulationCard({ siteId }: { siteId: string }): React.JSX.El
     onSuccess: refresh,
   });
   const stop = useMutation({
+    meta: { errorToast: true },
     mutationFn: () => api.post(`/v1/sites/${siteId}/simulation/stop`, {}),
     onSuccess: () => {
       setConfirmStop(false);
@@ -227,8 +228,11 @@ export function SiteSimulationCard({ siteId }: { siteId: string }): React.JSX.El
                       })
                 }
                 error={
-                  submitted && error != null
-                    ? t('loadManagement.simulation.carsRange', { evses: max })
+                  // Without a car to charge, the reason above or at the driver says why.
+                  submitted && error != null && max > 0
+                    ? max === 1
+                      ? t('loadManagement.simulation.carsRangeOne')
+                      : t('loadManagement.simulation.carsRange', { evses: max })
                     : undefined
                 }
               >

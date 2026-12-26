@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { ListPageHeader } from '@/components/ui/list-page-header';
@@ -73,6 +73,7 @@ export function ConfigTemplates({ embedded }: { embedded?: boolean } = {}): Reac
   });
 
   const deleteMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: (id: string) => api.delete(`/v1/config-templates/${id}`),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['config-templates'] });
@@ -152,7 +153,7 @@ export function ConfigTemplates({ embedded }: { embedded?: boolean } = {}): Reac
                           {template.name}
                         </TableCell>
                         <TableCell className="text-xs whitespace-normal wrap-break-word max-w-md">
-                          {template.description ?? 'n/a'}
+                          {template.description ?? '-'}
                         </TableCell>
                         <TableCell className="text-xs">
                           {Array.isArray(template.variables) ? template.variables.length : 0}

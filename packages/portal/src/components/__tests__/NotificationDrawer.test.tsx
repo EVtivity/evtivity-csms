@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -23,6 +23,7 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 
+import { MemoryRouter } from 'react-router';
 import { NotificationDrawer } from '../NotificationDrawer';
 
 /** The list page size the test DOM reads: the default 10. */
@@ -33,7 +34,11 @@ function createWrapper() {
     defaultOptions: { queries: { retry: false } },
   });
   return function Wrapper({ children }: { children: React.ReactNode }) {
-    return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
+    return (
+      <MemoryRouter>
+        <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+      </MemoryRouter>
+    );
   };
 }
 
@@ -90,5 +95,44 @@ describe('NotificationDrawer', () => {
         `/v1/portal/notifications?page=2&limit=${String(NOTIFICATIONS_PAGE_SIZE)}`,
       );
     });
+  });
+
+  it('shows what a notice says, and opens the reservation it is about', async () => {
+    getMock.mockResolvedValue({
+      data: [
+        {
+          id: 1,
+          channel: 'push',
+          subject: 'Reservation created',
+          body: 'CS-1 is reserved for you until 18:00.',
+          reservationId: 'rsv_1',
+          eventType: 'reservation.Created',
+          createdAt: new Date().toISOString(),
+        },
+      ],
+      total: 1,
+    });
+    render(<NotificationDrawer open={true} onClose={() => {}} />, { wrapper: createWrapper() });
+    expect(await screen.findByText('CS-1 is reserved for you until 18:00.')).toBeTruthy();
+    const link = screen.getByRole('link', { name: 'notifications.openReservation' });
+    expect(link.getAttribute('href')).toBe('/reservations/rsv_1');
+  });
+
+  it.each([
+    [{ sessionId: 'ses_1' }, 'openSession', '/sessions/ses_1'],
+    [{ supportCaseId: 'cas_1' }, 'openSupportCase', '/support/cas_1'],
+    [{ invoiceId: 'inv_1' }, 'openInvoice', '/account/invoices/inv_1'],
+    [{ stationId: 'CS 1/A?' }, 'openCharger', '/start/CS%201%2FA%3F'],
+    [{ eventType: 'fleet.InvitationExistingDriver' }, 'openInvitations', '/fleet-invitations'],
+  ])('opens what a notice is about (%o)', async (fields, label, href) => {
+    getMock.mockResolvedValue({
+      data: [
+        { id: 1, channel: 'push', subject: 'S', createdAt: new Date().toISOString(), ...fields },
+      ],
+      total: 1,
+    });
+    render(<NotificationDrawer open={true} onClose={() => {}} />, { wrapper: createWrapper() });
+    const link = await screen.findByRole('link', { name: `notifications.${label}` });
+    expect(link.getAttribute('href')).toBe(href);
   });
 });

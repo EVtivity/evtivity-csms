@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -11,7 +11,8 @@ import { CreateButton } from '@/components/create-button';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { Card, CardContent } from '@/components/ui/card';
-import { api, getApiErrorFieldDetails } from '@/lib/api';
+import { useFormErrors } from '@/hooks/use-form-errors';
+import { api } from '@/lib/api';
 import { useCreatedToast } from '@/components/saved-message';
 import { OCPP_ID_TOKEN_TYPES } from '@evtivity/lib/id-token-types';
 import { SaveError } from '@/components/ui/field-error';
@@ -56,12 +57,17 @@ export function DriverTokenCreate(): React.JSX.Element {
     return errors;
   }
 
-  const errors = { ...getValidationErrors(), ...getApiErrorFieldDetails(createMutation.error) };
+  const clientErrors = getValidationErrors();
+  const { errors, saveError } = useFormErrors(createMutation, clientErrors, {
+    idToken,
+    tokenType,
+    label,
+  });
 
   function handleSubmit(e: React.SyntheticEvent): void {
     e.preventDefault();
     setHasSubmitted(true);
-    if (Object.keys(errors).length > 0) return;
+    if (Object.keys(clientErrors).length > 0) return;
     createMutation.mutate({
       idToken,
       tokenType,
@@ -87,7 +93,12 @@ export function DriverTokenCreate(): React.JSX.Element {
                 }}
               />
             </FormField>
-            <FormField id="label" label={t('tokens.label')} as="custom">
+            <FormField
+              id="label"
+              label={t('tokens.label')}
+              as="custom"
+              error={hasSubmitted && errors.label}
+            >
               <Input
                 id="label"
                 value={label}
@@ -98,7 +109,11 @@ export function DriverTokenCreate(): React.JSX.Element {
               />
               <p className="text-sm text-muted-foreground">{t('tokens.labelHint')}</p>
             </FormField>
-            <FormField id="tokenType" label={t('tokens.type')}>
+            <FormField
+              id="tokenType"
+              label={t('tokens.type')}
+              error={hasSubmitted && errors.tokenType}
+            >
               <Select
                 id="tokenType"
                 value={tokenType}
@@ -113,7 +128,7 @@ export function DriverTokenCreate(): React.JSX.Element {
                 ))}
               </Select>
             </FormField>
-            {createMutation.isError && <SaveError error={createMutation.error} />}
+            {createMutation.isError && <SaveError error={saveError} />}
             <div className="flex justify-end gap-2">
               <CancelButton
                 onClick={() => {

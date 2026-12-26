@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The CSV, XLSX and PDF output of the sessions, utilization, sustainability,
@@ -707,6 +707,14 @@ describe('station health report', () => {
       uptime_pct: '100',
       total_down_minutes: '0',
     },
+    // Never reported a status: no uptime, and no part in the average.
+    {
+      station_name: 'CS-3',
+      site_name: '',
+      port_count: '1',
+      uptime_pct: null,
+      total_down_minutes: '0',
+    },
   ];
   const incidents = [
     {
@@ -734,6 +742,7 @@ describe('station health report', () => {
     const rows = csv(data);
     expect(rows[1]).toEqual(['CS-1', 'Depot', '2', '97.46', '120']);
     expect(rows[2]).toEqual(['CS-2', '', '1', '100', '0']);
+    expect(rows[3]).toEqual(['CS-3', '', '1', 'n/a', '0']);
     expect(rows.find((r) => r[0] === 'CS-1' && r.length === 2)).toEqual(['CS-1', '4']);
     expect(rows.find((r) => r[2] === 'faulted')).toEqual([
       'CS-1',
@@ -815,10 +824,10 @@ describe('station health report', () => {
     ]);
   });
 
-  it('builds the PDF with the average uptime, 100 without stations', async () => {
+  it('builds the PDF with the average uptime, none without stations', async () => {
     const pl = reportLocale('en', 'pdf');
     await generateStationHealthReport({}, 'pdf', 'en', null);
-    expect(h.pdfs[0]!.summary[0]![1]).toBe(pl.percent(100));
+    expect(h.pdfs[0]!.summary[0]![1]).toBe('n/a');
     expect(h.pdfs[0]!.tables).toHaveLength(2);
 
     h.fake.queue('execute:uptime_pct', uptime);
@@ -826,7 +835,7 @@ describe('station health report', () => {
     await generateStationHealthReport({}, 'pdf', 'en', []);
     expect(h.pdfs[1]!.summary).toEqual([
       [pl.summary(pl.labels.stationHealth.summary.averageUptime), pl.percent(98.73)],
-      [pl.summary(pl.labels.stationHealth.summary.stationsReported), pl.number(2)],
+      [pl.summary(pl.labels.stationHealth.summary.stationsReported), pl.number(3)],
     ]);
     expect(h.pdfs[1]!.tables).toHaveLength(3);
   });

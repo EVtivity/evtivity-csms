@@ -1,24 +1,36 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import type { CsTestCase, StepResult } from '../../../../cs-types.js';
+import type { CsTestCase, CsTestContext, StepResult } from '../../../../cs-types.js';
 import { waitForChargingState } from '../../../../cs-test-helpers.js';
 
 const MASTERPASS_GROUP = { idToken: 'MASTERPASS-GROUP-001', type: 'Central' };
 
-function masterPassHandler() {
-  return async (action: string): Promise<Record<string, unknown>> => {
+/**
+ * Starts a transaction with a normal token. From then on the CSMS answers with the master pass
+ * group: a token of that group may not start a transaction.
+ */
+async function chargeBeforeMasterPass(ctx: CsTestContext): Promise<void> {
+  let charging = false;
+  ctx.server.setMessageHandler(async (action) => {
     if (action === 'BootNotification')
       return { currentTime: new Date().toISOString(), interval: 300, status: 'Accepted' };
-    if (action === 'StatusNotification') return {};
     if (action === 'Heartbeat') return { currentTime: new Date().toISOString() };
-    if (action === 'NotifyEvent') return {};
-    if (action === 'Authorize')
-      return { idTokenInfo: { status: 'Accepted', groupIdToken: MASTERPASS_GROUP } };
-    if (action === 'TransactionEvent')
-      return { idTokenInfo: { status: 'Accepted', groupIdToken: MASTERPASS_GROUP } };
+    if (action === 'Authorize' || action === 'TransactionEvent')
+      return {
+        idTokenInfo: {
+          status: 'Accepted',
+          ...(charging ? { groupIdToken: MASTERPASS_GROUP } : {}),
+        },
+      };
     return {};
-  };
+  });
+  ctx.station.setConfigValue('AuthCtrlr.MasterPassGroupId', 'MASTERPASS-GROUP-001');
+  await ctx.station.plugIn(1);
+  await ctx.station.startCharging(1, 'OCTT-TOKEN-001');
+  await waitForChargingState(ctx.server, 'Charging', 10_000);
+  charging = true;
+  ctx.server.clearBuffer();
 }
 
 /**
@@ -41,15 +53,7 @@ export const TC_C_47_CS: CsTestCase = {
   execute: async (ctx) => {
     const steps: StepResult[] = [];
 
-    ctx.server.setMessageHandler(masterPassHandler());
-
-    // Setup: configure MasterPassGroupId
-    ctx.station.setConfigValue('AuthCtrlr.MasterPassGroupId', 'MASTERPASS-GROUP-001');
-
-    // Before: EnergyTransferStarted
-    await ctx.station.plugIn(1);
-    await ctx.station.startCharging(1, 'OCTT-TOKEN-001');
-    await waitForChargingState(ctx.server, 'Charging', 10_000);
+    await chargeBeforeMasterPass(ctx);
 
     // Manual Action: Present masterpass idToken
     await ctx.station.authorize(1, 'MASTERPASS-TOKEN-001');
@@ -113,15 +117,7 @@ export const TC_C_48_CS: CsTestCase = {
   execute: async (ctx) => {
     const steps: StepResult[] = [];
 
-    ctx.server.setMessageHandler(masterPassHandler());
-
-    // Setup: configure MasterPassGroupId
-    ctx.station.setConfigValue('AuthCtrlr.MasterPassGroupId', 'MASTERPASS-GROUP-001');
-
-    // Before: EnergyTransferStarted
-    await ctx.station.plugIn(1);
-    await ctx.station.startCharging(1, 'OCTT-TOKEN-001');
-    await waitForChargingState(ctx.server, 'Charging', 10_000);
+    await chargeBeforeMasterPass(ctx);
 
     // Manual Action: Present masterpass idToken
     await ctx.station.authorize(1, 'MASTERPASS-TOKEN-002');
@@ -181,15 +177,7 @@ export const TC_C_49_CS: CsTestCase = {
   execute: async (ctx) => {
     const steps: StepResult[] = [];
 
-    ctx.server.setMessageHandler(masterPassHandler());
-
-    // Setup: configure MasterPassGroupId
-    ctx.station.setConfigValue('AuthCtrlr.MasterPassGroupId', 'MASTERPASS-GROUP-001');
-
-    // Before: EnergyTransferStarted
-    await ctx.station.plugIn(1);
-    await ctx.station.startCharging(1, 'OCTT-TOKEN-001');
-    await waitForChargingState(ctx.server, 'Charging', 10_000);
+    await chargeBeforeMasterPass(ctx);
 
     // Manual Action: Present masterpass idToken
     await ctx.station.authorize(1, 'MASTERPASS-TOKEN-003');

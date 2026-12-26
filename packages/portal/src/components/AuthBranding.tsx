@@ -1,6 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { AnalyticsChoiceLink } from '@/components/AnalyticsConsent';
 import { useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
@@ -44,10 +45,6 @@ function setMetaTag(attr: string, key: string, content: string): void {
 
 function setFavicon(href: string): void {
   let link = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
-  if (href === '') {
-    link?.remove();
-    return;
-  }
   if (link == null) {
     link = document.createElement('link');
     link.rel = 'icon';
@@ -119,7 +116,9 @@ export function useAuthBranding(): {
     if (branding == null) return;
     const name = companyName ?? 'EVtivity';
     document.title = name;
-    setFavicon(branding.favicon ?? '');
+    setFavicon(
+      branding.favicon != null && branding.favicon !== '' ? branding.favicon : '/evtivity-logo.svg',
+    );
     setMetaTag('name', 'description', branding.metaDescription ?? '');
     setMetaTag('name', 'keywords', branding.metaKeywords ?? '');
     setMetaTag('property', 'og:title', name);
@@ -207,6 +206,7 @@ export function AuthFooter({
             {t('authFooter.termsOfService')}
           </Link>
         </p>
+        <AnalyticsChoiceLink />
         <p>{t('authFooter.allRightsReserved', { year: String(year), name })}</p>
         <p>v{APP_VERSION}</p>
         {recaptchaEnabled === true && (

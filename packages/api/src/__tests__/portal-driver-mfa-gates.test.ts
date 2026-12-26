@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
@@ -187,15 +187,17 @@ vi.mock('@evtivity/lib', () => ({
   matchTotpStep: vi.fn().mockReturnValue(1),
 }));
 
+vi.mock('../services/session-renewal.service.js', () => ({
+  renewableTokenOwner: vi.fn().mockResolvedValue(null),
+  renewSession: vi.fn().mockResolvedValue({ status: 'refused' }),
+}));
 vi.mock('../services/refresh-token.service.js', () => ({
   createRefreshToken: vi
     .fn()
     .mockResolvedValue({ rawToken: 'new-refresh-token', expiresAt: new Date() }),
-  validateAndRotateRefreshToken: vi.fn().mockResolvedValue(null),
   revokeRefreshToken: vi.fn().mockResolvedValue(undefined),
   endDriverSessions: vi.fn().mockResolvedValue(undefined),
   bumpDriverSessionVersion: vi.fn().mockResolvedValue(1),
-  sessionRefreshTokenDriverId: vi.fn().mockResolvedValue(null),
 }));
 
 vi.mock('../lib/auth-audit.js', () => ({ recordAuthAudit: vi.fn(async () => undefined) }));
@@ -241,11 +243,8 @@ import { recordAuthAudit } from '../lib/auth-audit.js';
 import { verifyMfaChallenge } from '@evtivity/lib';
 import { getMfaConfig } from '@evtivity/database';
 import { countRecoveryCodes } from '../services/mfa-factor.service.js';
-import {
-  validateAndRotateRefreshToken,
-  revokeRefreshToken,
-  sessionRefreshTokenDriverId,
-} from '../services/refresh-token.service.js';
+import { revokeRefreshToken } from '../services/refresh-token.service.js';
+import { renewableTokenOwner, renewSession } from '../services/session-renewal.service.js';
 import { registerAuth } from '../plugins/auth.js';
 import { portalAuthRoutes } from '../routes/portal/auth.js';
 
@@ -518,7 +517,7 @@ describe('Portal driver MFA gates', () => {
 
     it('revokes the refresh token of a driver without a factor once drivers must have MFA', async () => {
       vi.mocked(getMfaConfig).mockResolvedValue({ ...ALL_ON, requireDrivers: true });
-      vi.mocked(sessionRefreshTokenDriverId).mockResolvedValue(DRIVER_ID);
+      vi.mocked(renewableTokenOwner).mockResolvedValue(DRIVER_ID);
       setupDbResults([holder()]);
       const res = await app.inject({
         method: 'POST',
@@ -531,13 +530,17 @@ describe('Portal driver MFA gates', () => {
       expect(revokeRefreshToken).toHaveBeenCalledWith('raw-refresh', {
         driverId: expect.any(String),
       });
-      expect(validateAndRotateRefreshToken).not.toHaveBeenCalled();
-      expect(sessionRefreshTokenDriverId).toHaveBeenCalledWith('raw-refresh', 'device-123');
+      expect(renewSession).not.toHaveBeenCalled();
+      expect(renewableTokenOwner).toHaveBeenCalledWith({
+        rawToken: 'raw-refresh',
+        realm: 'driver',
+        deviceId: 'device-123',
+      });
     });
 
     it('keeps the refresh token and answers 503 when the MFA settings cannot be read', async () => {
       reading.fallback = true;
-      vi.mocked(sessionRefreshTokenDriverId).mockResolvedValue(DRIVER_ID);
+      vi.mocked(renewableTokenOwner).mockResolvedValue(DRIVER_ID);
       setupDbResults([holder()]);
       const res = await app.inject({
         method: 'POST',
@@ -552,12 +555,13 @@ describe('Portal driver MFA gates', () => {
 
     it('renews a driver with a factor while drivers must have MFA', async () => {
       vi.mocked(getMfaConfig).mockResolvedValue({ ...ALL_ON, requireDrivers: true });
-      vi.mocked(sessionRefreshTokenDriverId).mockResolvedValue(DRIVER_ID);
-      vi.mocked(validateAndRotateRefreshToken).mockResolvedValue({
-        userId: null,
-        driverId: DRIVER_ID,
-        tokenId: 1,
+      vi.mocked(renewableTokenOwner).mockResolvedValue(DRIVER_ID);
+      vi.mocked(renewSession).mockResolvedValue({
+        status: 'renewed',
+        accountId: DRIVER_ID,
+        sessionVersion: 0,
         client: null,
+        refreshToken: 'renewed-refresh',
       });
       setupDbResults(
         [holder({ mfaEnabled: true, mfaMethod: 'totp' })],

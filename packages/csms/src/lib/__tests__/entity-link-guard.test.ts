@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect } from 'vitest';
@@ -7,7 +7,7 @@ import routeAccessSource from '../../navigation/route-access.ts?raw';
 
 /**
  * A link to a CSMS page renders as a link only when the viewer may open the
- * page (owner report 2026-12-12: the Finance Manager saw station links that
+ * page (the Finance Manager once saw station links that
  * ended on "Station not found"). Every link to a page of `ROUTE_ACCESS` goes
  * through `EntityLink` (`components/entity-link.tsx`), which checks the same
  * rules as the page guard. This scans every CSMS source file and fails on a

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -96,7 +96,7 @@ function sessionRow(overrides: Record<string, unknown> = {}): ChargingSessionRow
 const STATION = { id: 'sta_000000000001', stationId: 'CS-0001', siteId: 'sit_000000000001' };
 const SITE = { id: 'sit_000000000001', name: 'Main Street' };
 const EVSE = { id: 'evs_aaaaaaaaaaaa', evseId: 2 };
-const CONNECTOR = { connectorId: 3, connectorType: 'CCS2' };
+const CONNECTOR = { connectorId: 3, connectorType: 'CCS2', maxPowerKw: '150' };
 
 const LINK = {
   id: 9,
@@ -139,6 +139,7 @@ describe('sessionPlace', () => {
       evseId: 'CS-0001-EVSE-2',
       connectorId: '3',
       connectorType: 'CCS2',
+      maxPowerKw: '150',
     });
   });
 
@@ -157,6 +158,7 @@ describe('sessionPlace', () => {
       evseId: 'unknown',
       connectorId: '1',
       connectorType: null,
+      maxPowerKw: null,
     });
   });
 
@@ -171,6 +173,7 @@ describe('sessionPlace', () => {
       evseId: 'unknown',
       connectorId: '1',
       connectorType: null,
+      maxPowerKw: null,
     });
     expect(selectResults).toHaveLength(0);
   });

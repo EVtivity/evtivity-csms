@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { DomainEvent, EventBus } from '@evtivity/lib';
@@ -75,6 +75,11 @@ export function sessionPricedKey(stationId: string, transactionId: string): stri
  */
 export function sessionGatedKey(stationId: string, transactionId: string): string {
   return `session-gated:${transactionKey(stationId, transactionId)}`;
+}
+
+/** Signal key: the Ended projection stored the final cost of this transaction's session. */
+export function sessionBilledKey(stationId: string, transactionId: string): string {
+  return `session-billed:${transactionKey(stationId, transactionId)}`;
 }
 
 interface SignalEntry {

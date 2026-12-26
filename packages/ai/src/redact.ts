@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
@@ -89,12 +89,17 @@ const NOT_SECRET_KEYS: Readonly<Record<string, string>> = {
 
 /**
  * A driver token identifier (`idToken`, `tokenIdToken`, `groupIdToken`, the
- * OCPP 1.6 `idTag` and `parentIdTag`): an RFID uid or eMAID, personal data
+ * OCPP 1.6 `idTag` and `parentIdTag`, the OCPI `tokenUid` of a roaming
+ * partner's driver): an RFID uid or eMAID, personal data
  * rather than a secret. Hashed on the support surface, cut to the last 4
  * characters on the driver surface.
  */
 function isIdTokenKey(normalized: string): boolean {
-  return normalized.endsWith('idtoken') || normalized.endsWith('idtag');
+  return (
+    normalized.endsWith('idtoken') ||
+    normalized.endsWith('idtag') ||
+    normalized.endsWith('tokenuid')
+  );
 }
 
 const normalizeKey = normalizeSecretName;

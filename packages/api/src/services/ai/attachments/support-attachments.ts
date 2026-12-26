@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import crypto from 'node:crypto';
@@ -50,13 +50,14 @@ export interface SupportUploadTicket {
 }
 
 /**
- * Presigned upload into quarantine for a message attachment. 400
+ * Presigned upload into quarantine for a message attachment: `messageId` is the message, or
+ * the client key of one that is not sent yet. 400
  * `AI_ATTACHMENT_TYPE_NOT_ALLOWED`, `AI_ATTACHMENT_TOO_LARGE` or
  * `STORAGE_NOT_CONFIGURED`.
  */
 export async function requestSupportAttachmentUpload(
   caseId: string,
-  messageId: number,
+  messageId: number | string,
   request: { fileName: string; contentType: string; fileSize: number },
 ): Promise<SupportUploadTicket> {
   const { maxBytes } = await attachmentLimits();
@@ -89,7 +90,7 @@ const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
  */
 function parseQuarantineKey(
   caseId: string,
-  messageId: number,
+  messageId: number | string,
   s3Key: string,
 ): { fileId: string; fileName: string } {
   const prefix = `${QUARANTINE_PREFIX}support-cases/${caseId}/${String(messageId)}/`;
@@ -150,6 +151,95 @@ export async function confirmSupportAttachment(
   });
   if (attachment == null) throw new Error('support attachment insert returned no row');
   return { attachment, created: true };
+}
+
+/** Why a message with files was not added, and the file that caused it. */
+export class SupportFileRefusedError extends AppError {
+  constructor(
+    cause: AppError,
+    readonly fileName: string,
+  ) {
+    super(cause.message, cause.statusCode, cause.code);
+  }
+}
+
+/** A checked file, stored and ready to be recorded with its message. */
+export type StoredSupportFile = Omit<typeof supportCaseAttachments.$inferInsert, 'messageId'>;
+
+/**
+ * Checks and stores the files of a message that is not sent yet. All or none: a refused file
+ * throws (the errors of `confirmSupportAttachment`) and removes the ones stored before it. The
+ * uploads stay in quarantine for a repeat of the request until `removeSupportUploads`.
+ */
+export async function storeSupportFiles(
+  caseId: string,
+  sendId: string,
+  s3Keys: string[],
+  log: FastifyBaseLogger,
+): Promise<StoredSupportFile[]> {
+  if (s3Keys.length === 0) return [];
+  const parsed = s3Keys.map((key) => ({ key, ...parseQuarantineKey(caseId, sendId, key) }));
+  const storage = await requireStorage();
+  const { maxBytes } = await attachmentLimits();
+  const stored: StoredSupportFile[] = [];
+  try {
+    for (const { key, fileName } of parsed) {
+      // A key of its own per attempt: two requests with one sendId never share a file, so the
+      // one that comes second removes only its own.
+      const cleanKey = buildS3Key(caseId, sendId, crypto.randomUUID(), fileName);
+      const file = await finalizeUpload(
+        { storage, quarantineKey: key, cleanKey, maxBytes, keepUpload: true },
+        log,
+      );
+      stored.push({
+        fileName: displayFileName(fileName, file.contentType),
+        fileSize: file.bytes.length,
+        contentType: file.contentType,
+        s3Key: cleanKey,
+        s3Bucket: storage.bucket,
+      });
+    }
+  } catch (err) {
+    await discardSupportFiles(stored, log);
+    const refused = parsed[stored.length];
+    if (err instanceof AppError && refused != null) {
+      throw new SupportFileRefusedError(err, refused.fileName);
+    }
+    throw err;
+  }
+  return stored;
+}
+
+/** Removes the uploads of a message that exists now. Fail-open: they expire on their own. */
+export async function removeSupportUploads(
+  s3Keys: string[],
+  log: FastifyBaseLogger,
+): Promise<void> {
+  if (s3Keys.length === 0) return;
+  const storage = await requireStorage();
+  for (const s3Key of s3Keys) {
+    try {
+      await storage.deleteObject(storage.bucket, s3Key);
+    } catch (err) {
+      log.warn({ err, s3Key }, 'A support upload was not removed, it expires on its own');
+    }
+  }
+}
+
+/** Removes stored files whose message was not added. */
+export async function discardSupportFiles(
+  files: StoredSupportFile[],
+  log: FastifyBaseLogger,
+): Promise<void> {
+  if (files.length === 0) return;
+  const storage = await requireStorage();
+  for (const { s3Bucket, s3Key } of files) {
+    try {
+      await storage.deleteObject(s3Bucket, s3Key);
+    } catch (err) {
+      log.warn({ err, s3Key }, 'A support file without a message was not removed');
+    }
+  }
 }
 
 /**

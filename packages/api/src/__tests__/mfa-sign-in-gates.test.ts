@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // beginOperatorMfa (password login, forced password change, SSO callback) and
@@ -154,6 +154,7 @@ describe('beginOperatorMfa', () => {
       mfaMethod: 'email',
       mfaToken: 'mfa-pending-jwt',
       challengeId: 7,
+      sentTo: 'o***@example.com',
       factors: ['email', 'recovery_code'],
     });
     expect(countRecoveryCodes).toHaveBeenCalledWith({ userId: 'usr_1' });
@@ -267,13 +268,14 @@ describe('beginDriverMfa', () => {
       mfaMethod: 'sms',
       mfaToken: 'mfa-pending-jwt',
       challengeId: 7,
+      sentTo: '***122',
       factors: ['sms'],
     });
     expect(countRecoveryCodes).toHaveBeenCalledWith({ driverId: 'drv_1' });
     expect(dispatchSystemNotification).toHaveBeenCalledWith(
       { name: 'sql-client' },
       'mfa.VerificationCode',
-      { phone: '+12015550122', firstName: 'Jane', language: 'de' },
+      { phone: '+12015550122', firstName: 'Jane', language: 'de', driverId: 'drv_1' },
       { code: '123456' },
       ['templates'],
     );
@@ -423,6 +425,7 @@ describe('mobile refusals', () => {
       error:
         'Your sign-in method was turned off. Set up another one in the driver portal at https://portal.example.com, then sign in here again.',
       code: 'MFA_ENROLLMENT_REQUIRED',
+      reason: 'method_disabled',
       portalUrl: 'https://portal.example.com',
     });
   });

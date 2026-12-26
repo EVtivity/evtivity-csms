@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -17,6 +17,7 @@ import { SaveError } from '@/components/ui/field-error';
 import { useToast } from '@/components/ui/toast';
 import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
+import { StackLevelNotice } from './StackLevelNotice';
 import { LOCAL_CONTROLLERS_KEY, type LocalController } from './local-controller-types';
 
 /** The station fields this file reads. */
@@ -29,13 +30,15 @@ export interface StationControllerFields {
   localControllerId?: string | null;
   localControllerStationId?: string | null;
   localControllerReportedAt?: string | null;
+  /** The controller reads no highest stack level from it (`StackLevelNotice`). */
+  stackLevelUnknown?: boolean;
 }
 
 interface EndpointResult {
   endpoint: 'sent' | 'manual';
   lcUrl?: string | null;
   csmsUrl?: string | null;
-  /** Leave only: the station password after the leave (security review AUTH-L1). */
+  /** Leave only: the station password after the leave. */
   password?: 'rotated' | 'change_required' | 'not_applicable';
 }
 
@@ -105,7 +108,11 @@ export function StationLocalControllerAction({
         title:
           result.endpoint === 'sent'
             ? t('localControllers.station.sent')
-            : t('localControllers.station.manual', { url: url ?? t('common.na') }),
+            : url != null
+              ? t('localControllers.station.manual', { url })
+              : isMember
+                ? t('localControllers.station.manualCsms')
+                : t('localControllers.station.noAddressYet'),
         variant: 'success',
       });
       if (result.password === 'change_required') {
@@ -283,17 +290,20 @@ export function StationLocalControllerNotice({
   }
   if (station.localControllerId == null) return null;
   return (
-    <Alert variant="info">
-      <Info className="h-4 w-4" />
-      <AlertDescription>
-        {t('localControllers.station.memberOf')}{' '}
-        <EntityLink
-          to={`/local-controllers/${station.localControllerId}`}
-          className="text-link hover:underline"
-        >
-          {station.localControllerStationId ?? t('common.na')}
-        </EntityLink>
-      </AlertDescription>
-    </Alert>
+    <>
+      <Alert variant="info">
+        <Info className="h-4 w-4" />
+        <AlertDescription>
+          {t('localControllers.station.memberOf')}{' '}
+          <EntityLink
+            to={`/local-controllers/${station.localControllerId}`}
+            className="text-link hover:underline"
+          >
+            {station.localControllerStationId ?? t('common.na')}
+          </EntityLink>
+        </AlertDescription>
+      </Alert>
+      {station.stackLevelUnknown === true && <StackLevelNotice />}
+    </>
   );
 }

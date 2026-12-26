@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { z } from 'zod';
@@ -34,13 +34,20 @@ export const providerRefundsSchema = z
         state: z
           .enum(['pending', 'succeeded', 'failed'])
           .describe(
-            'pending until an asynchronous provider confirms the refund, then succeeded or failed',
+            'pending until the provider confirms the refund, then succeeded or failed. A succeeded refund can fail later when the bank returns it.',
           ),
         requestedAt: z.string().describe('When the refund was requested (ISO 8601)'),
         settledAt: z
           .string()
           .optional()
           .describe('When the provider confirmed or failed the refund (ISO 8601)'),
+        key: z.string().optional().describe('Idempotency key of a refund EVtivity asked for'),
+        kind: z
+          .literal('earlier')
+          .optional()
+          .describe(
+            'Set on an amount an earlier release refunded without its provider reference; refundId is made up',
+          ),
       })
       .loose(),
   )

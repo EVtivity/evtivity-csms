@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -77,6 +77,8 @@ const SESSION = {
   freeVend: false,
   rebillable: false,
   rebillBlockedReason: 'status',
+  rebillAmountCents: null,
+  rebillPassesLimit: false,
   co2AvoidedKg: null,
   paymentRecord: {
     id: 1,

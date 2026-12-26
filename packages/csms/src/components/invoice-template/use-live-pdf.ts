@@ -1,10 +1,10 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useEffect, useRef, useState } from 'react';
 import { INVOICE_PREVIEW_PROBLEMS_HEADER } from '@evtivity/lib/invoice-template-rules';
 import { API_BASE_URL } from '@/lib/config';
-import { ApiError } from '@/lib/api';
+import { ApiError, refusedWrite, writeHeaders } from '@/lib/api';
 
 /** What the preview route renders: a document on a sample or a real invoice. */
 export interface LivePdfRequest {
@@ -31,11 +31,6 @@ export class PreviewError extends ApiError {
   }
 }
 
-function csrfToken(): string | null {
-  const match = /(?:^|;\s*)csms_csrf=([^;]*)/.exec(document.cookie);
-  return match?.[1] ?? null;
-}
-
 /** A rendered preview: the PDF bytes and the column width problems a save would refuse. */
 export interface PreviewPdf {
   pdf: Uint8Array;
@@ -58,9 +53,8 @@ export async function fetchPreviewPdf(
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     Accept: 'application/pdf',
+    ...writeHeaders(),
   };
-  const csrf = csrfToken();
-  if (csrf != null) headers['X-CSRF-Token'] = csrf;
   const res = await fetch(`${API_BASE_URL}/v1/invoice-templates/preview-pdf`, {
     method: 'POST',
     headers,
@@ -69,7 +63,7 @@ export async function fetchPreviewPdf(
     signal,
   });
   if (!res.ok) {
-    const body: unknown = await (res.json() as Promise<unknown>).catch(() => null);
+    const { body } = await refusedWrite(res);
     const retryAfter = Number(res.headers.get('retry-after'));
     throw new PreviewError(
       res.status,

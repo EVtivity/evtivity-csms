@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Operator re-bill of a session the CSMS gave up ending (stopped reason
@@ -10,9 +10,8 @@
 // override, audited by the caller).
 
 import type postgres from 'postgres';
-import { computeSessionElectricityCost } from '@evtivity/lib';
 import type { SessionCostBreakdown } from '@evtivity/lib';
-import { getElectricityRatePeriodsForSite } from './electricity-rate.js';
+import { getElectricityRatePeriodsForSite, sessionElectricityCost } from './electricity-rate.js';
 import {
   closeSegmentsAt,
   loadSessionPricing,
@@ -21,7 +20,9 @@ import {
 } from './session-pricing.js';
 import { SESSION_END_FAILED_REASON } from './session-end-request.js';
 import { toDateOrNull } from './raw-timestamp.js';
+import { readBillableCents } from './running-session-limits.js';
 import type { RawTimestamp } from './raw-timestamp.js';
+import type { SessionPricingRow } from './session-pricing.js';
 
 /** How long a re-bill claim holds before another request may take it over (a request that died). */
 export const SESSION_REBILL_LEASE_SECONDS = 300;
@@ -65,6 +66,31 @@ export interface RebillPricing {
   energyWh: number;
 }
 
+interface RebillInput {
+  session: SessionPricingRow;
+  endedAt: Date;
+  energyWh: number;
+}
+
+/** The session and its billed end, null for an unknown or unstarted one, or one without a tariff. */
+async function loadRebillInput(sql: postgres.Sql, sessionId: string): Promise<RebillInput | null> {
+  const session = await loadSessionPricing(sql, sessionId);
+  if (session?.tariffId == null) return null;
+  const [row] = await sql`
+    SELECT cs.ended_at, cs.energy_delivered_wh,
+           COALESCE(GREATEST(cs.judged_at, cs.meter_last_register_at),
+             (SELECT max(mv.timestamp) FROM meter_values mv WHERE mv.session_id = cs.id)) AS last_reading_at
+    FROM charging_sessions cs
+    WHERE cs.id = ${sessionId}
+  `;
+  if (row == null) return null;
+  const faultedAt = toDateOrNull(row.ended_at as RawTimestamp);
+  let endedAt = toDateOrNull(row.last_reading_at as RawTimestamp) ?? session.startedAt;
+  if (faultedAt != null && endedAt > faultedAt) endedAt = faultedAt;
+  if (endedAt < session.startedAt) endedAt = session.startedAt;
+  return { session, endedAt, energyWh: Number(row.energy_delivered_wh ?? 0) };
+}
+
 /**
  * Prices a session the CSMS gave up ending, as the Ended projection prices a
  * CSMS end: at its last update (the last meter value of the session, at most
@@ -73,27 +99,18 @@ export interface RebillPricing {
  * (closeSegmentsAt, finding B6): a segment a switch opened at or after the
  * billed end is removed, and the latest remaining segment, which the give-up
  * closed at the fault time without an end reading, is closed at the billed
- * end with the energy. A retry closes it again with the same values. Null
- * for an unknown or unstarted session, or one without a tariff snapshot.
+ * end with the energy. A retry closes it again with the same values. A money
+ * limit of the fleet or RFID card does not cap it: the operator bills it on
+ * purpose and is told before (previewRebill). Null for an unknown or
+ * unstarted session, or one without a tariff snapshot.
  */
 export async function priceRebill(
   sql: postgres.Sql,
   sessionId: string,
 ): Promise<RebillPricing | null> {
-  const session = await loadSessionPricing(sql, sessionId);
-  if (session?.tariffId == null) return null;
-  const [row] = await sql`
-    SELECT s.ended_at, s.energy_delivered_wh,
-           (SELECT max(mv.timestamp) FROM meter_values mv WHERE mv.session_id = s.id) AS last_reading_at
-    FROM charging_sessions s
-    WHERE s.id = ${sessionId}
-  `;
-  if (row == null) return null;
-  const faultedAt = toDateOrNull(row.ended_at as RawTimestamp);
-  let endedAt = toDateOrNull(row.last_reading_at as RawTimestamp) ?? session.startedAt;
-  if (faultedAt != null && endedAt > faultedAt) endedAt = faultedAt;
-  if (endedAt < session.startedAt) endedAt = session.startedAt;
-  const energyWh = Number(row.energy_delivered_wh ?? 0);
+  const input = await loadRebillInput(sql, sessionId);
+  if (input == null) return null;
+  const { session, endedAt, energyWh } = input;
   // Never negative: an idle period opened after the billed end adds nothing.
   const idleMinutes = sessionIdleMinutesAt(session, endedAt);
 
@@ -103,11 +120,32 @@ export async function priceRebill(
   return breakdown == null ? null : { breakdown, endedAt, energyWh };
 }
 
+export interface RebillPreview {
+  amountCents: number;
+  /** The amount passes what a money limit of its fleet or RFID card leaves (its month's use). */
+  passesLimit: boolean;
+}
+
+/** What priceRebill would bill, without writing anything. Null as there. */
+export async function previewRebill(
+  sql: postgres.Sql,
+  sessionId: string,
+): Promise<RebillPreview | null> {
+  const input = await loadRebillInput(sql, sessionId);
+  if (input == null) return null;
+  // priceSession reads the segments as closeSegmentsAt leaves them (segmentsAt).
+  const breakdown = await priceSession(sql, input.session, input.endedAt, input.energyWh);
+  if (breakdown == null) return null;
+  const leaves = await readBillableCents(sql, sessionId, input.endedAt, true);
+  const amountCents = breakdown.grossCents;
+  return { amountCents, passesLimit: leaves != null && amountCents > leaves };
+}
+
 /**
  * The electricity cost of a re-billed session, as the session end projection
- * computes it (computeSessionElectricityCost): the rate period of the session's
- * own site (charging_sessions.site_id, where it happened) in force at the billed end, in the site timezone. Null without a site,
- * a matching period or energy. The cached period reader fails open to no
+ * computes it (sessionElectricityCost), until the billed end, with the rates and
+ * the timezone of the session's own site (charging_sessions.site_id, where it
+ * happened). Null without a site, a matching period or energy. The cached period reader fails open to no
  * periods, so a rate lookup failure never blocks the re-bill.
  */
 export async function rebillElectricityCostCents(
@@ -117,19 +155,26 @@ export async function rebillElectricityCostCents(
   energyWh: number,
 ): Promise<number | null> {
   const [row] = await sql`
-    SELECT s.site_id, si.timezone
+    SELECT s.site_id, si.timezone, s.started_at
     FROM charging_sessions s
     LEFT JOIN sites si ON si.id = s.site_id
     WHERE s.id = ${sessionId}
   `;
   const siteId = row?.['site_id'] as string | null | undefined;
   if (siteId == null) return null;
-  return computeSessionElectricityCost({
-    periods: await getElectricityRatePeriodsForSite(siteId),
-    endedAt,
-    energyWh,
-    timezone: row?.['timezone'] as string | null | undefined,
-  }).costCents;
+  const startedAt = row?.['started_at'] as string | Date | null | undefined;
+  const cost = await sessionElectricityCost(
+    sql,
+    {
+      id: sessionId,
+      startedAt: startedAt == null ? null : new Date(startedAt),
+      endedAt,
+      energyWh,
+      timezone: row?.['timezone'] as string | null | undefined,
+    },
+    await getElectricityRatePeriodsForSite(siteId),
+  );
+  return cost.costCents;
 }
 
 /**

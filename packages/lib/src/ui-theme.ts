@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
@@ -13,7 +13,7 @@ export type UiTheme = (typeof UI_THEMES)[number];
 
 export const DEFAULT_UI_THEME: UiTheme = 'default';
 
-/** Mode values stored in `theme_preference`. No System option (owner decision 2026-11-11). */
+/** Mode values stored in `theme_preference`. No System option. */
 export const UI_MODES = ['light', 'dark'] as const;
 
 export type UiMode = (typeof UI_MODES)[number];

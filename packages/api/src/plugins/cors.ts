@@ -1,10 +1,11 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { BlockList, isIP } from 'node:net';
 import type { FastifyInstance } from 'fastify';
 import cors from '@fastify/cors';
 import { ForbiddenError } from '@evtivity/lib';
+import { EXPORT_LIMITED_HEADER } from '@evtivity/lib/session-export';
 import { INVOICE_PREVIEW_PROBLEMS_HEADER } from '@evtivity/lib/invoice-template-rules';
 import { config } from '../lib/config.js';
 
@@ -33,10 +34,15 @@ function isPrivateOrigin(origin: string): boolean {
 }
 
 /**
- * Response headers a cross-origin dashboard may read: the 429 wait and the
- * invoice preview's column width problems (neither is CORS safelisted).
+ * Response headers a cross-origin dashboard may read (none is CORS safelisted):
+ * the 429 wait, the invoice preview's column width problems and what cut a
+ * session export.
  */
-export const EXPOSED_HEADERS = ['Retry-After', INVOICE_PREVIEW_PROBLEMS_HEADER];
+export const EXPOSED_HEADERS = [
+  'Retry-After',
+  INVOICE_PREVIEW_PROBLEMS_HEADER,
+  EXPORT_LIMITED_HEADER,
+];
 
 export async function registerCors(app: FastifyInstance): Promise<void> {
   const raw = config.CORS_ORIGIN;

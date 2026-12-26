@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect } from 'vitest';
@@ -7,8 +7,8 @@ import { describe, it, expect } from 'vitest';
  * Loading, error and empty states come from the shared content states of each
  * app (`components/ui/content-state.tsx`: `LoadingState`, `ErrorState`,
  * `EmptyState`, CSMS `TableStateRow`; `ProgressLine` for an action in
- * progress), never hand-built text, rows or spinners (owner decision
- * 2026-12-12: empty states centered with an optional small icon, title, one
+ * progress), never hand-built text, rows or spinners (empty states centered with an optional
+ * small icon, title, one
  * help sentence and an action). This guard scans both apps and fails on:
  *
  * - a load error text (`*.loadError`, `*.loadFailed`) rendered by hand;

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
@@ -31,6 +31,7 @@ function makeChain() {
     'delete',
     'insert',
     'update',
+    'for',
   ];
   for (const m of methods) {
     chain[m] = vi.fn(() => chain);
@@ -58,6 +59,10 @@ vi.mock('@evtivity/database', async () => ({
     delete: vi.fn(() => makeChain()),
     selectDistinctOn: vi.fn(() => makeChain()),
     execute: vi.fn(() => Promise.resolve([])),
+    transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => {
+      const { db } = await import('@evtivity/database');
+      return fn(db);
+    }),
   },
   vehicles: {},
   chargingSessions: {},
@@ -288,7 +293,7 @@ describe('Portal vehicle routes', () => {
     });
 
     it('returns 404, not 403, when the vehicle belongs to another driver', async () => {
-      // The owner-guarded DELETE matches no row, like a missing vehicle.
+      // The owner-guarded read matches no row, like a missing vehicle.
       setupDbResults([]);
       const response = await app.inject({
         method: 'DELETE',

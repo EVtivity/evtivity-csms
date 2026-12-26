@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { eq } from 'drizzle-orm';
@@ -50,6 +50,7 @@ export async function dispatchFeeRefundNotification(
       feeType: isNoShowFee ? 'no_show' : 'cancellation',
       isNoShowFee,
       reservationId,
+      ...(record.reservationId != null ? { reservationDbId: record.reservationId } : {}),
       refundedAt: new Date().toISOString(),
     },
     deps.templatesDirs,

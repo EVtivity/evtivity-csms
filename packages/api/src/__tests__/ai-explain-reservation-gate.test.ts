@@ -1,8 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Reservation Explain exists only while the reservation feature is on
-// (owner rule v0.1.45, `features/ai-insights.md`).
+// (`features/ai-insights.md`).
 
 import { describe, expect, it, vi } from 'vitest';
 

@@ -1,9 +1,14 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Volumes and charging periods shared by OCPI Sessions and CDRs.
 
-import type { OcpiChargingPeriod, OcpiCdrToken, OcpiTokenType } from '../types/ocpi.js';
+import type {
+  OcpiChargingPeriod,
+  OcpiCdrToken,
+  OcpiTokenType,
+  OcpiVersion,
+} from '../types/ocpi.js';
 
 const OCPI_DECIMALS = 10_000;
 
@@ -140,6 +145,7 @@ export function cdrChargingPeriods(parts: readonly CdrPeriodSource[]): OcpiCharg
 const TOKEN_TYPES: ReadonlySet<string> = new Set<OcpiTokenType>([
   'AD_HOC_USER',
   'APP_USER',
+  'EMAID',
   'OTHER',
   'RFID',
 ]);
@@ -153,12 +159,16 @@ export interface CdrTokenSource {
   contractId?: string | null;
 }
 
-/** The CdrToken of a partner's token (type RFID and contract_id = uid when unknown). */
-export function cdrToken(token: CdrTokenSource): OcpiCdrToken {
-  const type =
+/**
+ * The CdrToken of a partner's token (type RFID and contract_id = uid when
+ * unknown). 2.2.1 has no EMAID type: OTHER.
+ */
+export function cdrToken(token: CdrTokenSource, version: OcpiVersion): OcpiCdrToken {
+  const known =
     token.tokenType != null && TOKEN_TYPES.has(token.tokenType)
       ? (token.tokenType as OcpiTokenType)
       : 'RFID';
+  const type = known === 'EMAID' && version === '2.2.1' ? 'OTHER' : known;
   return {
     country_code: token.countryCode,
     party_id: token.partyId,

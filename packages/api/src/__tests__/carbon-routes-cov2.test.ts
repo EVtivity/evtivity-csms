@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
@@ -14,6 +14,7 @@ vi.mock('@evtivity/database', async () => ({
   ...(await import('./helpers/conformance-station-mocks.js')).conformanceStationMocks(),
   db: { execute: executeMock },
   carbonIntensityFactors: {},
+  getSystemTimezone: () => Promise.resolve('Europe/Berlin'),
 }));
 
 // A recording sql tag: each fragment keeps its text and bound values so the
@@ -76,7 +77,8 @@ function render(f: unknown): string {
 
 const whereOf = (call: number): string => {
   const frag = executeMock.mock.calls[call]?.[0] as Frag;
-  return render(frag.values?.[0]);
+  // The month column binds the timezone first; the WHERE clause is the fragment.
+  return render(frag.values?.find((v) => typeof v === 'object'));
 };
 
 describe('carbon routes (cov2)', () => {
@@ -125,8 +127,12 @@ describe('carbon routes (cov2)', () => {
     expect(res.statusCode).toBe(200);
     const where = whereOf(0);
     expect(where).toContain("cs.status = 'completed' AND cs.co2_avoided_kg IS NOT NULL");
-    expect(where).toContain('cs.ended_at >= [2026-01-01]::timestamptz');
-    expect(where).toContain('cs.ended_at <= [2026-02-28T23:59:59.999Z]::timestamptz');
+    expect(where).toContain(
+      'cs.ended_at >= ([2026-01-01]::date::timestamp AT TIME ZONE [Europe/Berlin])',
+    );
+    expect(where).toContain(
+      'cs.ended_at < (([2026-02-28]::date + 1)::timestamp AT TIME ZONE [Europe/Berlin])',
+    );
     expect(where).toContain('cs.site_id = [sit_a]');
     expect(where).toContain('cs.site_id IN ([sit_a], [sit_b])');
     // Sessions of conformance (OCTT) stations are never counted.
@@ -153,6 +159,7 @@ describe('carbon routes (cov2)', () => {
         energyWh: 75000,
         sessionCount: 5,
         treesEquivalent: 1,
+        notCountedSessionCount: 0,
       },
     });
   });
@@ -164,7 +171,13 @@ describe('carbon routes (cov2)', () => {
     expect(res.json()).toEqual({
       monthlySummary: [],
       siteBreakdown: [],
-      cumulativeTotal: { co2AvoidedKg: 0, energyWh: 0, sessionCount: 0, treesEquivalent: 0 },
+      cumulativeTotal: {
+        co2AvoidedKg: 0,
+        energyWh: 0,
+        sessionCount: 0,
+        treesEquivalent: 0,
+        notCountedSessionCount: 0,
+      },
     });
     expect(executeMock).not.toHaveBeenCalled();
   });

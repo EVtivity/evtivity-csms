@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest';
@@ -61,6 +61,7 @@ const { announceCsmsEvent } = vi.hoisted(() => ({ announceCsmsEvent: vi.fn() }))
 vi.mock('@evtivity/lib/csms-event-announcer', () => ({ announceCsmsEvent }));
 
 vi.mock('@evtivity/database', () => ({
+  getSystemTimezone: vi.fn(() => Promise.resolve('America/New_York')),
   client: mockClient,
   db: {
     select: vi.fn(() => makeChain()),
@@ -115,6 +116,13 @@ vi.mock('@evtivity/services/report-scope', () => ({
   scheduleSkipReason: (...args: unknown[]) => mockScheduleSkipReason(...args),
   // The schedule owner's column access.
   reportColumnAccess: () => Promise.resolve(OWNER_ACCESS),
+}));
+
+// The second question before an email has its own tests in the services and integration suites.
+const mockRecipientsStillAllowed = vi.fn();
+vi.mock('@evtivity/services/report-schedule-run', async (original) => ({
+  ...(await original<typeof import('@evtivity/services/report-schedule-run')>()),
+  recipientsStillAllowed: (...args: unknown[]) => mockRecipientsStillAllowed(...args),
 }));
 
 const mockWriteReportGeneratedAudit = vi.fn().mockResolvedValue(undefined);
@@ -199,6 +207,9 @@ describe('reportSchedulerHandler', () => {
     mockOperatorReportLanguage.mockResolvedValue('en');
     mockScheduleRunScope.mockResolvedValue(['site_1']);
     mockScheduleSkipReason.mockResolvedValue(null);
+    mockRecipientsStillAllowed.mockImplementation((email: { recipients: string[] }) =>
+      Promise.resolve(email.recipients),
+    );
     mockClient.json.mockImplementation((v: unknown) => v);
     mockReportFiltersForPeriod.mockImplementation((_p: string, filters: unknown) =>
       Promise.resolve(filters),
@@ -275,7 +286,20 @@ describe('reportSchedulerHandler', () => {
         }),
       ],
       [],
-      [{ status: 'completed', fileData: Buffer.from('stored'), fileName: 'stored.csv' }],
+      [
+        {
+          status: 'completed',
+          reportType: 'sessions',
+          format: 'csv',
+          fileData: Buffer.from('stored'),
+          fileName: 'stored.csv',
+          generatedById: 'usr_1',
+          filters: resolved,
+          siteScope: ['site_1'],
+          includesDriverData: OWNER_ACCESS.driverData,
+          includesMoney: OWNER_ACCESS.money,
+        },
+      ],
       [{ email: 'de@example.com', language: 'de' }],
     );
     setupClientResults([{ value: 'Acme' }], [], []);
@@ -310,7 +334,20 @@ describe('reportSchedulerHandler', () => {
     setupDbResults(
       [schedule],
       [],
-      [{ status: 'completed', fileData: Buffer.from('stored-de'), fileName: 'stored.pdf' }],
+      [
+        {
+          status: 'completed',
+          reportType: 'sessions',
+          format: 'pdf',
+          fileData: Buffer.from('stored-de'),
+          fileName: 'stored.pdf',
+          generatedById: 'usr_1',
+          filters: { siteId: 'site_1' },
+          siteScope: ['site_1'],
+          includesDriverData: OWNER_ACCESS.driverData,
+          includesMoney: OWNER_ACCESS.money,
+        },
+      ],
       [
         { email: 'de1@example.com', language: 'de' },
         { email: 'zh@example.com', language: 'zh' },
@@ -356,7 +393,15 @@ describe('reportSchedulerHandler', () => {
     setupDbResults(
       [schedule],
       [],
-      [{ status: 'completed', fileData: Buffer.from('stored'), fileName: 'stored.csv' }],
+      [
+        {
+          status: 'completed',
+          reportType: 'sessions',
+          format: 'csv',
+          fileData: Buffer.from('stored'),
+          fileName: 'stored.csv',
+        },
+      ],
       [{ email: 'zh@example.com', language: 'zh' }],
     );
     setupClientResults([{ value: 'Acme' }], [], []);
@@ -387,7 +432,15 @@ describe('reportSchedulerHandler', () => {
     setupDbResults(
       [schedule],
       [],
-      [{ status: 'completed', fileData: Buffer.from('a'), fileName: 'r.csv' }],
+      [
+        {
+          status: 'completed',
+          reportType: 'sessions',
+          format: 'csv',
+          fileData: Buffer.from('a'),
+          fileName: 'r.csv',
+        },
+      ],
       [
         { email: 'zh.op@example.com', language: 'zh' },
         { email: 'DE.OP@example.com', language: 'de' },
@@ -434,6 +487,12 @@ describe('reportSchedulerHandler', () => {
         { eventType: 'notification.logged', channel: 'email' },
       ]),
     );
+    // A date and time as people read it, in the company time zone, never 2026-12-25T03:07:35.469Z.
+    for (const call of mockRenderTemplate.mock.calls) {
+      const vars = call[3] as { generatedAt: string };
+      expect(vars.generatedAt).toMatch(/\d{1,2}:\d{2}/);
+      expect(vars.generatedAt).not.toMatch(/\dT\d|Z$/);
+    }
   });
 
   it('does nothing when no schedules are due', async () => {
@@ -494,7 +553,15 @@ describe('reportSchedulerHandler', () => {
     setupDbResults(
       [schedule], // dueSchedules
       [], // UPDATE reportSchedules (nextRunAt/lastRunAt)
-      [{ status: 'completed', fileData: Buffer.from('a,b,c'), fileName: 'sessions.csv' }], // waitForReport
+      [
+        {
+          status: 'completed',
+          reportType: 'sessions',
+          format: 'csv',
+          fileData: Buffer.from('a,b,c'),
+          fileName: 'sessions.csv',
+        },
+      ], // waitForReport
     );
     setupClientResults(
       [{ value: 'Acme Charging' }], // company.name SELECT
@@ -574,7 +641,15 @@ describe('reportSchedulerHandler', () => {
     setupDbResults(
       [makeSchedule()],
       [],
-      [{ status: 'completed', fileData: Buffer.from('x'), fileName: 'r.csv' }],
+      [
+        {
+          status: 'completed',
+          reportType: 'sessions',
+          format: 'csv',
+          fileData: Buffer.from('x'),
+          fileName: 'r.csv',
+        },
+      ],
     );
     setupClientResults([], []); // empty company.name rows
     mockGetNotificationSettings.mockResolvedValue({ smtp: SMTP, emailWrapperTemplate: null });
@@ -597,7 +672,15 @@ describe('reportSchedulerHandler', () => {
     setupDbResults(
       [makeSchedule({ format: 'xlsx' })],
       [],
-      [{ status: 'completed', fileData: Buffer.from('xl'), fileName: 'r.xlsx' }],
+      [
+        {
+          status: 'completed',
+          reportType: 'sessions',
+          format: 'xlsx',
+          fileData: Buffer.from('xl'),
+          fileName: 'r.xlsx',
+        },
+      ],
     );
     setupClientResults([{ value: 'Acme' }], []);
     mockGetNotificationSettings.mockResolvedValue({ smtp: SMTP, emailWrapperTemplate: null });
@@ -619,7 +702,15 @@ describe('reportSchedulerHandler', () => {
     setupDbResults(
       [makeSchedule({ format: 'json' })],
       [],
-      [{ status: 'completed', fileData: Buffer.from('{}'), fileName: 'r.json' }],
+      [
+        {
+          status: 'completed',
+          reportType: 'sessions',
+          format: 'json',
+          fileData: Buffer.from('{}'),
+          fileName: 'r.json',
+        },
+      ],
     );
     setupClientResults([{ value: 'Acme' }], []);
     mockGetNotificationSettings.mockResolvedValue({ smtp: SMTP, emailWrapperTemplate: null });
@@ -639,7 +730,15 @@ describe('reportSchedulerHandler', () => {
     setupDbResults(
       [makeSchedule()],
       [],
-      [{ status: 'completed', fileData: Buffer.from('x'), fileName: 'r.csv' }],
+      [
+        {
+          status: 'completed',
+          reportType: 'sessions',
+          format: 'csv',
+          fileData: Buffer.from('x'),
+          fileName: 'r.csv',
+        },
+      ],
     );
     setupClientResults([{ value: 'Acme' }], []);
     mockGetNotificationSettings.mockResolvedValue({ smtp: SMTP, emailWrapperTemplate: null });
@@ -748,8 +847,8 @@ describe('reportSchedulerHandler', () => {
     expect(mockSendEmail).not.toHaveBeenCalled();
     expect(mockComputeNextRunAt).toHaveBeenCalledWith('daily', null, null);
     expect(log.warn).toHaveBeenCalledWith(
-      { scheduleId: 'sch_1', createdById: 'usr_1' },
-      'Scheduled finance report skipped, its creator no longer has access to every site',
+      { scheduleId: 'sch_1', createdById: 'usr_1', reason: 'creator_lost_all_sites' },
+      'Scheduled report skipped, its creator cannot read this report',
     );
   });
 
@@ -789,7 +888,15 @@ describe('reportSchedulerHandler', () => {
   it('skips email when SMTP is not configured', async () => {
     setupDbResults(
       [makeSchedule()],
-      [{ status: 'completed', fileData: Buffer.from('x'), fileName: 'r.csv' }],
+      [
+        {
+          status: 'completed',
+          reportType: 'sessions',
+          format: 'csv',
+          fileData: Buffer.from('x'),
+          fileName: 'r.csv',
+        },
+      ],
     );
     mockGetNotificationSettings.mockResolvedValue({ smtp: null });
 
@@ -835,7 +942,15 @@ describe('reportSchedulerHandler', () => {
     setupDbResults(
       [makeSchedule()],
       [],
-      [{ status: 'completed', fileData: Buffer.from('x'), fileName: 'r.csv' }],
+      [
+        {
+          status: 'completed',
+          reportType: 'sessions',
+          format: 'csv',
+          fileData: Buffer.from('x'),
+          fileName: 'r.csv',
+        },
+      ],
     );
     setupClientResults([{ value: 'Acme' }], []);
     mockGetNotificationSettings.mockResolvedValue({ smtp: SMTP, emailWrapperTemplate: null });
@@ -924,7 +1039,15 @@ describe('reportSchedulerHandler', () => {
         [makeSchedule()],
         [], // UPDATE reportSchedules
         [{ status: 'processing', fileData: null, fileName: null }], // poll 1: not done -> sleep
-        [{ status: 'completed', fileData: Buffer.from('x'), fileName: 'r.csv' }], // poll 2: done
+        [
+          {
+            status: 'completed',
+            reportType: 'sessions',
+            format: 'csv',
+            fileData: Buffer.from('x'),
+            fileName: 'r.csv',
+          },
+        ], // poll 2: done
       );
       setupClientResults([{ value: 'Acme' }], []);
       mockGetNotificationSettings.mockResolvedValue({ smtp: SMTP, emailWrapperTemplate: null });
@@ -992,7 +1115,15 @@ describe('reportSchedulerHandler', () => {
     setupDbResults(
       [makeSchedule()],
       [],
-      [{ status: 'completed', fileData: null, fileName: null }], // completed but empty -> null
+      [
+        {
+          status: 'completed',
+          reportType: 'sessions',
+          format: 'csv',
+          fileData: null,
+          fileName: null,
+        },
+      ], // completed but empty -> null
     );
     setupClientResults([{ value: 'Acme' }], []);
     mockGetNotificationSettings.mockResolvedValue({ smtp: SMTP, emailWrapperTemplate: null });

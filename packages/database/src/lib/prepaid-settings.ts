@@ -1,6 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { requireNumberSettingRule } from '@evtivity/lib/number-settings';
 import { eq } from 'drizzle-orm';
 import { createLogger } from '@evtivity/lib';
 import { db } from '../config.js';
@@ -14,7 +15,9 @@ export const PREPAID_LOW_CREDIT_THRESHOLD_KEY = 'prepaid.lowCreditThresholdCents
 export const DEFAULT_PREPAID_LOW_CREDIT_THRESHOLD_CENTS = 500;
 
 /** Highest threshold an operator can store (1,000,000.00 in the company currency). */
-export const MAX_PREPAID_LOW_CREDIT_THRESHOLD_CENTS = 100_000_000;
+export const MAX_PREPAID_LOW_CREDIT_THRESHOLD_CENTS = requireNumberSettingRule(
+  'prepaid.lowCreditThresholdCents',
+).max;
 
 /**
  * The stored threshold when it is a whole number of cents from 0 to

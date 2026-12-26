@@ -1,15 +1,17 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { isDcConnector } from '@evtivity/lib';
+import {
+  connectorElectrical,
+  connectorIsPublishable,
+  ocpiConnectorKind,
+} from '../lib/ocpi-connector.js';
 import type {
   OcpiLocation,
   OcpiEVSE,
   OcpiConnector,
   OcpiEVSEStatus,
-  OcpiConnectorType,
-  OcpiConnectorFormat,
-  OcpiPowerType,
   OcpiVersion,
 } from '../types/ocpi.js';
 import { toIso3166Alpha3 } from '@evtivity/lib';
@@ -75,6 +77,8 @@ export interface EvseRow {
   unitUpdatedAt?: Date;
   /** Where the unit stands, sent as the EVSE `coordinates`. Omitted when the unit has no position. */
   unitPosition?: { latitude: string; longitude: string };
+  /** The line to neutral voltage of the site's three-phase panels, when one is stored. */
+  lineToNeutralV?: number;
   connectors: ConnectorRow[];
 }
 
@@ -158,55 +162,8 @@ const EVSE_STATUS_MAP: Record<string, OcpiEVSEStatus> = {
   discharging: 'CHARGING',
 };
 
-const CONNECTOR_TYPE_MAP: Record<string, OcpiConnectorType> = {
-  CCS2: 'IEC_62196_T2_COMBO',
-  CCS1: 'IEC_62196_T1_COMBO',
-  CHAdeMO: 'CHADEMO',
-  Type2: 'IEC_62196_T2',
-  Type1: 'IEC_62196_T1',
-  GBT: 'GBT_DC',
-  'cGBT-DC': 'GBT_DC',
-  Tesla: 'TESLA_S',
-  NACS: 'IEC_62196_T1_COMBO',
-};
-
-function mapConnectorType(connectorType: string | null): OcpiConnectorType {
-  if (connectorType == null) return 'IEC_62196_T2';
-  return CONNECTOR_TYPE_MAP[connectorType] ?? 'IEC_62196_T2';
-}
-
-const DC_CONNECTOR_TYPES = new Set(['CCS2', 'CCS1', 'CHAdeMO', 'GBT', 'cGBT-DC', 'Tesla', 'NACS']);
-
-function inferConnectorFormat(connectorType: string | null): OcpiConnectorFormat {
-  // DC connectors typically use cables; AC connectors often use sockets
-  if (connectorType == null) return 'CABLE';
-  return DC_CONNECTOR_TYPES.has(connectorType) ? 'CABLE' : 'SOCKET';
-}
-
-function inferPowerType(connectorType: string | null): OcpiPowerType {
-  if (connectorType == null) return 'AC_3_PHASE';
-  return DC_CONNECTOR_TYPES.has(connectorType) ? 'DC' : 'AC_3_PHASE';
-}
-
-function inferVoltageAndAmperage(
-  maxPowerKw: string | null,
-  powerType: OcpiPowerType,
-): { voltage: number; amperage: number } {
-  const power = maxPowerKw != null ? Number(maxPowerKw) : 22;
-  if (powerType === 'DC') {
-    // DC: typically 400V, calculate amperage
-    const voltage = 400;
-    const amperage = Math.round((power * 1000) / voltage);
-    return { voltage, amperage };
-  }
-  // AC: 230V single-phase or 400V three-phase
-  const voltage = powerType === 'AC_1_PHASE' ? 230 : 400;
-  const amperage = Math.round((power * 1000) / voltage);
-  return { voltage, amperage };
-}
-
 /**
- * The OCPI tariff ids of a station's connectors (owner decision D-C): one
+ * The OCPI tariff ids of a station's connectors: one
  * list for every connector, or one per charging kind (`ac`, `dc`) when the
  * station's pricing differs by charging type, which each connector picks by
  * its kind (`isDcConnector`, the rule billing uses).
@@ -226,17 +183,16 @@ function transformConnector(
   connector: ConnectorRow,
   version: OcpiVersion,
   stationTariffIds?: ConnectorTariffIds,
+  siteLineToNeutralV: number | null = null,
 ): OcpiConnector {
   // Per kind when the station's pricing differs by charging type (D-C).
   const tariffIds = connectorTariffIdsFor(stationTariffIds, connector);
-  const ocpiType = mapConnectorType(connector.connectorType);
-  const format = inferConnectorFormat(connector.connectorType);
-  const powerType = inferPowerType(connector.connectorType);
-  const { voltage, amperage } = inferVoltageAndAmperage(connector.maxPowerKw, powerType);
+  const { standard, format, powerType } = ocpiConnectorKind(connector, version);
+  const { voltage, amperage } = connectorElectrical(connector, siteLineToNeutralV);
 
   const result: OcpiConnector = {
     id: String(connector.connectorId),
-    standard: ocpiType,
+    standard,
     format,
     power_type: powerType,
     max_voltage: voltage,
@@ -316,6 +272,17 @@ export function locationLastUpdated(input: LocationTransformInput): Date {
   ]);
 }
 
+/**
+ * Whether the version can describe the EVSE: an EVSE needs a connector (OCPI
+ * 8.3.2), and one with MCS plugs only has none in 2.2.1. An EVSE without any
+ * connector of ours stays, as before.
+ */
+export function evseIsPublishable(evse: EvseRow, version: OcpiVersion): boolean {
+  return (
+    evse.connectors.length === 0 || evse.connectors.some((c) => connectorIsPublishable(c, version))
+  );
+}
+
 function transformEvse(
   evse: EvseRow,
   version: OcpiVersion,
@@ -327,7 +294,9 @@ function transformEvse(
     uid: ocpiEvseUid(evse),
     evse_id: ocpiEvseId(evse.stationOcppId, evse.evseId),
     status: evseStatus(evse, underMaintenance, removed),
-    connectors: evse.connectors.map((c) => transformConnector(c, version, evse.tariffIds)),
+    connectors: evse.connectors
+      .filter((c) => connectorIsPublishable(c, version))
+      .map((c) => transformConnector(c, version, evse.tariffIds, evse.lineToNeutralV)),
     capabilities: ['REMOTE_START_STOP_CAPABLE', 'RFID_READER'],
     ...(physicalReference != null ? { physical_reference: physicalReference } : {}),
     // EVSE coordinates are optional in OCPI 2.1.1, 2.2.1 and 2.3.0 (GeoLocation, as the
@@ -382,14 +351,16 @@ export function transformLocation(
       longitude: ocpiCoordinate(site.longitude),
     },
     time_zone: site.timezone,
-    evses: evses.map((e) =>
-      transformEvse(
-        e,
-        version,
-        isEvseUnderMaintenance(e, input.maintenance),
-        input.allRemoved === true,
+    evses: evses
+      .filter((e) => evseIsPublishable(e, version))
+      .map((e) =>
+        transformEvse(
+          e,
+          version,
+          isEvseUnderMaintenance(e, input.maintenance),
+          input.allRemoved === true,
+        ),
       ),
-    ),
     last_updated: locationLastUpdated(input).toISOString(),
   };
 
@@ -429,6 +400,7 @@ export function transformConnectorStandalone(
   connector: ConnectorRow,
   version: OcpiVersion,
   tariffIds?: ConnectorTariffIds,
+  lineToNeutralV?: number,
 ): OcpiConnector {
-  return transformConnector(connector, version, tariffIds);
+  return transformConnector(connector, version, tariffIds, lineToNeutralV);
 }

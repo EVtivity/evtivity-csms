@@ -1,9 +1,9 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { ConnectorTariffIds } from '../../services/connector-tariffs.js';
 import type { FastifyInstance } from 'fastify';
-import { eq, and, gte, lte, sql, isNotNull, isNull, desc, ne } from 'drizzle-orm';
+import { asc, eq, and, gte, lte, sql, isNotNull, isNull, ne } from 'drizzle-orm';
 import {
   db,
   sites,
@@ -23,10 +23,12 @@ import { parsePaginationParams, setPaginationHeaders } from '../../lib/ocpi-pagi
 import { ocpiAuthenticate } from '../../middleware/ocpi-auth.js';
 import {
   transformLocation,
+  evseIsPublishable,
   transformEvseStandalone,
   transformConnectorStandalone,
 } from '../../transformers/location.transformer.js';
 import { config } from '../../lib/config.js';
+import { connectorIsPublishable } from '../../lib/ocpi-connector.js';
 import { isLocationVisibleToPartner } from '../../lib/location-visibility.js';
 import { findPublishedSiteId } from '../../lib/published-location.js';
 import { findEvseByUid } from '../../lib/evse-lookup.js';
@@ -37,6 +39,7 @@ import {
   unitFields,
   unitsOf,
 } from '../../services/location-render.js';
+import { siteLineToNeutral } from '../../services/site-voltage.js';
 import { locationLastUpdatedSql } from '../../lib/location-last-updated.js';
 import type { OcpiVersion } from '../../types/ocpi.js';
 import type { EvseRow as TransformEvseRow } from '../../transformers/location.transformer.js';
@@ -86,8 +89,7 @@ async function getPublishedLocations(
   dateTo?: Date,
 ): Promise<{ locations: PublishedLocationRow[]; total: number }> {
   // The location's last_updated: the site, its publish row, its EVSEs and
-  // connectors, and its removed EVSEs (OCPI 8.3.1). The date filters and the
-  // sort use it, so a partner pulling with date_from sees an EVSE change.
+  // connectors, and its removed EVSEs (OCPI 8.3.1). The date filters use it, so a partner pulling with date_from sees an EVSE change.
   const lastUpdated = locationLastUpdatedSql();
   const conditions = [eq(ocpiLocationPublish.isPublished, true)];
   if (dateFrom != null) conditions.push(sql`${lastUpdated} >= ${dateFrom}`);
@@ -97,8 +99,9 @@ async function getPublishedLocations(
   // Inner-join sites and require non-null coordinates so the OCPI list reflects
   // only locations we can actually represent (coordinates is a required field
   // in the OCPI Location object); count and pagination both reflect that filter.
-  // OCPI 2.2.1 §3.1.3: list responses MUST be sorted by `last_updated`; the
-  // site id breaks ties so pages never skip or repeat a row. EXISTS on the
+  // In the order the sites were published, which never changes: a station's
+  // heartbeat moves last_updated, and in that order a site moved to the first
+  // page while a partner read the second and was never seen. EXISTS on the
   // allow-list keeps one row per site.
   const visible = sql`(${ocpiLocationPublish.publishToAll} = true OR EXISTS (
     SELECT 1 FROM ${ocpiLocationPublishPartners}
@@ -123,7 +126,7 @@ async function getPublishedLocations(
     .from(ocpiLocationPublish)
     .innerJoin(sites, eq(sites.id, ocpiLocationPublish.siteId))
     .where(where)
-    .orderBy(desc(lastUpdated), desc(ocpiLocationPublish.siteId))
+    .orderBy(asc(ocpiLocationPublish.id))
     .limit(limit)
     .offset(offset);
 
@@ -137,11 +140,17 @@ async function getPublishedLocations(
   };
 }
 
-function withEvseTariffIds<T extends EvseRow>(
+/** An EVSE row with what its site and partner decide: tariff ids and voltage. */
+function withSiteFields<T extends EvseRow>(
   evse: T,
   tariffIds: ConnectorTariffIds | undefined,
-): T & { tariffIds?: ConnectorTariffIds } {
-  return tariffIds != null ? { ...evse, tariffIds } : evse;
+  lineToNeutralV: number | undefined,
+): T & { tariffIds?: ConnectorTariffIds; lineToNeutralV?: number } {
+  return {
+    ...evse,
+    ...(tariffIds != null ? { tariffIds } : {}),
+    ...(lineToNeutralV != null ? { lineToNeutralV } : {}),
+  };
 }
 
 async function getEvsesWithConnectors(
@@ -350,6 +359,7 @@ function registerCpoLocationRoutes(app: FastifyInstance, version: OcpiVersion): 
 
     const allSiteIds = siteIds;
     const maintenanceCoverage = await findSiteMaintenanceCoverage(allSiteIds);
+    const lineToNeutral = await siteLineToNeutral(allSiteIds);
     const freeVendBySite = new Map(siteRows.map((r) => [r.site.id, r.site.freeVendEnabled]));
     // EVSEs that left these sites (deleted, station moved) are served as
     // REMOVED for the retention period (OCPI 8.1).
@@ -373,7 +383,9 @@ function registerCpoLocationRoutes(app: FastifyInstance, version: OcpiVersion): 
       const siteStationIds = stationsBySite.get(site.id) ?? [];
       const allEvses = [
         ...siteStationIds.flatMap((stId) =>
-          (evseMap.get(stId) ?? []).map((e) => withEvseTariffIds(e, tariffIds.get(stId))),
+          (evseMap.get(stId) ?? []).map((e) =>
+            withSiteFields(e, tariffIds.get(stId), lineToNeutral.get(site.id)),
+          ),
         ),
         ...(removedBySite.get(site.id) ?? []),
       ];
@@ -455,9 +467,12 @@ function registerCpoLocationRoutes(app: FastifyInstance, version: OcpiVersion): 
       partner.partnerId,
       stationIds.map((id) => ({ id, freeVend: site.freeVendEnabled })),
     );
+    const lineToNeutralV = (await siteLineToNeutral([siteId])).get(siteId);
     const allEvses = [
       ...stationIds.flatMap((stId) =>
-        (evseMap.get(stId) ?? []).map((e) => withEvseTariffIds(e, tariffIds.get(stId))),
+        (evseMap.get(stId) ?? []).map((e) =>
+          withSiteFields(e, tariffIds.get(stId), lineToNeutralV),
+        ),
       ),
       ...(await removedOcpiEvses([siteId])).map(removedEvseRow),
     ];
@@ -538,10 +553,12 @@ function registerCpoLocationRoutes(app: FastifyInstance, version: OcpiVersion): 
       // A retired connector is left out; its change still moves last_updated.
       const connectorRows = allConnectorRows.filter((c) => c.retiredAt == null);
 
+      const lineToNeutralV = (await siteLineToNeutral([siteId])).get(siteId);
       const evseWithConnectors = {
         ...evseRow,
         ...retiredConnectorsUpdatedAt(allConnectorRows),
         ...(evseTariffIds != null ? { tariffIds: evseTariffIds } : {}),
+        ...(lineToNeutralV != null ? { lineToNeutralV } : {}),
         connectors: connectorRows.map((c) => ({
           id: c.id,
           connectorId: c.connectorId,
@@ -553,6 +570,12 @@ function registerCpoLocationRoutes(app: FastifyInstance, version: OcpiVersion): 
         })),
       };
 
+      if (!evseIsPublishable(evseWithConnectors, version)) {
+        await reply
+          .status(404)
+          .send(ocpiError(OcpiStatusCode.CLIENT_UNKNOWN_LOCATION, 'EVSE not found'));
+        return;
+      }
       const coverage = (await findSiteMaintenanceCoverage([siteId])).get(siteId);
       const underMaintenance =
         coverage != null &&
@@ -620,7 +643,7 @@ function registerCpoLocationRoutes(app: FastifyInstance, version: OcpiVersion): 
         )
         .limit(1);
 
-      if (connector == null) {
+      if (connector == null || !connectorIsPublishable(connector, version)) {
         await reply
           .status(404)
           .send(ocpiError(OcpiStatusCode.CLIENT_UNKNOWN_LOCATION, 'Connector not found'));
@@ -640,6 +663,7 @@ function registerCpoLocationRoutes(app: FastifyInstance, version: OcpiVersion): 
         },
         version,
         connectorTariffs,
+        (await siteLineToNeutral([siteId])).get(siteId),
       );
 
       return ocpiSuccess(ocpiConnector);

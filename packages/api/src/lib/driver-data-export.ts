@@ -1,6 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { maskedIdToken } from '@evtivity/lib';
 import { and, asc, desc, eq, gt, inArray, lte, ne, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { toUiLanguage } from '@evtivity/lib/languages';
@@ -18,11 +19,13 @@ import {
   invoices,
   legalDocumentVersions,
   legalDocuments,
+  reservations,
   sites,
   supportCaseMessages,
   supportCases,
   vehicles,
 } from '@evtivity/database';
+import { allReservationCharges, type ReservationCharge } from './reservation-charges.js';
 
 /**
  * The most rows of each history the export holds, newest first. A driver with
@@ -34,6 +37,7 @@ import {
 export const DRIVER_EXPORT_LIMITS = {
   sessions: 10_000,
   invoices: 10_000,
+  reservations: 10_000,
   supportCases: 1_000,
   supportCaseMessages: 20_000,
   supportCaseMessageBytes: 8 * 1024 * 1024,
@@ -48,6 +52,10 @@ const profileItem = z
     firstName: z.string().describe('First name'),
     lastName: z.string().describe('Last name'),
     email: z.string().nullable().describe('Email address'),
+    pendingEmail: z
+      .string()
+      .nullable()
+      .describe('Corrected email address whose link was not opened yet, or null'),
     phone: z.string().nullable().describe('Phone number'),
     language: z.string().describe('Language'),
     timezone: z.string().describe('Time zone'),
@@ -118,8 +126,38 @@ const sessionItem = z
     stationId: z.string().nullable().describe('Charging station identifier'),
     siteName: z.string().nullable().describe('Site name'),
     stoppedReason: z.string().nullable().describe('Why the session stopped'),
+    deletedVehicleName: z
+      .string()
+      .nullable()
+      .describe(
+        "Year, make and model of the driver's own vehicle, kept since it was deleted; null for a vehicle of another driver",
+      ),
   })
   .describe('A charging session');
+
+const reservationItem = z
+  .object({
+    id: z.string().describe('Reservation id'),
+    status: z.string().describe('Reservation status'),
+    stationId: z.string().nullable().describe('Charging station identifier'),
+    siteName: z.string().nullable().describe('Site name'),
+    createdAt: z.string().describe('When the reservation was made'),
+    startsAt: z.string().nullable().describe('Start time, null for a start at once'),
+    expiresAt: z.string().describe('End time'),
+    charges: z
+      .array(
+        z.object({
+          type: z.string().describe('cancellation or no_show'),
+          status: z.string().describe('charged, pending or failed'),
+          amountCents: z.number().describe('Amount charged in cents, tax included'),
+          refundedCents: z.number().describe('Of it refunded'),
+          currency: z.string().describe('Currency'),
+          chargedAt: z.string().describe('When the charge was made'),
+        }),
+      )
+      .describe('Cancellation and no-show fees'),
+  })
+  .describe('A reservation');
 
 const invoiceItem = z
   .object({
@@ -226,6 +264,7 @@ export const driverDataExportItem = z
     vehicles: z.array(vehicleItem).describe('Vehicles'),
     tokens: z.array(tokenItem).describe('RFID cards and tokens'),
     sessions: z.array(sessionItem).describe('Charging sessions, newest first'),
+    reservations: z.array(reservationItem).describe('Reservations, newest first'),
     invoices: z.array(invoiceItem).describe('Invoices and credit notes, newest first'),
     paymentMethods: z.array(paymentMethodItem).describe('Saved payment methods'),
     notificationPreferences: notificationItem,
@@ -235,6 +274,7 @@ export const driverDataExportItem = z
       .object({
         sessions: z.number().describe('Most sessions included'),
         invoices: z.number().describe('Most invoices included'),
+        reservations: z.number().describe('Most reservations included'),
         supportCases: z.number().describe('Most support cases included'),
         supportCaseMessages: z.number().describe('Most support case messages included'),
         supportCaseMessageBytes: z
@@ -246,6 +286,7 @@ export const driverDataExportItem = z
       .object({
         sessions: z.boolean().describe('More sessions exist than included'),
         invoices: z.boolean().describe('More invoices exist than included'),
+        reservations: z.boolean().describe('More reservations exist than included'),
         supportCases: z.boolean().describe('More support cases exist than included'),
         supportCaseMessages: z
           .boolean()
@@ -255,16 +296,6 @@ export const driverDataExportItem = z
   })
   .describe("The driver's own records");
 export type DriverDataExport = z.infer<typeof driverDataExportItem>;
-
-/**
- * An RFID card value with every character but the last 4 replaced by `*`
- * (review LA-I3): enough for the driver to tell the cards apart, not enough to
- * clone one from a copy of the file.
- */
-export function maskedIdToken(idToken: string): string {
-  if (idToken.length <= 4) return '*'.repeat(idToken.length);
-  return `${'*'.repeat(idToken.length - 4)}${idToken.slice(-4)}`;
-}
 
 /**
  * Every record of one driver, read by that driver's id only (GDPR right to
@@ -290,6 +321,8 @@ export async function buildDriverDataExport(
     eventRows,
     acceptanceRows,
     caseRows,
+    reservationRows,
+    reservationCharges,
   ] = await Promise.all([
     db
       .select()
@@ -314,6 +347,8 @@ export async function buildDriverDataExport(
         stationId: chargingStations.stationId,
         siteName: sites.name,
         stoppedReason: chargingSessions.stoppedReason,
+        deletedVehicleName: chargingSessions.deletedVehicleName,
+        deletedVehicleDriverId: chargingSessions.deletedVehicleDriverId,
       })
       .from(chargingSessions)
       .leftJoin(chargingStations, eq(chargingStations.id, chargingSessions.stationId))
@@ -369,7 +404,30 @@ export async function buildDriverDataExport(
       .where(eq(supportCases.driverId, driverId))
       .orderBy(desc(supportCases.createdAt), desc(supportCases.id))
       .limit(limits.supportCases + 1),
+    db
+      .select({
+        id: reservations.id,
+        status: reservations.status,
+        stationId: chargingStations.stationId,
+        siteName: sites.name,
+        createdAt: reservations.createdAt,
+        startsAt: reservations.startsAt,
+        expiresAt: reservations.expiresAt,
+      })
+      .from(reservations)
+      .leftJoin(chargingStations, eq(chargingStations.id, reservations.stationId))
+      .leftJoin(sites, eq(sites.id, chargingStations.siteId))
+      .where(eq(reservations.driverId, driverId))
+      .orderBy(desc(reservations.createdAt), desc(reservations.id))
+      .limit(limits.reservations + 1),
+    allReservationCharges(driverId),
   ]);
+  const chargesByReservation = new Map<string | null, ReservationCharge[]>();
+  for (const charge of reservationCharges) {
+    const list = chargesByReservation.get(charge.reservationId) ?? [];
+    list.push(charge);
+    chargesByReservation.set(charge.reservationId, list);
+  }
 
   const cases = caseRows.slice(0, limits.supportCases);
   const caseIds = cases.map((c) => c.id);
@@ -432,6 +490,7 @@ export async function buildDriverDataExport(
       firstName: driver.firstName,
       lastName: driver.lastName,
       email: driver.email,
+      pendingEmail: driver.pendingEmail,
       phone: driver.phone,
       language: driver.language,
       timezone: driver.timezone,
@@ -476,6 +535,23 @@ export async function buildDriverDataExport(
       fleetCard: t.fleetId != null,
       createdAt: t.createdAt.toISOString(),
     })),
+    reservations: reservationRows.slice(0, limits.reservations).map((r) => ({
+      id: r.id,
+      status: r.status,
+      stationId: r.stationId,
+      siteName: r.siteName,
+      createdAt: r.createdAt.toISOString(),
+      startsAt: iso(r.startsAt),
+      expiresAt: r.expiresAt.toISOString(),
+      charges: (chargesByReservation.get(r.id) ?? []).map((c) => ({
+        type: c.type,
+        status: c.status,
+        amountCents: c.amountCents,
+        refundedCents: c.refundedCents,
+        currency: c.currency,
+        chargedAt: c.chargedAt.toISOString(),
+      })),
+    })),
     sessions: sessionRows.slice(0, limits.sessions).map((s) => ({
       id: s.id,
       status: s.status,
@@ -487,6 +563,9 @@ export async function buildDriverDataExport(
       stationId: s.stationId,
       siteName: s.siteName,
       stoppedReason: s.stoppedReason,
+      // Only the driver's own vehicles, as `vehicles` above: another driver's (a shared or
+      // assigned one) is that driver's data.
+      deletedVehicleName: s.deletedVehicleDriverId === driverId ? s.deletedVehicleName : null,
     })),
     invoices: invoiceRows.slice(0, limits.invoices).map((i) => ({
       id: i.id,
@@ -553,6 +632,7 @@ export async function buildDriverDataExport(
     truncated: {
       sessions: sessionRows.length > limits.sessions,
       invoices: invoiceRows.length > limits.invoices,
+      reservations: reservationRows.length > limits.reservations,
       supportCases: caseRows.length > limits.supportCases,
       supportCaseMessages: messageRows.length > limits.supportCaseMessages || overBudget.length > 0,
     },

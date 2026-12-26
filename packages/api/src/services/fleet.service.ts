@@ -1,7 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { eq, and, or, ilike, sql, gte, count, desc, ne, inArray } from 'drizzle-orm';
+import { eq, and, or, ilike, sql, gte, count, desc, ne, inArray, type SQL } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
 import {
   db,
@@ -20,9 +20,18 @@ import {
   readUsageLimits,
   isOperatorStation,
   inOperatorStation,
+  getSystemTimezone,
+  getCompanyCurrency,
+  applyLimitsToRunningSessions,
 } from '@evtivity/database';
+import { pushSessionLimits } from '../lib/session-limit-push.js';
+import { resolveCalendarRange } from '../lib/date-range.js';
+import { sessionCostDetail } from '../lib/session-cost-detail.js';
+import { sessionPrices } from '../lib/session-prices.js';
+import { endedSessionCountSql, sessionSuccessPercent } from '../lib/session-success.js';
 import type {
   AccountInvoiceRecipient,
+  ChangedLimit,
   InvoiceDateMode,
   FleetCreditExposure,
   FleetCreditLevel,
@@ -38,6 +47,14 @@ import {
   sessionUnitJoin,
 } from '../lib/session-charging-point.js';
 import { providerSwitchStore } from '../lib/provider-switch.js';
+import {
+  beforeExportRange,
+  exportLimits,
+  exportRangeCondition,
+  limitExportRows,
+  SESSION_EXPORT_MAX_ROWS,
+  type SessionExportRange,
+} from '../lib/fleet-session-export.js';
 import { notifyFleetTaxIdChanged } from '../lib/fleet-tax-id-notice.js';
 import {
   AppError,
@@ -73,7 +90,7 @@ import {
 } from '@evtivity/database';
 import type { PaginationParams } from '../lib/pagination.js';
 import { ALL_SITES_READER, type FleetReader } from '../lib/fleet-reader.js';
-import { fleetPaidSessionCondition } from '../lib/fleet-scope.js';
+import { fleetPaidSessionCondition, operatorFleetSessionCondition } from '../lib/fleet-scope.js';
 import type { ListSortParams } from '../lib/list-sort.js';
 import {
   fleetDriverCountSql,
@@ -90,6 +107,7 @@ import {
 } from '@evtivity/services/station-derived-status';
 import { driverAvatarColumns } from './driver-avatar.service.js';
 import { withAvatars } from './account-avatar.js';
+import { fullNameMatches } from '../lib/person-search.js';
 import {
   markFleetCardListsChanged,
   markStationLocalAuthListsChanged,
@@ -842,7 +860,19 @@ export async function setFleetCreditLimit(
       .update(fleets)
       .set({ ...after, updatedAt: new Date() })
       .where(eq(fleets.id, fleetId));
-    return { diff: { before, after } };
+    // The sessions that charge now are held to the new limit too.
+    const pushes =
+      after.creditLimitCents !== undefined
+        ? await applyLimitsToRunningSessions(tx, [
+            {
+              kind: 'fleet_credit',
+              fleetId,
+              cents: after.creditLimitCents,
+              before: current.creditLimitCents,
+            },
+          ])
+        : [];
+    return { diff: { before, after }, pushes };
   });
   if (result == null) return null;
   if (result.diff != null) {
@@ -859,6 +889,7 @@ export async function setFleetCreditLimit(
       db,
       ctx.log,
     );
+    void pushSessionLimits(result.pushes, ctx.log);
   }
   return getFleetCreditLimit(fleetId);
 }
@@ -877,6 +908,7 @@ export interface FleetUsageLimitValues {
 export interface FleetUsageState {
   kind: 'daily_sessions' | 'concurrent_sessions' | 'energy' | 'pool_spend';
   limit: number;
+  /** What the period really used. */
   used: number;
 }
 
@@ -911,7 +943,11 @@ export async function getFleetUsageLimits(fleetId: string): Promise<FleetUsageLi
     usage.push(
       state.kind === 'energy'
         ? { kind: state.kind, limit: toKwh(state.limit), used: toKwh(state.used) }
-        : { kind: state.kind, limit: state.limit, used: state.used },
+        : {
+            kind: state.kind,
+            limit: state.limit,
+            used: state.used,
+          },
     );
   }
   return { ...fleet, usage };
@@ -976,7 +1012,34 @@ export async function setFleetUsageLimits(
       .update(fleets)
       .set({ ...after, updatedAt: new Date() })
       .where(eq(fleets.id, fleetId));
-    return { diff: { before, after } };
+    // The sessions that charge now are held to the energy and spending limits too.
+    const limits: ChangedLimit[] = [];
+    if (after.monthlySpendLimitCents !== undefined) {
+      limits.push({
+        kind: 'fleet_spend',
+        fleetId,
+        cents: after.monthlySpendLimitCents,
+        before: current.monthlySpendLimitCents,
+      });
+    }
+    if (after.memberMonthlySpendLimitCents !== undefined) {
+      limits.push({
+        kind: 'member_spend',
+        fleetId,
+        cents: after.memberMonthlySpendLimitCents,
+        before: current.memberMonthlySpendLimitCents,
+      });
+    }
+    if (after.monthlyEnergyLimitKwh !== undefined) {
+      limits.push({
+        kind: 'fleet_energy',
+        fleetId,
+        kwh: after.monthlyEnergyLimitKwh,
+        before: current.monthlyEnergyLimitKwh,
+      });
+    }
+    const pushes = limits.length > 0 ? await applyLimitsToRunningSessions(tx, limits) : [];
+    return { diff: { before, after }, pushes };
   });
   if (result == null) return null;
   if (result.diff != null) {
@@ -994,6 +1057,7 @@ export async function setFleetUsageLimits(
       db,
       ctx.log,
     );
+    void pushSessionLimits(result.pushes, ctx.log);
   }
   return getFleetUsageLimits(fleetId);
 }
@@ -1248,6 +1312,7 @@ export async function getFleetStations(
         ocppProtocol: chargingStations.ocppProtocol,
         status: buildDerivedStatusSubquery(chargingStations.id),
         statusReason: buildStatusReasonSubquery(chargingStations.id),
+        onboardingStatus: chargingStations.onboardingStatus,
         connectorCount: sql<number>`COUNT(${connectors.id})::int`,
         connectorTypes: sql<
           string[]
@@ -1365,6 +1430,7 @@ export async function searchAvailableVehicles(fleetId: string, search: string, l
           ilike(vehicles.licensePlate, pattern),
           ilike(drivers.firstName, pattern),
           ilike(drivers.lastName, pattern),
+          fullNameMatches(drivers.firstName, drivers.lastName, pattern),
         ),
       ),
     )
@@ -1373,8 +1439,9 @@ export async function searchAvailableVehicles(fleetId: string, search: string, l
 }
 
 /**
- * The sessions of a fleet. An operator sees the sessions of the fleet's drivers
- * and of the fleet's RFID cards, at its sites (`siteIds` null keeps every site).
+ * The sessions of a fleet. An operator sees the sessions of the fleet's drivers since they
+ * joined, those billed to the fleet and those of the fleet's RFID cards
+ * (`operatorFleetSessionCondition`), at its sites (`siteIds` null keeps every site).
  * A fleet user sees the sessions billed to the fleet on account and not passed
  * on to a member, at every site. The same scope applies to the fleet metrics and
  * energy history.
@@ -1384,10 +1451,7 @@ function fleetSessionFilter(fleetId: string, reader: FleetReader) {
     return and(fleetPaidSessionCondition([fleetId]), inOperatorStation(chargingSessions.stationId));
   }
   return and(
-    or(
-      sql`${chargingSessions.driverId} IN (select driver_id from fleet_drivers where fleet_id = ${fleetId})`,
-      sql`${chargingSessions.tokenId} IN (select id from driver_tokens where fleet_id = ${fleetId})`,
-    ),
+    operatorFleetSessionCondition([fleetId]),
     inOperatorStation(chargingSessions.stationId),
     reader.siteIds != null ? sessionsAtSites(reader.siteIds) : undefined,
   );
@@ -1425,6 +1489,18 @@ export function fleetSessionFilterConditions(fleetId: string, filters: FleetSess
   );
 }
 
+/** The name of a session's driver, null for an erased one. */
+const sessionDriverNameSql = sql<
+  string | null
+>`case when ${drivers.erasedAt} is not null then null else nullif(trim(concat_ws(' ', ${drivers.firstName}, ${drivers.lastName})), '') end`;
+
+/** The label of the session's RFID card when the fleet owns it, else null. */
+function fleetCardLabelSql(fleetId: string): SQL<string | null> {
+  return sql<
+    string | null
+  >`case when ${driverTokens.fleetId} = ${fleetId} then ${driverTokens.label} else null end`;
+}
+
 export async function getFleetSessions(
   fleetId: string,
   page: number,
@@ -1439,6 +1515,7 @@ export async function getFleetSessions(
     fleetSessionFilterConditions(fleetId, filters),
   );
 
+  const currency = await getCompanyCurrency();
   const [rows, countRows] = await Promise.all([
     db
       .select({
@@ -1446,12 +1523,20 @@ export async function getFleetSessions(
         stationId: chargingSessions.stationId,
         stationName: chargingStations.stationId,
         siteName: sites.name,
+        siteTimezone: sites.timezone,
         ...sessionChargingPointColumns,
         transactionId: chargingSessions.transactionId,
         status: chargingSessions.status,
         startedAt: chargingSessions.startedAt,
         endedAt: chargingSessions.endedAt,
         idleStartedAt: chargingSessions.idleStartedAt,
+        co2AvoidedKg: chargingSessions.co2AvoidedKg,
+        stoppedReason: chargingSessions.stoppedReason,
+        // An erased member keeps no name; a member's own card label is the member's.
+        driverId: chargingSessions.driverId,
+        driverName: sessionDriverNameSql,
+        driverErased: sql<boolean>`(${drivers.erasedAt} is not null)`,
+        cardLabel: fleetCardLabelSql(fleetId),
         energyDeliveredWh: chargingSessions.energyDeliveredWh,
         currentCostCents: chargingSessions.currentCostCents,
         finalCostCents: chargingSessions.finalCostCents,
@@ -1460,6 +1545,8 @@ export async function getFleetSessions(
       .from(chargingSessions)
       .innerJoin(chargingStations, eq(chargingSessions.stationId, chargingStations.id))
       .leftJoin(sites, eq(chargingSessions.siteId, sites.id))
+      .leftJoin(drivers, eq(chargingSessions.driverId, drivers.id))
+      .leftJoin(driverTokens, eq(chargingSessions.tokenId, driverTokens.id))
       .leftJoin(sessionEvse, sessionEvseJoin)
       .leftJoin(sessionUnit, sessionUnitJoin)
       .leftJoin(sessionConnector, sessionConnectorJoin)
@@ -1468,20 +1555,31 @@ export async function getFleetSessions(
       .limit(limit)
       .offset(offset),
     db
-      .select({ count: sql<number>`count(*)::int` })
+      .select({
+        count: sql<number>`count(*)::int`,
+        energyWh: sql<number>`coalesce(sum(${chargingSessions.energyDeliveredWh}::numeric), 0)::float8`,
+        costCents: sql<number>`coalesce(sum(coalesce(${chargingSessions.finalCostCents}, ${chargingSessions.currentCostCents}, 0)) filter (where upper(${sessionCurrencySql()}) = ${currency}), 0)::float8`,
+      })
       .from(chargingSessions)
       .where(driverFilter),
   ]);
 
-  const total = countRows[0]?.count ?? 0;
+  const [counted] = countRows;
+  const total = counted?.count ?? 0;
+  const energyWh = counted?.energyWh ?? 0;
   if (reader.kind === 'fleets') {
-    return { data: rows.map((row) => fleetUserSessionRow(row, reader.paymentsRead)), total };
+    return {
+      data: rows.map((row) => fleetUserSessionRow(row, reader.paymentsRead)),
+      total,
+      // Every row of the filters, in the company currency.
+      sums: {
+        energyWh,
+        ...(reader.paymentsRead ? { costCents: counted?.costCents ?? 0, currency } : {}),
+      },
+    };
   }
-  return { data: rows, total };
+  return { data: rows.map((row) => withoutKeys(row, ['stoppedReason'])), total };
 }
-
-/** At most this many rows go into one fleet session export. */
-export const FLEET_SESSION_EXPORT_MAX_ROWS = 50_000;
 
 /**
  * The rows of a fleet session export: the fleet session list of the reader
@@ -1491,9 +1589,14 @@ export const FLEET_SESSION_EXPORT_MAX_ROWS = 50_000;
 export async function listFleetSessionsForExport(
   fleetId: string,
   reader: FleetReader,
-  filters: FleetSessionFilters,
+  range: SessionExportRange,
+  filters: Pick<FleetSessionFilters, 'driverId' | 'tokenId'>,
 ) {
-  const rows = await db
+  const scope = and(
+    fleetSessionFilter(fleetId, reader),
+    fleetSessionFilterConditions(fleetId, filters),
+  );
+  const found = await db
     .select({
       id: chargingSessions.id,
       status: chargingSessions.status,
@@ -1525,13 +1628,24 @@ export async function listFleetSessionsForExport(
     .leftJoin(sessionEvse, sessionEvseJoin)
     .leftJoin(sessionUnit, sessionUnitJoin)
     .leftJoin(sessionConnector, sessionConnectorJoin)
-    .where(and(fleetSessionFilter(fleetId, reader), fleetSessionFilterConditions(fleetId, filters)))
+    .where(and(scope, exportRangeCondition(range)))
     .orderBy(desc(chargingSessions.startedAt), desc(chargingSessions.id))
-    .limit(FLEET_SESSION_EXPORT_MAX_ROWS);
-  if (reader.kind === 'fleets') {
-    return rows.map((row) => ({ ...row, idToken: null, transactionId: null }));
-  }
-  return rows;
+    .limit(SESSION_EXPORT_MAX_ROWS + 1);
+  const { rows, cut } = limitExportRows(found);
+  const [older] = range.defaultFrom
+    ? await db
+        .select({ id: chargingSessions.id })
+        .from(chargingSessions)
+        .where(and(scope, beforeExportRange(range)))
+        .limit(1)
+    : [];
+  return {
+    rows:
+      reader.kind === 'fleets'
+        ? rows.map((row) => ({ ...row, idToken: null, transactionId: null }))
+        : rows,
+    limited: exportLimits({ days: older != null, rows: cut }),
+  };
 }
 
 export async function getFleetMetrics(fleetId: string, months: number, reader: FleetReader) {
@@ -1548,6 +1662,7 @@ export async function getFleetMetrics(fleetId: string, months: number, reader: F
         totalSessions: count(),
         completedSessions: sql<number>`count(*) filter (where ${chargingSessions.status} = 'completed')`,
         faultedSessions: sql<number>`count(*) filter (where ${chargingSessions.status} = 'faulted')`,
+        endedSessions: endedSessionCountSql,
         totalEnergyWh: sql<number>`coalesce(sum(${chargingSessions.energyDeliveredWh}::numeric), 0)`,
         avgDurationMinutes: sql<number>`coalesce(avg(extract(epoch from (${chargingSessions.endedAt} - ${chargingSessions.startedAt})) / 60) filter (where ${chargingSessions.endedAt} is not null), 0)`,
         activeDrivers: sql<number>`count(distinct ${chargingSessions.driverId})`,
@@ -1576,7 +1691,8 @@ export async function getFleetMetrics(fleetId: string, months: number, reader: F
     totalSessions: total,
     completedSessions: completed,
     faultedSessions: sessionStats?.faultedSessions ?? 0,
-    sessionSuccessPercent: total > 0 ? Math.round((completed / total) * 100) : 100,
+    endedSessions: sessionStats?.endedSessions ?? 0,
+    sessionSuccessPercent: sessionSuccessPercent(completed, sessionStats?.endedSessions ?? 0),
     totalEnergyWh: sessionStats?.totalEnergyWh ?? 0,
     avgSessionDurationMinutes: Math.round(sessionStats?.avgDurationMinutes ?? 0),
     activeDrivers: sessionStats?.activeDrivers ?? 0,
@@ -1587,14 +1703,14 @@ export async function getFleetMetrics(fleetId: string, months: number, reader: F
 }
 
 export async function getFleetEnergyHistory(fleetId: string, days: number, reader: FleetReader) {
-  const since = new Date();
-  since.setDate(since.getDate() - days);
+  const timeZone = await getSystemTimezone();
+  const { since } = resolveCalendarRange({ days: String(days) }, timeZone);
 
   const driverFilter = fleetSessionFilter(fleetId, reader);
 
   const rows = await db
     .select({
-      date: sql<string>`date_trunc('day', ${chargingSessions.startedAt} AT TIME ZONE 'UTC')::date::text`,
+      date: sql<string>`date_trunc('day', ${chargingSessions.startedAt} AT TIME ZONE ${timeZone})::date::text`,
       energyWh: sql<number>`coalesce(sum(${chargingSessions.energyDeliveredWh}::numeric), 0)`,
     })
     .from(chargingSessions)
@@ -1647,11 +1763,11 @@ export async function removePricingGroupFromFleet(fleetId: string, pricingGroupI
 }
 
 /**
- * A session row as a fleet user reads it: no OCPP transaction id, and the cost
- * only with payments:read.
+ * A session row as a fleet user reads it: no OCPP transaction id, no driver id
+ * (a fleet user has no driver page), and the cost only with payments:read.
  */
 function fleetUserSessionRow<T extends object>(row: T, paymentsRead: boolean): Partial<T> {
-  return withoutKeys(row, paymentsRead ? ['transactionId'] : ['transactionId', ...COST_KEYS]);
+  return withoutKeys(row, ['transactionId', 'driverId', ...(paymentsRead ? [] : COST_KEYS)]);
 }
 
 const COST_KEYS = ['currentCostCents', 'finalCostCents', 'currency'] as const;
@@ -1684,17 +1800,17 @@ export async function getFleetSession(
       endedAt: chargingSessions.endedAt,
       energyDeliveredWh: chargingSessions.energyDeliveredWh,
       siteName: sites.name,
+      siteTimezone: sites.timezone,
       stationName: chargingStations.stationId,
       ...sessionChargingPointColumns,
+      stoppedReason: chargingSessions.stoppedReason,
       // An erased member keeps no name: the rows say only that the driver was erased.
-      driverName: sql<
-        string | null
-      >`case when ${drivers.erasedAt} is not null then null else nullif(trim(concat_ws(' ', ${drivers.firstName}, ${drivers.lastName})), '') end`,
+      driverName: sessionDriverNameSql,
       driverErased: sql<boolean>`(${drivers.erasedAt} is not null)`,
       // The label of a member's own card is the member's: only a fleet card's shows.
-      cardLabel: sql<
-        string | null
-      >`case when ${driverTokens.fleetId} = ${fleetId} then ${driverTokens.label} else null end`,
+      cardLabel: fleetCardLabelSql(fleetId),
+      costBreakdown: chargingSessions.costBreakdown,
+      tariffId: chargingSessions.tariffId,
       currentCostCents: chargingSessions.currentCostCents,
       finalCostCents: chargingSessions.finalCostCents,
       currency: sessionCurrencySql(),
@@ -1709,5 +1825,13 @@ export async function getFleetSession(
     .leftJoin(sessionConnector, sessionConnectorJoin)
     .where(and(eq(chargingSessions.id, sessionId), fleetSessionFilter(fleetId, reader)));
   if (row == null) return null;
-  return includeCost ? row : withoutKeys(row, COST_KEYS);
+  const { costBreakdown, tariffId, ...session } = row;
+  if (!includeCost) return withoutKeys(session, COST_KEYS);
+  // The parts of the cost and the prices it was made with; no pricing group or tariff name.
+  const cost = await sessionCostDetail({ ...session, costBreakdown, tariffId });
+  return {
+    ...session,
+    cost: withoutKeys(cost, ['tariffs']),
+    prices: await sessionPrices(session.id),
+  };
 }

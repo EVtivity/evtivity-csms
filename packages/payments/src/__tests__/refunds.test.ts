@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -10,17 +10,21 @@ const h = vi.hoisted(() => {
     transaction: vi.fn((fn: (t: typeof tx) => Promise<unknown>) => fn(tx)),
     lockSessionRecord: vi.fn(),
     lockRecord: vi.fn(),
-    markRefunded: vi.fn(),
-    addPendingRefunds: vi.fn(),
+    recordRefunds: vi.fn(),
   };
 });
 
 vi.mock('@evtivity/database', () => ({ db: { transaction: h.transaction } }));
 vi.mock('../payment-records.js', () => ({
   lockSessionRecord: h.lockSessionRecord,
-  lockRecord: h.lockRecord,
-  markRefunded: h.markRefunded,
-  addPendingRefunds: h.addPendingRefunds,
+  // The refund is stored first and asked in a second transaction, which reads it again.
+  lockRecord: (...args: unknown[]) =>
+    saved?.openCall?.operation === 'refund' && saved.openCall.stoppedAt == null
+      ? Promise.resolve(saved)
+      : (h.lockRecord(...args) as unknown),
+  findRecord: () => Promise.resolve(null),
+  findSessionRecord: () => Promise.resolve(null),
+  recordRefunds: h.recordRefunds,
 }));
 
 import type Stripe from 'stripe';
@@ -30,7 +34,14 @@ import { SimulatedPaymentProvider } from '../providers/simulated/index.js';
 import type { SimulatedWebhookDelivery } from '../providers/simulated/index.js';
 import { fakeAdyenProvider, MODIFICATION_PSP } from '../testing/index.js';
 import { fakeClient } from './helpers/fake-stripe.js';
-import { PaymentProviderNotConfiguredError } from '../errors.js';
+import { recordedRefunds } from './helpers/refund-state.js';
+import {
+  PaymentDeclinedError,
+  PaymentProviderNotConfiguredError,
+  PaymentProviderUnavailableError,
+  PaymentValidationError,
+} from '../errors.js';
+import { AdyenApiError } from '../providers/adyen/client.js';
 import type { PaymentContext } from '../context.js';
 import type { PaymentRecord } from '../payment-records.js';
 import type { PaymentProviderRegistry } from '../registry.js';
@@ -64,15 +75,18 @@ function record(overrides: Partial<PaymentRecord> = {}): PaymentRecord {
     pendingOperationAt: null,
     providerRefunds: [],
     providerState: null,
+    openCall: null,
+    operatorTold: null,
     createdAt: new Date(),
     updatedAt: new Date(),
     ...overrides,
   };
 }
 
-/** A succeeded ledger entry as the service appends it. */
+/** A succeeded entry of ours in the list. */
 function ledgerEntry(refundId: string, paymentId: string, amountCents: number): unknown {
   return {
+    key: expect.stringMatching(/^refund_/) as unknown,
     refundId,
     paymentId,
     amountCents,
@@ -81,6 +95,9 @@ function ledgerEntry(refundId: string, paymentId: string, amountCents: number): 
     settledAt: expect.any(String) as unknown,
   };
 }
+
+/** The record as the last refund left it. */
+let saved: PaymentRecord | null = null;
 
 const refund = vi.fn();
 const getPaymentProvider = vi.fn();
@@ -91,19 +108,23 @@ const ctx: PaymentContext = {
 };
 
 beforeEach(() => {
-  refund.mockResolvedValue({ state: 'succeeded', refundId: 're_1', amountCents: 0 });
+  refund.mockImplementation((input: { paymentId: string }) =>
+    Promise.resolve({ state: 'succeeded', refundId: `re_${input.paymentId}`, amountCents: 0 }),
+  );
   getPaymentProvider.mockResolvedValue({ id: 'stripe', refund });
-  h.markRefunded.mockImplementation((id: number, input: { full: boolean }) =>
-    Promise.resolve(record({ id, status: input.full ? 'refunded' : 'partially_refunded' })),
+  saved = null;
+  h.recordRefunds.mockImplementation(
+    (_tx: unknown, locked: PaymentRecord, report: Parameters<typeof recordedRefunds>[1]) => {
+      const recorded = recordedRefunds(locked, report);
+      saved = recorded.record;
+      return Promise.resolve(recorded);
+    },
   );
 });
 
 describe('refundPaymentRecord with an async provider', () => {
   beforeEach(() => {
     refund.mockReset();
-    h.markRefunded.mockClear();
-    h.addPendingRefunds.mockReset();
-    h.addPendingRefunds.mockImplementation((id: number) => Promise.resolve(record({ id })));
   });
 
   it('refuses a refund while the capture is not confirmed (O3), without a provider call', async () => {
@@ -115,7 +136,7 @@ describe('refundPaymentRecord with an async provider', () => {
       operation: 'capture',
     });
     expect(refund).not.toHaveBeenCalled();
-    expect(h.markRefunded).not.toHaveBeenCalled();
+    expect(saved?.refundedAmountCents ?? 0).toBe(0);
   });
 
   it('lists a pending refund in the ledger and leaves the refunded total', async () => {
@@ -125,13 +146,15 @@ describe('refundPaymentRecord with an async provider', () => {
       { sessionId: 's1', amountCents: 1000, actorUserId: 'u1', actionReason: () => 'Partial' },
       ctx,
     );
-    expect(h.markRefunded).not.toHaveBeenCalled();
-    expect(h.addPendingRefunds).toHaveBeenCalledWith(
-      42,
-      [{ refundId: 'RF1', paymentId: 'pi_1', amountCents: 1000 }],
-      { actorUserId: 'u1', actionReason: 'Partial' },
-      h.tx,
-    );
+    expect(saved?.refundedAmountCents ?? 0).toBe(0);
+    expect(saved).toMatchObject({
+      refundedAmountCents: 0,
+      providerRefunds: [
+        { refundId: 'RF1', paymentId: 'pi_1', amountCents: 1000, state: 'pending' },
+      ],
+      lastActorUserId: 'u1',
+      lastActionReason: 'Partial',
+    });
     expect(outcome).toMatchObject({
       status: 'refunded',
       refundStatus: 'pending',
@@ -211,7 +234,7 @@ describe('refundPaymentRecord', () => {
       { sessionId: 's1', actorUserId: 'u1', actionReason: (full) => (full ? 'Full' : 'Partial') },
       ctx,
     );
-    expect(h.transaction).toHaveBeenCalledOnce();
+    expect(h.transaction).toHaveBeenCalledTimes(2);
     expect(h.lockSessionRecord).toHaveBeenCalledWith(h.tx, 's1');
     expect(getPaymentProvider).toHaveBeenCalledWith('stripe');
     expect(refund).toHaveBeenCalledWith({
@@ -221,19 +244,13 @@ describe('refundPaymentRecord', () => {
       merchantReference: 'sess_s1',
       idempotencyKey: 'refund_pi_1_0_3000_0',
     });
-    expect(h.markRefunded).toHaveBeenCalledWith(
-      42,
-      {
-        refundedTotalCents: 3000,
-        full: true,
-        actorUserId: 'u1',
-        actionReason: 'Full',
-        ledger: [ledgerEntry('re_1', 'pi_1', 3000)],
-        previous: expect.anything(),
-      },
-      ctx,
-      h.tx,
-    );
+    expect(saved).toMatchObject({
+      refundedAmountCents: 3000,
+      status: 'refunded',
+      lastActorUserId: 'u1',
+      lastActionReason: 'Full',
+      providerRefunds: [ledgerEntry('re_pi_1', 'pi_1', 3000)],
+    });
     expect(outcome).toMatchObject({ status: 'refunded', refundedNowCents: 3000, full: true });
   });
 
@@ -245,19 +262,17 @@ describe('refundPaymentRecord', () => {
     expect(refund).toHaveBeenCalledWith(
       expect.objectContaining({ amountCents: 500, idempotencyKey: 'refund_pi_1_1000_500_0' }),
     );
-    expect(h.markRefunded).toHaveBeenCalledWith(
-      42,
-      {
-        refundedTotalCents: 1500,
-        full: false,
-        actorUserId: null,
-        actionReason: null,
-        ledger: [ledgerEntry('re_1', 'pi_1', 500)],
-        previous: expect.anything(),
-      },
-      ctx,
-      h.tx,
-    );
+    expect(saved).toMatchObject({
+      refundedAmountCents: 1500,
+      status: 'partially_refunded',
+      lastActorUserId: null,
+      lastActionReason: null,
+      // The 10.00 of an earlier release had no entry.
+      providerRefunds: [
+        { kind: 'earlier', paymentId: 'pi_1', amountCents: 1000 },
+        ledgerEntry('re_pi_1', 'pi_1', 500),
+      ],
+    });
     expect(outcome).toMatchObject({ status: 'refunded', refundedNowCents: 500, full: false });
   });
 
@@ -335,29 +350,101 @@ describe('refundPaymentRecord', () => {
       status: 'not_configured',
       providerId: 'stripe',
     });
-    expect(h.markRefunded).not.toHaveBeenCalled();
+    expect(saved?.refundedAmountCents ?? 0).toBe(0);
   });
 
   it('propagates other provider lookup errors', async () => {
     h.lockSessionRecord.mockResolvedValue(record());
     getPaymentProvider.mockRejectedValue(new Error('boom'));
     await expect(refundPaymentRecord({ sessionId: 's1' }, ctx)).rejects.toThrow('boom');
-    expect(h.markRefunded).not.toHaveBeenCalled();
+    expect(saved?.refundedAmountCents ?? 0).toBe(0);
   });
 
-  it('propagates a provider refund failure and writes nothing', async () => {
+  it.each<[string, unknown]>([
+    ['anything that is no refusal', new Error('socket hang up')],
+    ['a refused API key', new AdyenApiError(401, { message: 'socket hang up' })],
+  ])('keeps the refund open after %s', async (_name, err) => {
     h.lockSessionRecord.mockResolvedValue(record());
-    refund.mockRejectedValue(new Error('card_declined'));
-    await expect(refundPaymentRecord({ sessionId: 's1' }, ctx)).rejects.toThrow('card_declined');
-    expect(h.markRefunded).not.toHaveBeenCalled();
+    refund.mockRejectedValue(err);
+    expect(await refundPaymentRecord({ sessionId: 's1' }, ctx)).toMatchObject({
+      status: 'provider_unavailable',
+      reason: 'socket hang up',
+    });
+    expect(saved?.refundedAmountCents ?? 0).toBe(0);
+    expect(saved?.openCall).toMatchObject({ operation: 'refund' });
   });
 
-  it('throws when the locked record cannot be marked refunded', async () => {
+  it.each([
+    [new PaymentDeclinedError('Charge disputed'), 'Charge disputed'],
+    [new AdyenApiError(422, { message: 'Insufficient balance' }), 'Insufficient balance'],
+    [
+      Object.assign(new Error('Insufficient funds in your account'), {
+        type: 'StripeInvalidRequestError',
+      }),
+      'Insufficient funds in your account',
+    ],
+  ])('gives the reason of a provider that refuses the refund: %s', async (err, reason) => {
     h.lockSessionRecord.mockResolvedValue(record());
-    h.markRefunded.mockResolvedValue(null);
-    await expect(refundPaymentRecord({ sessionId: 's1' }, ctx)).rejects.toThrow(
-      'Payment record 42 could not be marked refunded',
+    refund.mockRejectedValue(err);
+    expect(await refundPaymentRecord({ sessionId: 's1' }, ctx)).toEqual({
+      status: 'provider_refused',
+      reason,
+      refundedCents: 0,
+      currency: 'EUR',
+    });
+    expect(saved?.refundedAmountCents ?? 0).toBe(0);
+  });
+
+  it('makes a refused refund again with a new key, and one without an answer with its own', async () => {
+    const keys = () =>
+      refund.mock.calls.map((c) => (c[0] as { idempotencyKey: string }).idempotencyKey);
+    const ask = async (err: Error) => {
+      h.lockSessionRecord.mockResolvedValue(saved ?? record());
+      refund.mockRejectedValueOnce(err);
+      await refundPaymentRecord({ sessionId: 's1', amountCents: 500 }, ctx);
+    };
+    refund.mockClear();
+    await ask(new PaymentDeclinedError('Insufficient balance'));
+    await ask(new PaymentProviderUnavailableError('timeout'));
+    await ask(new AdyenApiError(401, { message: 'wrong key' }));
+    // Refused before it was sent: the provider keeps nothing for the key.
+    await ask(new PaymentValidationError('amountCents is required'));
+    await ask(new PaymentDeclinedError('Insufficient balance'));
+    h.lockSessionRecord.mockResolvedValue(saved);
+    expect(await refundPaymentRecord({ sessionId: 's1', amountCents: 500 }, ctx)).toMatchObject({
+      status: 'refunded',
+    });
+    expect(keys()).toEqual([
+      'refund_pi_1_0_500_0',
+      'refund_pi_1_0_500_0_r1',
+      'refund_pi_1_0_500_0_r1',
+      'refund_pi_1_0_500_0_r1',
+      'refund_pi_1_0_500_0_r1',
+      'refund_pi_1_0_500_0_r2',
+    ]);
+  });
+
+  it('says that a provider without an answer may have refunded', async () => {
+    h.lockSessionRecord.mockResolvedValue(record());
+    refund.mockRejectedValue(new PaymentProviderUnavailableError('timeout'));
+    expect(await refundPaymentRecord({ sessionId: 's1' }, ctx)).toMatchObject({
+      status: 'provider_unavailable',
+      refundedCents: 0,
+    });
+    expect(saved?.refundedAmountCents ?? 0).toBe(0);
+  });
+
+  it('refuses the refund of the simulated card that fails refunds', async () => {
+    getPaymentProvider.mockResolvedValue(
+      new SimulatedPaymentProvider({ encryptionKey: 'test-encryption-key-32chars-long!' }),
     );
+    h.lockSessionRecord.mockResolvedValue(
+      record({ provider: 'simulated', providerPaymentId: 'pi_sim_refundfail_3000_abc' }),
+    );
+    expect(await refundPaymentRecord({ sessionId: 's1' }, ctx)).toMatchObject({
+      status: 'provider_refused',
+      reason: 'Simulated refund failure.',
+    });
   });
 });
 
@@ -393,8 +480,9 @@ describe('refundPaymentRecord with top-ups', () => {
 
   beforeEach(() => {
     refund.mockReset();
-    refund.mockResolvedValue({ state: 'succeeded', refundId: 're_1', amountCents: 0 });
-    h.markRefunded.mockClear();
+    refund.mockImplementation((input: { paymentId: string }) =>
+      Promise.resolve({ state: 'succeeded', refundId: `re_${input.paymentId}`, amountCents: 0 }),
+    );
   });
 
   it('refunds every charge in full, the hold first, each with its own key', async () => {
@@ -405,27 +493,23 @@ describe('refundPaymentRecord with top-ups', () => {
       { paymentId: 'pi_t1', amountCents: 600, key: 'refund_pi_1_0_3000_0_topup_1' },
       { paymentId: 'pi_t2', amountCents: 400, key: 'refund_pi_1_0_3000_0_topup_2' },
     ]);
-    expect(h.markRefunded).toHaveBeenCalledWith(
-      42,
-      {
-        refundedTotalCents: 3000,
-        full: true,
-        actorUserId: null,
-        actionReason: null,
+    expect(saved).toMatchObject({
+      refundedAmountCents: 3000,
+      status: 'refunded',
+      lastActorUserId: null,
+      lastActionReason: null,
+      metadata: {
         topUps: [
           { paymentId: 'pi_t1', amountCents: 600, refundedCents: 600 },
           { paymentId: 'pi_t2', amountCents: 400, refundedCents: 400 },
         ],
-        ledger: [
-          ledgerEntry('re_1', 'pi_1', 2000),
-          ledgerEntry('re_1', 'pi_t1', 600),
-          ledgerEntry('re_1', 'pi_t2', 400),
-        ],
-        previous: expect.anything(),
       },
-      ctx,
-      h.tx,
-    );
+      providerRefunds: [
+        ledgerEntry('re_pi_1', 'pi_1', 2000),
+        ledgerEntry('re_pi_t1', 'pi_t1', 600),
+        ledgerEntry('re_pi_t2', 'pi_t2', 400),
+      ],
+    });
     expect(outcome).toMatchObject({
       status: 'refunded',
       refundedNowCents: 3000,
@@ -444,19 +528,16 @@ describe('refundPaymentRecord with top-ups', () => {
     expect(refundCalls()).toEqual([
       { paymentId: 'pi_1', amountCents: 1500, key: 'refund_pi_1_0_1500_0' },
     ]);
-    expect(h.markRefunded).toHaveBeenCalledWith(
-      42,
-      expect.objectContaining({
-        refundedTotalCents: 1500,
-        full: false,
+    expect(saved).toMatchObject({
+      refundedAmountCents: 1500,
+      status: 'partially_refunded',
+      metadata: {
         topUps: [
           { paymentId: 'pi_t1', amountCents: 600, refundedCents: 0 },
           { paymentId: 'pi_t2', amountCents: 400, refundedCents: 0 },
         ],
-      }),
-      ctx,
-      h.tx,
-    );
+      },
+    });
   });
 
   it('spans a partial amount over the hold and the first top-up', async () => {
@@ -466,19 +547,16 @@ describe('refundPaymentRecord with top-ups', () => {
       { paymentId: 'pi_1', amountCents: 2000, key: 'refund_pi_1_0_2300_0' },
       { paymentId: 'pi_t1', amountCents: 300, key: 'refund_pi_1_0_2300_0_topup_1' },
     ]);
-    expect(h.markRefunded).toHaveBeenCalledWith(
-      42,
-      expect.objectContaining({
-        refundedTotalCents: 2300,
-        full: false,
+    expect(saved).toMatchObject({
+      refundedAmountCents: 2300,
+      status: 'partially_refunded',
+      metadata: {
         topUps: [
           { paymentId: 'pi_t1', amountCents: 600, refundedCents: 300 },
           { paymentId: 'pi_t2', amountCents: 400, refundedCents: 0 },
         ],
-      }),
-      ctx,
-      h.tx,
-    );
+      },
+    });
   });
 
   it('continues a repeated partial refund where the last one stopped', async () => {
@@ -491,19 +569,16 @@ describe('refundPaymentRecord with top-ups', () => {
       { paymentId: 'pi_t1', amountCents: 300, key: 'refund_pi_1_2300_500_0_topup_1' },
       { paymentId: 'pi_t2', amountCents: 200, key: 'refund_pi_1_2300_500_0_topup_2' },
     ]);
-    expect(h.markRefunded).toHaveBeenCalledWith(
-      42,
-      expect.objectContaining({
-        refundedTotalCents: 2800,
-        full: false,
+    expect(saved).toMatchObject({
+      refundedAmountCents: 2800,
+      status: 'partially_refunded',
+      metadata: {
         topUps: [
           { paymentId: 'pi_t1', amountCents: 600, refundedCents: 600 },
           { paymentId: 'pi_t2', amountCents: 400, refundedCents: 200 },
         ],
-      }),
-      ctx,
-      h.tx,
-    );
+      },
+    });
   });
 
   it('replays a request with the same keys, so the provider reuses its refunds', async () => {
@@ -530,7 +605,7 @@ describe('refundPaymentRecord with top-ups', () => {
         currency: 'EUR',
       });
       expect(refund).not.toHaveBeenCalled();
-      expect(h.markRefunded).not.toHaveBeenCalled();
+      expect(saved?.refundedAmountCents ?? 0).toBe(0);
     });
 
     it('counts what was already refunded from the hold', async () => {
@@ -552,28 +627,27 @@ describe('refundPaymentRecord with top-ups', () => {
     });
   });
 
-  it('records the charges refunded before a later charge fails, then throws', async () => {
+  it('records the charges refunded before a later charge fails, and keeps the rest open', async () => {
     h.lockSessionRecord.mockResolvedValue(topUpRecord());
     refund
       .mockResolvedValueOnce({ state: 'succeeded', refundId: 're_1', amountCents: 2000 })
       .mockRejectedValueOnce(new Error('insufficient connected balance'));
-    await expect(refundPaymentRecord({ sessionId: 's1' }, ctx)).rejects.toThrow(
-      'insufficient connected balance',
-    );
+    expect(await refundPaymentRecord({ sessionId: 's1' }, ctx)).toMatchObject({
+      status: 'provider_unavailable',
+      refundedCents: 2000,
+    });
+    expect(saved?.openCall).toMatchObject({ request: { amountCents: 1000 } });
     expect(refund).toHaveBeenCalledTimes(2);
-    expect(h.markRefunded).toHaveBeenCalledWith(
-      42,
-      expect.objectContaining({
-        refundedTotalCents: 2000,
-        full: false,
+    expect(saved).toMatchObject({
+      refundedAmountCents: 2000,
+      status: 'partially_refunded',
+      metadata: {
         topUps: [
           { paymentId: 'pi_t1', amountCents: 600, refundedCents: 0 },
           { paymentId: 'pi_t2', amountCents: 400, refundedCents: 0 },
         ],
-      }),
-      ctx,
-      h.tx,
-    );
+      },
+    });
     expect(logger.error).toHaveBeenCalledWith(
       expect.objectContaining({
         paymentRecordId: 42,
@@ -591,12 +665,49 @@ describe('refundPaymentRecord with top-ups', () => {
     );
   });
 
+  it('names what was refunded when the provider refuses a later charge', async () => {
+    h.lockSessionRecord.mockResolvedValue(topUpRecord());
+    refund
+      .mockResolvedValueOnce({ state: 'succeeded', refundId: 're_1', amountCents: 2000 })
+      .mockRejectedValueOnce(new PaymentDeclinedError('Charge disputed'));
+    expect(await refundPaymentRecord({ sessionId: 's1' }, ctx)).toEqual({
+      status: 'provider_refused',
+      reason: 'Charge disputed',
+      refundedCents: 2000,
+      currency: 'EUR',
+    });
+    expect(saved).toMatchObject({ refundedAmountCents: 2000, openCall: null });
+  });
+
+  it('lists a refund the provider could not carry out, and refunds nothing after it', async () => {
+    h.lockSessionRecord.mockResolvedValue(topUpRecord());
+    refund
+      .mockResolvedValueOnce({ state: 'succeeded', refundId: 're_1', amountCents: 2000 })
+      .mockResolvedValueOnce({ state: 'failed', refundId: 're_2', reason: 'expired card' });
+    expect(await refundPaymentRecord({ sessionId: 's1' }, ctx)).toMatchObject({
+      status: 'provider_refused',
+      refundedCents: 2000,
+    });
+    expect(refund).toHaveBeenCalledTimes(2);
+    expect(saved).toMatchObject({
+      refundedAmountCents: 2000,
+      openCall: null,
+      providerRefunds: [
+        { refundId: 're_1', state: 'succeeded' },
+        { refundId: 're_2', state: 'failed' },
+      ],
+    });
+  });
+
   it('writes nothing when the first charge refund fails', async () => {
     h.lockSessionRecord.mockResolvedValue(topUpRecord());
-    refund.mockRejectedValueOnce(new Error('card_declined'));
-    await expect(refundPaymentRecord({ sessionId: 's1' }, ctx)).rejects.toThrow('card_declined');
+    refund.mockRejectedValueOnce(new PaymentDeclinedError('card_declined'));
+    expect(await refundPaymentRecord({ sessionId: 's1' }, ctx)).toMatchObject({
+      status: 'provider_refused',
+    });
     expect(refund).toHaveBeenCalledOnce();
-    expect(h.markRefunded).not.toHaveBeenCalled();
+    expect(saved?.openCall).toBeNull();
+    expect(saved?.refundedAmountCents ?? 0).toBe(0);
   });
 
   it('sets the Connect flags of each charge from its own intent (Stripe)', async () => {
@@ -628,15 +739,25 @@ describe('refundPaymentRecord with top-ups', () => {
           amount: 2000,
           reverse_transfer: true,
           refund_application_fee: true,
+          metadata: { evtivity_refund_key: 'refund_pi_1_0_3000_0' },
         },
         { idempotencyKey: 'refund_pi_1_0_3000_0' },
       ],
       [
-        { payment_intent: 'pi_t1', amount: 600 },
+        {
+          payment_intent: 'pi_t1',
+          amount: 600,
+          metadata: { evtivity_refund_key: 'refund_pi_1_0_3000_0_topup_1' },
+        },
         { idempotencyKey: 'refund_pi_1_0_3000_0_topup_1' },
       ],
       [
-        { payment_intent: 'pi_t2', amount: 400, reverse_transfer: true },
+        {
+          payment_intent: 'pi_t2',
+          amount: 400,
+          reverse_transfer: true,
+          metadata: { evtivity_refund_key: 'refund_pi_1_0_3000_0_topup_2' },
+        },
         { idempotencyKey: 'refund_pi_1_0_3000_0_topup_2' },
       ],
     ]);
@@ -664,9 +785,6 @@ describe('refundPaymentRecord of a reservation fee', () => {
     refund.mockResolvedValue({ state: 'succeeded', refundId: 're_fee', amountCents: 0 });
     h.lockSessionRecord.mockReset();
     h.lockRecord.mockReset();
-    h.markRefunded.mockClear();
-    h.addPendingRefunds.mockReset();
-    h.addPendingRefunds.mockImplementation((id: number) => Promise.resolve(feeRecord({ id })));
   });
 
   it('answers not_found for a missing record or a session record, without a provider call', async () => {
@@ -676,7 +794,7 @@ describe('refundPaymentRecord of a reservation fee', () => {
     expect(await refundPaymentRecord({ feeRecordId: 42 }, ctx)).toEqual({ status: 'not_found' });
     expect(h.lockSessionRecord).not.toHaveBeenCalled();
     expect(refund).not.toHaveBeenCalled();
-    expect(h.markRefunded).not.toHaveBeenCalled();
+    expect(saved?.refundedAmountCents ?? 0).toBe(0);
   });
 
   it('refunds the fee in full by its record id with the request key and the fee reference', async () => {
@@ -693,19 +811,13 @@ describe('refundPaymentRecord of a reservation fee', () => {
       merchantReference: 'cancellation-fee-rsv_1',
       idempotencyKey: 'refund_pi_fee_0_595_0',
     });
-    expect(h.markRefunded).toHaveBeenCalledWith(
-      7,
-      {
-        refundedTotalCents: 595,
-        full: true,
-        actorUserId: 'u1',
-        actionReason: 'Full',
-        ledger: [ledgerEntry('re_fee', 'pi_fee', 595)],
-        previous: expect.anything(),
-      },
-      ctx,
-      h.tx,
-    );
+    expect(saved).toMatchObject({
+      refundedAmountCents: 595,
+      status: 'refunded',
+      lastActorUserId: 'u1',
+      lastActionReason: 'Full',
+      providerRefunds: [ledgerEntry('re_fee', 'pi_fee', 595)],
+    });
     expect(outcome).toMatchObject({ status: 'refunded', refundedNowCents: 595, full: true });
   });
 
@@ -739,12 +851,7 @@ describe('refundPaymentRecord of a reservation fee', () => {
     expect(refund).toHaveBeenCalledWith(
       expect.objectContaining({ amountCents: 200, idempotencyKey: 'refund_pi_fee_100_200_1' }),
     );
-    expect(h.markRefunded).toHaveBeenCalledWith(
-      7,
-      expect.objectContaining({ refundedTotalCents: 300, full: false }),
-      ctx,
-      h.tx,
-    );
+    expect(saved).toMatchObject({ refundedAmountCents: 300, status: 'partially_refunded' });
     expect(outcome).toMatchObject({ status: 'refunded', full: false });
 
     h.lockRecord.mockResolvedValue(feeRecord({ status: 'refunded', refundedAmountCents: 595 }));
@@ -778,6 +885,7 @@ describe('refundPaymentRecord of a reservation fee', () => {
           amount: 595,
           reverse_transfer: true,
           refund_application_fee: true,
+          metadata: { evtivity_refund_key: 'refund_pi_fee_0_595_0' },
         },
         { idempotencyKey: 'refund_pi_fee_0_595_0' },
       ],
@@ -800,7 +908,12 @@ describe('refundPaymentRecord of a reservation fee', () => {
       }),
     );
     const outcome = await refundPaymentRecord(
-      { feeRecordId: 7, amountCents: 300, actorUserId: 'u1', actionReason: () => 'Partial' },
+      {
+        feeRecordId: 7,
+        amountCents: 300,
+        actorUserId: 'u1',
+        actionReason: () => 'Partial',
+      },
       ctx,
     );
     const call = adyen.last();
@@ -810,13 +923,15 @@ describe('refundPaymentRecord of a reservation fee', () => {
       amount: { value: 300, currency: 'EUR' },
       reference: 'no-show-fee-rsv_1',
     });
-    expect(h.markRefunded).not.toHaveBeenCalled();
-    expect(h.addPendingRefunds).toHaveBeenCalledWith(
-      7,
-      [{ refundId: MODIFICATION_PSP, paymentId: 'PSPFEE', amountCents: 300 }],
-      { actorUserId: 'u1', actionReason: 'Partial' },
-      h.tx,
-    );
+    expect(saved?.refundedAmountCents ?? 0).toBe(0);
+    expect(saved).toMatchObject({
+      refundedAmountCents: 0,
+      providerRefunds: [
+        { refundId: MODIFICATION_PSP, paymentId: 'PSPFEE', amountCents: 300, state: 'pending' },
+      ],
+      lastActorUserId: 'u1',
+      lastActionReason: 'Partial',
+    });
     expect(outcome).toMatchObject({
       status: 'refunded',
       refundStatus: 'pending',
@@ -843,18 +958,11 @@ describe('refundPaymentRecord of a reservation fee', () => {
       feeRecord({ provider: 'simulated', providerPaymentId: 'pi_sim_approve_595_abc' }),
     );
     const outcome = await refundPaymentRecord({ feeRecordId: 7 }, ctx);
-    expect(h.markRefunded).toHaveBeenCalledWith(
-      7,
-      expect.objectContaining({
-        refundedTotalCents: 595,
-        full: true,
-        ledger: [
-          expect.objectContaining({ paymentId: 'pi_sim_approve_595_abc', state: 'succeeded' }),
-        ],
-      }),
-      ctx,
-      h.tx,
-    );
+    expect(saved).toMatchObject({
+      status: 'refunded',
+      refundedAmountCents: 595,
+      providerRefunds: [{ paymentId: 'pi_sim_approve_595_abc', state: 'succeeded' }],
+    });
     expect(outcome).toMatchObject({ status: 'refunded', refundStatus: 'succeeded' });
   });
 
@@ -881,12 +989,12 @@ describe('refundPaymentRecord of a reservation fee', () => {
       refundStatus: 'pending',
       pendingCents: 200,
     });
-    expect(h.addPendingRefunds).toHaveBeenCalledWith(
-      7,
-      [expect.objectContaining({ paymentId: 'pi_sim_approve_595_abc', amountCents: 200 })],
-      expect.anything(),
-      h.tx,
-    );
+    expect(saved).toMatchObject({
+      refundedAmountCents: 0,
+      providerRefunds: [
+        { paymentId: 'pi_sim_approve_595_abc', amountCents: 200, state: 'pending' },
+      ],
+    });
     expect(JSON.stringify(deliveries)).toContain('payment.refunded');
   });
 });

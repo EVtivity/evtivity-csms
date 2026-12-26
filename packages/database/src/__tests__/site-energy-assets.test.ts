@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -82,6 +82,7 @@ const BATTERY = {
   name: 'Storage',
   capacityKwh: 500 as number | null,
   peakKwp: null as number | null,
+  carportRow: null as number | null,
   inverterKw: '250' as string | null,
   maxDischargeKw: '200' as string | null,
   maxChargeKw: '150' as string | null,
@@ -188,6 +189,16 @@ describe('energy assets', () => {
       ),
     );
     expect(capacity.field).toBe('capacityKwh');
+  });
+
+  it('takes the lot row of a solar carport and refuses one on a battery', async () => {
+    const refused = await refusal(createEnergyAsset({ ...BATTERY, carportRow: 1 }, CTX, DENY));
+    expect(refused.field).toBe('carportRow');
+    const solar = { siteId: SITE, type: 'solar' as const, name: 'Canopy', peakKwp: 120 };
+    results([{ ...BATTERY, ...solar, capacityKwh: null, carportRow: 1 }]);
+    expect(await createEnergyAsset({ ...solar, carportRow: 1 }, CTX, DENY)).toMatchObject({
+      carportRow: 1,
+    });
   });
 
   it('refuses simulated telemetry unless the process allows it', async () => {

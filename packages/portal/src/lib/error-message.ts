@@ -1,8 +1,9 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { TFunction } from 'i18next';
 import { ApiError } from './api';
+import { RecaptchaError } from './recaptcha';
 import { formatNumberUpTo } from './utils';
 
 // Never returns Error.message: "API error 400" and "Failed to fetch" are not driver text.
@@ -11,6 +12,7 @@ export function getErrorMessage(
   t: TFunction,
   fallbackKey = 'errors.unknown',
 ): string {
+  if (error instanceof RecaptchaError) return t('auth.recaptchaUnavailable');
   if (error instanceof ApiError) {
     const body = error.body;
     if (body != null && typeof body === 'object' && !Array.isArray(body)) {
@@ -23,6 +25,8 @@ export function getErrorMessage(
         error?: unknown;
         details?: unknown;
       };
+      const declined = code === 'PAYMENT_FAILED' ? declineMessage(details, t) : null;
+      if (declined != null) return declined;
       if (typeof code === 'string' && code !== '') {
         const key = `errors.${code}`;
         const translated = t(key);
@@ -36,6 +40,25 @@ export function getErrorMessage(
     }
   }
   return t(fallbackKey);
+}
+
+const DECLINE_KEYS: Record<string, string> = {
+  card_declined: 'paymentProviders.refused.card_declined',
+  // What Stripe says when the bank gives no reason.
+  generic_decline: 'paymentProviders.refused.card_declined',
+  insufficient_funds: 'paymentProviders.refused.insufficient_funds',
+  authentication_required: 'paymentProviders.refused.authentication_required',
+  expired_card: 'guest.cardExpired',
+  incorrect_cvc: 'guest.incorrectCvc',
+  processing_error: 'guest.processingError',
+};
+
+// Why the bank refused the card, in the driver's language; an unknown code is a plain refusal.
+function declineMessage(details: unknown, t: TFunction): string | null {
+  if (details == null || typeof details !== 'object') return null;
+  const reason = (details as { reason?: unknown }).reason;
+  if (typeof reason !== 'string' || reason === '') return null;
+  return t(DECLINE_KEYS[reason] ?? 'paymentProviders.refused.default');
 }
 
 // The string and number fields of a reply's details fill the placeholders of its translated

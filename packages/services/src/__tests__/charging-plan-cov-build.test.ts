@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The planner input of a site in the cases the main tests leave out: held
@@ -305,6 +305,7 @@ describe('buildPlanInput paths and windows', () => {
         ['sta_a', 20],
         ['sta_b', 10],
       ]),
+      notFollowing: new Set(['ses_1']),
       departures: [d1, d2],
       sessions,
       binding: bindDepartures([d1, d2], sessions, NOW),
@@ -361,6 +362,7 @@ describe('readiness writes and stored entries', () => {
       hierarchy: [panelOf(circuit([staA, offline]))],
       stations: [staA, offline],
       reservedKw: new Map([['sta_a', 10]]),
+      notFollowing: new Set(['ses_1']),
       departures: deps,
       sessions,
       binding: bindDepartures(deps, sessions, NOW),

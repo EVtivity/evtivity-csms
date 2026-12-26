@@ -1,9 +1,9 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import crypto from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
-import { eq, and, lte, gte, asc, desc, isNull, isNotNull } from 'drizzle-orm';
+import { eq, and, lte, gte, asc, desc, isNull, isNotNull, sql } from 'drizzle-orm';
 import {
   db,
   chargingStations,
@@ -12,6 +12,8 @@ import {
   ocpiExternalTokens,
   ocpiRoamingSessions,
   maintenanceEvents,
+  client,
+  isOwnTokenNumber,
   isStationLevelUnavailable,
 } from '@evtivity/database';
 import type { StationLevelState } from '@evtivity/database';
@@ -111,8 +113,9 @@ interface ResolvedStation {
 }
 
 // Without an EVSE uid, pick the first accepted station at the site that is
-// online and can start a session, so one offline, disabled or maintained
-// station does not block the site. When none can, return the first accepted
+// online and can start a session, one with a free connector before a busy one,
+// so one occupied, offline, disabled or maintained station does not block the
+// site. When none can, return the first accepted
 // one and let the caller's gates reject it. Pending and removed (blocked)
 // stations are never used.
 async function findStationForSite(
@@ -143,6 +146,10 @@ async function findStationForSite(
       firmwareState: chargingStations.firmwareState,
       reportedStatus: chargingStations.reportedStatus,
       isOnline: chargingStations.isOnline,
+      hasFreeConnector: sql<boolean>`EXISTS (
+        SELECT 1 FROM evses e JOIN connectors c ON c.evse_id = e.id
+        WHERE e.station_id = "charging_stations"."id" AND e.retired_at IS NULL
+          AND c.retired_at IS NULL AND c.status = 'available')`,
     })
     .from(chargingStations)
     .where(
@@ -150,10 +157,10 @@ async function findStationForSite(
     )
     .orderBy(asc(chargingStations.stationId));
 
-  const station =
-    stations.find(
-      (s) => s.isOnline && !isStationLevelUnavailable(s) && !isCovered(coverage, s.stationDbId),
-    ) ?? stations[0];
+  const startable = stations.filter(
+    (s) => s.isOnline && !isStationLevelUnavailable(s) && !isCovered(coverage, s.stationDbId),
+  );
+  const station = startable.find((s) => s.hasFreeConnector) ?? startable[0] ?? stations[0];
   if (station == null) return null;
   const { stationDbId, stationId, disabledReason, firmwareState, reportedStatus, isOnline } =
     station;
@@ -206,13 +213,16 @@ interface StartToken {
  * another eMSP's token (a uid is unique per eMSP only). A token the partner
  * pushed must be valid. Without one, the Token object of the command is
  * accepted when it is the partner's own (its country code and party id) and
- * valid (owner decision): the StartSession is the eMSP's authorization.
+ * valid: the StartSession is the eMSP's authorization.
  */
 async function startToken(
   token: Partial<OcpiToken>,
   partner: { partnerId: string; countryCode: string | null; partyId: string | null },
 ): Promise<StartToken | null> {
   if (!isCiString36(token.uid)) return null;
+  // A number of ours is never a partner's: the station's Authorize would find
+  // our driver and the session would be billed to them.
+  if (await isOwnTokenNumber(token.uid, client)) return null;
   const [pushed] = await db
     .select({ isValid: ocpiExternalTokens.isValid, tokenType: ocpiExternalTokens.tokenType })
     .from(ocpiExternalTokens)
@@ -496,7 +506,7 @@ function registerCpoCommandRoutes(app: FastifyInstance, version: OcpiVersion): v
     }
     const body = raw as unknown as OcpiReserveNow;
 
-    // Rejected (owner decision): a reservation a partner makes has no owner
+    // Rejected: a reservation a partner makes has no owner
     // in the reservations model (no partner, driver or fee), so it could not
     // be cancelled by the partner (CANCEL_RESERVATION is rejected for the
     // same reason) and would block the EVSE for local drivers.

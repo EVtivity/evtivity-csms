@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Characterization matrix of the four handlers that decide token
@@ -51,6 +51,7 @@ const h = vi.hoisted(() => {
     freeVend: false as boolean | Error,
     roaming: false as boolean | Error,
     /** The driver's account billing fleet with a credit limit (plan S8), or none. */
+    lacksPaymentMethod: false,
     accountCredit: null as { fleetId: string; remainingCents: number } | null | Error,
   };
   return {
@@ -116,11 +117,18 @@ function setting(name: string, value: boolean | Error): Promise<boolean> {
   return value instanceof Error ? Promise.reject(value) : Promise.resolve(value);
 }
 
+/** The driver error of an unreachable database, wrapped as drizzle-orm wraps it. */
+const dbDown = (): Error =>
+  Object.assign(new Error('Failed query'), {
+    cause: Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }),
+  });
+
 vi.mock('@evtivity/database', async () => ({
   // The real station token rule, on this file's mocked driverTokens.
   ...(await vi.importActual<Record<string, unknown>>(
     '../../../../database/src/lib/station-token-match.js',
   )),
+  ...(await vi.importActual<Record<string, unknown>>('../../../../database/src/lib/pg-errors.js')),
   db: {
     select: () => ({
       from: (t: Record<string | symbol, unknown>) => {
@@ -167,6 +175,7 @@ vi.mock('@evtivity/database', async () => ({
     h.state.trace.push('client:station');
     return Promise.resolve(h.state.stationRows);
   },
+  evses: h.table('evses', ['id', 'stationId', 'evseId']),
   driverTokens: h.table('driver_tokens', [
     'id',
     'driverId',
@@ -207,14 +216,22 @@ vi.mock('@evtivity/database', async () => ({
   // Fleet card and usage limit reads: none of the matrix tokens is a fleet
   // card or belongs to a fleet with usage limits (their own tests cover them).
   loadFleetCardAccountCredit: () => Promise.resolve(null),
-  readCardMonthlyLimit: () => Promise.resolve(null),
+  readStartRefusal: () => {
+    const credit = h.state.accountCredit as { remainingCents?: number } | null;
+    return Promise.resolve(
+      (credit?.remainingCents ?? 1) > 0
+        ? null
+        : { kind: 'fleet_credit', limitCents: 1000, usedCents: 1000 },
+    );
+  },
   loadCardChargePlace: () => Promise.resolve(null),
-  resolveAccountBilling: () => Promise.resolve(null),
+  resolveAccountBilling: () =>
+    Promise.resolve(h.state.accountCredit instanceof Error ? null : h.state.accountCredit),
   readUsageLimits: () => Promise.resolve(null),
   // The company sessions-at-once setting at its default of 1 (I2: the default
   // decides as before). Not traced, like the fleet card readers above.
   getSessionsAtOncePerCard: () => Promise.resolve(1),
-  spendLeftCents: () => null,
+  stationStartWorthCents: () => Promise.resolve(1),
   isSiteFreeVendEnabledByStation: () => setting('freeVend', h.state.freeVend),
   // The station tariff builder over the resolved tariff, with the lib mapping
   // (no split billing, 5 idle grace minutes, conditions supported).
@@ -263,6 +280,18 @@ vi.mock('drizzle-orm', () => ({
       : { raw: strings.join('?'), values },
 }));
 
+// The matrix drivers can pay unless the kind says otherwise (its reads: v21/164).
+vi.mock('@evtivity/payments', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@evtivity/payments')>()),
+  startPaymentProblem: () => {
+    h.state.trace.push('payment_method');
+    return Promise.resolve(h.state.lacksPaymentMethod ? 'no_payment_method' : null);
+  },
+}));
+vi.mock('../../server/missing-payment-method-notice.js', () => ({
+  sendMissingPaymentMethodNotice: vi.fn(),
+}));
+
 vi.mock('../../authorization/authorize-log.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../authorization/authorize-log.js')>()),
   logAuthorizeAttempt: h.logAuthorizeAttempt,
@@ -283,6 +312,7 @@ vi.mock('../../services/pki/contract-certificate-validation.js', async (importOr
 
 vi.mock('../../server/session-cost.js', () => ({
   transactionCostAt: () => Promise.resolve(null),
+  finalTransactionCost: () => Promise.resolve(null),
 }));
 
 vi.mock('../../server/projection-queue.js', async (importOriginal) => ({
@@ -306,8 +336,8 @@ vi.mock('../../handlers/prepaid-session-limit.js', () => ({
     h.state.trace.push('account_ceiling');
     return h.accountCeiling(...args) as Promise<number | null>;
   },
-  markAccountCeilingSent: () => Promise.resolve(),
-  takeGrownAccountCeiling: () => Promise.resolve(null),
+  markCeilingSent: () => Promise.resolve(),
+  takeChangedCeiling: () => Promise.resolve(null),
 }));
 
 vi.mock('../../handlers/supported-limits.js', async (importOriginal) => ({
@@ -369,6 +399,8 @@ interface Kind {
    * the ceiling the payment gate reserved for the session.
    */
   accountCredit?: { remainingCents: number } | Error;
+  /** The driver has to pay and has no payment method. */
+  lacksPaymentMethod?: boolean;
   accountCeilingCents?: number | null;
   /** A prepaid Authorize remembered this long before NOW. */
   rememberedMsAgo?: number;
@@ -411,7 +443,7 @@ const KINDS: Kind[] = [
     idToken: 'TAG-FV',
     type: 'ISO14443',
     freeVend: true,
-    tables: { driver_tokens: new Error('db down') },
+    tables: { driver_tokens: dbDown() },
   },
   {
     name: 'free vend, inactive token',
@@ -686,7 +718,7 @@ const KINDS: Kind[] = [
     name: 'token lookup error',
     idToken: 'TAG-1',
     type: 'ISO14443',
-    tables: { driver_tokens: new Error('db down') },
+    tables: { driver_tokens: dbDown() },
   },
   {
     name: 'concurrent session',
@@ -867,13 +899,13 @@ const KINDS: Kind[] = [
     name: 'drivers lookup error',
     idToken: 'drv_abc',
     type: 'Central',
-    tables: { drivers: new Error('db down') },
+    tables: { drivers: dbDown() },
   },
   {
     name: 'guest session lookup error',
     idToken: 'gst_tok',
     type: 'Central',
-    tables: { guest_sessions: new Error('db down') },
+    tables: { guest_sessions: dbDown() },
   },
   { name: 'roaming setting read throws', idToken: 'TAG-X', type: 'ISO14443', roamingError: true },
   {
@@ -946,6 +978,13 @@ const KINDS: Kind[] = [
     idToken: 'TAG-A',
     type: 'ISO14443',
     accountCredit: new Error('db down'),
+    tables: ACCOUNT_DRIVER_TOKEN,
+  },
+  {
+    name: 'driver without a payment method',
+    idToken: 'TAG-A',
+    type: 'ISO14443',
+    lacksPaymentMethod: true,
     tables: ACCOUNT_DRIVER_TOKEN,
   },
 ];
@@ -1105,7 +1144,7 @@ function makeCtx(handler: HandlerName, kind: Kind | null): HandlerContext {
 function setUp(kind: Kind | null, roaming: boolean): void {
   h.state.freeVend =
     kind?.freeVendError === true ? new Error('settings down') : kind?.freeVend === true;
-  h.state.roaming = kind?.roamingError === true ? new Error('settings down') : roaming;
+  h.state.roaming = kind?.roamingError === true ? dbDown() : roaming;
   h.state.tables = { ...(kind?.tables ?? {}) };
   h.state.trace = [];
   h.state.resentRows =
@@ -1136,6 +1175,7 @@ function setUp(kind: Kind | null, roaming: boolean): void {
   h.resolveStationTariff.mockResolvedValue(kind?.tariff ?? null);
   h.adHocLimit.mockReset();
   h.adHocLimit.mockResolvedValue(kind?.adHocLimit ?? null);
+  h.state.lacksPaymentMethod = kind?.lacksPaymentMethod === true;
   h.state.accountCredit =
     kind?.accountCredit instanceof Error
       ? kind.accountCredit

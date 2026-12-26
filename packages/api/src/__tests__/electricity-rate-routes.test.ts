@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
@@ -91,7 +91,6 @@ vi.mock('@evtivity/database', async () => ({
   chargingSessions: {},
   drivers: {},
   meterValues: {},
-  stationLayoutPositions: {},
   evses: {},
   connectors: {},
   siteLoadManagement: {},
@@ -462,10 +461,10 @@ describe('POST /sites/:id/electricity-cost/recalculate', () => {
 
   it('fills the costs in the company currency, audits the counts and returns updated and remaining', async () => {
     setupDbResults([{ id: VALID_SITE_ID }]);
-    recalculateMock.mockResolvedValue({ before: 4, updated: 4, remaining: 0 });
+    recalculateMock.mockResolvedValue({ before: 4, updated: 4, remaining: 0, next: null });
     const res = await post();
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ updated: 4, remaining: 0 });
+    expect(res.json()).toEqual({ updated: 4, remaining: 0, next: null });
     expect(recalculateMock).toHaveBeenCalledWith(VALID_SITE_ID, { companyCurrency: 'EUR' });
     expect(writeAuditMock).toHaveBeenCalledTimes(1);
     const [, args] = writeAuditMock.mock.calls[0] as [unknown, Record<string, unknown>];
@@ -473,16 +472,17 @@ describe('POST /sites/:id/electricity-cost/recalculate', () => {
       entityId: VALID_SITE_ID,
       action: 'updated',
       before: { sessionsWithoutElectricityCost: 4 },
-      after: { sessionsWithoutElectricityCost: 0, electricityCostsFilled: 4 },
+      after: { sessionsWithoutElectricityCost: 0 },
+      facts: { electricityCostsFilled: 4 },
       notes: 'electricity cost recalculated',
     });
   });
 
   it('writes no audit row when nothing changed (a repeated call)', async () => {
     setupDbResults([{ id: VALID_SITE_ID }]);
-    recalculateMock.mockResolvedValue({ before: 0, updated: 0, remaining: 0 });
+    recalculateMock.mockResolvedValue({ before: 0, updated: 0, remaining: 0, next: null });
     const res = await post();
-    expect(res.json()).toEqual({ updated: 0, remaining: 0 });
+    expect(res.json()).toEqual({ updated: 0, remaining: 0, next: null });
     expect(writeAuditMock).not.toHaveBeenCalled();
   });
 

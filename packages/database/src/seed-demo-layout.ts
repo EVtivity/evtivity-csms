@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The site layout demo (seed-demo-layout-plan.ts): five sites whose 3D layout
@@ -38,19 +38,20 @@ import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { STATION_PASSWORD_HASH_OPTIONS } from '@evtivity/lib';
 import { mapConnectorTypeToCss, NA_DC_SUPPLY, NA_LEVEL_2_SUPPLY } from '@evtivity/lib';
 import { localDateInZone, scheduleOccurrences } from '@evtivity/lib/departure-schedule';
-import { bayToPosition, sameLayoutSettings } from '@evtivity/lib/site-layout';
+import { bayToPosition, siteTypeOf } from '@evtivity/lib/site-layout';
+import { arrangeStations } from '@evtivity/lib/site-layout-generate';
 import { ENERGY_ASSET_READING_TTL_RANGE } from '@evtivity/load-rules/energy-supply';
 import { db } from './config.js';
 import { writeAudit } from './lib/audit.js';
 import { handOffStationSimAttachments } from './lib/sim-inventory.js';
 import {
   paymentTerminalAuditLog,
-  siteAuditLog,
   stationAuditLog,
   tokenAuditLog,
   vehicleAuditLog,
   vehicleDepartureAuditLog,
 } from './schema/audit.js';
+import { sites } from './schema/assets.js';
 import { vehicleDepartureSchedules } from './schema/departures.js';
 import { vehicles } from './schema/drivers.js';
 import {
@@ -71,7 +72,6 @@ import {
   createCircuit,
   createPanel,
   createTransformer,
-  deleteTransformer,
   updateCircuit,
   updatePanel,
   updateTransformer,
@@ -85,7 +85,6 @@ import {
 } from './lib/load-management-state.js';
 import {
   createEnergyAsset,
-  deleteEnergyAsset,
   recordEnergyAssetReading,
   updateEnergyAsset,
 } from './lib/site-energy-assets.js';
@@ -97,13 +96,9 @@ import {
   siteEnergyAssets,
   transformers,
 } from './schema/load-management.js';
-import {
-  LayoutGridTooSmallError,
-  LayoutSpotsOverlapError,
-  readSiteLayoutPositions,
-  readStoredLayoutSettings,
-  saveSiteLayout,
-} from './lib/station-layout.js';
+import { readSiteLayout, setSiteType } from './lib/station-layout.js';
+import { drawnSettings, readSiteLayoutDesignType } from './lib/site-layout-design.js';
+import { saveGeneratedDesign } from './lib/generated-design.js';
 import { seedDemoStationUnitsOf } from './seed-demo-station-units.js';
 import { readStationUnits } from './lib/station-units.js';
 import { ensureSiteElectricityRates } from './seed-electricity-rates.js';
@@ -112,7 +107,6 @@ import type { DemoFeatureContext } from './seed-demo-features.js';
 import {
   LAYOUT_DEMO,
   LAYOUT_DEMO_MESSAGE_ID,
-  LAYOUT_DEMO_PREVIOUS_SETTINGS,
   LEVEL_2_AMPS,
   demoStationConnectorKw,
   demoStationEvseCount,
@@ -120,7 +114,6 @@ import {
   demoLayoutPositions,
   demoStepDowns,
   type DemoAssetElectrical,
-  type DemoLayoutSettings,
   type LayoutDemoSite,
   type LayoutDemoStation,
 } from './seed-demo-layout-plan.js';
@@ -404,7 +397,7 @@ async function seedSite(
             notes: 'Site layout demo: moved to the site of its charger type',
           },
         );
-        // A demo SIM's history stays with the old site (release review AZ-M2).
+        // A demo SIM's history stays with the old site.
         await handOffStationSimAttachments(station.id, from.siteId, null);
       }
     }
@@ -638,8 +631,8 @@ async function seedSite(
 
 /**
  * Whether this seed may store `simulated` battery and solar telemetry:
- * ENERGY_ASSETS_ALLOW_SIMULATED as the API and worker read it (owner decision
- * D13), on by default only under NODE_ENV development or test.
+ * ENERGY_ASSETS_ALLOW_SIMULATED as the API and worker read it,
+ * on by default only under NODE_ENV development or test.
  */
 export function seedAllowsSimulatedEnergyAssets(env: NodeJS.ProcessEnv = process.env): boolean {
   const value = env['ENERGY_ASSETS_ALLOW_SIMULATED'];
@@ -680,17 +673,9 @@ const DEMO_ASSET_TTL_BEFORE_S = 60;
  * The power equipment rows of a demo site's plan, through the load
  * management writers (each audited): every transformer and energy asset
  * inserted while its id is free, an asset with its wiring (`electrical`;
- * the panel links follow in `seedPowerWiring`). When the stored settings are
- * an earlier plan's (`matched`), a row that still holds that plan's name and
- * rating takes the current ones, and a row of equipment the current plan no
- * longer has is deleted while it still holds what that plan wrote; an
- * operator's own change stays.
+ * the panel links follow in `seedPowerWiring`).
  */
-async function seedLayoutEquipment(
-  site: LayoutDemoSite,
-  matched: DemoLayoutSettings | null,
-  ctx: DemoFeatureContext,
-): Promise<void> {
+async function seedLayoutEquipment(site: LayoutDemoSite, ctx: DemoFeatureContext): Promise<void> {
   const treeCtx: LoadTreeWriteContext = auditActor(ctx);
   const allowSimulated = seedAllowsSimulatedEnergyAssets();
   const assetOptions = { allowSimulated };
@@ -698,30 +683,11 @@ async function seedLayoutEquipment(
   const plan = site.settings;
   for (const [i, t] of plan.transformers.entries()) {
     const id = layoutEquipmentRowId('tfm', siteId, t.id);
-    const created = await createTransformer(
+    await createTransformer(
       { id, siteId, kind: 'service', name: t.name, ratedKva: String(t.ratedKva), sortOrder: i },
       treeCtx,
       { ifMissing: true },
     );
-    const before = matched?.transformers.find((p) => p.id === t.id);
-    if (
-      created == null &&
-      before != null &&
-      (before.name !== t.name || before.ratedKva !== t.ratedKva)
-    ) {
-      await updateTransformer(
-        {
-          siteId,
-          transformerId: id,
-          set: { name: t.name, ratedKva: String(t.ratedKva) },
-          onlyIf: and(
-            eq(transformers.name, before.name),
-            eq(transformers.ratedKva, String(before.ratedKva)),
-          ),
-        },
-        treeCtx,
-      );
-    }
   }
   for (const a of plan.energyAssets ?? []) {
     const id = layoutEquipmentRowId('ena', siteId, a.id);
@@ -741,27 +707,6 @@ async function seedLayoutEquipment(
       treeCtx,
       { ...assetOptions, ifMissing: true },
     );
-    const before = matched?.energyAssets?.find((p) => p.id === a.id && p.type === a.type);
-    const beforeRating =
-      before == null ? null : before.type === 'battery' ? before.capacityKwh : before.capacityKwp;
-    const rating = a.type === 'battery' ? a.capacityKwh : a.capacityKwp;
-    if (created == null && before != null && (before.name !== a.name || beforeRating !== rating)) {
-      const ratingColumn =
-        a.type === 'battery' ? siteEnergyAssets.capacityKwh : siteEnergyAssets.peakKwp;
-      await updateEnergyAsset(
-        {
-          siteId,
-          assetId: id,
-          set: { name: a.name, ...ratings },
-          onlyIf: and(
-            eq(siteEnergyAssets.name, before.name),
-            beforeRating == null ? isNull(ratingColumn) : eq(ratingColumn, beforeRating),
-          ),
-        },
-        treeCtx,
-        assetOptions,
-      );
-    }
     // Earlier demo seeds stored the old 60 s default, which gives no credit (the
     // credit ends one clock margin and one cycle before the reading); an asset
     // still at it takes the current default.
@@ -780,36 +725,6 @@ async function seedLayoutEquipment(
         assetOptions,
       );
     }
-  }
-  if (matched == null) return;
-  for (const t of matched.transformers) {
-    if (plan.transformers.some((c) => c.id === t.id)) continue;
-    const [row] = await db
-      .select()
-      .from(transformers)
-      .where(
-        and(
-          eq(transformers.id, layoutEquipmentRowId('tfm', siteId, t.id)),
-          eq(transformers.siteId, siteId),
-          eq(transformers.name, t.name),
-          eq(transformers.ratedKva, String(t.ratedKva)),
-        ),
-      );
-    if (row != null) await deleteTransformer({ siteId, transformer: row }, treeCtx);
-  }
-  for (const a of matched.energyAssets ?? []) {
-    if ((plan.energyAssets ?? []).some((c) => c.id === a.id)) continue;
-    const [row] = await db
-      .select()
-      .from(siteEnergyAssets)
-      .where(
-        and(
-          eq(siteEnergyAssets.id, layoutEquipmentRowId('ena', siteId, a.id)),
-          eq(siteEnergyAssets.siteId, siteId),
-          eq(siteEnergyAssets.name, a.name),
-        ),
-      );
-    if (row != null) await deleteEnergyAsset({ siteId, asset: row }, treeCtx);
   }
 }
 
@@ -1001,144 +916,54 @@ async function seedPowerWiring(site: LayoutDemoSite, ctx: DemoFeatureContext): P
 }
 
 /**
- * Layout settings and positions through the one writer: for a site that has
- * none yet, or one that still has the settings the earlier plan seeded (then
- * audited, as a layout Save is). Returns whether it wrote them.
+ * The layout of a demo site as its saved design, so its Layout tab opens drawn
+ * without anybody saving first: for a site that has none yet. An operator's
+ * layout, or one converted from an earlier release, stays. Returns whether it
+ * wrote one.
  */
 async function seedLayout(
   site: LayoutDemoSite,
   seeded: readonly string[],
   ctx: DemoFeatureContext,
 ): Promise<boolean> {
-  const stored = await readStoredLayoutSettings(site.id);
-  const previous = LAYOUT_DEMO_PREVIOUS_SETTINGS[site.id] ?? [];
-  const replacing = stored != null;
-  // Stored settings are positions by id, the form the v0.1.50 migration wrote
-  // over an earlier plan's settings.
-  const matched =
-    stored == null
-      ? null
-      : (previous.find((p) => sameLayoutSettings(stored, demoLayoutPositions(site.id, p))) ?? null);
-  if (stored != null && matched == null) return false;
-  await seedLayoutEquipment(site, matched, ctx);
-  const positions = site.stations
-    .filter((s) => seeded.includes(s.id))
-    .map((s) => {
-      const p = bayToPosition({ col: s.col, row: s.row });
-      // A custom site's station also stands at its free position.
-      return {
-        stationId: s.id,
-        positionX: p.x,
-        positionY: p.y,
-        ...(s.free != null ? { free: s.free } : {}),
-      };
-    });
-  try {
-    const saved = await db.transaction((tx) =>
-      saveSiteLayout(tx, site.id, positions, demoLayoutPositions(site.id, site.settings)),
-    );
-    if (replacing && saved.settingsChanged) {
-      await writeAudit(
-        { table: siteAuditLog, idColumn: 'site_id' },
-        {
-          entityId: site.id,
-          entityIdSnapshot: site.id,
-          action: 'updated',
-          ...auditActor(ctx),
-          before: { layoutSettings: saved.settingsBefore },
-          after: { layoutPositions: positions, layoutSettings: saved.settingsAfter },
-          notes: 'Site layout demo: station layout and layout settings updated',
-        },
-      );
-    }
-  } catch (err) {
-    // An operator added stations the new lot cannot hold: the layout stays as it is.
-    if (err instanceof LayoutGridTooSmallError) {
-      console.log(`  Site layout demo layout of ${site.name} kept: ${err.message}`);
-      return false;
-    }
-    throw err;
-  }
-  return true;
-}
-
-/**
- * A site whose stations this plan moved (`before`): when every such station
- * still stands where the earlier plan put it (grid slot and, on a custom
- * site, free position), they move to this plan's positions in one layout
- * Save through the one writer, audited as a layout Save is. An operator who
- * moved any of them keeps the layout. Returns whether it moved them.
- */
-async function regroupLayout(
-  site: LayoutDemoSite,
-  seeded: readonly string[],
-  ctx: DemoFeatureContext,
-): Promise<boolean> {
-  const planned = site.stations.filter((s) => s.before != null && seeded.includes(s.id));
-  if (planned.length === 0) return false;
-  const stored = new Map((await readSiteLayoutPositions(site.id)).map((p) => [p.stationId, p]));
-  const same = (a: number, b: number): boolean => Math.abs(a - b) < 0.01;
-  const atBefore = planned.every((s) => {
-    const p = stored.get(s.id);
-    const before = s.before;
-    if (p == null || before == null) return false;
-    const slot = bayToPosition({ col: before.col, row: before.row });
-    if (!same(p.positionX, slot.x) || !same(p.positionY, slot.y)) return false;
-    // A grid site's station has no free position.
-    if (before.free == null) return p.free == null;
-    return (
-      p.free != null &&
-      same(p.free.x, before.free.x) &&
-      same(p.free.z, before.free.z) &&
-      same(p.free.rotationDeg, before.free.rotationDeg)
-    );
-  });
-  if (!atBefore) return false;
-  // Already where this plan stands them (a rerun after the move): nothing to do.
-  if (planned.every((s) => s.col === s.before?.col && s.row === s.before.row)) return false;
-  const positions = planned.map((s) => {
-    const slot = bayToPosition({ col: s.col, row: s.row });
-    return {
-      stationId: s.id,
-      positionX: slot.x,
-      positionY: slot.y,
-      ...(s.free != null ? { free: s.free } : {}),
-    };
-  });
-  const previous = planned.flatMap((s) => {
-    const p = stored.get(s.id);
-    return p == null ? [] : [p];
-  });
-  try {
-    await db.transaction((tx) => saveSiteLayout(tx, site.id, positions));
-  } catch (err) {
-    // An operator placed another station where one of these would go.
-    if (err instanceof LayoutSpotsOverlapError) {
-      console.log(`  Site layout demo positions of ${site.name} kept: ${err.message}`);
-      return false;
-    }
-    throw err;
-  }
-  await writeAudit(
-    { table: siteAuditLog, idColumn: 'site_id' },
-    {
-      entityId: site.id,
-      entityIdSnapshot: site.id,
-      action: 'updated',
-      ...auditActor(ctx),
-      before: { layoutPositions: previous },
-      after: { layoutPositions: positions },
-      notes:
-        site.settings.siteType === 'custom'
-          ? 'Site layout demo: AC and DC chargers grouped'
-          : site.settings.siteType === 'office_retail' &&
-              site.stations.some((s) => (s.evses ?? 1) >= 2 && s.kind === 'ac')
-            ? 'Site layout demo: a two-port wall box between two spots'
-            : planned.some((s) => (s.evses ?? 1) >= 2 && s.kind === 'ac')
-              ? 'Site layout demo: dual-port Level 2 pedestals between two spots'
-              : 'Site layout demo: chargers moved into one continuous run',
-    },
+  if ((await readSiteLayoutDesignType(db, site.id)) != null) return false;
+  await seedLayoutEquipment(site, ctx);
+  const settings = demoLayoutPositions(site.id, site.settings);
+  const known = Object.fromEntries(
+    site.stations
+      .filter((s) => seeded.includes(s.id))
+      .map((s) => {
+        const slot = bayToPosition({ col: s.col, row: s.row });
+        return [s.id, { ...slot, free: s.free ?? null }] as const;
+      }),
   );
+  await db.transaction(async (tx) => {
+    await setSiteType(tx, site.id, siteTypeOf(settings), {
+      ...(settings.chargerPlacement != null ? { chargerPlacement: settings.chargerPlacement } : {}),
+    });
+    const layout = await readSiteLayout(site.id, tx);
+    if (layout == null) return;
+    // A station an operator added to the demo site gets a free place beside the plan's.
+    const { places } = arrangeStations({
+      siteType: layout.siteType,
+      chargerPlacement: layout.chargerPlacement,
+      stations: layout.stations,
+      equipment: layout.equipment,
+      carportRows: new Map(),
+      dims: layout.dims,
+      base: { settings, places: known },
+    });
+    await saveGeneratedDesign(tx, {
+      siteId: site.id,
+      base: {
+        settings: drawnSettings({ ...layout, settings, places }),
+        places: Object.fromEntries(places),
+      },
+      userId: ctx.actorUserId ?? 'system',
+    });
+    // The conversion of an earlier release's layouts has nothing to do here.
+    await tx.update(sites).set({ layoutConvertedAt: ctx.now }).where(eq(sites.id, site.id));
+  });
   return true;
 }
 
@@ -1708,8 +1533,8 @@ async function seedDepotFleet(
       WHERE NOT EXISTS (SELECT 1 FROM driver_payment_methods WHERE driver_id = ${d.id})
     `;
     await sql`
-      INSERT INTO fleet_drivers (fleet_id, driver_id)
-      VALUES (${fleet.id}, ${d.id})
+      INSERT INTO fleet_drivers (fleet_id, driver_id, created_at)
+      VALUES (${fleet.id}, ${d.id}, now() - interval '365 days')
       ON CONFLICT DO NOTHING
     `;
   }
@@ -1820,7 +1645,6 @@ export async function seedLayoutDemo(
   for (const site of LAYOUT_DEMO.sites) {
     const seeded = present.get(site.id) ?? [];
     if (await seedLayout(site, seeded, ctx)) layouts++;
-    else if (await regroupLayout(site, seeded, ctx)) layouts++;
     await seedPowerWiring(site, ctx);
   }
   // Before the budgets: a station with unit box budgets balanced per EVSE takes EVSE Default

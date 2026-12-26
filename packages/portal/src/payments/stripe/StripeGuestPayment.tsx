@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -27,6 +27,7 @@ import { SaveError } from '@/components/ui/field-error';
 
 const KNOWN_CARD_ERRORS: Record<string, string> = {
   card_declined: 'guest.cardDeclined',
+  generic_decline: 'guest.cardDeclined',
   expired_card: 'guest.cardExpired',
   incorrect_cvc: 'guest.incorrectCvc',
   insufficient_funds: 'guest.insufficientFunds',

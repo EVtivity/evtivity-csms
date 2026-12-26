@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -6,6 +6,8 @@ import { sessionChargeTax } from '@evtivity/lib';
 
 const m = vi.hoisted(() => {
   const selectQueue: unknown[][] = [];
+  /** The strengths of the row locks the selects asked for (`.for('update')`). */
+  const rowLocks: string[] = [];
   const executeQueue: unknown[][] = [];
   const executed: unknown[] = [];
   const updates: Array<{ table: unknown; values: Record<string, unknown>; where?: unknown }> = [];
@@ -17,9 +19,13 @@ const m = vi.hoisted(() => {
 
   function selectChain(): Record<string, unknown> {
     const chain: Record<string, unknown> = {};
-    for (const method of ['from', 'where', 'innerJoin', 'limit', 'orderBy']) {
+    for (const method of ['from', 'where', 'innerJoin', 'leftJoin', 'limit', 'orderBy']) {
       chain[method] = () => chain;
     }
+    chain['for'] = (strength: string) => {
+      rowLocks.push(strength);
+      return chain;
+    };
     chain['then'] = (resolve: (v: unknown) => unknown, reject: (e: unknown) => unknown) =>
       Promise.resolve(selectQueue.shift() ?? []).then(resolve, reject);
     return chain;
@@ -61,6 +67,7 @@ const m = vi.hoisted(() => {
 
   return {
     selectQueue,
+    rowLocks,
     executeQueue,
     executed,
     updates,
@@ -78,6 +85,13 @@ const m = vi.hoisted(() => {
     markCancelled: vi.fn(),
     markHoldFailed: vi.fn(),
     recordGuestHold: vi.fn(),
+    openPaymentCall: vi.fn(),
+    findRecord: vi.fn(),
+    markTopUpCharged: vi.fn(),
+    markTopUpDeclined: vi.fn(),
+    dropOpenCall: vi.fn(),
+    stopOpenCall: vi.fn(),
+    claimOpenCall: vi.fn(),
     holdTerms: vi.fn(),
     sessionFeeGrossCents: vi.fn(),
   };
@@ -100,11 +114,13 @@ vi.mock('@evtivity/database', () => ({
   guestLegalAcceptanceRecord: legal.record,
   LegalAcceptanceRequiredError: legal.LegalAcceptanceRequiredError,
   client: { __client: true },
+  pgConstraintName: (err: { constraint?: string }) => err.constraint,
   getCompanyCurrency: m.getCompanyCurrency,
   getPlatformFeePercent: m.getPlatformFeePercent,
   guestSessions: { __table: 'guest_sessions', provider: 'gs.provider' },
   chargingSessions: { __table: 'charging_sessions' },
   chargingStations: { __table: 'charging_stations' },
+  sites: { __table: 'sites' },
   sessionFeeGrossCents: m.sessionFeeGrossCents,
 }));
 
@@ -112,6 +128,7 @@ vi.mock('drizzle-orm', () => ({
   and: (...args: unknown[]) => ({ and: args }),
   eq: (a: unknown, b: unknown) => ({ eq: [a, b] }),
   lte: (a: unknown, b: unknown) => ({ lte: [a, b] }),
+  ne: (a: unknown, b: unknown) => ({ ne: [a, b] }),
   sql: (strings: TemplateStringsArray, ...values: unknown[]) => ({
     sql: strings.join('?'),
     values,
@@ -129,6 +146,13 @@ vi.mock('../payment-records.js', () => ({
   markCancelled: m.markCancelled,
   markHoldFailed: m.markHoldFailed,
   recordGuestHold: m.recordGuestHold,
+  openPaymentCall: m.openPaymentCall,
+  findRecord: m.findRecord,
+  markTopUpCharged: m.markTopUpCharged,
+  markTopUpDeclined: m.markTopUpDeclined,
+  dropOpenCall: m.dropOpenCall,
+  stopOpenCall: m.stopOpenCall,
+  claimOpenCall: m.claimOpenCall,
 }));
 
 vi.mock('../session-payments.js', async (importOriginal) => ({
@@ -136,6 +160,7 @@ vi.mock('../session-payments.js', async (importOriginal) => ({
   holdTerms: m.holdTerms,
 }));
 
+import { wireRecordState } from './helpers/record-state.js';
 import {
   attachGuestAuthorisation,
   authorizeGuestHold,
@@ -157,6 +182,7 @@ import type { PaymentProviderRegistry } from '../registry.js';
 
 const provider: {
   id: string;
+  capabilities: { stateLookup: boolean };
   authorizeHold: ReturnType<typeof vi.fn>;
   continueHold: ReturnType<typeof vi.fn>;
   capture: ReturnType<typeof vi.fn>;
@@ -164,6 +190,7 @@ const provider: {
   minimumChargeCents?: (currency: string) => number | null;
 } = {
   id: 'stripe',
+  capabilities: { stateLookup: false },
   authorizeHold: vi.fn(),
   continueHold: vi.fn(),
   capture: vi.fn(),
@@ -259,9 +286,7 @@ beforeEach(() => {
   m.getPlatformFeePercent.mockResolvedValue(10);
   m.dispatchSystemNotification.mockResolvedValue(undefined);
   m.findSessionRecord.mockResolvedValue(null);
-  m.markCaptured.mockResolvedValue(true);
-  m.markCancelled.mockResolvedValue(true);
-  m.markHoldFailed.mockResolvedValue(true);
+  wireRecordState(m);
   m.recordGuestHold.mockResolvedValue(11);
   m.holdTerms.mockResolvedValue(TERMS);
   provider.authorizeHold.mockResolvedValue({
@@ -664,14 +689,14 @@ describe('handleGuestSessionEvent: TransactionEnded', () => {
     expect(provider.capture).toHaveBeenCalledWith(
       expect.objectContaining({ amountCents: 5000, idempotencyKey: 'capture_pi_1' }),
     );
-    const [, captured] = m.markCaptured.mock.calls[0] as [number, { failureReason: string }];
-    expect(captured).toMatchObject({ capturedCents: 5000 });
+    const captured = (await m.findRecord(11)) as { failureReason: string };
+    expect(captured).toMatchObject({ status: 'captured', capturedAmountCents: 5000 });
     expect(captured.failureReason).toMatch(
       /^Guest shortfall: hold 5000c captured, 1000c uncollected/,
     );
     expect(logger.warn).toHaveBeenCalledWith(
       expect.objectContaining({ finalCost: 6000, holdCents: 5000, shortfallCents: 1000 }),
-      'Guest session cost exceeds the hold; captured the hold, shortfall uncollected',
+      'Guest session cost exceeds the hold; capturing the hold, shortfall uncollected',
     );
     expect(m.dispatchSystemNotification).toHaveBeenCalledWith(
       expect.anything(),
@@ -724,7 +749,7 @@ describe('handleGuestSessionEvent: TransactionEnded', () => {
     );
     expect(logger.info).toHaveBeenCalledWith(
       expect.objectContaining({ amountCents: 265, pricedCents: 266 }),
-      'Captured guest payment at the hold; the tariff price above it was not billed',
+      'Capturing the guest payment at the hold; the tariff price above it is not billed',
     );
   });
 
@@ -758,7 +783,11 @@ describe('handleGuestSessionEvent: TransactionEnded', () => {
       merchantReference: 'sess_ses_1',
       idempotencyKey: 'cancel_pi_1',
     });
-    expect(m.markCancelled).toHaveBeenCalledWith(11, { pendingRef: null }, deps);
+    expect(m.markCancelled).toHaveBeenCalledWith(
+      11,
+      { pendingRef: null, failureReason: null },
+      deps,
+    );
     expect(guestUpdates().at(-1)?.values).toMatchObject({ status: 'completed' });
   });
 
@@ -906,19 +935,16 @@ describe('handleGuestSessionEvent: TransactionEnded', () => {
     expect(m.updates[0]?.values).toMatchObject({ status: 'completed' });
   });
 
-  it('completes the guest session when the pinned provider is not configured', async () => {
+  it('keeps the payment open when the pinned provider is not configured', async () => {
     m.findSessionRecord.mockResolvedValue(record());
     m.selectQueue.push([finalizeGuest()], [chargedSession(800)]);
     registry.getPaymentProvider.mockRejectedValue(new PaymentProviderNotConfiguredError('stripe'));
 
-    await end();
+    // The hold is not collected, so the guest session is not completed.
+    await expect(end()).rejects.toThrow('Payment provider stripe is not configured');
 
     expect(provider.capture).not.toHaveBeenCalled();
-    expect(m.updates[0]?.values).toMatchObject({ status: 'completed' });
-    expect(logger.error).toHaveBeenCalledWith(
-      { guestSessionId: 21 },
-      'No payment provider for guest payment capture',
-    );
+    expect(m.updates).toHaveLength(0);
     expect(m.dispatchSystemNotification).not.toHaveBeenCalled();
   });
 
@@ -963,8 +989,41 @@ describe('handleGuestSessionEvent: TransactionEnded', () => {
     m.selectQueue.push([finalizeGuest()], [chargedSession(800)]);
     provider.capture.mockRejectedValue('weird');
 
-    await expect(end()).rejects.toBe('weird');
+    await expect(end()).rejects.toThrow('The payment provider did not answer');
     expect(m.markHoldFailed).not.toHaveBeenCalled();
+  });
+
+  it('asks an open capture again on a retry, with the stored request', async () => {
+    m.findSessionRecord.mockResolvedValue(
+      record({
+        openCall: {
+          operation: 'capture',
+          key: 'capture_pi_1',
+          requestedAt: new Date().toISOString(),
+          triedAt: new Date().toISOString(),
+          request: {
+            amountCents: 700,
+            merchantReference: 'sess_ses_1',
+            feeTax: 0,
+            platformFeePercent: 10,
+          },
+          authorizedCents: null,
+          failureReason: null,
+          onRefusal: 'fail',
+          next: null,
+        },
+      }),
+    );
+    m.findRecord.mockResolvedValue(record({ status: 'captured', capturedAmountCents: 700 }));
+    m.selectQueue.push([finalizeGuest()], [chargedSession(800)], [receiptSession()]);
+
+    await end();
+
+    expect(m.openPaymentCall).not.toHaveBeenCalled();
+    expect(provider.capture).toHaveBeenCalledWith(
+      expect.objectContaining({ amountCents: 700, idempotencyKey: 'capture_pi_1' }),
+    );
+    expect(guestUpdates().at(-1)?.values).toMatchObject({ status: 'completed' });
   });
 
   it('rethrows when recording a successful capture fails, and never cancels the hold', async () => {
@@ -1286,6 +1345,8 @@ describe('authorizeGuestHold', () => {
     expect(await authorizeGuestHold(input, deps)).toEqual({
       outcome: 'declined',
       reason: 'This site cannot accept card payments yet',
+      code: null,
+      holdReleased: true,
     });
     expect(provider.authorizeHold).not.toHaveBeenCalled();
     expect(m.inserts).toHaveLength(0);
@@ -1374,7 +1435,7 @@ describe('authorizeGuestHold', () => {
       { ...input, legalAnswers: [{ documentKey: 'terms_of_service', versionId: 'ldv_t1' }] },
       deps,
     );
-    expect(outcome).toEqual({ outcome: 'legal_required', owed });
+    expect(outcome).toEqual({ outcome: 'legal_required', owed, holdReleased: true });
     expect(m.inserts).toHaveLength(0);
     expect(provider.cancelHold).toHaveBeenCalledWith(
       expect.objectContaining({ paymentId: 'pi_new' }),
@@ -1396,11 +1457,15 @@ describe('authorizeGuestHold', () => {
   });
 
   it('returns declined with the provider message', async () => {
-    provider.authorizeHold.mockRejectedValue(new PaymentDeclinedError('Your card was declined.'));
+    provider.authorizeHold.mockRejectedValue(
+      new PaymentDeclinedError('Your card was declined.', { code: 'insufficient_funds' }),
+    );
 
     expect(await authorizeGuestHold(input, deps)).toEqual({
       outcome: 'declined',
       reason: 'Your card was declined.',
+      code: 'insufficient_funds',
+      holdReleased: true,
     });
     expect(m.inserts).toHaveLength(0);
   });
@@ -1411,6 +1476,9 @@ describe('authorizeGuestHold', () => {
     expect(await authorizeGuestHold(input, deps)).toEqual({
       outcome: 'declined',
       reason: 'Payment failed',
+      code: null,
+      // The provider gave no answer that says so: a hold may be on the card.
+      holdReleased: false,
     });
   });
 
@@ -1430,6 +1498,8 @@ describe('authorizeGuestHold', () => {
     expect(await authorizeGuestHold(input, deps)).toEqual({
       outcome: 'declined',
       reason: 'Your card requires authentication.',
+      code: 'authentication_required',
+      holdReleased: true,
     });
     expect(provider.cancelHold).toHaveBeenCalledWith({
       paymentId: 'pi_3ds',
@@ -1463,6 +1533,29 @@ describe('authorizeGuestHold', () => {
       expect.objectContaining({ paymentId: 'pi_3ds' }),
       'Failed to cancel the guest hold',
     );
+  });
+
+  it('cancels the hold and stores nothing when another guest took the EVSE meanwhile', async () => {
+    m.executeQueue.push([], [{ '?column?': 1 }]);
+
+    expect(await authorizeGuestHold(input, deps)).toEqual({
+      outcome: 'evse_in_use',
+      holdReleased: true,
+    });
+    expect(m.inserts).toHaveLength(0);
+    expect(provider.cancelHold).toHaveBeenCalledWith({
+      paymentId: 'pi_new',
+      merchantReference: 'guest_tok_1',
+      idempotencyKey: 'cancel_pi_new',
+    });
+  });
+
+  it('does not cancel a payment that is on another guest session', async () => {
+    m.failures.insert = Object.assign(new Error('unique violation'), {
+      constraint: 'uq_guest_sessions_provider_payment',
+    });
+    await expect(authorizeGuestHold(input, deps)).rejects.toThrow('unique violation');
+    expect(provider.cancelHold).not.toHaveBeenCalled();
   });
 
   it('cancels the hold and rethrows when the guest session cannot be stored', async () => {
@@ -1519,7 +1612,7 @@ describe('rollbackGuestStart', () => {
 
     await expect(
       rollbackGuestStart({ sessionToken: 'tok_1', paymentId: 'pi_1' }, deps),
-    ).resolves.toBeUndefined();
+    ).resolves.toBe(false);
 
     expect(logger.warn).toHaveBeenCalledWith(
       expect.objectContaining({ paymentId: 'pi_1' }),
@@ -1529,23 +1622,15 @@ describe('rollbackGuestStart', () => {
 });
 
 describe('failExhaustedGuestCapture', () => {
-  it('fails the guest session and the hold record and cancels the hold', async () => {
+  it('leaves a payment that is still open to the settlement job', async () => {
     m.findSessionRecord.mockResolvedValue(record());
 
     await failExhaustedGuestCapture('ses_1', 'capture failed', deps);
 
-    expect(m.updates[0]?.table).toEqual(guestTable());
-    expect(m.updates[0]?.values).toMatchObject({ status: 'failed' });
-    expect(m.markHoldFailed).toHaveBeenCalledWith(
-      11,
-      'Capture worker exhausted retries: capture failed',
-      deps,
-    );
-    expect(provider.cancelHold).toHaveBeenCalledWith({
-      paymentId: 'pi_1',
-      merchantReference: 'sess_ses_1',
-      idempotencyKey: 'cancel_pi_1',
-    });
+    // Running out of attempts says nothing about the payment.
+    expect(m.updates).toHaveLength(0);
+    expect(m.markHoldFailed).not.toHaveBeenCalled();
+    expect(provider.cancelHold).not.toHaveBeenCalled();
   });
 
   it('cancels the hold of a record a failed capture already marked failed', async () => {
@@ -1576,17 +1661,17 @@ describe('failExhaustedGuestCapture', () => {
     expect(m.markHoldFailed).not.toHaveBeenCalled();
   });
 
-  it('records the failure but cancels nothing without a payment id', async () => {
-    m.findSessionRecord.mockResolvedValue(record({ providerPaymentId: null }));
+  it('fails the guest session but cancels nothing without a payment id', async () => {
+    m.findSessionRecord.mockResolvedValue(record({ status: 'failed', providerPaymentId: null }));
 
     await failExhaustedGuestCapture('ses_1', 'boom', deps);
 
-    expect(m.markHoldFailed).toHaveBeenCalledTimes(1);
+    expect(m.updates[0]?.values).toMatchObject({ status: 'failed' });
     expect(registry.getPaymentProvider).not.toHaveBeenCalled();
   });
 
   it('warns when the cancel fails (the hold expires by itself)', async () => {
-    m.findSessionRecord.mockResolvedValue(record());
+    m.findSessionRecord.mockResolvedValue(record({ status: 'failed' }));
     provider.cancelHold.mockRejectedValue(new Error('provider 500'));
 
     await expect(failExhaustedGuestCapture('ses_1', 'boom', deps)).resolves.toBeUndefined();
@@ -1769,7 +1854,11 @@ describe('guest 3DS round trip (P10a)', () => {
       await continueGuestHold({ sessionToken: 'tok_1', details: { redirectResult: 'abc' } }, deps),
     ).toEqual({ outcome: 'authorized', paymentId: 'PSP1', preAuthAmountCents: 5000 });
     const call = adyen.continueHold.mock.calls[0]?.[0] as { idempotencyKey: string };
-    expect(call).toMatchObject({ paymentId: null, details: { redirectResult: 'abc' } });
+    expect(call).toMatchObject({
+      paymentId: null,
+      merchantReference: 'guest_tok_1',
+      details: { redirectResult: 'abc' },
+    });
     expect(call.idempotencyKey).toMatch(/^guest_details_tok_1_[0-9a-f]{24}$/);
     expect(call.idempotencyKey.length).toBeLessThanOrEqual(64);
     expect(m.updates.at(-1)?.values).toMatchObject({
@@ -1816,6 +1905,8 @@ describe('guest 3DS round trip (P10a)', () => {
     expect(await continueGuestHold({ sessionToken: 'tok_1', details: {} }, deps)).toEqual({
       outcome: 'declined',
       reason: 'Refused',
+      code: null,
+      holdReleased: true,
     });
     expect(m.updates.at(-1)?.values).toMatchObject({ status: 'failed' });
   });
@@ -1829,7 +1920,8 @@ describe('guest 3DS round trip (P10a)', () => {
       authorizedCents: 5000,
     });
     expect(await continueGuestHold({ sessionToken: 'tok_1', details: {} }, deps)).toEqual({
-      outcome: 'not_pending',
+      outcome: 'closed',
+      holdReleased: true,
     });
     expect(adyen.cancelHold).toHaveBeenCalledWith({
       paymentId: 'PSP1',
@@ -1896,13 +1988,20 @@ describe('guest 3DS round trip (P10a)', () => {
     provider.cancelHold.mockResolvedValue({ state: 'pending', operationRef: 'CXL1' });
     m.selectQueue.push([finalizeGuest()], [chargedSession(0)], [receiptSession()]);
     await handleGuestSessionEvent({ type: 'TransactionEnded', sessionId: 'ses_1' }, deps);
-    expect(m.markCancelled).toHaveBeenCalledWith(11, { pendingRef: 'CXL1' }, deps);
+    expect(m.markCancelled).toHaveBeenCalledWith(
+      11,
+      { pendingRef: 'CXL1', failureReason: null },
+      deps,
+    );
   });
 });
 
 describe('claimGuestStart (P10 Part B)', () => {
-  it('claims the start of an authorized session once and returns where to start it', async () => {
-    m.updateReturns.push([{ stationOcppId: 'CS-1', evseId: 2, paymentId: 'PSP1' }]);
+  const PLACE = [{ stationOcppId: 'CS-1', evseId: 2 }];
+
+  it('claims the start of an authorized session once, under the lock of the EVSE', async () => {
+    m.selectQueue.push(PLACE, [{ paymentId: 'PSP1' }]);
+    m.rowLocks.length = 0;
 
     expect(await claimGuestStart('tok_1')).toEqual({
       claim: 'claimed',
@@ -1910,6 +2009,12 @@ describe('claimGuestStart (P10 Part B)', () => {
       evseId: 2,
       paymentId: 'PSP1',
     });
+    // The row is locked too: the expiry job cannot fail it before the claim is written.
+    expect(m.rowLocks).toEqual(['update']);
+    const [lock, taken] = m.executed.map((query) => JSON.stringify(query));
+    expect(lock).toContain('pg_advisory_xact_lock');
+    expect(lock).toContain('evtivity:evse-start:CS-1:2');
+    expect(taken).toContain('tok_1');
     const update = m.updates.at(-1);
     expect(update?.values).toEqual({
       startRequestedAt: expect.any(Date),
@@ -1919,16 +2024,24 @@ describe('claimGuestStart (P10 Part B)', () => {
     expect(JSON.stringify(update?.where)).toContain('IS NULL');
   });
 
-  it('reports a start another request already sent', async () => {
-    m.updateReturns.push([]);
-    m.selectQueue.push([{ startRequestedAt: new Date() }]);
+  it('fails the session when another guest has the EVSE, so no later request starts it', async () => {
+    m.selectQueue.push(PLACE, [{ paymentId: 'PSP1' }]);
+    m.executeQueue.push([], [{ '?column?': 1 }]);
+
+    expect(await claimGuestStart('tok_1')).toEqual({ claim: 'evse_in_use', paymentId: 'PSP1' });
+    expect(m.updates.at(-1)?.values).toMatchObject({ status: 'failed' });
+  });
+
+  it('reports a start another request already sent, without asking for the EVSE', async () => {
+    m.selectQueue.push(PLACE, [], [{ startRequestedAt: new Date() }]);
 
     expect(await claimGuestStart('tok_1')).toEqual({ claim: 'already_requested' });
+    expect(m.executed).toHaveLength(1);
+    expect(m.updates).toHaveLength(0);
   });
 
   it('reports a session that cannot be started (unknown, waiting, expired)', async () => {
-    m.updateReturns.push([], []);
-    m.selectQueue.push([], [{ startRequestedAt: null }]);
+    m.selectQueue.push([], PLACE, [], [{ startRequestedAt: null }]);
 
     expect(await claimGuestStart('tok_1')).toEqual({ claim: 'not_startable' });
     expect(await claimGuestStart('tok_1')).toEqual({ claim: 'not_startable' });

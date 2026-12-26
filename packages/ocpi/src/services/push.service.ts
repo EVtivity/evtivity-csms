@@ -1,10 +1,10 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { createHash } from 'node:crypto';
 import { UnrecoverableError } from 'bullmq';
 import type { JobsOptions } from 'bullmq';
-import { eq, and, sql } from 'drizzle-orm';
+import { eq, and, inArray, sql } from 'drizzle-orm';
 import {
   db,
   chargingStations,
@@ -16,11 +16,17 @@ import {
   ocpiSyncLog,
   chargingSessions,
   ocpiLocationAudience,
+  tariffs,
   clearIdlingSettingCache,
   clearSystemSettingsCache,
   isOperatorStation,
 } from '@evtivity/database';
-import { createInFlightTracker, createLogger, tryParseJson } from '@evtivity/lib';
+import {
+  createInFlightTracker,
+  createLogger,
+  trimTrailingSlashes,
+  tryParseJson,
+} from '@evtivity/lib';
 import type { PubSubClient, Subscription } from '@evtivity/lib';
 import { drainListener, trackListenerWork } from '../lib/listener-drain.js';
 import { OcpiClient } from '../lib/ocpi-client.js';
@@ -29,19 +35,52 @@ import { getOutboundToken } from '../lib/outbound-token.js';
 import { config } from '../lib/config.js';
 import { transformLocation } from '../transformers/location.transformer.js';
 import { ocpiTokenTypeOf, transformToken } from '../transformers/token.transformer.js';
-import { loadEmspTokens, loadEmspTombstones, memberHeldFleetCardIds } from './emsp-tokens.js';
+import {
+  listEmspTokens,
+  loadEmspTokens,
+  loadEmspTombstones,
+  memberHeldFleetCardIds,
+} from './emsp-tokens.js';
 import type { EmspTokenRow } from '../transformers/token.transformer.js';
 import { resolvePartnerVersion } from '../lib/ocpi-version.js';
 import { cpoSessionLink, renderCpoSession, syncCpoSessionRow } from './cpo-sessions.js';
 import { connectorTariffIds } from './connector-tariffs.js';
+import {
+  claimDueTokens,
+  partnerHasTokens,
+  partnerMissesTokens,
+  partnersWaitingForTokens,
+} from './missed-tokens.js';
+import {
+  BLOCKED_TOKENS_REFUSED,
+  claimDueRefusals,
+  dropUnknownRefusals,
+  recordTokenOutcomes,
+  refusedTokenIds,
+} from './refused-tokens.js';
+import type { TokenOutcome } from './refused-tokens.js';
+import { noteMissingRoles } from './missing-roles.js';
+import {
+  claimDueObjects,
+  forgetPartnerObject,
+  heldTariffs,
+  partnerHasObject,
+  partnerMissesObject,
+  publishedLocationSite,
+  rememberPartnerObject,
+  startPartnerObjectRemoval,
+} from './partner-objects.js';
 import { deletedSiteLocation, loadSiteLocation, withTariffIds } from './location-render.js';
 import type { DeletedSiteSnapshot } from './location-render.js';
 import {
   mappingsForPricingChange,
   findPublishedTariff,
+  mappingPublishedIds,
   mappingPushIds,
   renderTariffMapping,
 } from './published-tariffs.js';
+import { partnerMayUse } from '../lib/partner-roles.js';
+import type { ModuleInterface } from '../lib/partner-roles.js';
 import { announceSyncLogChange } from '../lib/pubsub.js';
 
 // Pushes run as BullMQ jobs on the OCPI server's queue (cdr-jobs.ts), not in
@@ -62,6 +101,9 @@ const CHANNEL = 'ocpi_push';
 export interface TariffPushTarget {
   partnerId: string | null;
   ocpiTariffId: string;
+  /** The changed mapping's source: the connectors it prices name another tariff id now. */
+  tariffId?: string | null;
+  pricingGroupId?: string | null;
 }
 
 export interface PushNotification {
@@ -126,7 +168,10 @@ export interface PushJobSink {
   add: (name: PushJobName, data: unknown, deduplicationId: string) => Promise<void>;
   /** Schedules the CDR job of a session (a reissue passes its generation). */
   scheduleCdr: (sessionId: string, generation: number) => Promise<void>;
-  /** Schedules the POST of a stored CDR (an operator retry passes its stamp). */
+  /**
+   * An operator retry (`retry`, its stamp) schedules the POST of a stored CDR;
+   * without one, the CDRs of its session that can go on now, itself too.
+   */
   pushStoredCdr: (ocpiCdrId: string, retry?: string) => Promise<void>;
 }
 
@@ -157,12 +202,25 @@ function getPartyId(): string {
   return config.OCPI_PARTY_ID;
 }
 
-async function getConnectedPartnerIds(): Promise<string[]> {
+type PushModule = 'locations' | 'sessions' | 'tariffs' | 'tokens';
+
+/** Our interface a push belongs to: tokens as service provider, the rest as operator. */
+function pushInterface(module: PushModule): ModuleInterface {
+  return module === 'tokens' ? 'emsp/tokens' : `cpo/${module}`;
+}
+
+/** The partners that may be sent a module (`partnerMayUse`). */
+async function partnersToSend(module: PushModule): Promise<string[]> {
   const rows = await db
-    .select({ id: ocpiPartners.id })
+    .select({
+      id: ocpiPartners.id,
+      status: ocpiPartners.status,
+      approvedRoles: ocpiPartners.approvedRoles,
+    })
     .from(ocpiPartners)
     .where(eq(ocpiPartners.status, 'connected'));
-  return rows.map((r) => r.id);
+  await noteMissingRoles(rows);
+  return rows.filter((r) => partnerMayUse(r, pushInterface(module))).map((r) => r.id);
 }
 
 async function getPartnerEndpoint(
@@ -182,7 +240,8 @@ async function getPartnerEndpoint(
     )
     .limit(1);
 
-  return endpoint?.url ?? null;
+  // Every push appends the object's path.
+  return endpoint != null ? trimTrailingSlashes(endpoint.url) : null;
 }
 
 function createOcpiClient(
@@ -238,6 +297,7 @@ async function logSync(
 
 /** A partner's receiver endpoint for a module, its token, and its identity. */
 interface PartnerTarget {
+  partnerId: string;
   url: string;
   token: string;
   countryCode: string;
@@ -247,7 +307,8 @@ interface PartnerTarget {
   allowRawToken: boolean;
 }
 
-async function partnerTarget(partnerId: string, module: string): Promise<PartnerTarget | null> {
+/** Null when the partner may not be sent the module, or has no receiver or token for it. */
+async function partnerTarget(partnerId: string, module: PushModule): Promise<PartnerTarget | null> {
   const [url, token, partnerRows] = await Promise.all([
     getPartnerEndpoint(partnerId, module, 'RECEIVER'),
     getOutboundToken(partnerId),
@@ -258,19 +319,27 @@ async function partnerTarget(partnerId: string, module: string): Promise<Partner
         version: ocpiPartners.version,
         allowPrivateNetwork: ocpiPartners.allowPrivateNetwork,
         allowRawToken: ocpiPartners.allowRawToken,
+        status: ocpiPartners.status,
+        approvedRoles: ocpiPartners.approvedRoles,
       })
       .from(ocpiPartners)
       .where(eq(ocpiPartners.id, partnerId))
       .limit(1),
   ]);
+  const [row] = partnerRows;
+  if (row == null) return null;
+  const { status, approvedRoles, ...partner } = row;
+  if (!partnerMayUse({ status, approvedRoles }, pushInterface(module))) {
+    await noteMissingRoles([{ id: partnerId, status, approvedRoles }]);
+    logger.debug({ partnerId, module }, 'Partner is not approved for the module, skipping push');
+    return null;
+  }
   if (url == null) return null;
   if (token == null) {
     logger.debug({ partnerId }, 'No outbound token for partner, skipping push');
     return null;
   }
-  const partner = partnerRows[0];
-  if (partner == null) return null;
-  return { url, token, ...partner };
+  return { partnerId, url, token, ...partner };
 }
 
 /**
@@ -319,24 +388,34 @@ export interface LocationPushJob {
 async function pushLocationToPartner(job: LocationPushJob): Promise<void> {
   const { siteId, partnerId, ocpiLocationId, removed } = job;
   const action = removed ? 'push_removed' : 'push_update';
-  const audience = await ocpiLocationAudience(siteId);
-  const sees =
-    audience != null &&
-    audience.ocpiLocationId === ocpiLocationId &&
-    audience.partnerIds.includes(partnerId);
-  if (sees === removed) {
+  const object = { partnerId, module: 'locations', objectId: ocpiLocationId, siteId } as const;
+  // By id, not by site: an id can move to another site, whose location the
+  // partner then has under it.
+  const publishedBy = await publishedLocationSite(partnerId, ocpiLocationId);
+  if (removed ? publishedBy != null : publishedBy !== siteId) {
     logger.debug({ siteId, partnerId, removed }, 'Location audience changed, push skipped');
     return;
   }
+  let deletedSite = job.deletedSite ?? null;
+  if (removed) {
+    // Kept until the partner took it (partner-objects.ts), also while it may
+    // not be sent anything.
+    const held = await startPartnerObjectRemoval(object, deletedSite);
+    if (held == null) return;
+    deletedSite = held.deletedSite;
+  }
   const location =
     (await loadSiteLocation(siteId, ocpiLocationId)) ??
-    (removed && job.deletedSite != null
-      ? deletedSiteLocation(job.deletedSite, ocpiLocationId)
-      : null);
-  if (location == null) return;
+    (deletedSite != null ? deletedSiteLocation(deletedSite, ocpiLocationId) : null);
+  if (location == null) {
+    // No EVSE is or was live there: the partner holds none and misses none.
+    await (removed ? forgetPartnerObject(object) : partnerHasObject(object));
+    return;
+  }
   try {
     const target = await partnerTarget(partnerId, 'locations');
     if (target == null) return;
+    if (!removed) await rememberPartnerObject(object);
     // A removed location carries no tariffs: its EVSEs are gone.
     const tariffIds = removed
       ? new Map<string, string[]>()
@@ -353,13 +432,63 @@ async function pushLocationToPartner(job: LocationPushJob): Promise<void> {
       `${target.url}/${getCountryCode()}/${getPartyId()}/${encodeURIComponent(locationId)}`,
       ocpiLocation,
     );
-    assertAccepted(response, `location ${locationId}`);
+    // A partner that does not know the location has nothing to remove.
+    if (!removed || response.status_code !== OcpiStatusCode.CLIENT_UNKNOWN_LOCATION) {
+      assertAccepted(response, `location ${locationId}`);
+    }
+    await (removed ? forgetPartnerObject(object) : partnerHasObject(object));
     await logSync(partnerId, 'locations', action, 'completed', 1);
   } catch (err) {
+    await partnerMissesObject(object);
     logger.error({ partnerId, err }, 'Failed to push location update');
     await logSync(partnerId, 'locations', action, 'failed', 0, errorMessage(err));
     throw err;
   }
+}
+
+/** Adds the job of one partner and location; one job per pair and kind at a time. */
+async function addLocationJob(sink: PushJobSink, job: LocationPushJob): Promise<void> {
+  const kind = job.removed ? 'r' : 'u';
+  await sink.add(
+    'push-location',
+    job,
+    `pl-${job.siteId}-${job.partnerId}-${shortHash(job.ocpiLocationId)}-${kind}`,
+  );
+}
+
+async function addTariffJob(sink: PushJobSink, job: TariffPushJob): Promise<void> {
+  await sink.add('push-tariff', job, `pt-${job.partnerId}-${shortHash(job.ocpiTariffId)}`);
+}
+
+/**
+ * Sends what partners miss again: changes and removals they did not take
+ * (`claimDueObjects`), driver tokens (`claimDueTokens`) and the blocked ones
+ * they refuse (`claimDueRefusals`). Returns how many jobs.
+ */
+export async function repeatPartnerObjects(sink: PushJobSink, now: Date): Promise<number> {
+  const due = await claimDueObjects(now);
+  for (const { partnerId, module, objectId, siteId, removed } of due) {
+    if (module === 'tariffs') await addTariffJob(sink, { partnerId, ocpiTariffId: objectId });
+    else if (siteId != null) {
+      await addLocationJob(sink, { siteId, partnerId, ocpiLocationId: objectId, removed });
+    }
+  }
+  const tokens = await claimDueTokens(now);
+  for (const { partnerId, since } of tokens) {
+    const job: TokenPushJob = {
+      partnerId,
+      tokenIds: [],
+      tombstones: [],
+      since: since.toISOString(),
+    };
+    await sink.add('push-token', job, `pks-${partnerId}`);
+  }
+  const refused = await claimDueRefusals(now);
+  for (const partnerId of refused) {
+    const job: TokenPushJob = { partnerId, tokenIds: [], tombstones: [], refused: true };
+    await sink.add('push-token', job, `pkr-${partnerId}`);
+  }
+  return due.length + tokens.length + refused.length;
 }
 
 /** One push job per partner that sees the site, and one per partner that lost it. */
@@ -392,14 +521,7 @@ async function fanOutLocation(
       });
     }
   }
-  for (const job of jobs) {
-    const kind = job.removed ? 'r' : 'u';
-    await sink.add(
-      'push-location',
-      job,
-      `pl-${siteId}-${job.partnerId}-${shortHash(job.ocpiLocationId)}-${kind}`,
-    );
-  }
+  for (const job of jobs) await addLocationJob(sink, job);
 }
 
 /** The body of a PATCH that removes an EVSE (OCPI 8.2.2, "delete an EVSE"). */
@@ -514,6 +636,8 @@ async function pushSessionUpdate(
         version: ocpiPartners.version,
         allowPrivateNetwork: ocpiPartners.allowPrivateNetwork,
         allowRawToken: ocpiPartners.allowRawToken,
+        status: ocpiPartners.status,
+        approvedRoles: ocpiPartners.approvedRoles,
       })
       .from(ocpiPartners)
       .where(eq(ocpiPartners.id, partnerId))
@@ -536,6 +660,7 @@ async function pushSessionUpdate(
       });
     }
 
+    if (!partnerMayUse(partner, pushInterface('sessions'))) return;
     const [url, token] = await Promise.all([
       getPartnerEndpoint(partnerId, 'sessions', 'RECEIVER'),
       getOutboundToken(partnerId),
@@ -575,6 +700,12 @@ export interface TariffPushJob {
  */
 async function syncPartnerTariff(job: TariffPushJob): Promise<void> {
   const { partnerId, ocpiTariffId } = job;
+  const object = {
+    partnerId,
+    module: 'tariffs',
+    objectId: ocpiTariffId,
+    siteId: null,
+  } as const;
   try {
     const target = await partnerTarget(partnerId, 'tariffs');
     if (target == null) return;
@@ -595,40 +726,141 @@ async function syncPartnerTariff(job: TariffPushJob): Promise<void> {
     const client = createOcpiClient(target.token, target);
     const url = `${target.url}/${getCountryCode()}/${getPartyId()}/${encodeURIComponent(ocpiTariffId)}`;
     if (tariff != null) {
+      await rememberPartnerObject(object);
       assertAccepted(await client.put(url, tariff), `tariff ${ocpiTariffId}`);
+      await partnerHasObject(object);
       await logSync(partnerId, 'tariffs', 'push_update', 'completed', 1);
     } else {
+      // An id it was never sent: nothing to delete.
+      if ((await startPartnerObjectRemoval(object)) == null) return;
       const response = await client.delete(url);
       if (response.status_code !== OcpiStatusCode.CLIENT_UNKNOWN_LOCATION) {
         assertAccepted(response, `tariff ${ocpiTariffId} delete`);
       }
+      await forgetPartnerObject(object);
       await logSync(partnerId, 'tariffs', 'push_delete', 'completed', 1);
     }
   } catch (err) {
+    await partnerMissesObject(object);
     logger.error({ partnerId, ocpiTariffId, err }, 'Failed to push tariff update');
     await logSync(partnerId, 'tariffs', 'push_update', 'failed', 0, errorMessage(err));
     throw err;
   }
 }
 
+/** A partner (null: every one) whose connectors get other tariff ids at the sites of a pricing group. */
+interface ConnectorTariffChange {
+  partnerId: string | null;
+  pricingGroupId: string;
+}
+
+/** The pricing groups the targets of a mapping change come from. */
+async function changedConnectorTariffs(
+  targets: readonly TariffPushTarget[],
+): Promise<ConnectorTariffChange[]> {
+  const tariffIds = targets.flatMap((t) => t.tariffId ?? []);
+  const groupOf = new Map(
+    tariffIds.length > 0
+      ? (
+          await db
+            .select({ id: tariffs.id, pricingGroupId: tariffs.pricingGroupId })
+            .from(tariffs)
+            .where(inArray(tariffs.id, tariffIds))
+        ).map((t) => [t.id, t.pricingGroupId])
+      : [],
+  );
+  return targets.flatMap(({ partnerId, tariffId, pricingGroupId }) => {
+    const group = pricingGroupId ?? (tariffId != null ? groupOf.get(tariffId) : null);
+    return group != null ? [{ partnerId, pricingGroupId: group }] : [];
+  });
+}
+
+/**
+ * A location push for every published site the pricing groups price, so its
+ * connectors name the tariff that applies now (`tariff_ids`, OCPI 8.3.3). A
+ * partner that only takes pushes showed the old price until the next status
+ * change there. The job leaves out sites the partner does not see.
+ */
+async function pushConnectorTariffs(
+  sink: PushJobSink,
+  changes: readonly ConnectorTariffChange[],
+): Promise<void> {
+  if (changes.length === 0) return;
+  const everyone = await partnersToSend('locations');
+  const partnersOf = new Map<string, Set<string>>();
+  for (const { partnerId, pricingGroupId } of changes) {
+    const partners = partnersOf.get(pricingGroupId) ?? new Set<string>();
+    for (const id of partnerId != null ? [partnerId] : everyone) partners.add(id);
+    partnersOf.set(pricingGroupId, partners);
+  }
+  for (const [pricingGroupId, partners] of partnersOf) {
+    // The station's group, else its site's, else the default one (the order of
+    // `loadStationPricing`); any of them counts, since one can fall back.
+    const sites = await db
+      .selectDistinct({
+        siteId: ocpiLocationPublish.siteId,
+        ocpiLocationId: ocpiLocationPublish.ocpiLocationId,
+      })
+      .from(ocpiLocationPublish)
+      .innerJoin(chargingStations, eq(chargingStations.siteId, ocpiLocationPublish.siteId))
+      .where(
+        and(
+          eq(ocpiLocationPublish.isPublished, true),
+          isOperatorStation(),
+          sql`(EXISTS (SELECT 1 FROM pricing_group_stations gs
+                 WHERE gs.station_id = ${chargingStations.id} AND gs.pricing_group_id = ${pricingGroupId})
+            OR EXISTS (SELECT 1 FROM pricing_group_sites gt
+                 WHERE gt.site_id = ${ocpiLocationPublish.siteId} AND gt.pricing_group_id = ${pricingGroupId})
+            OR EXISTS (SELECT 1 FROM pricing_groups g WHERE g.id = ${pricingGroupId} AND g.is_default))`,
+        ),
+      );
+    for (const { siteId, ocpiLocationId } of sites) {
+      for (const partnerId of partners) {
+        await addLocationJob(sink, {
+          siteId,
+          partnerId,
+          ocpiLocationId: ocpiLocationId ?? siteId,
+          removed: false,
+        });
+      }
+    }
+  }
+}
+
 /** One push job per (partner, OCPI tariff id) the change touches. */
 async function fanOutTariff(sink: PushJobSink, notification: PushNotification): Promise<void> {
-  const targets: TariffPushTarget[] =
-    notification.targets ??
-    (
-      await mappingsForPricingChange({
-        tariffId: notification.tariffId ?? null,
-        pricingGroupId: notification.pricingGroupId ?? null,
-      })
-    ).flatMap((m) =>
+  let targets: TariffPushTarget[];
+  let connectorChanges: ConnectorTariffChange[] = [];
+  if (notification.targets != null) {
+    targets = notification.targets;
+    connectorChanges = await changedConnectorTariffs(targets);
+  } else {
+    const mappings = await mappingsForPricingChange({
+      tariffId: notification.tariffId ?? null,
+      pricingGroupId: notification.pricingGroupId ?? null,
+    });
+    targets = mappings.flatMap((m) =>
       mappingPushIds(m).map((ocpiTariffId) => ({ partnerId: m.partnerId, ocpiTariffId })),
     );
+    // A price change leaves the ids alone. A group that starts or stops
+    // differing by charging type is published under other ids: the partners
+    // still holding one it no longer publishes get its sites too.
+    for (const mapping of mappings) {
+      const { pricingGroupId } = mapping;
+      if (pricingGroupId == null) continue;
+      const published = new Set((await mappingPublishedIds(mapping)).map((p) => p.id));
+      const gone = mappingPushIds(mapping).filter((id) => !published.has(id));
+      for (const { partnerId } of await heldTariffs(gone, mapping.partnerId)) {
+        connectorChanges.push({ partnerId, pricingGroupId });
+      }
+    }
+  }
   if (targets.length === 0) return;
   logger.info({ targets: targets.length }, 'Pushing tariff update');
 
   // A global target goes to every connected partner. Each (partner, tariff id)
   // pair is pushed once.
-  const connected = targets.some((t) => t.partnerId == null) ? await getConnectedPartnerIds() : [];
+  const connected = targets.some((t) => t.partnerId == null) ? await partnersToSend('tariffs') : [];
   const pairs = new Map<string, TariffPushJob>();
   for (const target of targets) {
     const partnerIds = target.partnerId != null ? [target.partnerId] : connected;
@@ -639,9 +871,8 @@ async function fanOutTariff(sink: PushJobSink, notification: PushNotification): 
       });
     }
   }
-  for (const pair of pairs.values()) {
-    await sink.add('push-tariff', pair, `pt-${pair.partnerId}-${shortHash(pair.ocpiTariffId)}`);
-  }
+  for (const pair of pairs.values()) await addTariffJob(sink, pair);
+  await pushConnectorTariffs(sink, connectorChanges);
 }
 
 /** The data of one token push job: the changed tokens, for one partner. */
@@ -649,6 +880,87 @@ export interface TokenPushJob {
   partnerId: string;
   tokenIds: string[];
   tombstones: Array<{ idToken: string; tokenType: string }>;
+  /** Instead of single tokens: every token changed since then (`missed-tokens.ts`). */
+  since?: string;
+  /** Instead of single tokens: the blocked ones the partner refused (`refused-tokens.ts`). */
+  refused?: true;
+}
+
+/** Tokens read and sent per step of a repeat. */
+const MISSED_TOKENS_CHUNK = 500;
+
+/**
+ * Sends every token that changed since `since`: an earlier push did not reach
+ * the partner, and it keeps accepting an RFID card we blocked until it does. A
+ * token it refuses for good ends these repeats; a blocked one goes on once a
+ * day (`refused-tokens.ts`).
+ */
+async function pushMissedTokens(partnerId: string, since: Date): Promise<void> {
+  const target = await partnerTarget(partnerId, 'tokens');
+  if (target == null) return;
+  let sent = 0;
+  let blockedRefused = 0;
+  for (let offset = 0; ; offset += MISSED_TOKENS_CHUNK) {
+    const { rows, total } = await listEmspTokens({
+      offset,
+      limit: MISSED_TOKENS_CHUNK,
+      dateFrom: since,
+      dateTo: null,
+    });
+    const step = await putTokens(target, rows, { clientErrorIsDone: true });
+    sent += step.sent;
+    blockedRefused += step.blockedRefused;
+    if (step.failure != null) {
+      await logSync(partnerId, 'tokens', 'push_update', 'failed', sent, step.failure.message);
+      throw step.failure;
+    }
+    if (offset + rows.length >= total || rows.length === 0) break;
+  }
+  await partnerHasTokens(partnerId, since);
+  await logTokens(partnerId, sent, blockedRefused);
+}
+
+/** The daily repeat of the blocked tokens the partner refused, as they are now. */
+async function pushRefusedTokens(partnerId: string): Promise<void> {
+  const target = await partnerTarget(partnerId, 'tokens');
+  if (target == null) return;
+  const ids = await refusedTokenIds(partnerId);
+  let sent = 0;
+  let blockedRefused = 0;
+  for (let i = 0; i < ids.length; i += MISSED_TOKENS_CHUNK) {
+    const idTokens = ids.slice(i, i + MISSED_TOKENS_CHUNK);
+    const { rows } = await listEmspTokens({
+      idTokens,
+      offset: 0,
+      // One number can be a live token and tombstones of other types.
+      limit: MISSED_TOKENS_CHUNK * 10,
+      dateFrom: null,
+      dateTo: null,
+    });
+    await dropUnknownRefusals(
+      partnerId,
+      idTokens,
+      rows.map((r) => r.idToken),
+    );
+    const step = await putTokens(target, rows, { clientErrorIsDone: true });
+    sent += step.sent;
+    blockedRefused += step.blockedRefused;
+    if (step.failure != null) {
+      await logSync(partnerId, 'tokens', 'push_update', 'failed', sent, step.failure.message);
+      throw step.failure;
+    }
+  }
+  if (ids.length > 0) await logTokens(partnerId, sent, blockedRefused);
+}
+
+/** The sync log entry of a repeat: a blocked token the partner refuses is no success. */
+async function logTokens(partnerId: string, sent: number, blockedRefused: number): Promise<void> {
+  if (blockedRefused === 0) {
+    await logSync(partnerId, 'tokens', 'push_update', 'completed', sent);
+    return;
+  }
+  logger.warn({ partnerId, blockedRefused }, 'Partner refuses blocked driver tokens');
+  await logSync(partnerId, 'tokens', 'push_update', 'failed', sent, BLOCKED_TOKENS_REFUSED);
 }
 
 /**
@@ -660,6 +972,14 @@ export interface TokenPushJob {
  * also sees every change on its next pull (last_updated moved).
  */
 async function pushTokensToPartner(job: TokenPushJob): Promise<void> {
+  if (job.refused === true) {
+    await pushRefusedTokens(job.partnerId);
+    return;
+  }
+  if (job.since != null) {
+    await pushMissedTokens(job.partnerId, new Date(job.since));
+    return;
+  }
   const [live, dead] = await Promise.all([
     loadEmspTokens(job.tokenIds),
     loadEmspTombstones(job.tombstones),
@@ -676,6 +996,10 @@ async function pushTokensToPartner(job: TokenPushJob): Promise<void> {
     await logSync(partnerId, 'tokens', 'push_update', 'completed', sent);
     return;
   }
+  await partnerMissesTokens(
+    [partnerId],
+    new Date(Math.min(...tokens.map((t) => t.updatedAt.getTime()))),
+  );
   logger.error({ partnerId, err: failure, sent }, 'Failed to push token update');
   await logSync(partnerId, 'tokens', 'push_update', 'failed', sent, failure.message);
   throw failure;
@@ -684,39 +1008,52 @@ async function pushTokensToPartner(job: TokenPushJob): Promise<void> {
 /**
  * PUTs each token to the partner's Tokens receiver; returns the count sent and
  * the first failure. With `clientErrorIsDone`, a partner client error (2xxx,
- * it refuses that token for good) counts as done instead of a failure.
+ * it refuses that token for good) counts as done instead of a failure. A
+ * blocked token it refuses is remembered (`refused-tokens.ts`).
  */
 async function putTokens(
   target: PartnerTarget,
   tokens: readonly EmspTokenRow[],
   options: { clientErrorIsDone?: boolean } = {},
-): Promise<{ sent: number; failure: Error | null }> {
+): Promise<{ sent: number; blockedRefused: number; failure: Error | null }> {
   const version = resolvePartnerVersion(target.version);
   const client = createOcpiClient(target.token, target);
   let sent = 0;
   let failure: Error | null = null;
+  const outcomes: TokenOutcome[] = [];
   for (const token of tokens) {
+    const outcome = { idToken: token.idToken, tokenType: ocpiTokenTypeOf(token.tokenType) };
+    let valid = true;
     try {
       const body = transformToken(
         { token, countryCode: getCountryCode(), partyId: getPartyId() },
         version,
       );
-      const type = encodeURIComponent(ocpiTokenTypeOf(token.tokenType));
+      valid = body.valid;
+      const type = encodeURIComponent(outcome.tokenType);
       const response = await client.put(
         `${target.url}/${getCountryCode()}/${getPartyId()}/${encodeURIComponent(token.idToken)}?type=${type}`,
         body,
       );
-      assertAccepted(response, 'token');
+      // A partner that does not know a blocked token does not accept it.
+      if (valid || response.status_code !== OcpiStatusCode.CLIENT_UNKNOWN_TOKEN) {
+        assertAccepted(response, 'token');
+      }
       sent++;
+      outcomes.push({ ...outcome, refusal: null });
     } catch (err) {
+      if (err instanceof UnrecoverableError) {
+        outcomes.push({ ...outcome, refusal: valid ? null : err.message });
+      }
       if (options.clientErrorIsDone === true && err instanceof UnrecoverableError) {
-        logger.warn({ err, idToken: token.idToken }, 'Partner refused a fleet card invalidation');
+        logger.warn({ err, valid }, 'Partner refused a driver token');
         continue;
       }
       failure ??= err instanceof Error ? err : new Error(String(err));
     }
   }
-  return { sent, failure };
+  await recordTokenOutcomes(target.partnerId, outcomes);
+  return { sent, blockedRefused: outcomes.filter((o) => o.refusal != null).length, failure };
 }
 
 /** Fleet cards per read and push step of the one-time invalidation. */
@@ -748,13 +1085,20 @@ export async function pushFleetCardInvalidation(partnerId: string): Promise<numb
   return sent;
 }
 
-/** One push job per connected partner for a token change. */
+/** One push job per partner that may have our drivers' tokens. */
 async function fanOutToken(sink: PushJobSink, notification: PushNotification): Promise<void> {
   const tokenIds = notification.tokenIds ?? [];
   const tombstones = notification.tombstones ?? [];
   if (tokenIds.length === 0 && tombstones.length === 0) return;
   const payloadHash = shortHash(JSON.stringify([tokenIds, tombstones]));
-  for (const partnerId of await getConnectedPartnerIds()) {
+  const partners = await partnersToSend('tokens');
+  // A partner that may not have tokens now gets these once it may.
+  await partnerMissesTokens(
+    await partnersWaitingForTokens(partners),
+    // The change is a little older than its message.
+    new Date(Date.now() - 10 * 60_000),
+  );
+  for (const partnerId of partners) {
     const job: TokenPushJob = { partnerId, tokenIds, tombstones };
     await sink.add('push-token', job, `pk-${partnerId}-${payloadHash}`);
   }

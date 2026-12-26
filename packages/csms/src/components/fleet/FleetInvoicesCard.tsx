@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -34,13 +34,18 @@ import { API_BASE_URL } from '@/lib/config';
 import { useHasPermission, useIsFleetUser } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
 import { formatCents, formatNumber } from '@/lib/formatting';
-import { formatPeriodMonth, previousMonth } from '@/lib/fleet-invoice';
+import { currentMonth, formatPeriodMonth, previousMonth } from '@/lib/fleet-invoice';
 import { sessionLabel } from '@/lib/session-label';
-import { formatDateTime, useUserTimezone } from '@/lib/timezone';
+import { formatDate, useUserTimezone } from '@/lib/timezone';
 import { EntityLink } from '@/components/entity-link';
 import { BillToButton } from '@/components/bill-to-button';
 import { GenerateButton } from '@/components/generate-button';
 import { useBillingRecipientMove } from './use-billing-recipient-move';
+import type { InvoicePaymentState } from '@evtivity/lib/invoice-payment-state';
+import { PaymentStateBadge } from '@/components/invoices/PaymentStateBadge';
+import { changedInvoiceTotal, type InvoiceTotalQuestion } from '@/lib/invoice-total';
+import { InvoiceTotalChanged } from '@/components/invoices/InvoiceTotalChanged';
+import { RecipientAddressWarning } from '@/components/invoices/RecipientAddressWarning';
 import { FleetMemberInvoices } from './FleetMemberInvoices';
 import type { FleetMemberPreview } from './FleetMemberInvoices';
 import type { AccountInvoiceRecipient } from './FleetBillingTab';
@@ -79,7 +84,12 @@ export interface FleetUnbilledPreview {
   netCents: number;
   taxCents: number;
   totalCents: number;
+  /** The part of the totals from months before the period. */
+  earlier?: { sessionCount: number; totalCents: number };
   beforeDiscount?: boolean;
+  /** What the invoice is issued over: after the fleet discount. */
+  issueTotalCents?: number;
+  recipientAddressMissing?: boolean;
   reverseCharge?: boolean;
   drivers: Array<{
     driverId: string | null;
@@ -119,6 +129,8 @@ export interface FleetInvoiceRow extends DriverInvoice {
   periodStart: string | null;
   periodEnd: string | null;
   sentAt: string | null;
+  outstandingCents?: number;
+  paymentState?: InvoicePaymentState | null;
 }
 
 type FleetUnbilledDriverRow = FleetUnbilledPreview['drivers'][number];
@@ -206,8 +218,10 @@ function FleetUnbilledCard({
   const canWrite = useHasPermission('invoices:write');
   // A fleet user has no driver or session pages to open.
   const isFleetUser = useIsFleetUser();
-  const [period, setPeriod] = useState(previousMonth());
+  const [period, setPeriod] = useState(() => (isFleetUser ? currentMonth() : previousMonth()));
   const [confirmOpen, setConfirmOpen] = useState(false);
+  /** The total the question names: the API issues no invoice over another one. */
+  const [question, setQuestion] = useState<InvoiceTotalQuestion | null>(null);
   // Until when the preview follows an "Invoice All Members" run in the background.
   const [pollUntil, setPollUntil] = useState(0);
   const move = useBillingRecipientMove(fleetId, period);
@@ -233,6 +247,7 @@ function FleetUnbilledCard({
     mutationFn: () =>
       api.post<{ emailed: boolean; invoice: { id: string } }>(`/v1/fleets/${fleetId}/invoices`, {
         period,
+        expectedTotalCents: question?.totalCents,
       }),
     onSuccess: (result) => {
       toast({
@@ -246,15 +261,33 @@ function FleetUnbilledCard({
       void queryClient.invalidateQueries({ queryKey: ['invoices'] });
     },
     onError: (err: unknown) => {
+      const changed = changedInvoiceTotal(err);
+      if (changed != null) {
+        setQuestion({ ...changed, changed: true });
+        void queryClient.invalidateQueries({ queryKey: ['fleets', fleetId, 'unbilled'] });
+        return;
+      }
       toast({ variant: 'destructive', title: getErrorMessage(err, t) });
       setConfirmOpen(false);
     },
   });
 
+  const monthRunning = period === currentMonth();
   const monthLabel = formatPeriodMonth(period, i18n.language);
   const money = (cents: number): string => formatCents(cents, data?.currency ?? 'USD');
   const canGenerate =
-    canWrite && data != null && data.sessionCount > 0 && data.existingInvoice == null;
+    canWrite &&
+    !monthRunning &&
+    data != null &&
+    data.sessionCount > 0 &&
+    data.existingInvoice == null;
+  // A fleet that invoices each driver has nothing of its own: the member invoices stand alone.
+  const membersOnly =
+    recipient === 'member' &&
+    data != null &&
+    data.sessionCount === 0 &&
+    data.existingInvoice == null &&
+    (data.members ?? []).length > 0;
 
   return (
     <TabPanel
@@ -274,17 +307,23 @@ function FleetUnbilledCard({
             <MonthPicker
               id="fleet-invoice-period"
               value={period}
-              latest={previousMonth()}
+              latest={currentMonth()}
               onChange={setPeriod}
               className="w-full sm:w-48"
             />
           </FormField>
-          {canWrite && (
+          {canWrite && !membersOnly && (
             <GenerateButton
               access="invoices:write"
               label={t('fleets.invoices.generate')}
               disabled={!canGenerate || generate.isPending}
               onClick={() => {
+                if (data == null) return;
+                setQuestion({
+                  totalCents: data.issueTotalCents ?? data.totalCents,
+                  currency: data.currency,
+                  changed: false,
+                });
                 setConfirmOpen(true);
               }}
               phoneCompact
@@ -304,7 +343,12 @@ function FleetUnbilledCard({
         />
       ) : (
         <>
-          {data.existingInvoice != null ? (
+          {monthRunning && (
+            <p className="text-muted-foreground" data-testid="fleet-invoice-running-month">
+              {t('fleets.invoices.monthRunning', { month: monthLabel })}
+            </p>
+          )}
+          {membersOnly ? null : data.existingInvoice != null ? (
             <p className="text-muted-foreground" data-testid="fleet-invoice-existing">
               <Trans
                 i18nKey="fleets.invoices.monthInvoiced"
@@ -321,7 +365,7 @@ function FleetUnbilledCard({
                 }}
               />
             </p>
-          ) : data.sessionCount > 0 ? (
+          ) : monthRunning ? null : data.sessionCount > 0 ? (
             <p className="text-muted-foreground" data-testid="fleet-invoice-not-invoiced">
               {t('fleets.invoices.monthNotInvoiced', { month: monthLabel })}
             </p>
@@ -330,13 +374,23 @@ function FleetUnbilledCard({
               {t('fleets.invoices.nothingToInvoice', { month: monthLabel })}
             </p>
           )}
-          <StatGrid>
-            <StatTile label={t('fleets.invoices.sessions')} value={data.sessionCount} />
-            <StatTile label={t('fleets.invoices.energy')} value={kwh(data.energyWh)} />
-            <StatTile label={t('fleets.invoices.net')} value={money(data.netCents)} />
-            <StatTile label={t('fleets.invoices.tax')} value={money(data.taxCents)} />
-            <StatTile label={t('fleets.invoices.total')} value={money(data.totalCents)} />
-          </StatGrid>
+          {!membersOnly && (
+            <StatGrid>
+              <StatTile label={t('fleets.invoices.sessions')} value={data.sessionCount} />
+              <StatTile label={t('fleets.invoices.energy')} value={kwh(data.energyWh)} />
+              <StatTile label={t('fleets.invoices.net')} value={money(data.netCents)} />
+              <StatTile label={t('fleets.invoices.tax')} value={money(data.taxCents)} />
+              <StatTile label={t('fleets.invoices.total')} value={money(data.totalCents)} />
+            </StatGrid>
+          )}
+          {!membersOnly && data.earlier != null && data.earlier.sessionCount > 0 && (
+            <p className="text-muted-foreground" data-testid="fleet-unbilled-earlier">
+              {t('fleets.invoices.earlierMonths', {
+                count: data.earlier.sessionCount,
+                amount: money(data.earlier.totalCents),
+              })}
+            </p>
+          )}
           {data.beforeDiscount === true && (
             <p
               className="text-sm text-muted-foreground"
@@ -544,7 +598,7 @@ function FleetUnbilledCard({
         title={t('fleets.invoices.generateTitle')}
         description={t('fleets.invoices.generateConfirm', {
           period: monthLabel,
-          total: data != null ? money(data.totalCents) : '',
+          total: question != null ? formatCents(question.totalCents, question.currency) : '',
         })}
         confirmLabel={t('fleets.invoices.generate')}
         isPending={generate.isPending}
@@ -552,7 +606,10 @@ function FleetUnbilledCard({
           generate.mutate();
           return false;
         }}
-      />
+      >
+        {question?.changed === true && <InvoiceTotalChanged question={question} />}
+        {data?.recipientAddressMissing === true && <RecipientAddressWarning />}
+      </ConfirmDialog>
     </TabPanel>
   );
 }
@@ -676,9 +733,11 @@ function FleetInvoiceList({ fleetId }: { fleetId: string }): React.JSX.Element {
                   <SortableTableHead sortKey="periodStart" sort={listSort}>
                     {t('invoices.period')}
                   </SortableTableHead>
-                  <SortableTableHead sortKey="billedTo" sort={listSort}>
-                    {t('fleets.invoices.billedTo')}
-                  </SortableTableHead>
+                  {!isFleetUser && (
+                    <SortableTableHead sortKey="billedTo" sort={listSort}>
+                      {t('fleets.invoices.billedTo')}
+                    </SortableTableHead>
+                  )}
                   <SortableTableHead sortKey="status" sort={listSort}>
                     {t('common.status')}
                   </SortableTableHead>
@@ -694,6 +753,7 @@ function FleetInvoiceList({ fleetId }: { fleetId: string }): React.JSX.Element {
                   <SortableTableHead sortKey="total" sort={listSort} className="text-right">
                     {t('invoices.total')}
                   </SortableTableHead>
+                  <TableHead className="text-right">{t('invoices.columns.outstanding')}</TableHead>
                   <TableHead className="text-right">{t('common.actions')}</TableHead>
                 </TableRow>
               </TableHeader>
@@ -710,44 +770,54 @@ function FleetInvoiceList({ fleetId }: { fleetId: string }): React.JSX.Element {
                           {row.invoiceNumber}
                         </EntityLink>
                         {isCreditNote && (
-                          <Badge variant="outline" className="ml-2">
+                          <Badge variant="outline" className="mt-1 flex w-fit">
                             {t('invoices.kinds.credit_note')}
                           </Badge>
                         )}
                       </TableCell>
                       <TableCell>{formatPeriodMonth(row.periodStart, i18n.language)}</TableCell>
+                      {!isFleetUser && (
+                        <TableCell>
+                          {row.memberBilled === true && row.driverId != null ? (
+                            <EntityLink
+                              to={`/drivers/${row.driverId}`}
+                              className="text-link hover:underline"
+                            >
+                              {row.driverName ?? t('invoices.unknownDriver')}
+                            </EntityLink>
+                          ) : (
+                            t('fleets.invoices.recipientFleet')
+                          )}
+                        </TableCell>
+                      )}
                       <TableCell>
-                        {row.memberBilled === true && row.driverId != null ? (
-                          <EntityLink
-                            to={`/drivers/${row.driverId}`}
-                            className="text-link hover:underline"
-                          >
-                            {row.driverName ?? t('invoices.unknownDriver')}
-                          </EntityLink>
-                        ) : (
-                          t('fleets.invoices.recipientFleet')
-                        )}
+                        <div className="flex flex-wrap gap-1">
+                          <Badge variant={INVOICE_STATUS_VARIANT[row.status]}>
+                            {t(`invoices.status.${row.status}`)}
+                          </Badge>
+                          {row.status === 'issued' && row.paymentState != null && (
+                            <PaymentStateBadge state={row.paymentState} />
+                          )}
+                        </div>
                       </TableCell>
                       <TableCell>
-                        <Badge variant={INVOICE_STATUS_VARIANT[row.status]}>
-                          {t(`invoices.status.${row.status}`)}
-                        </Badge>
-                      </TableCell>
-                      <TableCell>
-                        {row.issuedAt != null ? formatDateTime(row.issuedAt, timezone) : '--'}
+                        {row.issuedAt != null ? formatDate(row.issuedAt, timezone) : '--'}
                       </TableCell>
                       <TableCell>
                         {!isCreditNote && row.dueAt != null
-                          ? formatDateTime(row.dueAt, timezone)
+                          ? formatDate(row.dueAt, timezone)
                           : '--'}
                       </TableCell>
                       <TableCell>
                         {row.sentAt != null
-                          ? formatDateTime(row.sentAt, timezone)
+                          ? formatDate(row.sentAt, timezone)
                           : t('invoices.notSent')}
                       </TableCell>
                       <TableCell className="text-right">
                         {formatCents(row.totalCents, row.currency)}
+                      </TableCell>
+                      <TableCell className="text-right">
+                        {isCreditNote ? '--' : formatCents(row.outstandingCents ?? 0, row.currency)}
                       </TableCell>
                       <TableCell className="text-right">
                         <div className="flex justify-end gap-1">

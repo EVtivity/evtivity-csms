@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Station data plans: two sets of OCPP station settings, Wi-Fi or wired (the
@@ -362,6 +362,21 @@ export function dataPlanIntervalRange(field: IntervalField): {
   zero: boolean;
 } {
   return INTERVAL_RANGES[field];
+}
+
+/** The range and default of an interval setting key, null for any other key. */
+export function dataPlanNumberRange(
+  key: string,
+): { min: number; max: number; zero: boolean; default: number } | null {
+  const info = DATA_PLAN_KEY_INFO.get(key);
+  if (info == null || info.field === 'measurands') return null;
+  const defaults = DATA_PLAN_DEFAULTS[info.plan];
+  const value =
+    info.field === 'meterValueInterval'
+      ? defaults[key === dataPlanSettingKeys(info.plan).dcMeterValueInterval ? 'dc' : 'ac']
+          .meterValueInterval
+      : defaults[info.field];
+  return { ...INTERVAL_RANGES[info.field], default: value };
 }
 
 /**

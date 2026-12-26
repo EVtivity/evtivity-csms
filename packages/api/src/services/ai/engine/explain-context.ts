@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
@@ -169,7 +169,7 @@ async function loadAuthorization(id: string): Promise<ExplainSubject | null> {
 }
 
 async function loadReservation(id: string): Promise<ExplainSubject | null> {
-  // No reservation Explain while the reservation feature is off (owner rule v0.1.45).
+  // No reservation Explain while the reservation feature is off.
   if (!(await isReservationEnabled())) return null;
   const [row] = await db
     .select({

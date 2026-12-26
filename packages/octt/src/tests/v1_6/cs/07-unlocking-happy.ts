@@ -1,6 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { waitForConnectorStatus } from '../../../cs-test-helpers.js';
 import type { CsTestCase, StepResult } from '../../../cs-types.js';
 
 export const TC_017_1_CS: CsTestCase = {
@@ -123,22 +124,22 @@ export const TC_018_1_CS: CsTestCase = {
       actual: `reason = ${String(stopTx['reason'])}`,
     });
 
-    const sn1 = await ctx.server.waitForMessage('StatusNotification', 10_000);
+    const sn1Status = await waitForConnectorStatus(ctx.server, 'Finishing');
     steps.push({
       step: 5,
       description: 'StatusNotification Finishing',
-      status: (sn1['status'] as string) === 'Finishing' ? 'passed' : 'failed',
+      status: sn1Status === 'Finishing' ? 'passed' : 'failed',
       expected: 'status = Finishing',
-      actual: `status = ${String(sn1['status'])}`,
+      actual: `status = ${String(sn1Status)}`,
     });
 
-    const sn2 = await ctx.server.waitForMessage('StatusNotification', 10_000);
+    const sn2Status = await waitForConnectorStatus(ctx.server, 'Available');
     steps.push({
       step: 7,
       description: 'StatusNotification Available',
-      status: (sn2['status'] as string) === 'Available' ? 'passed' : 'failed',
+      status: sn2Status === 'Available' ? 'passed' : 'failed',
       expected: 'status = Available',
-      actual: `status = ${String(sn2['status'])}`,
+      actual: `status = ${String(sn2Status)}`,
     });
 
     const allPassed = steps.every((s) => s.status === 'passed');

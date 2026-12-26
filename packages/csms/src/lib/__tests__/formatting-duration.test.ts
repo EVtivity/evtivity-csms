@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterEach, vi } from 'vitest';
@@ -21,7 +21,7 @@ describe('formatDuration', () => {
   });
 
   it('returns n/a without a start', () => {
-    expect(formatDuration(null, '2026-01-01T00:00:00Z')).toBe('n/a');
+    expect(formatDuration(null, '2026-01-01T00:00:00Z')).toBe('-');
   });
 
   it('shows minutes only under an hour', () => {

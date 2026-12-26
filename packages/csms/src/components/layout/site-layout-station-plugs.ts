@@ -1,9 +1,9 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Which connector of each EVSE of a layout charger has its handle in a vehicle
 // and which vehicle stands in which stall, without three.js (site layout
-// standards, the two charger cases, owner rule 2026-11-12):
+// standards, the two charger cases):
 // - Two EVSEs (a dual-port AC pedestal or wall box, a dual-outlet DC
 //   dispenser, a two-EVSE unit): each EVSE that reports a cable gets its own
 //   vehicle in its own stall, so two charge at once, each on its own cable.
@@ -89,7 +89,7 @@ export function stationPlugs<Car>(input: {
     }
   }
   const pluggedIn = evses.map((cs) => cs.some((c) => c.isPluggedIn));
-  // The session's own EVSE when the station names it (owner decision 2026-11-12), an
+  // The session's own EVSE when the station names it, an
   // undrawn EVSE on the last drawn one; else the first with a cable in.
   const home = input.homeEvse ?? -1;
   const firstPlugged =

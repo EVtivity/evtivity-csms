@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Stripe Connect contract test against real Stripe test mode: destination
@@ -31,6 +31,7 @@ import {
   settleSessionPayment,
 } from '../session-payments.js';
 import { refundKey } from '../idempotency-keys.js';
+import { resumeOpenCall } from '../open-calls.js';
 import { refundPaymentRecord } from '../refunds.js';
 import type { PaymentContext } from '../context.js';
 import type { PaymentProviderRegistry } from '../registry.js';
@@ -201,6 +202,7 @@ describe.skipIf(!enabled)('Stripe Connect against Stripe test mode', () => {
         refundedSoFarCents: 0,
         amountCents: 500,
         ledgerEntries: 0,
+        refusals: 0,
       }),
     });
     expect(replay).toMatchObject({ refundId: partialRefund?.id });
@@ -268,18 +270,18 @@ describe.skipIf(!enabled)('Stripe Connect against Stripe test mode', () => {
   it('tops up a shortfall on the same destination with the incremental fee, once across a replay', async () => {
     const intentId = await hold('topup', 2600);
     const sessionId = sessionDb.current?.sessionId ?? '';
-    // The provider charges but the record update fails: the settlement is replayed.
+    // The provider captures but the record update fails: the open call is asked again.
     memoryRecords.failNextCapturedUpdate();
     const first = await settleSessionPayment(sessionId, ctx);
     expect(first).toMatchObject({
       mode: 'card',
-      status: 'captured',
-      capturedCents: 2600,
-      recorded: false,
+      status: 'unconfirmed',
     });
-    expect(memoryRecords.bySession(sessionId)?.status).toBe('pre_authorized');
-    const second = await settleSessionPayment(sessionId, ctx);
-    expect(second).toMatchObject({ status: 'captured', capturedCents: 2600, recorded: true });
+    const open = memoryRecords.bySession(sessionId);
+    expect(open).toMatchObject({ status: 'pre_authorized', openCall: { operation: 'capture' } });
+    if (open == null) return;
+    const second = await resumeOpenCall(open, ctx, { triedBefore: new Date() });
+    expect(second).toMatchObject({ state: 'done', record: { capturedAmountCents: 2600 } });
     const record = memoryRecords.bySession(sessionId);
     const topUps = (record?.metadata as { topUps?: Array<{ paymentId: string }> } | null)?.topUps;
     expect(record?.metadata).toEqual({

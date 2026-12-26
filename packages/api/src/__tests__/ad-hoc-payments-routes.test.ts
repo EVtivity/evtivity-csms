@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
@@ -185,6 +185,8 @@ describe('POST /v1/ad-hoc-payments', () => {
           additionalInfo: [{ additionalIdToken: '1234', type: 'CardLast4Digits' }],
         },
       }),
+      undefined,
+      { noQueue: true },
     );
   });
 

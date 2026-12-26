@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi } from 'vitest';
@@ -139,6 +139,19 @@ describe('mapSeedSettings', () => {
     }
   });
 
+  it('skips the settings removed in v0.1.57, naming the release', () => {
+    const { settings, warnings } = mapSeedSettings({
+      'ocpp.connectionTimeout': 120,
+      'ocpp.resetRetries': 3,
+      'ocpp.offlineCommandTtlHours': 24,
+    });
+    expect(settings).toEqual({ 'ocpp.offlineCommandTtlHours': 24 });
+    expect(warnings).toEqual([
+      'seed.config.json: ocpp.connectionTimeout was removed in v0.1.57: nothing read it. Skipped.',
+      'seed.config.json: ocpp.resetRetries was removed in v0.1.57: nothing read it. Skipped.',
+    ]);
+  });
+
   it('keeps an Enc key given by its database name', () => {
     expect(mapSeedSettings({ 'ai.gemini.apiKeyEnc': 'g-key' }).settings).toEqual({
       'ai.gemini.apiKeyEnc': 'g-key',
@@ -227,5 +240,24 @@ describe('applySeedStationUnitsSetting', () => {
     const write = vi.fn(() => Promise.resolve({ ok: true as const }));
     await expect(applySeedStationUnitsSetting('false', write)).rejects.toThrow('use true or false');
     expect(write).not.toHaveBeenCalled();
+  });
+});
+
+describe('seeded values the settings page would refuse', () => {
+  it('never switches reCAPTCHA on, keeps its keys and says where to do it', () => {
+    const { settings, warnings } = mapSeedSettings({
+      'security.recaptcha.enabled': true,
+      'security.recaptcha.siteKey': 'site',
+    });
+    expect(settings).toEqual({ 'security.recaptcha.siteKey': 'site' });
+    expect(warnings.join()).toContain('Settings > Security > reCAPTCHA');
+    expect(mapSeedSettings({ 'security.recaptcha.enabled': false }).settings).toEqual({
+      'security.recaptcha.enabled': false,
+    });
+  });
+
+  it('refuses a number outside its range', () => {
+    expect(() => seedSettingRows({ 'smtp.port': 99999 }, KEY)).toThrow('Refusing to seed');
+    expect(() => seedSettingRows({ 'smtp.port': 587 }, KEY)).not.toThrow();
   });
 });

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -12,7 +12,8 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Card, CardContent } from '@/components/ui/card';
 import { DetailPage } from '@/components/ui/detail-page';
-import { api, getApiErrorFieldDetails } from '@/lib/api';
+import { useFormErrors } from '@/hooks/use-form-errors';
+import { api } from '@/lib/api';
 import { useHasAllSiteAccess } from '@/lib/auth';
 import {
   TemplateVariableRows,
@@ -81,7 +82,14 @@ export function ConfigTemplateCreate(): React.JSX.Element {
     return errors;
   }
 
-  const errors = { ...getValidationErrors(), ...getApiErrorFieldDetails(createMutation.error) };
+  const clientErrors = getValidationErrors();
+  const { errors, saveError } = useFormErrors(createMutation, clientErrors, {
+    name,
+    description,
+    ocppVersion,
+    variables,
+    targetFilter: filter,
+  });
 
   function addVariable(): void {
     setVariables((prev) => [...prev, { component: '', variable: '', value: '' }]);
@@ -96,7 +104,7 @@ export function ConfigTemplateCreate(): React.JSX.Element {
   function handleSubmit(e: React.SyntheticEvent): void {
     e.preventDefault();
     setHasSubmitted(true);
-    if (Object.keys(errors).length > 0) return;
+    if (Object.keys(clientErrors).length > 0) return;
     const body: {
       name: string;
       description?: string;
@@ -131,7 +139,11 @@ export function ConfigTemplateCreate(): React.JSX.Element {
                 }}
               />
             </FormField>
-            <FormField id="template-description" label={t('common.description')}>
+            <FormField
+              id="template-description"
+              label={t('common.description')}
+              error={hasSubmitted && errors.description}
+            >
               <Input
                 id="template-description"
                 value={description}
@@ -145,6 +157,7 @@ export function ConfigTemplateCreate(): React.JSX.Element {
               id="field-config-templates-ocpp-version"
               label={t('configTemplates.ocppVersion')}
               as="group"
+              error={hasSubmitted && errors.ocppVersion}
             >
               <SegmentedControl
                 aria-label={t('configTemplates.ocppVersion')}
@@ -189,7 +202,7 @@ export function ConfigTemplateCreate(): React.JSX.Element {
             />
             {hasSubmitted && errors.targetFilter && <FieldError>{errors.targetFilter}</FieldError>}
 
-            {createMutation.isError && <SaveError error={createMutation.error} />}
+            {createMutation.isError && <SaveError error={saveError} />}
 
             <div className="flex justify-end gap-2">
               <CancelButton

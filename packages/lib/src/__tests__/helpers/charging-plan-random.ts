@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { PlanInput, PlanNodeUse, PlanResult, PlanVehicleInput } from '../../charging-plan.js';
@@ -33,6 +33,8 @@ export interface RandomPlanOptions {
   panels?: number;
   circuitsPerPanel?: number;
   ratePeriods?: number;
+  /** Also small minimums, ad hoc vehicles, top-ups, preconditioning, vehicles that charge now and a held share. */
+  everything?: boolean;
 }
 
 /** A random but valid planner input: a root, three-phase panels and circuits, several rates. */
@@ -121,7 +123,29 @@ export function randomPlanInput(rand: () => number, options: RandomPlanOptions =
     });
   }
 
+  let lastingCapacityKw: Record<string, number[]> | undefined;
+  if (options.everything === true) {
+    for (const v of vehicles) {
+      if (rand() < 0.4) v.minKw = Math.min(v.maxKw, pick(rand, [1.38, 4.14, 6]));
+      if (rand() < 0.3) v.neededKwh = rand() * 3;
+      if (rand() < 0.1) v.adHoc = true;
+      if (rand() < 0.2) v.extraKwh = rand() * 40;
+      if (rand() < 0.5) v.chargingNow = true;
+      if (rand() < 0.15) v.auxKw = slots.map(() => (rand() < 0.3 ? rand() * 8 : 0));
+    }
+    if (rand() < 0.5) {
+      const share = rand() * 0.8;
+      lastingCapacityKw = Object.fromEntries(
+        Object.entries(nodeCapacityKw).map(([id, caps]) => [
+          id,
+          caps.map((kw) => kw * (1 - share)),
+        ]),
+      );
+    }
+  }
+
   return {
+    ...(lastingCapacityKw != null ? { lastingCapacityKw } : {}),
     nowMs,
     bufferMinutes: pick(rand, [0, 15, 30, 45]),
     slots,
@@ -147,6 +171,7 @@ export function checkPlanInvariants(input: PlanInput, result: PlanResult): strin
   if (result.entries.length !== input.vehicles.length) problems.push('entry count differs');
 
   const loads: Record<string, number[]> = {};
+  const aux: Record<string, number[]> = {};
   input.vehicles.forEach((v, i) => {
     const entry = result.entries[i];
     if (entry?.departureId !== v.departureId) {
@@ -174,29 +199,36 @@ export function checkPlanInvariants(input: PlanInput, result: PlanResult): strin
       for (const use of v.path) {
         const arr = (loads[use.nodeId] ??= new Array<number>(n).fill(0));
         arr[s] = arr[s]! + p * use.weight;
+        const fixed = (aux[use.nodeId] ??= new Array<number>(n).fill(0));
+        fixed[s] = fixed[s]! + (v.auxKw?.[s] ?? 0) * use.weight;
       }
     });
     const need = Math.max(0, v.neededKwh);
-    if (energy > need + TOLERANCE)
+    // A rest below the minimum is charged at the minimum: at most one slot more.
+    const slotHours = Math.max(0, ...input.slots.map((_, s) => windowHoursOf(input, v, s)));
+    const wanted = need + (v.extraKwh ?? 0);
+    if (energy > wanted + v.minKw * slotHours + TOLERANCE)
       problems.push(`${v.departureId} above need ${String(energy)} > ${String(need)}`);
-    if (Math.abs(energy - entry.plannedKwh) > 1e-4) {
+    if (Math.abs(Math.min(energy, wanted) - entry.plannedKwh) > 1e-4) {
       problems.push(
         `${v.departureId} planned ${String(entry.plannedKwh)} but powers give ${String(energy)}`,
       );
     }
-    if (Math.abs(entry.plannedKwh + entry.shortfallKwh - need) > 1e-4) {
+    if (Math.abs(Math.min(entry.plannedKwh, need) + entry.shortfallKwh - need) > 1e-4) {
       problems.push(`${v.departureId} planned plus shortfall is not the need`);
     }
   });
 
   for (const [node, arr] of Object.entries(loads)) {
-    const caps = input.nodeCapacityKw[node] ?? [];
+    const caps = (input.lastingCapacityKw ?? input.nodeCapacityKw)[node] ?? [];
     arr.forEach((load, s) => {
       const cap = Math.max(0, caps[s] ?? 0);
-      if (load > cap + TOLERANCE)
+      // Preconditioning runs whatever is left: it is no power of the plan.
+      const fixed = aux[node]?.[s] ?? 0;
+      if (load > TOLERANCE && load + fixed > cap + TOLERANCE)
         problems.push(`${node} slot ${String(s)} load ${String(load)} above ${String(cap)}`);
       const reported = result.nodeLoadKw[node]?.[s] ?? 0;
-      if (Math.abs(reported - load) > 1e-4)
+      if (Math.abs(reported - load - fixed) > 1e-4)
         problems.push(`${node} slot ${String(s)} reported ${String(reported)} not ${String(load)}`);
     });
   }

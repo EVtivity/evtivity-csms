@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest';
@@ -157,6 +157,35 @@ describe('notification-dispatch', () => {
       expect(result['refundedAt']).toBe(result['startedAt']);
       expect(result['issuedAt']).not.toContain('T');
       expect(result['issuedAt']).not.toContain('Z');
+    });
+
+    it('shows a departure in the time of its depot and names the zone', () => {
+      const { formatDateVariables } = notificationDispatchModule;
+      const vars = { departureAt: '2026-12-24T17:05:00.000Z', siteTimezone: 'Asia/Bangkok' };
+      expect(formatDateVariables(vars, 'America/New_York')['departureAt']).toMatch(
+        /^Dec 25, 2026, 12:05\sAM GMT\+7$/,
+      );
+      expect(
+        formatDateVariables({ ...vars, siteTimezone: null }, 'America/New_York')['departureAt'],
+      ).toMatch(/^Dec 24, 2026, 12:05\sPM$/);
+    });
+
+    it('shows a reservation or session time in the time zone of the site, and names it', () => {
+      const { formatDateVariables } = notificationDispatchModule;
+      const vars = {
+        startsAt: '2026-12-26T16:05:00.000Z',
+        plannedEndAt: '2026-12-26T18:05:00.000Z',
+        occurredAt: '2026-12-26T16:05:00.000Z',
+        siteTimezone: 'America/Denver',
+      };
+      const shown = formatDateVariables(vars, 'America/New_York');
+      expect(shown['startsAt']).toMatch(/^Dec 26, 2026, 9:05\sAM MST$/);
+      expect(shown['plannedEndAt']).toMatch(/^Dec 26, 2026, 11:05\sAM MST$/);
+      // Not a time at the site.
+      expect(shown['occurredAt']).toMatch(/^Dec 26, 2026, 11:05\sAM$/);
+      expect(formatDateVariables(vars, 'America/New_York', 'de')['startsAt']).toBe(
+        '26.12.2026, 09:05 GMT-7',
+      );
     });
 
     it('formats in the given language without seconds', async () => {
@@ -546,7 +575,7 @@ describe('notification-dispatch', () => {
       expect(result).toBe(false);
     });
 
-    // Security review OE-I3: an error body is read only up to a small prefix.
+    // An error body is read only up to a small prefix.
     it('reads a bounded prefix of an endless Twilio error body', async () => {
       let pulled = 0;
       const chunk = new Uint8Array(64 * 1024).fill(120);

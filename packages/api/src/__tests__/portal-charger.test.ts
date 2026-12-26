@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
@@ -15,6 +15,8 @@ const VALID_RESERVATION_ID = 'rsv_000000000001';
 async function buildApp(): Promise<FastifyInstance> {
   const app = Fastify();
   await registerAuth(app);
+  // The limits run against Redis in 234-public-charger-limits.
+  app.decorate('createRateLimit', () => () => Promise.resolve({ isAllowed: true, key: '' }));
   await app.register(portalChargerRoutes);
   await app.ready();
   return app;
@@ -34,6 +36,8 @@ describe('Portal charger routes', () => {
   it('registers without error', async () => {
     const freshApp = Fastify();
     await registerAuth(freshApp);
+    // The limits run against Redis in 234-public-charger-limits.
+    freshApp.decorate('createRateLimit', () => () => Promise.resolve({ isAllowed: true, key: '' }));
     await freshApp.register(portalChargerRoutes);
     await freshApp.ready();
     await freshApp.close();

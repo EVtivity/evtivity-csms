@@ -1,9 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The shared icon-only action button: ghost, named by its title, and the title
-// shows in the shared tooltip on hover and on keyboard focus (owner decision
-// 2026-12-12).
+// shows in the shared tooltip on hover and on keyboard focus.
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
@@ -72,6 +71,13 @@ describe('IconActionButton', () => {
   it('takes the small icon sizes for dense chrome', () => {
     render(<CloseIconButton title="Close" size="sm" onClick={() => undefined} />);
     expect(screen.getByRole('button', { name: 'Close' }).className).toContain('h-8');
+  });
+
+  it('takes the touch size, 44 px on a coarse pointer', () => {
+    render(<CloseIconButton title="Close" size="touch" onClick={() => undefined} />);
+    const cls = screen.getByRole('button', { name: 'Close' }).className;
+    expect(cls).toContain('h-10');
+    expect(cls).toContain('pointer-coarse:h-11');
   });
 
   it('disables the button and spins or pulses its icon while pending', () => {

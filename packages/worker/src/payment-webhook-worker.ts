@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { UnrecoverableError, Worker, type ConnectionOptions } from 'bullmq';
@@ -13,6 +13,7 @@ import {
 import type { PaymentWebhookDelivery } from '@evtivity/payments';
 import { QUEUE_NAMES } from './queues.js';
 import { logJobStarted, logJobCompleted, logJobFailed } from './job-logger.js';
+import { config } from './lib/config.js';
 import { PAYMENT_TEMPLATES_DIRS, paymentContext } from './lib/payments.js';
 
 const log = createLogger('payment-webhook-worker');
@@ -58,6 +59,7 @@ export function createPaymentWebhookWorker(
         if (result.notices.length > 0) {
           await dispatchPaymentWebhookNotices(result.notices, {
             templatesDirs: PAYMENT_TEMPLATES_DIRS,
+            csmsUrl: config.CSMS_URL,
             pubsub,
             logger: log,
           });

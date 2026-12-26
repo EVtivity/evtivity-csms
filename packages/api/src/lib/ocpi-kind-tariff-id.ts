@@ -1,8 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // OCPI publishes a pricing group whose tariffs differ by charging type as
-// `<mapped id>-AC` and `<mapped id>-DC` (owner decision D-C, 2026-11-13).
+// `<mapped id>-AC` and `<mapped id>-DC`.
 // OCPI Tariff `id` is string(36), so such a group's mapped ids hold at most
 // 33 characters: refused at the mapping save and at the tariff write that
 // would make the group differ by type.

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -91,7 +91,7 @@ describe('sessionCostMissing', () => {
 });
 
 describe('recalculateSiteElectricityCost', () => {
-  it('prices each session through computeSessionElectricityCost in the site timezone', async () => {
+  it('prices a session without readings at its end, in the site timezone', async () => {
     const sessions = [
       // Monday 17:30 in Chicago: the peak.
       { id: 'ses_a', endedAt: new Date('2026-06-08T22:30:00Z'), energyWh: '10000' },
@@ -100,7 +100,7 @@ describe('recalculateSiteElectricityCost', () => {
     ];
     selectResults.push([{ n: 2 }], [{ timezone: 'America/Chicago' }], sessions, [{ n: 0 }]);
     const result = await recalculateSiteElectricityCost(SITE, { companyCurrency: 'EUR' });
-    expect(result).toEqual({ before: 2, updated: 2, remaining: 0 });
+    expect(result).toEqual({ before: 2, updated: 2, remaining: 0, next: null });
     expect(mockLoadPeriods).toHaveBeenCalledWith(SITE);
     const expected = sessions.flatMap((s) => [
       s.id,
@@ -124,6 +124,7 @@ describe('recalculateSiteElectricityCost', () => {
       before: 0,
       updated: 0,
       remaining: 0,
+      next: null,
     });
     expect(mockLoadPeriods).not.toHaveBeenCalled();
     expect(executeCalls).toHaveLength(0);
@@ -136,11 +137,12 @@ describe('recalculateSiteElectricityCost', () => {
       before: 3,
       updated: 0,
       remaining: 3,
+      next: null,
     });
     expect(executeCalls).toHaveLength(0);
   });
 
-  it('reads in chunks, skips a session no period matches, and stops at maxUpdates', async () => {
+  it('reads at most maxSessions, skips a session no period matches, and names the next', async () => {
     mockLoadPeriods.mockResolvedValue([periods[1]]);
     const peak = new Date('2026-06-08T18:00:00Z');
     const offPeak = new Date('2026-06-08T10:00:00Z');
@@ -151,21 +153,15 @@ describe('recalculateSiteElectricityCost', () => {
         { id: 'ses_1', endedAt: offPeak, energyWh: '1000' },
         { id: 'ses_2', endedAt: peak, energyWh: '1000' },
       ],
-      [
-        { id: 'ses_3', endedAt: peak, energyWh: '2000' },
-        { id: 'ses_4', endedAt: peak, energyWh: '3000' },
-      ],
-      [{ n: 2 }],
+      [{ n: 4 }],
     );
     const result = await recalculateSiteElectricityCost(SITE, {
       companyCurrency: 'EUR',
-      chunkSize: 2,
-      maxUpdates: 2,
+      maxSessions: 2,
     });
-    expect(result).toEqual({ before: 5, updated: 2, remaining: 2 });
-    expect(executeCalls).toHaveLength(2);
+    // A page of sessions without a rate still ends the request and moves on.
+    expect(result).toEqual({ before: 5, updated: 1, remaining: 4, next: 'ses_2' });
     expect(updateParams(0)).toEqual(['ses_2', 22]);
-    expect(updateParams(1)).toEqual(['ses_3', 44]);
   });
 
   it('reads a missing count row as 0 and writes nothing', async () => {
@@ -174,6 +170,7 @@ describe('recalculateSiteElectricityCost', () => {
       before: 0,
       updated: 0,
       remaining: 0,
+      next: null,
     });
   });
 
@@ -183,6 +180,7 @@ describe('recalculateSiteElectricityCost', () => {
       before: 2,
       updated: 0,
       remaining: 2,
+      next: null,
     });
     expect(executeCalls).toHaveLength(0);
   });
@@ -202,7 +200,7 @@ describe('recalculateSiteElectricityCost', () => {
       [{ n: 2 }],
     );
     const result = await recalculateSiteElectricityCost(SITE, { companyCurrency: 'EUR' });
-    expect(result).toEqual({ before: 3, updated: 1, remaining: 2 });
+    expect(result).toEqual({ before: 3, updated: 1, remaining: 2, next: null });
     expect(executeCalls).toHaveLength(1);
     expect(updateParams(0)).toEqual(['ses_3', 12]);
   });

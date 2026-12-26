@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeAll } from 'vitest';
@@ -7,13 +7,7 @@ vi.mock('@evtivity/database', async () => (await import('./helpers/session-db.js
 vi.mock('../settings.js', async () => (await import('./helpers/session-db.js')).settingsMock);
 vi.mock('../payment-records.js', async () => (await import('./helpers/memory-records.js')).records);
 
-import {
-  allocateRefund,
-  paymentCharges,
-  topUpCharges,
-  unlistedTopUpCents,
-  withTopUpRefunds,
-} from '../top-ups.js';
+import { allocateRefund, paymentCharges, topUpCharges, unlistedTopUpCents } from '../top-ups.js';
 import type { ChargeRecord } from '../top-ups.js';
 import { SimulatedPaymentProvider } from '../providers/simulated/index.js';
 import {
@@ -164,24 +158,6 @@ describe('allocateRefund', () => {
       ['pi_t2', 400],
     ]);
     expect(allocateRefund(partly, 0)).toEqual([]);
-  });
-});
-
-describe('withTopUpRefunds', () => {
-  it('raises the refunded totals it is given and never lowers one', () => {
-    const topUps = topUpCharges(rec());
-    expect(
-      withTopUpRefunds(
-        topUps.map((t) => ({ ...t, refundedCents: 100 })),
-        new Map([
-          ['pi_t1', 50],
-          ['pi_t2', 400],
-        ]),
-      ),
-    ).toEqual([
-      { paymentId: 'pi_t1', amountCents: 600, refundedCents: 100 },
-      { paymentId: 'pi_t2', amountCents: 400, refundedCents: 400 },
-    ]);
   });
 });
 

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
@@ -89,6 +89,7 @@ function renderPage(): void {
 
 beforeEach(() => {
   enrollmentPost.mockReset();
+  completeMfaLogin.mockClear();
   startRegistrationMock.mockReset();
   secure(false);
   state.mfaEnrollment = { enrollmentToken: 'enroll-jwt', availableMethods: ['email', 'totp'] };
@@ -148,6 +149,30 @@ describe('MfaSetup', () => {
     });
     expect(clearMfaEnrollment).toHaveBeenCalled();
     expect(await screen.findByText('dashboard')).toBeTruthy();
+  });
+
+  it('signs in at once when the account keeps its recovery codes (signed in with one)', async () => {
+    enrollmentPost
+      .mockResolvedValueOnce({ qrDataUri: 'data:image/png;base64,x', secret: 'SECRET' })
+      // The reply names no codes: the ones the account holds stay valid.
+      .mockResolvedValueOnce({
+        success: true,
+        user: USER,
+        role: { id: 'rol_1', name: 'admin' },
+      });
+    renderPage();
+    fireEvent.change(screen.getByLabelText('profile.mfaSelectMethod'), {
+      target: { value: 'totp' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'profile.mfaSetUp' }));
+    await screen.findByAltText('profile.mfaQrCode');
+    fireEvent.change(screen.getByLabelText('profile.mfaEnterCode'), {
+      target: { value: '123456' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'profile.mfaVerify' }));
+    expect(await screen.findByText('dashboard')).toBeTruthy();
+    expect(completeMfaLogin).toHaveBeenCalledWith(USER, 'admin');
+    expect(screen.queryByText('profile.recoveryCodesTitle')).toBeNull();
   });
 
   it('asks to sign in again when the token is refused', async () => {

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -15,22 +15,25 @@ import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { Card, CardContent } from '@/components/ui/card';
 import { DetailPage } from '@/components/ui/detail-page';
-import { TimeSlotEditor, type SchedulePeriod } from '@/components/smart-charging/TimeSlotEditor';
-import { api, getApiErrorCode, getApiErrorFieldDetails } from '@/lib/api';
-import { getErrorMessage } from '@/lib/error-message';
-import { useUserTimezone } from '@/lib/timezone';
 import {
-  fromDatetimeLocalInTimezone,
-  midnightInTimezone,
-  toDatetimeLocalInTimezone,
-} from '@/lib/schedule-anchor';
+  stopsCharging,
+  TimeSlotEditor,
+  timeSlotsError,
+  type SchedulePeriod,
+} from '@/components/smart-charging/TimeSlotEditor';
+import { StopChargingConfirm } from '@/components/smart-charging/StopChargingConfirm';
+import { useFormErrors } from '@/hooks/use-form-errors';
+import { api, getApiErrorCode } from '@/lib/api';
+import { getErrorMessage } from '@/lib/error-message';
+import { zonedDay, zonedInputToIso } from '@evtivity/lib/timezone';
+import { useUserTimezone } from '@/lib/timezone';
 import { useCreatedToast } from '@/components/saved-message';
 import { useHasAllSiteAccess } from '@/lib/auth';
 import { HelpTip } from '@/components/ui/help-tip';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { OCPP_VERSION_OPTIONS } from '@/lib/ocpp-version-options';
 import { SectionHeading } from '@/components/ui/section-heading';
-import { SaveError } from '@/components/ui/field-error';
+import { FieldError, SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
 
 type OcppVersion = '2.1' | '1.6';
@@ -50,6 +53,7 @@ interface FilterOptions {
   sites: { id: string; name: string }[];
   vendors: { id: string; name: string }[];
   models: string[];
+  nextProfileId: number;
 }
 
 interface CreatedTemplate {
@@ -70,12 +74,13 @@ export function SmartChargingTemplateCreate(): React.JSX.Element {
   const [profilePurpose, setProfilePurpose] = useState('ChargingStationMaxProfile');
   const [profileKind, setProfileKind] = useState('Absolute');
   const [recurrencyKind, setRecurrencyKind] = useState('Daily');
-  const [profileId, setProfileId] = useState(100);
+  // Null until the operator types one: the first free id is offered.
+  const [profileIdInput, setProfileIdInput] = useState<string | null>(null);
   const [stackLevel, setStackLevel] = useState(0);
   const [evseId, setEvseId] = useState(0);
   const [chargingRateUnit, setChargingRateUnit] = useState<'W' | 'A'>('W');
-  const [startSchedule, setStartSchedule] = useState(() =>
-    toDatetimeLocalInTimezone(midnightInTimezone(timezone), timezone),
+  const [startSchedule, setStartSchedule] = useState(
+    () => `${zonedDay(new Date(), timezone)}T00:00`,
   );
   const [duration, setDuration] = useState('');
   const [validFrom, setValidFrom] = useState('');
@@ -85,11 +90,15 @@ export function SmartChargingTemplateCreate(): React.JSX.Element {
   const [filterVendorId, setFilterVendorId] = useState('');
   const [filterModel, setFilterModel] = useState('');
   const [hasSubmitted, setHasSubmitted] = useState(false);
+  const [confirmStop, setConfirmStop] = useState(false);
 
   const { data: filterOptions } = useQuery({
     queryKey: ['smart-charging-filter-options'],
     queryFn: () => api.get<FilterOptions>('/v1/smart-charging/filter-options'),
   });
+
+  const profileIdText = profileIdInput ?? String(filterOptions?.nextProfileId ?? '');
+  const profileId = Number(profileIdText);
 
   const createMutation = useMutation({
     mutationFn: (body: Record<string, unknown>) =>
@@ -114,11 +123,35 @@ export function SmartChargingTemplateCreate(): React.JSX.Element {
     if (!startSchedule) {
       errors.startSchedule = t('validation.required');
     }
-    if (endNotAfterStart(validFrom, validTo)) errors.validTo = t('validation.endAfterStart');
+    if (endNotAfterStart(validFrom, validTo, timezone))
+      errors.validTo = t('validation.endAfterStart');
+    if (profileIdText === '' || !Number.isInteger(profileId) || profileId < 1) {
+      errors.profileId = t('validation.required');
+    }
+    const slotError = timeSlotsError(schedulePeriods);
+    if (slotError != null) errors.schedulePeriods = t(slotError);
     return errors;
   }
 
-  const errors = { ...getValidationErrors(), ...getApiErrorFieldDetails(createMutation.error) };
+  const clientErrors = getValidationErrors();
+  const { errors, saveError } = useFormErrors(createMutation, clientErrors, {
+    name,
+    description,
+    ocppVersion,
+    profilePurpose,
+    profileKind,
+    recurrencyKind,
+    profileId,
+    stackLevel,
+    evseId,
+    chargingRateUnit,
+    schedulePeriods,
+    startSchedule,
+    duration,
+    validFrom,
+    validTo,
+    targetFilter: [filterSiteId, filterVendorId, filterModel],
+  });
 
   function handleVersionChange(version: OcppVersion): void {
     if (version === ocppVersion) return;
@@ -132,8 +165,15 @@ export function SmartChargingTemplateCreate(): React.JSX.Element {
   function handleSubmit(e: React.SyntheticEvent): void {
     e.preventDefault();
     setHasSubmitted(true);
-    if (Object.keys(errors).length > 0) return;
+    if (Object.keys(clientErrors).length > 0) return;
+    if (stopsCharging(schedulePeriods)) {
+      setConfirmStop(true);
+      return;
+    }
+    create();
+  }
 
+  function create(): void {
     const body: Record<string, unknown> = {
       name,
       ocppVersion,
@@ -147,11 +187,10 @@ export function SmartChargingTemplateCreate(): React.JSX.Element {
     };
     if (description.trim() !== '') body.description = description;
     if (profileKind === 'Recurring') body.recurrencyKind = recurrencyKind;
-    if (startSchedule)
-      body.startSchedule = fromDatetimeLocalInTimezone(startSchedule, timezone).toISOString();
+    if (startSchedule) body.startSchedule = zonedInputToIso(startSchedule, timezone);
     if (duration) body.duration = parseInt(duration, 10);
-    if (validFrom) body.validFrom = fromDatetimeLocalInTimezone(validFrom, timezone).toISOString();
-    if (validTo) body.validTo = fromDatetimeLocalInTimezone(validTo, timezone).toISOString();
+    if (validFrom) body.validFrom = zonedInputToIso(validFrom, timezone);
+    if (validTo) body.validTo = zonedInputToIso(validTo, timezone);
 
     const filter: Record<string, string> = {};
     if (filterSiteId) filter.siteId = filterSiteId;
@@ -163,7 +202,7 @@ export function SmartChargingTemplateCreate(): React.JSX.Element {
   }
 
   return (
-    <DetailPage backTo="/smart-charging" title={t('smartCharging.createTemplate')}>
+    <DetailPage backTo="/smart-charging" title={t('smartCharging.createTitle')}>
       <Card>
         <CardContent className="pt-6">
           <form onSubmit={handleSubmit} noValidate className="space-y-4">
@@ -177,7 +216,11 @@ export function SmartChargingTemplateCreate(): React.JSX.Element {
               />
             </FormField>
 
-            <FormField id="sc-description" label={t('common.description')}>
+            <FormField
+              id="sc-description"
+              label={t('common.description')}
+              error={hasSubmitted && errors.description}
+            >
               <Input
                 id="sc-description"
                 value={description}
@@ -191,6 +234,7 @@ export function SmartChargingTemplateCreate(): React.JSX.Element {
               id="field-smart-charging-ocpp-version"
               label={t('smartCharging.ocppVersion')}
               as="group"
+              error={hasSubmitted && errors.ocppVersion}
             >
               <SegmentedControl
                 aria-label={t('smartCharging.ocppVersion')}
@@ -217,10 +261,7 @@ export function SmartChargingTemplateCreate(): React.JSX.Element {
                 >
                   {purposes.map((p) => (
                     <option key={p} value={p}>
-                      {(t as (key: string, opts?: Record<string, unknown>) => string)(
-                        `smartCharging.purposes.${p}`,
-                        { defaultValue: p },
-                      )}
+                      {t(`smartCharging.purposes.${p}`, { defaultValue: p })}
                     </option>
                   ))}
                 </Select>
@@ -273,11 +314,16 @@ export function SmartChargingTemplateCreate(): React.JSX.Element {
                   id="sc-profile-id"
                   type="number"
                   min={1}
-                  value={profileId}
+                  value={profileIdText}
+                  invalid={hasSubmitted && errors.profileId != null}
+                  aria-describedby="sc-profile-id-error"
                   onChange={(e) => {
-                    setProfileId(parseInt(e.target.value, 10) || 100);
+                    setProfileIdInput(e.target.value);
                   }}
                 />
+                {hasSubmitted && errors.profileId != null && (
+                  <FieldError id="sc-profile-id-error">{errors.profileId}</FieldError>
+                )}
               </div>
               <div className="space-y-2">
                 <div className="flex items-center gap-1.5">
@@ -309,7 +355,11 @@ export function SmartChargingTemplateCreate(): React.JSX.Element {
                   }}
                 />
               </div>
-              <FormField id="sc-rate-unit" label={t('smartCharging.chargingRateUnit')}>
+              <FormField
+                id="sc-rate-unit"
+                label={t('smartCharging.chargingRateUnit')}
+                error={hasSubmitted && errors.chargingRateUnit}
+              >
                 <Select
                   id="sc-rate-unit"
                   value={chargingRateUnit}
@@ -347,7 +397,11 @@ export function SmartChargingTemplateCreate(): React.JSX.Element {
                 onToChange={setValidTo}
                 labels={{ from: t('smartCharging.validFrom'), to: t('smartCharging.validTo') }}
               />
-              <FormField id="sc-duration" label={t('smartCharging.durationSeconds')}>
+              <FormField
+                id="sc-duration"
+                label={t('smartCharging.durationSeconds')}
+                error={hasSubmitted && errors.duration}
+              >
                 <Input
                   id="sc-duration"
                   type="number"
@@ -364,12 +418,9 @@ export function SmartChargingTemplateCreate(): React.JSX.Element {
             <TimeSlotEditor
               periods={schedulePeriods}
               onChange={setSchedulePeriods}
+              showErrors={hasSubmitted}
               rateUnit={chargingRateUnit}
-              startSchedule={
-                startSchedule
-                  ? fromDatetimeLocalInTimezone(startSchedule, timezone).toISOString()
-                  : null
-              }
+              startSchedule={startSchedule ? zonedInputToIso(startSchedule, timezone) : null}
               timezone={timezone}
             />
 
@@ -436,11 +487,11 @@ export function SmartChargingTemplateCreate(): React.JSX.Element {
             </div>
 
             <div className="flex items-center justify-end gap-3">
-              {createMutation.isError && (
+              {saveError != null && (
                 <SaveError>
-                  {getApiErrorCode(createMutation.error) === 'PROFILE_ID_IN_USE'
+                  {getApiErrorCode(saveError) === 'PROFILE_ID_IN_USE'
                     ? t('smartCharging.errors.profileIdInUse')
-                    : getErrorMessage(createMutation.error, t)}
+                    : getErrorMessage(saveError, t)}
                 </SaveError>
               )}
               <CancelButton
@@ -458,6 +509,7 @@ export function SmartChargingTemplateCreate(): React.JSX.Element {
           </form>
         </CardContent>
       </Card>
+      <StopChargingConfirm open={confirmStop} onOpenChange={setConfirmStop} onConfirm={create} />
     </DetailPage>
   );
 }

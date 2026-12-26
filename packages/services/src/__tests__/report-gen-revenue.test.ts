@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The revenue report merge rules (`revenue-report.ts`): days with only a cost
@@ -54,6 +54,9 @@ vi.mock('../report-generators/pdf-builder.js', () => ({
     addSubtitle() {
       return this;
     }
+    addNote() {
+      return this;
+    }
     addSummaryRow(label: string, value: string) {
       this.call.summary.push([label, value]);
       return this;
@@ -105,20 +108,26 @@ function csvLines(data: Buffer): string[][] {
 }
 
 function seed(): void {
-  h.fake.queue(selects('date', 'electricityCostCents'), [
-    { date: '2026-11-01', electricityCostCents: 300 },
-  ]);
+  // An uncollected session only: no revenue, no profit.
+  h.byDay.set('2026-11-01', { uncollectedCents: 200 });
   h.byDay.set('2026-11-02', {
     grossCents: 1190,
     netCents: 1000,
     taxCents: 190,
     sessionCount: 2,
+    sessionElectricityCostCents: 300,
   });
   h.byDay.set(null, { grossCents: 5 });
   h.fake.queue(selects('siteId', 'energyKwh'), [
-    { siteId: 'sit_1', siteName: 'Depot', electricityCostCents: 300, energyKwh: 12.34 },
+    { siteId: 'sit_1', siteName: 'Depot', energyKwh: 12.34 },
   ]);
-  h.bySite.set('sit_1', { grossCents: 1190, netCents: 1000, taxCents: 190, sessionCount: 2 });
+  h.bySite.set('sit_1', {
+    grossCents: 1190,
+    netCents: 1000,
+    taxCents: 190,
+    sessionCount: 2,
+    sessionElectricityCostCents: 300,
+  });
   h.bySite.set('sit_2', { grossCents: 2380, netCents: 2000, taxCents: 380, sessionCount: 0 });
   h.bySite.set(null, {
     grossCents: 500,
@@ -152,25 +161,24 @@ describe('generateRevenueReport', () => {
       ['sit_1', 'sit_2'],
     );
     const rows = csvLines(data);
-    // Days sorted; a day with only a cost and a day with only revenue; null keys dropped.
-    // A negative profit keeps the CSV formula guard quote.
-    expect(rows[1]!.slice(0, 7)).toEqual([
+    // Days sorted, null keys dropped.
+    expect(rows[1]!.slice(0, 8)).toEqual([
       '2026-11-01',
       '0.00',
       '0.00',
       '0.00',
-      '3.00',
-      // A negative amount is a plain number, not a formula: no quote.
-      '-3.00',
       '0.00',
+      '0.00',
+      '0.00',
+      '2.00',
     ]);
     expect(rows[2]!.slice(0, 7)).toEqual([
       '2026-11-02',
       '11.90',
       '1.90',
       '10.00',
-      '0.00',
-      '10.00',
+      '3.00',
+      '7.00',
       '0.00',
     ]);
     const noSite = reportLocale('en', 'csv').labels.common.noSite;
@@ -184,12 +192,12 @@ describe('generateRevenueReport', () => {
     expect(site('Depot')!.at(-1)).toBe('12.3');
     expect(site('Harbor')!.slice(1, 4)).toEqual(['23.80', '3.80', '20.00']);
     // Revenue without a cost stays out of profit.
-    expect(site(noSite)!.slice(5, 9)).toEqual(['0.00', '7.00', '1', '1']);
+    expect(site(noSite)!.slice(5, 10)).toEqual(['0.00', '7.00', '0.00', '1', '1']);
     expect(rows.find((r) => r[0] === 'captured')).toEqual(['captured', '3', '40.70']);
 
-    // The day costs and every revenue query get the filters.
-    const costs = h.fake.calls.find(selects('date', 'electricityCostCents'));
-    expect(await sqlParams(opArgs(costs, 'where')?.[0])).toContain('sit_1');
+    // The energy and every revenue query get the filters.
+    const energy = h.fake.calls.find(selects('siteId', 'energyKwh'));
+    expect(await sqlParams(opArgs(energy, 'where')?.[0])).toContain('sit_1');
     const where = (await Promise.all(h.revenueWhere[0]!.map((w) => sqlParams(w)))).flat();
     expect(where).toEqual(expect.arrayContaining(['2026-11-01', '2026-11-30', 'sit_1', 'sit_2']));
     const names = h.fake.calls.find(selects('id', 'name'));
@@ -199,16 +207,14 @@ describe('generateRevenueReport', () => {
   it('reads no site names when every revenue site has a billed session', async () => {
     h.bySite.set('sit_1', { grossCents: 100 });
     h.fake.queue(selects('siteId', 'energyKwh'), [
-      { siteId: 'sit_1', siteName: 'Depot', electricityCostCents: 0, energyKwh: 0 },
+      { siteId: 'sit_1', siteName: 'Depot', energyKwh: 0 },
     ]);
     await generateRevenueReport({ dateFrom: 'bad' }, 'csv', 'en', null);
     expect(h.fake.calls.find(selects('id', 'name'))).toBeUndefined();
-    const costs = h.fake.calls.find(selects('date', 'electricityCostCents'));
-    expect(costs!.ops.some((o) => o.name === 'innerJoin')).toBe(false);
     expect(h.revenueWhere[0]).toEqual([]);
   });
 
-  it('writes three XLSX sheets', async () => {
+  it('writes the three tables and the note as XLSX sheets', async () => {
     seed();
     const { data } = await generateRevenueReport({}, 'xlsx', 'en', null);
     const wb = new ExcelJS.Workbook();
@@ -218,6 +224,7 @@ describe('generateRevenueReport', () => {
       l.sheets.byDay,
       l.sheets.bySite,
       l.sheets.payments,
+      l.sheets.notes,
     ]);
     expect(worksheet(wb, l.sheets.bySite).rowCount).toBe(4);
   });
@@ -236,6 +243,8 @@ describe('generateRevenueReport', () => {
       money(2700),
       pl.number(1),
       money(700),
+      // Nothing uncollected.
+      money(0),
       pl.number(3),
     ]);
     expect(h.pdfs[0]!.tables.map((t) => t.rows.length)).toEqual([2, 3, 1]);

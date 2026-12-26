@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { readFileSync } from 'node:fs';
@@ -166,6 +166,11 @@ export class SimulatorManager {
 
   get simulatorCount(): number {
     return this.simulators.size;
+  }
+
+  /** The dynamic QR code a simulated station's display shows at that time (`webPaymentQrUrl`). */
+  displayQrUrl(stationId: string, evseId: number, atMs: number): string | null {
+    return this.simulators.get(stationId)?.webPaymentQrUrl(evseId, atMs) ?? null;
   }
 
   async handleCommand(raw: string): Promise<void> {

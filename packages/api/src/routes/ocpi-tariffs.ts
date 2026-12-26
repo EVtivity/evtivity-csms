@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { OCPI_KIND_TARIFF_BASE_ID_MAX } from '@evtivity/lib';
@@ -514,7 +514,7 @@ export function ocpiTariffRoutes(app: FastifyInstance): void {
         return;
       }
 
-      const created = { partnerId, ocpiTariffId: body.ocpiTariffId };
+      const created = { partnerId, ocpiTariffId: body.ocpiTariffId, tariffId, pricingGroupId };
       await publishOcpiTariffPush({
         targets: pricingGroupId != null ? groupMappingTargets(created) : [created],
       });
@@ -636,25 +636,29 @@ export function ocpiTariffRoutes(app: FastifyInstance): void {
       const withKinds = (t: OcpiTariffPushTarget, group: boolean): OcpiTariffPushTarget[] =>
         group ? groupMappingTargets(t) : [t];
       const targets: OcpiTariffPushTarget[] = withKinds(
-        { partnerId, ocpiTariffId },
+        { partnerId, ocpiTariffId, tariffId, pricingGroupId },
         pricingGroupId != null,
       );
       if (
         existing.partnerId !== partnerId ||
         existing.ocpiTariffId !== ocpiTariffId ||
-        existing.pricingGroupId !== pricingGroupId
+        existing.pricingGroupId !== pricingGroupId ||
+        existing.tariffId !== tariffId
       ) {
         targets.push(
           ...withKinds(
-            { partnerId: existing.partnerId, ocpiTariffId: existing.ocpiTariffId },
+            {
+              partnerId: existing.partnerId,
+              ocpiTariffId: existing.ocpiTariffId,
+              tariffId: existing.tariffId,
+              pricingGroupId: existing.pricingGroupId,
+            },
             existing.pricingGroupId != null,
           ),
         );
       }
-      // Each (partner, id) once.
-      const unique = [
-        ...new Map(targets.map((t) => [`${t.partnerId ?? ''}|${t.ocpiTariffId}`, t])).values(),
-      ];
+      // Each (partner, id, source) once.
+      const unique = [...new Map(targets.map((t) => [JSON.stringify(t), t])).values()];
       await publishOcpiTariffPush({ targets: unique });
       await writeTariffMappingAudit(
         request,
@@ -712,7 +716,12 @@ export function ocpiTariffRoutes(app: FastifyInstance): void {
         return;
       }
 
-      const removed = { partnerId: deleted.partnerId, ocpiTariffId: deleted.ocpiTariffId };
+      const removed = {
+        partnerId: deleted.partnerId,
+        ocpiTariffId: deleted.ocpiTariffId,
+        tariffId: deleted.tariffId,
+        pricingGroupId: deleted.pricingGroupId,
+      };
       await publishOcpiTariffPush({
         targets: deleted.pricingGroupId != null ? groupMappingTargets(removed) : [removed],
       });

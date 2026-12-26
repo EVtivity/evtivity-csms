@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -15,7 +15,7 @@ let inserts: InsertRec[] = [];
 
 function makeSelectChain(): Record<string, unknown> {
   const chain: Record<string, unknown> = {};
-  for (const m of ['from', 'where', 'limit']) chain[m] = vi.fn(() => chain);
+  for (const m of ['from', 'where', 'orderBy', 'limit', 'for']) chain[m] = vi.fn(() => chain);
   chain['then'] = (
     onF?: (v: unknown) => unknown,
     onR?: (r: unknown) => unknown,
@@ -47,6 +47,10 @@ function makeInsertChain(): Record<string, unknown> {
 
 vi.mock('@evtivity/database', () => ({
   db: {
+    // The callback runs on the same fake.
+    transaction: vi.fn(async function (this: unknown, run: (tx: unknown) => unknown) {
+      return run(this);
+    }),
     select: vi.fn(() => makeSelectChain()),
     insert: vi.fn(() => makeInsertChain()),
   },
@@ -56,6 +60,7 @@ vi.mock('@evtivity/database', () => ({
   ocpiExternalTariffs: { partnerId: {}, countryCode: {}, partyId: {}, tariffId: {} },
   ocpiCdrs: { partnerId: {}, ocpiCdrId: {}, chargingSessionId: {} },
   ocpiSyncLog: {},
+  pgConnectionErrorKind: () => null,
 }));
 
 const { getPaginatedEachMock, getOutboundTokenMock } = vi.hoisted(() => ({
@@ -86,7 +91,14 @@ function servePages(...pages: unknown[][]): void {
   });
 }
 
-const PARTNER = { countryCode: 'DE', partyId: 'ABC', version: '2.2.1', allowPrivateNetwork: false };
+const PARTNER = {
+  countryCode: 'DE',
+  partyId: 'ABC',
+  version: '2.2.1',
+  allowPrivateNetwork: false,
+  status: 'connected',
+  approvedRoles: ['CPO', 'EMSP'],
+};
 
 function syncLogs(): Array<Record<string, unknown>> {
   return inserts

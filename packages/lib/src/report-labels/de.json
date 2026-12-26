@@ -52,7 +52,8 @@
     "sheets": {
       "byDay": "Nach Tag",
       "bySite": "Nach Standort",
-      "payments": "Zahlungen"
+      "payments": "Zahlungen",
+      "notes": "Hinweise"
     },
     "columns": {
       "revenue": "Umsatz",
@@ -60,6 +61,7 @@
       "electricityCost": "Stromkosten",
       "profit": "Gewinn",
       "billedOnAccount": "Auf Flottenrechnung (offen)",
+      "uncollected": "Nicht abrechenbar (kein Zahler bekannt)",
       "paymentStatus": "Zahlungsstatus",
       "sessionsWithoutElectricityCost": "Ladevorgänge ohne Stromkosten (nicht im Gewinn)"
     },
@@ -70,9 +72,11 @@
       "totalElectricityCost": "Stromkosten gesamt",
       "totalProfit": "Gewinn gesamt",
       "totalBilledOnAccount": "Auf Flottenrechnung offen gesamt",
+      "totalUncollected": "Nicht abrechenbar gesamt (kein Zahler bekannt)",
       "totalSessions": "Ladevorgänge gesamt",
       "totalSessionsWithoutElectricityCost": "Ladevorgänge ohne Stromkosten gesamt (nicht im Gewinn)"
-    }
+    },
+    "profitNote": "Gewinn: Gesamtumsatz ohne Steuer abzüglich der gesamten Stromkosten. Ladevorgänge ohne Stromkosten und unbezahlte Kontoladevorgänge bis zur Bezahlung ihrer Rechnung sind nicht enthalten. Ladevorgänge, für die niemand bezahlen kann, sind ebenfalls nicht enthalten."
   },
   "energy": {
     "title": "Energiebericht",
@@ -273,7 +277,7 @@
       "outstanding": "Offen",
       "currency": "Währung",
       "paymentMethod": "Zahlungsart",
-      "creditsInvoice": "Gutschrift zu Rechnung",
+      "creditsInvoice": "Stornorechnung zu Rechnung",
       "month": "Monat",
       "billingPeriod": "Abrechnungszeitraum",
       "credited": "Gutgeschrieben",
@@ -302,7 +306,7 @@
     },
     "kinds": {
       "invoice": "Rechnung",
-      "credit_note": "Gutschrift"
+      "credit_note": "Stornorechnung"
     },
     "statuses": {
       "draft": "Entwurf",
@@ -329,7 +333,8 @@
       "card_external": "Kreditkarte (außerhalb von EVtivity)",
       "provider": "Zahlungsanbieter",
       "other": "Sonstige",
-      "mixed": "Gemischt"
+      "mixed": "Gemischt",
+      "prepaid": "Prepaid-Guthaben"
     },
     "refundSources": {
       "provider": "Zahlungsanbieter",

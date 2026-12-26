@@ -1,10 +1,12 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { RefreshCw, RotateCcw, Undo2 } from 'lucide-react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { AlertTriangle, Handshake, RefreshCw, RotateCcw, Send, Undo2 } from 'lucide-react';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { EntityLink } from '@/components/entity-link';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -44,11 +46,38 @@ interface CdrEntry {
   hasCredit: boolean;
   supersededAt: string | null;
   pushStatus: string;
+  waitReason: 'waiting_for_credit' | 'waiting_for_original' | 'held' | null;
+  pushError: string | null;
   createdAt: string;
   partnerName: string | null;
 }
 
-type CdrAction = 'credit' | 'reissue' | 'push';
+interface MissingCosts {
+  sessions: Array<{ chargingSessionId: string; partnerName: string; endedAt: string }>;
+  total: number;
+}
+
+interface HeldCredits {
+  partnerId: string;
+  partnerName: string;
+  count: number;
+}
+
+type CdrAction = 'credit' | 'reissue' | 'push' | 'send' | 'settle';
+/** What the open dialog is about: one CDR, or every held credit of a partner. */
+type PendingAction =
+  | { action: CdrAction; cdr: CdrEntry }
+  | { action: 'sendAll' | 'settleAll'; held: HeldCredits };
+
+const NEEDS_REASON = new Set(['credit', 'reissue', 'settle', 'settleAll']);
+
+const ACTION_ICONS = {
+  credit: Undo2,
+  reissue: RotateCcw,
+  push: RefreshCw,
+  send: Send,
+  settle: Handshake,
+} as const;
 
 /** The operator actions a CDR of ours offers now. */
 function cdrActions(cdr: CdrEntry): CdrAction[] {
@@ -58,7 +87,11 @@ function cdrActions(cdr: CdrEntry): CdrAction[] {
     // OCPI 10.1: a sent CDR is never changed. Credit it, then issue a new one.
     actions.push(cdr.hasCredit ? 'reissue' : 'credit');
   }
-  if (cdr.pushStatus === 'failed') actions.push('push');
+  if (cdr.waitReason === 'held') actions.push('send');
+  else if (cdr.pushStatus === 'failed') actions.push('push');
+  if (cdr.isCredit && (cdr.pushStatus === 'failed' || cdr.pushStatus === 'pending')) {
+    actions.push('settle');
+  }
   return actions;
 }
 
@@ -79,8 +112,9 @@ export function RoamingCdrs(): React.JSX.Element {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const canWrite = useHasPermission('roaming:write');
-  const [pending, setPending] = useState<{ action: CdrAction; cdr: CdrEntry } | null>(null);
+  const [pending, setPending] = useState<PendingAction | null>(null);
   const [reason, setReason] = useState('');
+  const [hasSubmitted, setHasSubmitted] = useState(false);
   const listSort = useListSort(ROAMING_CDR_SORT_KEYS);
 
   const {
@@ -93,14 +127,36 @@ export function RoamingCdrs(): React.JSX.Element {
     setPage,
   } = usePaginatedQuery<CdrEntry>('ocpi-cdrs', '/v1/ocpi/cdrs', listSort.params);
 
+  const { data: missingCosts } = useQuery({
+    queryKey: ['ocpi-cdrs', 'missing-costs'],
+    queryFn: () => api.get<MissingCosts>('/v1/ocpi/cdrs/missing-costs'),
+  });
+  const { data: heldCredits } = useQuery({
+    queryKey: ['ocpi-cdrs', 'held-credits'],
+    queryFn: () => api.get<HeldCredits[]>('/v1/ocpi/cdrs/held-credits'),
+  });
+
   const actionMutation = useMutation({
-    mutationFn: ({ action, cdr }: { action: CdrAction; cdr: CdrEntry }) => {
+    mutationFn: (request: PendingAction) => {
+      if ('held' in request) {
+        const { partnerId } = request.held;
+        return api.post(
+          '/v1/ocpi/cdrs/held-credits',
+          request.action === 'sendAll'
+            ? { partnerId, action: 'send' }
+            : { partnerId, action: 'settled_outside', reason },
+        );
+      }
+      const { action, cdr } = request;
       const id = encodeURIComponent(cdr.ocpiCdrId);
       switch (action) {
         case 'credit':
           return api.post('/v1/ocpi/cdrs/credit', { originalCdrId: cdr.ocpiCdrId, reason });
         case 'reissue':
           return api.post(`/v1/ocpi/cdrs/${id}/reissue`, { reason });
+        case 'settle':
+          return api.post(`/v1/ocpi/cdrs/${id}/settle`, { reason });
+        case 'send':
         case 'push':
           return api.post(`/v1/ocpi/cdrs/${id}/push`, {});
       }
@@ -121,12 +177,78 @@ export function RoamingCdrs(): React.JSX.Element {
     },
   });
 
-  const needsReason = pending != null && pending.action !== 'push';
+  const needsReason = pending != null && NEEDS_REASON.has(pending.action);
+  const ask = (next: PendingAction): void => {
+    setReason('');
+    setPending(next);
+  };
   const columns = canWrite ? 8 : 7;
 
   return (
     <div className="space-y-6">
       <TabPanel title={t('nav.roamingCdrs')} body="flush">
+        {missingCosts != null && missingCosts.total > 0 && (
+          <div className="p-4 pb-0 md:p-6 md:pb-0">
+            <Alert variant="warning" className="items-start" data-testid="missing-costs">
+              <AlertTriangle className="mt-0.5 h-4 w-4" />
+              <AlertDescription className="space-y-2">
+                <p className="font-medium">
+                  {t('roaming.cdrs.missingCostLine', { count: missingCosts.total })}
+                </p>
+                <p>{t('roaming.cdrs.missingCostHint')}</p>
+                <ul className="space-y-1">
+                  {missingCosts.sessions.map((s) => (
+                    <li key={s.chargingSessionId}>
+                      <EntityLink
+                        className="text-link hover:underline"
+                        to={`/sessions/${s.chargingSessionId}`}
+                      >
+                        {s.chargingSessionId}
+                      </EntityLink>{' '}
+                      ({s.partnerName}, {formatDateTime(s.endedAt, timezone)})
+                    </li>
+                  ))}
+                </ul>
+              </AlertDescription>
+            </Alert>
+          </div>
+        )}
+        {heldCredits != null && heldCredits.length > 0 && (
+          <div className="space-y-2 p-4 md:p-6">
+            {heldCredits.map((held) => (
+              <Alert
+                key={held.partnerId}
+                variant="warning"
+                className="items-start"
+                data-testid="held-credits"
+              >
+                <AlertTriangle className="mt-0.5 h-4 w-4" />
+                <AlertDescription className="space-y-2">
+                  <p className="font-medium">
+                    {t('roaming.cdrs.heldLine', { partner: held.partnerName, count: held.count })}
+                  </p>
+                  <p>{t('roaming.cdrs.heldHint')}</p>
+                  {canWrite && (
+                    <div className="flex flex-wrap gap-2">
+                      {(['sendAll', 'settleAll'] as const).map((action) => (
+                        <Button
+                          key={action}
+                          variant="outline"
+                          size="sm"
+                          onClick={() => {
+                            ask({ action, held });
+                          }}
+                        >
+                          {t(`roaming.cdrs.${action}Action`)}
+                        </Button>
+                      ))}
+                    </div>
+                  )}
+                </AlertDescription>
+              </Alert>
+            ))}
+          </div>
+        )}
         <div className="overflow-x-auto">
           <Table>
             <TableHeader>
@@ -186,29 +308,48 @@ export function RoamingCdrs(): React.JSX.Element {
                       </div>
                     </TableCell>
                     <TableCell>
-                      <Badge variant={cdrPushStatusVariant(cdr.pushStatus)}>{cdr.pushStatus}</Badge>
+                      <Badge variant={cdrPushStatusVariant(cdr.pushStatus)}>
+                        {t(
+                          `roaming.pushStatuses.${cdr.pushStatus}` as 'roaming.pushStatuses.sent',
+                          {
+                            defaultValue: cdr.pushStatus,
+                          },
+                        )}
+                      </Badge>
+                      {cdr.waitReason != null && (
+                        <p className="mt-1 max-w-64 text-xs whitespace-normal text-muted-foreground">
+                          {t(`roaming.cdrs.${cdr.waitReason}`)}
+                        </p>
+                      )}
+                      {cdr.pushStatus === 'failed' && cdr.pushError != null && (
+                        <p className="mt-1 max-w-64 text-xs wrap-anywhere whitespace-normal text-muted-foreground">
+                          {cdr.pushError === 'CDR_DIFFERS_AT_PARTNER'
+                            ? t('roaming.cdrs.differsAtPartner')
+                            : cdr.pushError}
+                        </p>
+                      )}
                     </TableCell>
                     <TableCell>{formatDateTime(cdr.createdAt, timezone)}</TableCell>
                     {canWrite && (
                       <TableCell>
                         <div className="flex flex-wrap gap-2">
-                          {cdrActions(cdr).map((action) => (
-                            <Button
-                              key={action}
-                              variant="outline"
-                              size="sm"
-                              className="gap-1.5"
-                              onClick={() => {
-                                setReason('');
-                                setPending({ action, cdr });
-                              }}
-                            >
-                              {action === 'credit' && <Undo2 className="h-4 w-4" />}
-                              {action === 'reissue' && <RotateCcw className="h-4 w-4" />}
-                              {action === 'push' && <RefreshCw className="h-4 w-4" />}
-                              {t(`roaming.cdrs.${action}Action`)}
-                            </Button>
-                          ))}
+                          {cdrActions(cdr).map((action) => {
+                            const Icon = ACTION_ICONS[action];
+                            return (
+                              <Button
+                                key={action}
+                                variant="outline"
+                                size="sm"
+                                className="gap-1.5"
+                                onClick={() => {
+                                  ask({ action, cdr });
+                                }}
+                              >
+                                <Icon className="h-4 w-4" />
+                                {t(`roaming.cdrs.${action}Action`)}
+                              </Button>
+                            );
+                          })}
                         </div>
                       </TableCell>
                     )}
@@ -226,6 +367,7 @@ export function RoamingCdrs(): React.JSX.Element {
         open={pending != null}
         onOpenChange={(open) => {
           if (!open) setPending(null);
+          setHasSubmitted(false);
         }}
         title={pending != null ? t(`roaming.cdrs.${pending.action}Title`) : ''}
         description={pending != null ? t(`roaming.cdrs.${pending.action}Description`) : ''}
@@ -234,13 +376,18 @@ export function RoamingCdrs(): React.JSX.Element {
         isPending={actionMutation.isPending}
         onConfirm={() => {
           if (pending == null) return false;
+          setHasSubmitted(true);
           if (needsReason && reason.trim() === '') return false;
-          actionMutation.mutate({ action: pending.action, cdr: pending.cdr });
+          actionMutation.mutate(pending);
           return false;
         }}
       >
         {needsReason && (
-          <FormField id="cdr-reason" label={t('roaming.cdrs.reason')}>
+          <FormField
+            id="cdr-reason"
+            label={t('roaming.cdrs.reason')}
+            error={hasSubmitted && reason.trim() === '' ? t('validation.required') : undefined}
+          >
             <Textarea
               id="cdr-reason"
               value={reason}

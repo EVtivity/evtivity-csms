@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -18,8 +18,7 @@ import type {
 const {
   calls,
   mockAuthorizeSessionHold,
-  mockActivePaymentProvider,
-  mockActivePaymentState,
+  mockDriverPayment,
   mockStopSessionForPayment,
   mockDispatchDriverNotification,
   mockDispatchSystemNotification,
@@ -31,18 +30,19 @@ const {
   mockCheckUsageLimits,
   mockLoadCardChargePlace,
   mockLoadMemberChargePlace,
-  mockCheckCardMonthlyLimit,
+  mockStartUnderLimits,
   mockDispatchUsageLimitNotices,
+  mockDispatchTooLittleLeftNotice,
 } = vi.hoisted(() => ({
   mockLoadMemberChargePlace: vi.fn(),
   mockCheckUsageLimits: vi.fn(),
   mockLoadCardChargePlace: vi.fn(),
-  mockCheckCardMonthlyLimit: vi.fn(),
+  mockStartUnderLimits: vi.fn(),
   mockDispatchUsageLimitNotices: vi.fn(),
+  mockDispatchTooLittleLeftNotice: vi.fn(),
   calls: [] as string[],
   mockAuthorizeSessionHold: vi.fn(),
-  mockActivePaymentProvider: vi.fn(),
-  mockActivePaymentState: vi.fn(),
+  mockDriverPayment: vi.fn(),
   mockStopSessionForPayment: vi.fn(),
   mockDispatchDriverNotification: vi.fn(),
   mockDispatchSystemNotification: vi.fn(),
@@ -63,7 +63,7 @@ vi.mock('@evtivity/database', async (importOriginal) => ({
   checkUsageLimits: mockCheckUsageLimits,
   loadCardChargePlace: mockLoadCardChargePlace,
   loadMemberChargePlace: mockLoadMemberChargePlace,
-  checkCardMonthlyLimit: mockCheckCardMonthlyLimit,
+  startUnderLimits: mockStartUnderLimits,
 }));
 
 vi.mock('@evtivity/payments', async (importOriginal) => ({
@@ -71,11 +71,11 @@ vi.mock('@evtivity/payments', async (importOriginal) => ({
   authorizeSessionHold: mockAuthorizeSessionHold,
   dispatchFleetCreditLimitNotices: mockDispatchFleetCreditLimitNotices,
   dispatchUsageLimitNotices: mockDispatchUsageLimitNotices,
+  dispatchTooLittleLeftNotice: mockDispatchTooLittleLeftNotice,
 }));
 
 vi.mock('../../lib/payments.js', () => ({
-  activePaymentProvider: mockActivePaymentProvider,
-  activePaymentState: mockActivePaymentState,
+  driverPayment: mockDriverPayment,
 }));
 
 vi.mock('../../server/session-lifecycle/payment-stop.js', () => ({
@@ -329,15 +329,12 @@ describe('planPaymentGate', () => {
       planPaymentGate({ ...input, driverId: 'drv-1' }, account, {
         fleetId: 'flt-1',
         level,
-        remainingCents: level === 'reached' ? 0 : 1500,
-        ceilingCents: level === 'reached' ? 0 : 1500,
       }),
     ).toEqual(expected);
   });
 
   describe('a fleet card with a monthly spending limit', () => {
     const memberCard = { ...input, driverId: 'drv-1', tokenId: 'dtk-1' };
-    const spent = { tokenId: 'dtk-1', remainingCents: 0, ceilingCents: 0 };
 
     it('stops a session the card limit leaves no ceiling, whoever holds the card', () => {
       const stop = {
@@ -347,26 +344,22 @@ describe('planPaymentGate', () => {
         tokenId: 'dtk-1',
         notice: null,
       };
-      expect(planPaymentGate(memberCard, card, null, spent)).toEqual(stop);
-      expect(planPaymentGate(memberCard, account, null, spent)).toEqual(stop);
+      expect(planPaymentGate(memberCard, card, null, null, null, 'card_spend')).toEqual(stop);
+      expect(planPaymentGate(memberCard, account, null, null, null, 'card_spend')).toEqual(stop);
       expect(
         planPaymentGate(
           { ...input, driverId: null, fleetCardFleetId: 'flt-1', tokenId: 'dtk-1' },
           account,
           null,
-          spent,
+          null,
+          null,
+          'card_spend',
         ),
       ).toEqual(stop);
     });
 
     it('lets a session with limit left go on to the usual decision', () => {
-      expect(
-        planPaymentGate(memberCard, account, null, {
-          ...spent,
-          remainingCents: 900,
-          ceilingCents: 900,
-        }),
-      ).toEqual({ kind: 'allow', why: 'account' });
+      expect(planPaymentGate(memberCard, account)).toEqual({ kind: 'allow', why: 'account' });
     });
   });
 
@@ -382,8 +375,6 @@ describe('planPaymentGate', () => {
         planPaymentGate(fleetCard, account, {
           fleetId: 'flt-1',
           level: 'reached',
-          remainingCents: 0,
-          ceilingCents: 0,
         }),
       ).toMatchObject({ kind: 'stop', why: 'account_credit_limit', fleetId: 'flt-1' });
     });
@@ -406,32 +397,24 @@ describe('planPaymentGate', () => {
     });
   });
 
-  it('stops an account start whose reserved ceiling is 0 below the limit', () => {
-    expect(
-      planPaymentGate({ ...input, driverId: 'drv-1' }, account, {
-        fleetId: 'flt-1',
-        level: 'ok',
-        remainingCents: 0,
-        ceilingCents: 0,
-      }),
-    ).toEqual({
+  it('stops an account start the credit leaves too little for, below the limit', () => {
+    const plan = (refusedBy: 'fleet_credit' | null) =>
+      planPaymentGate(
+        { ...input, driverId: 'drv-1' },
+        account,
+        { fleetId: 'flt-1', level: 'ok' },
+        null,
+        null,
+        refusedBy,
+      );
+    expect(plan('fleet_credit')).toEqual({
       kind: 'stop',
       why: 'account_credit_limit',
       reason: 'AccountCreditLimit',
       fleetId: 'flt-1',
       notice: null,
     });
-  });
-
-  it('decides from the stored ceiling of an earlier gate run', () => {
-    expect(
-      planPaymentGate({ ...input, driverId: 'drv-1' }, account, {
-        fleetId: 'flt-1',
-        level: 'ok',
-        remainingCents: 0,
-        ceilingCents: 800,
-      }),
-    ).toEqual({ kind: 'allow', why: 'account' });
+    expect(plan(null)).toEqual({ kind: 'allow', why: 'account' });
   });
 
   it('ignores the credit check for a prepaid token of an account driver', () => {
@@ -439,8 +422,6 @@ describe('planPaymentGate', () => {
       planPaymentGate({ ...input, driverId: 'drv-1', prepaidBalanceCents: 500 }, account, {
         fleetId: 'flt-1',
         level: 'reached',
-        remainingCents: 0,
-        ceilingCents: null,
       }),
     ).toEqual({ kind: 'allow', why: 'prepaid_funded' });
   });
@@ -580,7 +561,7 @@ describe('runPaymentGate', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     calls.length = 0;
-    mockActivePaymentProvider.mockResolvedValue({ id: 'stripe' });
+    mockDriverPayment.mockResolvedValue({ kind: 'ready' });
     mockStopSessionForPayment.mockImplementation(() => {
       calls.push('stop');
       return Promise.resolve();
@@ -593,7 +574,7 @@ describe('runPaymentGate', () => {
     mockSessionGroupHasPaidTariff.mockResolvedValue(false);
     mockCheckUsageLimits.mockResolvedValue(null);
     mockLoadCardChargePlace.mockResolvedValue(null);
-    mockCheckCardMonthlyLimit.mockResolvedValue(null);
+    mockStartUnderLimits.mockResolvedValue(null);
     mockDispatchUsageLimitNotices.mockResolvedValue(undefined);
     logger = {
       warn: vi.fn(() => calls.push('log')),
@@ -601,7 +582,8 @@ describe('runPaymentGate', () => {
       debug: vi.fn(),
     };
     deps = {
-      sql: vi.fn(),
+      // No booked reservation terms unless a test queues them.
+      sql: vi.fn(() => Promise.resolve([])),
       eventBus: { track: vi.fn(() => calls.push('track')) },
       pubsub: {
         publish: vi.fn(() => {
@@ -629,13 +611,12 @@ describe('runPaymentGate', () => {
   ])(
     'skips the hold with a warning when no payment provider is active, for %s',
     async (_name, overrides) => {
-      mockActivePaymentProvider.mockResolvedValue(null);
-      mockActivePaymentState.mockResolvedValue({ kind: 'off' });
+      mockDriverPayment.mockResolvedValue({ kind: 'off' });
 
       const decision = await runPaymentGate(deps, { ...input, ...overrides });
 
       expect(decision).toEqual({ kind: 'allow', why: 'payments_off' });
-      expect(mockActivePaymentProvider).toHaveBeenCalledWith(logger);
+      expect(mockDriverPayment).toHaveBeenCalledWith('drv-1', logger);
       expect(mockAuthorizeSessionHold).not.toHaveBeenCalled();
       expect(mockStopSessionForPayment).not.toHaveBeenCalled();
       expect(logger.warn).toHaveBeenCalledTimes(1);
@@ -661,7 +642,7 @@ describe('runPaymentGate', () => {
     expect(mockStampFleetCardBilling).toHaveBeenCalledWith(deps.sql, 'sess-1', 'flt-1');
     expect(mockStampSessionBilling).not.toHaveBeenCalled();
     expect(mockCheckFleetCreditLimit).toHaveBeenCalledWith(deps.sql, 'flt-1', {
-      reserveForSessionId: 'sess-1',
+      excludeSessionId: 'sess-1',
     });
     expect(mockAuthorizeSessionHold).not.toHaveBeenCalled();
   });
@@ -699,7 +680,7 @@ describe('runPaymentGate', () => {
     expect(mockStampFleetCardBilling).toHaveBeenCalledWith(deps.sql, 'sess-1', 'flt-card');
     expect(mockStampSessionBilling).not.toHaveBeenCalled();
     expect(mockCheckFleetCreditLimit).toHaveBeenCalledWith(deps.sql, 'flt-card', {
-      reserveForSessionId: 'sess-1',
+      excludeSessionId: 'sess-1',
     });
     expect(mockAuthorizeSessionHold).not.toHaveBeenCalled();
   });
@@ -733,8 +714,7 @@ describe('runPaymentGate', () => {
   });
 
   it('stops the session unbilled when the selected provider is not usable in this process', async () => {
-    mockActivePaymentProvider.mockResolvedValue(null);
-    mockActivePaymentState.mockResolvedValue({ kind: 'unavailable', providerId: 'stripe' });
+    mockDriverPayment.mockResolvedValue({ kind: 'provider_unavailable', providerId: 'stripe' });
 
     const decision = await runPaymentGate(deps, { ...input, driverId: 'drv-1' });
 
@@ -752,6 +732,17 @@ describe('runPaymentGate', () => {
       { sessionId: 'sess-1', providerId: 'stripe' },
       'Selected payment provider is not usable in this process, stopping session unbilled',
     );
+  });
+
+  it('stops with the notice before any provider call when the driver has no payment method', async () => {
+    mockDriverPayment.mockResolvedValue({ kind: 'no_payment_method' });
+    const decision = await runPaymentGate(deps, { ...input, driverId: 'drv-1' });
+    expect(decision).toMatchObject({
+      kind: 'stop',
+      why: 'no_payment_method',
+      notice: { kind: 'missingPaymentMethod', driverId: 'drv-1' },
+    });
+    expect(mockAuthorizeSessionHold).not.toHaveBeenCalled();
   });
 
   it('logs at warn, stops, then tracks the notice, then publishes, for a declined hold', async () => {
@@ -891,7 +882,7 @@ describe('runPaymentGate', () => {
     const decision = await runPaymentGate(deps, { ...input, ...overrides });
 
     expect(decision.kind).toBe(kind);
-    expect(mockActivePaymentProvider).not.toHaveBeenCalled();
+    expect(mockDriverPayment).not.toHaveBeenCalled();
     expect(mockAuthorizeSessionHold).not.toHaveBeenCalled();
   });
 
@@ -905,7 +896,7 @@ describe('runPaymentGate', () => {
     const decision = await runPaymentGate(deps, { ...input, driverId: 'drv-1' });
 
     expect(decision).toEqual({ kind: 'allow', why: 'hold_authorized' });
-    expect(mockActivePaymentProvider).toHaveBeenCalledWith(logger);
+    expect(mockDriverPayment).toHaveBeenCalledWith('drv-1', logger);
     expect(mockAuthorizeSessionHold).toHaveBeenCalledTimes(1);
     expect(logger.warn).not.toHaveBeenCalled();
   });
@@ -916,13 +907,13 @@ describe('runPaymentGate', () => {
       fleetId: 'flt-1',
       fleetName: 'Acme',
     });
-    mockActivePaymentProvider.mockResolvedValue(null);
+    mockDriverPayment.mockResolvedValue({ kind: 'off' });
 
     const decision = await runPaymentGate(deps, { ...input, driverId: 'drv-1' });
 
     expect(decision).toEqual({ kind: 'allow', why: 'account' });
     expect(mockStampSessionBilling).toHaveBeenCalledWith(deps.sql, 'sess-1', 'drv-1');
-    expect(mockActivePaymentProvider).not.toHaveBeenCalled();
+    expect(mockDriverPayment).not.toHaveBeenCalled();
     expect(mockAuthorizeSessionHold).not.toHaveBeenCalled();
     expect(mockStopSessionForPayment).not.toHaveBeenCalled();
   });
@@ -933,7 +924,6 @@ describe('runPaymentGate', () => {
       states: [state],
       reached: used >= limit ? state : null,
       alertPercent: 80,
-      ceilingCents: 4_000,
       energyLimitWh: null,
     };
   }
@@ -1172,11 +1162,10 @@ describe('runPaymentGate', () => {
       },
       level,
       remainingCents: Math.max(10_000 - totalCents, 0),
-      ceilingCents: Math.max(10_000 - totalCents, 0),
     };
   }
 
-  it('reserves the billing fleet credit for the session under the fleet lock', async () => {
+  it('reads the billing fleet credit without the session and starts it under its limits', async () => {
     mockStampSessionBilling.mockResolvedValue({
       mode: 'account',
       fleetId: 'flt-1',
@@ -1188,9 +1177,73 @@ describe('runPaymentGate', () => {
 
     expect(decision).toEqual({ kind: 'allow', why: 'account' });
     expect(mockCheckFleetCreditLimit).toHaveBeenCalledWith(deps.sql, 'flt-1', {
-      reserveForSessionId: 'sess-1',
+      excludeSessionId: 'sess-1',
     });
+    expect(mockStartUnderLimits).toHaveBeenCalledWith(deps.sql, 'sess-1');
     expect(mockDispatchFleetCreditLimitNotices).not.toHaveBeenCalled();
+  });
+
+  it('stops a start a money limit leaves too little for, under the name of the limit', async () => {
+    mockStampSessionBilling.mockResolvedValue({
+      mode: 'account',
+      fleetId: 'flt-1',
+      fleetName: 'Acme',
+    });
+    mockCheckFleetCreditLimit.mockResolvedValue(creditCheck('ok', 1000));
+    mockCheckUsageLimits.mockResolvedValue({
+      states: [{ kind: 'pool_spend', scope: 'fleet', limit: 1000, used: 990 }],
+      reached: null,
+      alertPercent: 80,
+      energyLimitWh: null,
+    });
+    const refused = async (refusedBy: string) => {
+      mockStartUnderLimits.mockResolvedValue({
+        ceilingCents: 0,
+        refusal: { kind: refusedBy, limitCents: 1000, usedCents: 990 },
+      });
+      return runPaymentGate(deps, { ...input, driverId: 'drv-1', tokenId: 'tok-1' });
+    };
+    expect(await refused('fleet_credit')).toMatchObject({ reason: 'AccountCreditLimit' });
+    expect(await refused('fleet_spend')).toMatchObject({
+      reason: 'UsageLimit',
+      limitKind: 'pool_spend',
+      limitScope: 'fleet',
+    });
+    expect(await refused('card_spend')).toMatchObject({ reason: 'CardMonthlyLimit' });
+    // The fleet is told that too little is left for another car.
+    expect(mockDispatchTooLittleLeftNotice).toHaveBeenCalledTimes(3);
+    expect(mockDispatchTooLittleLeftNotice).toHaveBeenCalledWith(
+      { kind: 'fleet_credit', limitCents: 1000, usedCents: 990 },
+      { tokenId: null, fleetId: 'flt-1', driverId: 'drv-1', cardFleetId: null },
+      { templatesDirs: [] },
+      logger,
+    );
+    expect(mockAuthorizeSessionHold).not.toHaveBeenCalled();
+  });
+
+  it('takes nothing from the other sessions for a start something else stops', async () => {
+    mockStampSessionBilling.mockResolvedValue({
+      mode: 'account',
+      fleetId: 'flt-1',
+      fleetName: 'Acme',
+    });
+    mockCheckFleetCreditLimit.mockResolvedValue(creditCheck('reached', 10_000));
+    await runPaymentGate(deps, { ...input, driverId: 'drv-1' });
+    mockCheckFleetCreditLimit.mockResolvedValue(null);
+    mockCheckUsageLimits.mockResolvedValue(usageCheck('daily_sessions', 'fleet', 1, 1));
+    await runPaymentGate(deps, { ...input, driverId: 'drv-1' });
+    expect(mockStartUnderLimits).not.toHaveBeenCalled();
+  });
+
+  it('fails the gate when the limits cannot be read (P9: critical)', async () => {
+    mockStampSessionBilling.mockResolvedValue({
+      mode: 'account',
+      fleetId: 'flt-1',
+      fleetName: 'Acme',
+    });
+    mockStartUnderLimits.mockRejectedValue(new Error('db down'));
+    await expect(runPaymentGate(deps, { ...input, driverId: 'drv-1' })).rejects.toThrow('db down');
+    expect(mockStopSessionForPayment).not.toHaveBeenCalled();
   });
 
   it('allows an account start at the warning percent and notifies the fleet', async () => {
@@ -1346,7 +1399,7 @@ describe('paid tariff ahead under split billing (B3)', () => {
     vi.clearAllMocks();
     mockStampSessionBilling.mockResolvedValue({ mode: 'card', fleetId: null, fleetName: null });
     mockCheckFleetCreditLimit.mockResolvedValue(null);
-    mockActivePaymentProvider.mockResolvedValue({ id: 'stripe' });
+    mockDriverPayment.mockResolvedValue({ kind: 'ready' });
     mockAuthorizeSessionHold.mockResolvedValue({ outcome: 'authorized' });
     mockSessionGroupHasPaidTariff.mockResolvedValue(true);
     const deps = {
@@ -1374,7 +1427,7 @@ describe('paid tariff ahead under split billing (B3)', () => {
     vi.clearAllMocks();
     mockStampSessionBilling.mockResolvedValue({ mode: 'card', fleetId: null, fleetName: null });
     mockCheckFleetCreditLimit.mockResolvedValue(null);
-    mockActivePaymentProvider.mockResolvedValue(null);
+    mockDriverPayment.mockResolvedValue({ kind: 'off' });
     const deps = {
       sql: vi.fn(),
       eventBus: { track: vi.fn() },

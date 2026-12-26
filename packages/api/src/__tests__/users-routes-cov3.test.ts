@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi, beforeEach } from 'vitest';
@@ -280,13 +280,15 @@ vi.mock('@evtivity/lib/pubsub-instance', () => ({
   }),
 }));
 
+vi.mock('../services/session-renewal.service.js', () => ({
+  renewableTokenOwner: vi.fn().mockResolvedValue(null),
+  renewSession: vi.fn().mockResolvedValue({ status: 'refused' }),
+}));
 vi.mock('../services/refresh-token.service.js', () => ({
   createRefreshToken: vi.fn(),
-  validateAndRotateRefreshToken: vi.fn(),
   revokeRefreshToken: vi.fn().mockResolvedValue(undefined),
   revokeAllUserRefreshTokens: vi.fn().mockResolvedValue(undefined),
   revokeAllUserSessions: vi.fn().mockResolvedValue(undefined),
-  sessionRefreshTokenUserId: vi.fn().mockResolvedValue(null),
 }));
 
 const ALL_MOCK_PERMISSIONS = ['users:read', 'users:write', 'stations:read', 'stations:write'];
@@ -454,11 +456,8 @@ import {
   ssoManagedUser,
 } from '../lib/operator-session.js';
 import { applyUserDeactivation, revokeUserEmailLinks } from '../services/user-status.service.js';
-import {
-  createRefreshToken,
-  validateAndRotateRefreshToken,
-  sessionRefreshTokenUserId,
-} from '../services/refresh-token.service.js';
+import { createRefreshToken } from '../services/refresh-token.service.js';
+import { renewableTokenOwner, renewSession } from '../services/session-renewal.service.js';
 import { getUserSiteIds } from '../lib/site-access.js';
 import { registerAuth } from '../plugins/auth.js';
 import { userRoutes } from '../routes/users.js';
@@ -577,9 +576,9 @@ describe('User routes (extended coverage)', () => {
     vi.mocked(matchTotpStep).mockReset().mockReturnValue(1);
     vi.mocked(createRefreshToken)
       .mockReset()
-      .mockResolvedValue({ rawToken: 'new-refresh', expiresAt: new Date() });
-    vi.mocked(validateAndRotateRefreshToken).mockReset().mockResolvedValue(null);
-    vi.mocked(sessionRefreshTokenUserId).mockReset().mockResolvedValue(null);
+      .mockResolvedValue({ id: 1, rawToken: 'new-refresh', expiresAt: new Date() });
+    vi.mocked(renewSession).mockReset().mockResolvedValue({ status: 'refused' });
+    vi.mocked(renewableTokenOwner).mockReset().mockResolvedValue(null);
     mfaRead.fails = false;
     vi.mocked(getNotificationSettings)
       .mockReset()

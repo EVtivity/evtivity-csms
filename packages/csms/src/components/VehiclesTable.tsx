@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { EntityLink } from '@/components/entity-link';
@@ -154,10 +154,10 @@ export function VehiclesTable({
                 }}
               >
                 <TableCell className="font-medium" data-testid="row-click-target">
-                  {v.make ?? 'n/a'}
+                  {v.make ?? '-'}
                 </TableCell>
-                <TableCell>{v.model ?? 'n/a'}</TableCell>
-                {showDriver && plainDriver && <TableCell>{v.driverName ?? 'n/a'}</TableCell>}
+                <TableCell>{v.model ?? '-'}</TableCell>
+                {showDriver && plainDriver && <TableCell>{v.driverName ?? '-'}</TableCell>}
                 {showDriver && !plainDriver && (
                   <TableCell>
                     <EntityLink
@@ -167,17 +167,17 @@ export function VehiclesTable({
                         e.stopPropagation();
                       }}
                     >
-                      {v.driverName ?? 'n/a'}
+                      {v.driverName ?? '-'}
                     </EntityLink>
                   </TableCell>
                 )}
-                <TableCell>{v.year ?? 'n/a'}</TableCell>
-                {!hideVin && <TableCell>{v.vin ?? 'n/a'}</TableCell>}
-                <TableCell>{v.licensePlate ?? 'n/a'}</TableCell>
+                <TableCell>{v.year ?? '-'}</TableCell>
+                {!hideVin && <TableCell>{v.vin ?? '-'}</TableCell>}
+                <TableCell>{v.licensePlate ?? '-'}</TableCell>
                 {showAutocharge && (
                   <>
                     <TableCell className="font-mono whitespace-nowrap">
-                      {v.evccid != null ? formatVehicleId(v.evccid) : 'n/a'}
+                      {v.evccid != null ? formatVehicleId(v.evccid) : '-'}
                     </TableCell>
                     <TableCell>
                       {v.autochargeBlockedAt != null ? (

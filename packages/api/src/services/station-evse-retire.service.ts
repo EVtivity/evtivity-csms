@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { and, eq, inArray, sql } from 'drizzle-orm';
@@ -19,6 +19,7 @@ import {
 import { sendAvailabilityCommand } from '@evtivity/services/availability-command';
 import type { AuditActorInfo } from '../lib/audit-actor.js';
 import { publishStationStatusChanged } from '../lib/station-status-events.js';
+import type { AuditChange } from '@evtivity/database';
 
 // The only writer of evses.retired_at and connectors.retired_at.
 //
@@ -144,18 +145,16 @@ async function assertRetirable(evseDbId: string, connectorDbId?: string): Promis
   }
 }
 
-async function afterChange(
+async function afterChange<B, A>(
   target: EvseTarget,
   change: {
     retired: boolean;
     connectorId?: number;
     notes: string;
-    before: Record<string, unknown>;
-    after: Record<string, unknown>;
-  },
+  } & AuditChange<B, A>,
   ctx: RetireContext,
 ): Promise<void> {
-  await writeAudit(
+  await writeAudit<unknown, unknown>(
     { table: stationAuditLog, idColumn: 'station_id' },
     {
       entityId: target.stationDbId,
@@ -164,6 +163,7 @@ async function afterChange(
       ...ctx.actor,
       before: change.before,
       after: change.after,
+      facts: change.facts,
       notes: change.notes,
     },
     db,

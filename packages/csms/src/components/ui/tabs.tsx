@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import * as React from 'react';
@@ -77,16 +77,19 @@ const TabsList = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivEl
 );
 TabsList.displayName = 'TabsList';
 
-/** Scrolls the tab strip, and only the strip, so the tab is fully visible. */
-function revealTab(tab: HTMLElement | null): void {
-  const strip = tab?.closest('[role="tablist"]');
+/** Clears the fade and the scroll button at the edge of a strip. */
+const REVEAL_MARGIN = 40;
+
+/** Scrolls the strip a button sits in, and only the strip, so the button is fully visible. */
+function revealIn(tab: HTMLElement | null, stripSelector: string): void {
+  const strip = tab?.closest(stripSelector);
   if (tab == null || !(strip instanceof HTMLElement)) return;
   const stripBox = strip.getBoundingClientRect();
   const tabBox = tab.getBoundingClientRect();
   if (tabBox.left < stripBox.left) {
-    strip.scrollLeft -= stripBox.left - tabBox.left + 24;
+    strip.scrollLeft -= stripBox.left - tabBox.left + REVEAL_MARGIN;
   } else if (tabBox.right > stripBox.right) {
-    strip.scrollLeft += tabBox.right - stripBox.right + 24;
+    strip.scrollLeft += tabBox.right - stripBox.right + REVEAL_MARGIN;
   }
 }
 
@@ -113,7 +116,7 @@ const TabsTrigger = React.forwardRef<HTMLButtonElement, TabsTriggerProps>(
     // opened from a link, such as ?tab=conformance, sits past the right edge otherwise).
     useEffect(() => {
       if (!isActive) return;
-      revealTab(ownRef.current);
+      revealIn(ownRef.current, '[role="tablist"]');
     }, [isActive]);
     return (
       <button
@@ -158,6 +161,8 @@ const TabsContent = React.forwardRef<HTMLDivElement, TabsContentProps>(
         ref={ref}
         role="tabpanel"
         hidden={!isActive}
+        // Its forms keep their edits when another inner tab opens (unsaved-changes.ts).
+        {...(keepMounted ? { 'data-keep-mounted': '' } : {})}
         className={cn(
           'mt-4 space-y-6 ring-offset-background focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
           className,

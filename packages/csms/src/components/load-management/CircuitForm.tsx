@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState, useEffect } from 'react';
@@ -38,6 +38,8 @@ import {
 import { PHASE_ROTATIONS } from '@evtivity/load-rules/phase-rotation';
 import { useSavedToast } from '@/components/saved-message';
 import { formatNumber } from '@/lib/formatting';
+import { circuitMinimumKwMissed } from './circuit-minimum';
+import { CircuitMinimumWarning } from './CircuitMinimumWarning';
 import { FormulaLabel } from './FormulaLabel';
 import { circuitCapacityFormula } from './infrastructure-formulas';
 import { CancelButton } from '@/components/cancel-button';
@@ -56,7 +58,7 @@ interface CircuitStatus {
   phaseRotation?: string | null;
   continuousLoadPercent?: number | null;
   continuousLoad?: ContinuousLoadValue | null;
-  stations: unknown[];
+  stations: { chargingKind?: 'ac' | 'dc' }[];
   unmanagedLoads: unknown[];
 }
 
@@ -161,6 +163,13 @@ export function CircuitForm({
     conductorPhases,
     continuousLoad.percent,
   );
+  const missedMinimumKw = circuitMinimumKwMissed({
+    breakerRatingAmps,
+    continuousLoadPercent: continuousLoad.percent,
+    usedVoltageV,
+    conductorPhases,
+    stations: circuit?.stations ?? [],
+  });
   const percentError = continuousLoadError(continuousPercent, t);
   const supply = circuitSupplyLabel(usedVoltageV, conductorPhases);
   // A rotation names three phases, so a circuit on fewer has none.
@@ -346,6 +355,9 @@ export function CircuitForm({
                 )}
               </p>
             </div>
+            {missedMinimumKw != null && (
+              <CircuitMinimumWarning capacityKw={maxContinuousKw} minimumKw={missedMinimumKw} />
+            )}
           </DialogBody>
 
           {mutation.isError && (

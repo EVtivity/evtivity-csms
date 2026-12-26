@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { QueryClient } from '@tanstack/react-query';
@@ -25,6 +25,16 @@ export interface PaymentAllocation {
   createdAt: string;
 }
 
+/** One recorded refund of a received payment. */
+export interface PaymentRefund {
+  id: number;
+  amountCents: number;
+  refundedAt: string;
+  reference: string | null;
+  /** Null for a refund recorded before v0.1.57. */
+  recordedByName: string | null;
+}
+
 /** `GET /v1/received-payments/:id`. */
 export interface ReceivedPaymentDetail {
   id: string;
@@ -40,12 +50,12 @@ export interface ReceivedPaymentDetail {
   payerFleetId: string | null;
   payerName: string | null;
   refundedCents: number;
-  refundedAt: string | null;
-  refundReference: string | null;
   reversedAt: string | null;
   reversedReason: string | null;
   createdAt: string;
   allocations: PaymentAllocation[];
+  /** Every recorded refund, by date. */
+  refunds: PaymentRefund[];
 }
 
 export function receivedPaymentKey(id: string): readonly unknown[] {

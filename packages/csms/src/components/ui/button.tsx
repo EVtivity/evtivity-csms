@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import * as React from 'react';
@@ -31,6 +31,10 @@ const buttonVariants = cva(
         sm: 'h-10 rounded-md px-3',
         lg: 'h-11 rounded-md px-8',
         icon: 'h-10 w-10',
+        // Tool buttons and menu rows a finger also uses (the layout designer): 40 px with a
+        // mouse, 44 px on a touch screen (a coarse pointer).
+        'icon-touch': 'h-10 w-10 pointer-coarse:h-11 pointer-coarse:w-11',
+        touch: 'h-10 px-4 py-2 pointer-coarse:h-11',
         // Detail page header actions: 44 px and sharing the row on phones, own width from sm.
         header: 'h-11 grow px-4 py-2 sm:h-10 sm:grow-0',
         // Detail page header icon buttons (Back, Prev, Next): 44 px on phones, 40 px from sm.

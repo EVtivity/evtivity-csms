@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect } from 'vitest';
@@ -21,7 +21,6 @@ import {
   stationBackPoint,
   wheelStopMount,
   wheelStopNearZ,
-  worldToBay,
 } from '../site-layout-grid';
 import { CAR_PROFILES } from '../site-layout-car';
 
@@ -80,9 +79,6 @@ describe('parking lot rows with a center island', () => {
     expect(chargerOnIsland({ col: 0, row: 0 }, l)).toBe(false);
     expect(bayToWorld({ col: 0, row: 0 }, l).z).toBeCloseTo(BAY_STATION_Z);
     expect(bayToWorld({ col: 0, row: 3 }, l).z).toBeCloseTo(l.depth - BAY_STATION_Z);
-    // A point on the island picks the nearer row.
-    expect(worldToBay(1.3, island.minZ + 0.2, l)).toEqual({ col: 0, row: 1 });
-    expect(worldToBay(1.3, island.maxZ - 0.2, l)).toEqual({ col: 0, row: 2 });
   });
 
   it('sets the wheel stop of an island spot from the island curb and parks the car in the spot', () => {

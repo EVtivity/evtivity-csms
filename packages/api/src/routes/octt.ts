@@ -1,10 +1,11 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { eq, desc, and, sql, inArray } from 'drizzle-orm';
 import { db, octtRuns, octtTestResults } from '@evtivity/database';
+import { hideInvisibleUsers } from '../lib/user-management-scope.js';
 import { itemResponse, paginatedResponse, errorWith } from '../lib/response-schemas.js';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
 import { requireAllSiteAccess } from '../lib/site-access.js';
@@ -240,7 +241,10 @@ export function octtRoutes(app: FastifyInstance): void {
         }
       }
 
-      return { data: runs, total: totalResult[0]?.count ?? 0 };
+      return {
+        data: await hideInvisibleUsers(request, runs, ['triggeredBy']),
+        total: totalResult[0]?.count ?? 0,
+      };
     },
   );
 
@@ -323,7 +327,8 @@ export function octtRoutes(app: FastifyInstance): void {
         }
       }
 
-      return { run: runData, results };
+      const [shown] = await hideInvisibleUsers(request, [runData], ['triggeredBy']);
+      return { run: shown, results };
     },
   );
 

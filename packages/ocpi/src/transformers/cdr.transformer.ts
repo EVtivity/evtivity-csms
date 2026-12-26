@@ -1,8 +1,9 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { toIso3166Alpha3 } from '@evtivity/lib';
 import { toOcpiPrice } from '../lib/ocpi-price.js';
+import { ocpiConnectorKind } from '../lib/ocpi-connector.js';
 import { ocpiCoordinate } from '../lib/geo-location.js';
 import type { OcpiCdrCost } from '../lib/ocpi-price.js';
 import { chargingPeriods, cdrToken, sessionTimes, whToKwh } from '../lib/charging-periods.js';
@@ -44,6 +45,8 @@ interface CdrLocationInput {
   evseId: string;
   connectorId: string;
   connectorType: string | null;
+  /** The connector's rated power: it decides AC or DC for GB/T, Tesla and NACS. */
+  maxPowerKw: string | null;
 }
 
 interface CdrTransformInput {
@@ -70,35 +73,6 @@ interface CdrTransformInput {
   chargingPeriods?: OcpiChargingPeriod[];
 }
 
-function mapConnectorStandard(
-  connectorType: string | null,
-): 'IEC_62196_T2_COMBO' | 'IEC_62196_T1_COMBO' | 'CHADEMO' | 'IEC_62196_T2' | 'IEC_62196_T1' {
-  const map: Record<
-    string,
-    'IEC_62196_T2_COMBO' | 'IEC_62196_T1_COMBO' | 'CHADEMO' | 'IEC_62196_T2' | 'IEC_62196_T1'
-  > = {
-    CCS2: 'IEC_62196_T2_COMBO',
-    CCS1: 'IEC_62196_T1_COMBO',
-    CHAdeMO: 'CHADEMO',
-    Type2: 'IEC_62196_T2',
-    Type1: 'IEC_62196_T1',
-  };
-  if (connectorType == null) return 'IEC_62196_T2';
-  return map[connectorType] ?? 'IEC_62196_T2';
-}
-
-function inferPowerType(connectorType: string | null): 'DC' | 'AC_3_PHASE' {
-  if (connectorType == null) return 'AC_3_PHASE';
-  const dcTypes = new Set(['CCS2', 'CCS1', 'CHAdeMO', 'GBT', 'cGBT-DC', 'Tesla', 'NACS']);
-  return dcTypes.has(connectorType) ? 'DC' : 'AC_3_PHASE';
-}
-
-function inferConnectorFormat(connectorType: string | null): 'CABLE' | 'SOCKET' {
-  if (connectorType == null) return 'CABLE';
-  const dcTypes = new Set(['CCS2', 'CCS1', 'CHAdeMO', 'GBT', 'cGBT-DC', 'Tesla', 'NACS']);
-  return dcTypes.has(connectorType) ? 'CABLE' : 'SOCKET';
-}
-
 export function transformCdr(input: CdrTransformInput, version: OcpiVersion): OcpiCdr {
   const { session, location, countryCode, partyId, cdrId } = input;
 
@@ -113,6 +87,7 @@ export function transformCdr(input: CdrTransformInput, version: OcpiVersion): Oc
   };
   const times = sessionTimes(volumes);
 
+  const connector = ocpiConnectorKind(location, version);
   const cdrLocation: OcpiCdrLocation = {
     id: location.locationId,
     name: location.siteName,
@@ -127,9 +102,9 @@ export function transformCdr(input: CdrTransformInput, version: OcpiVersion): Oc
     evse_uid: location.evseUid,
     evse_id: location.evseId,
     connector_id: location.connectorId,
-    connector_standard: mapConnectorStandard(location.connectorType),
-    connector_format: inferConnectorFormat(location.connectorType),
-    connector_power_type: inferPowerType(location.connectorType),
+    connector_standard: connector.standard,
+    connector_format: connector.format,
+    connector_power_type: connector.powerType,
   };
 
   if (location.postalCode != null) {
@@ -146,7 +121,7 @@ export function transformCdr(input: CdrTransformInput, version: OcpiVersion): Oc
     start_date_time: session.startedAt.toISOString(),
     end_date_time: session.endedAt.toISOString(),
     session_id: session.ocpiSessionId,
-    cdr_token: cdrToken(input.token),
+    cdr_token: cdrToken(input.token, version),
     auth_method: ocpiAuthMethod(input.authMethod),
     ...(input.authorizationReference != null
       ? { authorization_reference: input.authorizationReference }

@@ -1,15 +1,17 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { ServiceLogger } from '@evtivity/lib';
 import { sendOcppCommandAndWait } from './ocpp-command.js';
+import type { CommandResult } from './ocpp-command.js';
 
-function classifyCommandResult(result: { response?: Record<string, unknown>; error?: string }): {
+function classifyCommandResult(result: CommandResult): {
   commandStatus: string;
   error: string | null;
 } {
   if (result.error != null) {
-    const offline = result.error.includes('is not connected');
+    // The OCPP server's own answer, never the text of a station error.
+    const offline = result.offline === true || result.queued === true;
     return { commandStatus: offline ? 'offline' : 'failed', error: result.error };
   }
   const status = (result.response as { status?: string } | undefined)?.status;

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it } from 'vitest';
@@ -9,6 +9,7 @@ import {
   generateJsonStub,
   formToPayloadJson,
   payloadToFormValues,
+  plainDescription,
 } from '../ocpp-schema';
 import type { ResolvedField, CommandSchema } from '../ocpp-schema';
 
@@ -20,6 +21,18 @@ const reservationFields: ResolvedField[] = [
     minimum: 0,
   },
 ];
+
+const ZONE = 'Europe/Berlin';
+
+describe('plainDescription', () => {
+  it('leaves out the model name and id the 2.0.1 schemas start with', () => {
+    expect(plainDescription('Log\nurn:x-enexis:ecdm:uid:2:233373\nWhere to send the log.')).toBe(
+      'Where to send the log.',
+    );
+    expect(plainDescription('Log urn:x-enexis:ecdm:uid:2:233373')).toBeUndefined();
+    expect(plainDescription('The Id of this request')).toBe('The Id of this request');
+  });
+});
 
 describe('validatePayload', () => {
   it('flags a missing required field', () => {
@@ -141,7 +154,7 @@ describe('validatePayload', () => {
   it('catches required fields dropped by formValuesToPayload (empty form submit)', () => {
     // The exact reported bug: empty CancelReservation form produced {} and the
     // API rejected it with 400. The validator must catch it locally.
-    const payload = formValuesToPayload({ reservationId: '' }, reservationFields);
+    const payload = formValuesToPayload({ reservationId: '' }, reservationFields, ZONE);
     expect(payload).toEqual({});
     const errors = validatePayload(payload, reservationFields);
     expect(errors['reservationId']).toEqual({ key: 'validation.required' });
@@ -316,7 +329,7 @@ describe('formValuesToPayload conversions', () => {
         ratio: '0.25',
         enabled: 'on',
         mustAgree: true,
-        at: '2026-01-02T03:04:05Z',
+        at: '2026-01-02T03:04:05',
         note: 'hi',
         evse: { id: '3' },
         reqObj: { id: '' },
@@ -324,13 +337,14 @@ describe('formValuesToPayload conversions', () => {
         tags: ['a', 'b'],
       },
       fields,
+      ZONE,
     );
     expect(payload).toEqual({
       count: 3,
       ratio: 0.25,
       enabled: true,
       mustAgree: true,
-      at: '2026-01-02T03:04:05.000Z',
+      at: '2026-01-02T02:04:05.000Z',
       note: 'hi',
       evse: { id: 3 },
       reqObj: {},
@@ -340,7 +354,9 @@ describe('formValuesToPayload conversions', () => {
   });
 
   it('defaults a missing required boolean to false and drops empty optional values', () => {
-    expect(formValuesToPayload({ count: '', note: null, enabled: undefined }, fields)).toEqual({
+    expect(
+      formValuesToPayload({ count: '', note: null, enabled: undefined }, fields, ZONE),
+    ).toEqual({
       mustAgree: false,
     });
   });
@@ -349,12 +365,13 @@ describe('formValuesToPayload conversions', () => {
     const payload = formValuesToPayload(
       { evse: { id: '' }, periods: [{ limit: '' }], tags: [], mustAgree: false },
       fields,
+      ZONE,
     );
     expect(payload).toEqual({ mustAgree: false });
   });
 
   it('ignores a non-array value for an array field and a non-object for an object field', () => {
-    const payload = formValuesToPayload({ tags: 'a', evse: 'x', mustAgree: true }, fields);
+    const payload = formValuesToPayload({ tags: 'a', evse: 'x', mustAgree: true }, fields, ZONE);
     expect(payload).toEqual({ mustAgree: true });
   });
 
@@ -367,11 +384,11 @@ describe('formValuesToPayload conversions', () => {
         arrayItem: { name: 'id', kind: 'integer', required: true },
       },
     ];
-    expect(formValuesToPayload({ id: ['3', '', 4] }, ids)).toEqual({ id: [3, 4] });
+    expect(formValuesToPayload({ id: ['3', '', 4] }, ids, ZONE)).toEqual({ id: [3, 4] });
   });
 
   it('keeps an unparseable datetime as typed so validation reports it', () => {
-    expect(formValuesToPayload({ at: 'soon', mustAgree: false }, fields)).toEqual({
+    expect(formValuesToPayload({ at: 'soon', mustAgree: false }, fields, ZONE)).toEqual({
       at: 'soon',
       mustAgree: false,
     });
@@ -468,7 +485,7 @@ describe('form and advanced mode sync', () => {
   };
 
   it('shows the minimal payload while the form is empty', () => {
-    expect(JSON.parse(formToPayloadJson({}, schema, now))).toEqual({
+    expect(JSON.parse(formToPayloadJson({}, schema, ZONE, now))).toEqual({
       id: 1,
       expiryDateTime: '2026-03-04T05:06:07.000Z',
       idToken: { idToken: '', type: 'Central' },
@@ -476,9 +493,9 @@ describe('form and advanced mode sync', () => {
   });
 
   it('shows the payload the form would send once it has values', () => {
-    expect(JSON.parse(formToPayloadJson({ id: '7', connectorType: 'cCCS1' }, schema, now))).toEqual(
-      { id: 7, connectorType: 'cCCS1' },
-    );
+    expect(
+      JSON.parse(formToPayloadJson({ id: '7', connectorType: 'cCCS1' }, schema, ZONE, now)),
+    ).toEqual({ id: 7, connectorType: 'cCCS1' });
   });
 
   it('round-trips a payload through the form values', () => {
@@ -488,16 +505,16 @@ describe('form and advanced mode sync', () => {
       expiryDateTime: '2026-03-04T05:06:07.000Z',
       idToken: { idToken: 'TAG1', type: 'Central' },
     };
-    const values = payloadToFormValues({ ...payload, unknown: 1 }, fields);
-    expect(values['expiryDateTime']).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/);
+    const values = payloadToFormValues({ ...payload, unknown: 1 }, fields, ZONE);
+    expect(values['expiryDateTime']).toBe('2026-03-04T06:06:07');
     expect(values).not.toHaveProperty('unknown');
-    expect(formValuesToPayload(values, fields)).toEqual(payload);
+    expect(formValuesToPayload(values, fields, ZONE)).toEqual(payload);
   });
 
   it('keeps values it cannot convert', () => {
     const fields = resolveFields(schema);
     expect(
-      payloadToFormValues({ expiryDateTime: 'later', idToken: 'x', id: null }, fields),
+      payloadToFormValues({ expiryDateTime: 'later', idToken: 'x', id: null }, fields, ZONE),
     ).toEqual({ expiryDateTime: 'later', idToken: 'x' });
   });
 });

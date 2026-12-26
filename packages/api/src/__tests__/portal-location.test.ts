@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
@@ -179,6 +179,7 @@ async function buildApp(): Promise<FastifyInstance> {
   const app = Fastify();
   await registerAuth(app);
   await app.register(async (instance) => {
+    instance.decorate('createRateLimit', () => () => Promise.resolve({ isAllowed: true, key: '' }));
     portalChargerRoutes(instance);
   });
   await app.ready();

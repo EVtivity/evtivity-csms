@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { cn } from '@/lib/utils';
@@ -43,11 +43,11 @@ export function CheckboxField({
   );
   if (help == null) return row;
   return (
-    <>
+    <div className="space-y-1.5">
       {row}
       <p id={descriptionId} className="text-xs text-muted-foreground">
         {help}
       </p>
-    </>
+    </div>
   );
 }

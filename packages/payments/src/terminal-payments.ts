@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Card payments at a payment terminal (features/payment-terminals.md). The
@@ -10,7 +10,7 @@
 // every key comes from a globally unique id (P7). Starting the charging
 // transaction, prompts and notices are the caller's (services).
 
-import { and, eq, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
 import {
   chargingSessions,
   db,
@@ -35,21 +35,20 @@ import {
   PAYMENT_TERMINAL_DEFAULT_HOLD_CENTS,
 } from '@evtivity/lib';
 import type { PaymentContext } from './context.js';
-import { WebhookNotConfiguredError } from './errors.js';
+import type { UnansweredTerminal } from './payment-watch.js';
 import {
-  terminalAuthKey,
-  terminalCaptureKey,
-  terminalRefundKey,
-  terminalVoidKey,
-} from './idempotency-keys.js';
-import {
-  addPendingRefunds,
-  markRefunded,
-  recordTerminalCapture,
-  settleRefund,
-} from './payment-records.js';
+  PaymentProviderNotConfiguredError,
+  PaymentProviderUnavailableError,
+  PaymentValidationError,
+  WebhookNotConfiguredError,
+} from './errors.js';
+import { terminalAuthKey, terminalCaptureKey, terminalVoidKey } from './idempotency-keys.js';
+import { recordTerminalCapture } from './payment-records.js';
 import type { PaymentRecord } from './payment-records.js';
-import type { RefundOutcome, RefundRequest } from './refunds.js';
+import { Outages } from './outages.js';
+import { callErrorOutcome, isNoAnswer } from './provider-failure.js';
+import { recordReportedRefund } from './refunds.js';
+import type { RefundSource } from './refunds.js';
 import { holdTerms } from './session-payments.js';
 import { withWebhookEventLock } from './webhooks.js';
 import { announceCsmsEvent } from '@evtivity/lib/csms-event-announcer';
@@ -256,6 +255,8 @@ export type TerminalTransition =
 export interface AppliedTerminalResult {
   transition: TerminalTransition;
   transaction: TerminalTransaction | null;
+  /** The provider did not answer at all (`isNoAnswer`). */
+  noAnswer?: true;
 }
 
 /**
@@ -582,7 +583,11 @@ export async function voidTerminalTransaction(
         'Terminal void failed; the reconciliation retries it',
       );
     }
-    return { transition: 'none', transaction: await readTxn(txnId) };
+    return {
+      transition: 'none',
+      transaction: await readTxn(txnId),
+      ...(isNoAnswer(err) ? { noAnswer: true as const } : {}),
+    };
   }
 }
 
@@ -599,8 +604,14 @@ export type TerminalSettlementOutcome =
       capturedCents: number;
       paymentRecordId: number;
     }
-  | { kind: 'voided'; transaction: TerminalTransaction | null }
-  | { kind: 'pending'; transaction: TerminalTransaction }
+  | {
+      kind: 'voided';
+      transaction: TerminalTransaction | null;
+      /** The release is not answered yet; the reconciliation asks again. */
+      noAnswer?: true;
+    }
+  /** Not known yet. `noAnswer`: the provider did not answer at all (`isNoAnswer`). */
+  | { kind: 'pending'; transaction: TerminalTransaction; noAnswer?: true }
   | { kind: 'failed'; transaction: TerminalTransaction | null; reason: string };
 
 /** The terminal transaction of a session: linked by session id, else through its guest session. */
@@ -644,7 +655,10 @@ export async function settleTerminalSession(
       paymentRecordId: txn.paymentRecordId ?? 0,
     };
   }
-  if (txn.state !== 'authorized' && txn.state !== 'capture_requested') return { kind: 'none' };
+  const released = RELEASED_STATES.includes(txn.state);
+  if (txn.state !== 'authorized' && txn.state !== 'capture_requested' && !released) {
+    return { kind: 'none' };
+  }
   const [session] = await db
     .select({
       status: chargingSessions.status,
@@ -655,28 +669,39 @@ export async function settleTerminalSession(
     .where(eq(chargingSessions.id, sessionId));
   if (session == null) return { kind: 'none' };
   if (session.status === 'active') return { kind: 'not_ended' };
+  const cost = Math.max(session.finalCostCents ?? 0, 0);
+  if (released) {
+    // The hold was released (or never placed) while the session charged: a
+    // session with a cost is not paid.
+    return cost > 0 ? recordUncollected(txn, sessionId, 'hold_released', ctx) : { kind: 'none' };
+  }
   if (session.currency.toUpperCase() !== txn.currency) {
     ctx.logger.error(
       { sessionId, terminalTransactionId: txn.id },
       'Session currency differs from the terminal hold; releasing the hold uncollected',
     );
-    return {
-      kind: 'voided',
-      transaction: (await voidTerminalTransaction(txn.id, 'currency_mismatch', ctx)).transaction,
-    };
+    const voided = await voidTerminalTransaction(txn.id, 'currency_mismatch', ctx);
+    return cost > 0
+      ? recordUncollected(voided.transaction ?? txn, sessionId, 'currency_mismatch', ctx)
+      : { kind: 'voided', transaction: voided.transaction };
   }
   const authorized = txn.authorizedCents ?? 0;
-  const amount = Math.min(Math.max(session.finalCostCents ?? 0, 0), authorized);
+  const amount = Math.min(cost, authorized);
   if (amount <= 0) {
-    return {
-      kind: 'voided',
-      transaction: (await voidTerminalTransaction(txn.id, 'no_cost', ctx)).transaction,
-    };
+    const { transaction, noAnswer } = await voidTerminalTransaction(txn.id, 'no_cost', ctx);
+    return { kind: 'voided', transaction, ...(noAnswer === true ? { noAnswer } : {}) };
   }
   const now = new Date();
   const [claimed] = await db
     .update(paymentTerminalTransactions)
-    .set({ state: 'capture_requested', pendingOperationAt: now, updatedAt: now, sessionId })
+    .set({
+      state: 'capture_requested',
+      // Since when there is no answer: a repeat keeps the first time (payment-watch.ts).
+      pendingOperationAt: sql`CASE WHEN ${paymentTerminalTransactions.state} = 'capture_requested'
+        THEN ${paymentTerminalTransactions.pendingOperationAt} ELSE ${now.toISOString()}::timestamptz END`,
+      updatedAt: now,
+      sessionId,
+    })
     .where(
       and(
         eq(paymentTerminalTransactions.id, txn.id),
@@ -710,15 +735,19 @@ export async function settleTerminalSession(
       paymentRecordId: done.paymentRecordId ?? 0,
     };
   } catch (err: unknown) {
-    const error = err instanceof TerminalProviderError ? err : null;
-    if (error == null || error.retryable || error.kind === 'unavailable') {
+    if (callErrorOutcome(err) === 'unknown') {
       ctx.logger.warn(
         { err, terminalTransactionId: txn.id },
         'Terminal capture outcome unknown; retried with the same key',
       );
-      return { kind: 'pending', transaction: claimed };
+      return {
+        kind: 'pending',
+        transaction: claimed,
+        ...(isNoAnswer(err) ? { noAnswer: true as const } : {}),
+      };
     }
-    const reason = `capture_${error.kind}`;
+    const kind = err instanceof TerminalProviderError ? err.kind : 'refused';
+    const reason = `capture_${kind}`;
     const failed = await db.transaction(async (tx) => {
       const record = await recordTerminalCapture(
         {
@@ -753,12 +782,49 @@ export async function settleTerminalSession(
       if (row != null) announceTerminalTransactionChange(row);
       return row ?? null;
     });
-    ctx.logger.error(
-      { terminalTransactionId: txn.id, kind: error.kind },
-      'Terminal capture refused',
-    );
+    ctx.logger.error({ terminalTransactionId: txn.id, kind }, 'Terminal capture refused');
     return { kind: 'failed', transaction: failed, reason };
   }
+}
+
+/** States in which a terminal transaction holds no money any more, or never did. */
+const RELEASED_STATES: readonly TerminalTransaction['state'][] = [
+  'void_requested',
+  'voided',
+  'expired',
+  'failed',
+  'declined',
+];
+
+/** A session with a cost whose terminal hold is gone: a failed payment an operator sees. */
+async function recordUncollected(
+  txn: TerminalTransaction,
+  sessionId: string,
+  reason: string,
+  ctx: PaymentContext,
+): Promise<TerminalSettlementOutcome> {
+  const failureReason = txn.state === 'failed' ? (txn.failureReason ?? reason) : reason;
+  const record = await recordTerminalCapture(
+    {
+      sessionId,
+      driverId: null,
+      provider: txn.provider,
+      providerTxnRef: txn.providerTxnRef,
+      currency: txn.currency,
+      authorizedCents: txn.authorizedCents ?? 0,
+      capturedCents: 0,
+      status: 'failed',
+      failureReason,
+    },
+    ctx,
+  );
+  if (record.created) {
+    ctx.logger.error(
+      { sessionId, terminalTransactionId: txn.id, state: txn.state, reason: failureReason },
+      'Session ended with a cost and no terminal hold; uncollected',
+    );
+  }
+  return { kind: 'failed', transaction: txn, reason: failureReason };
 }
 
 /** Records a confirmed capture: the payment record and the row, in one transaction. */
@@ -814,141 +880,89 @@ async function finishCapture(
 // ---------------------------------------------------------------------------
 
 /**
- * Refunds part or all of a terminal capture through the terminal provider
- * (owner decision 7), inside the refund route's transaction with the record
- * locked. Same outcome shape as a card refund.
+ * Refunds of a terminal capture go through the terminal provider (owner
+ * decision 7), with the rules of every other refund (`refunds.ts`). A terminal
+ * provider cannot be asked for its refunds: they are reported by webhook.
  */
-export async function refundTerminalRecordLocked(
+export async function terminalRefundSource(
   tx: Tx,
   locked: PaymentRecord,
-  input: { requestedCents: number; alreadyRefundedCents: number },
-  request: RefundRequest,
   ctx: PaymentContext,
-): Promise<RefundOutcome> {
-  const ref = locked.providerPaymentId;
-  if (ref == null || locked.provider == null) return { status: 'missing_payment_id' };
-  const provider = await providerOf(ctx, locked.provider);
-  if (provider == null) return { status: 'not_configured', providerId: locked.provider };
-  const [txn] = await tx
-    .select()
-    .from(paymentTerminalTransactions)
-    .where(eq(paymentTerminalTransactions.paymentRecordId, locked.id))
-    .for('update');
-  const result = await provider.refund(
-    ref,
-    input.requestedCents,
-    terminalRefundKey(ref, input.alreadyRefundedCents, input.requestedCents),
-  );
-  const captured = locked.capturedAmountCents ?? 0;
-  const actor = {
-    actorUserId: request.actorUserId ?? null,
-    actionReason:
-      request.actionReason?.(input.alreadyRefundedCents + input.requestedCents >= captured) ?? null,
-  };
-  const now = new Date();
-  if (result.state === 'succeeded') {
-    const refundedTotal = locked.refundedAmountCents + input.requestedCents;
-    const full = refundedTotal >= captured;
-    const record = await markRefunded(
-      locked.id,
-      {
-        refundedTotalCents: refundedTotal,
-        full,
-        ...actor,
-        ledger: [
-          {
-            refundId: result.refundRef,
-            paymentId: ref,
-            amountCents: input.requestedCents,
-            state: 'succeeded',
-            requestedAt: now.toISOString(),
-            settledAt: now.toISOString(),
-          },
-        ],
-        previous: locked,
-      },
-      ctx,
-      tx,
-    );
-    if (record == null)
-      throw new Error(`Payment record ${String(locked.id)} could not be marked refunded`);
-    if (txn != null) {
-      await tx
-        .update(paymentTerminalTransactions)
-        .set({
-          refundedCents: Math.min(refundedTotal, txn.capturedCents ?? refundedTotal),
-          state: full ? 'refunded' : 'partially_refunded',
-          updatedAt: now,
-        })
-        .where(eq(paymentTerminalTransactions.id, txn.id));
-      announceTerminalTransactionChange(txn);
-    }
-    return {
-      status: 'refunded',
-      record,
-      refundedNowCents: input.requestedCents,
-      pendingCents: 0,
-      refundStatus: 'succeeded',
-      full,
-      refunds: [
-        {
-          paymentId: ref,
-          kind: 'hold',
-          amountCents: input.requestedCents,
-          refundId: result.refundRef,
-          state: 'succeeded',
-        },
-      ],
-    };
-  }
-  const record = await addPendingRefunds(
-    locked.id,
-    [{ refundId: result.refundRef, paymentId: ref, amountCents: input.requestedCents }],
-    actor,
-    tx,
-  );
-  if (record == null)
-    throw new Error(`Payment record ${String(locked.id)} could not list the refund`);
-  if (txn != null) {
-    await tx
-      .update(paymentTerminalTransactions)
-      .set({
-        state: 'refund_pending',
-        pendingOperationRef: result.refundRef,
-        pendingOperationAt: now,
-        updatedAt: now,
-      })
-      .where(eq(paymentTerminalTransactions.id, txn.id));
-    announceTerminalTransactionChange(txn);
-  }
+): Promise<RefundSource> {
+  const id = locked.provider ?? '';
+  const provider = await providerOf(ctx, id);
+  if (provider == null) throw new PaymentProviderNotConfiguredError(id);
   return {
-    status: 'refunded',
-    record,
-    refundedNowCents: 0,
-    pendingCents: input.requestedCents,
-    refundStatus: 'pending',
-    full: false,
-    refunds: [
-      {
-        paymentId: ref,
-        kind: 'hold',
-        amountCents: input.requestedCents,
-        refundId: result.refundRef,
-        state: 'pending',
-      },
-    ],
+    async refund({ paymentId, amountCents, idempotencyKey }) {
+      if (amountCents == null) throw new PaymentValidationError('amountCents is required');
+      const { refundRef, state } = await provider.refund(paymentId, amountCents, idempotencyKey);
+      return state === 'pending'
+        ? { state, operationRef: refundRef }
+        : { state, refundId: refundRef, amountCents };
+    },
+    recorded: (record) => showTerminalRefunds(tx, record),
   };
 }
 
-/** A refund the provider confirms later (webhook): settles the record's ledger entry and the row. */
+/** The refunds of a payment on its terminal transaction, in the caller's transaction. */
+export async function showTerminalRefunds(tx: Tx, record: PaymentRecord): Promise<void> {
+  const pending = record.providerRefunds.filter((r) => r.state === 'pending').at(-1);
+  const refunded = record.refundedAmountCents;
+  const [txn] = await tx
+    .update(paymentTerminalTransactions)
+    .set({
+      refundedCents: sql`LEAST(${refunded}::int, COALESCE(${paymentTerminalTransactions.capturedCents}, 0))`,
+      state:
+        record.status === 'refunded'
+          ? 'refunded'
+          : pending != null
+            ? 'refund_pending'
+            : refunded > 0
+              ? 'partially_refunded'
+              : 'captured',
+      ...(pending != null
+        ? {
+            pendingOperationRef: pending.refundId,
+            pendingOperationAt: new Date(pending.requestedAt),
+          }
+        : {}),
+      updatedAt: new Date(),
+    })
+    .where(
+      and(
+        eq(paymentTerminalTransactions.paymentRecordId, record.id),
+        inArray(paymentTerminalTransactions.state, [
+          'captured',
+          'refund_pending',
+          'partially_refunded',
+          'refunded',
+        ]),
+      ),
+    )
+    .returning();
+  if (txn != null) announceTerminalTransactionChange(txn);
+}
+
+/** Operators are told of a capture without an answer after a day (payment-watch.ts). */
+const REFUND_WAITS_FOR_CAPTURE_MS = 24 * 3_600_000;
+
+/** A refund the provider reports: merged into the refunds of the payment. */
 async function applyTerminalRefundEvent(
   provider: TerminalProviderId,
   event: TerminalEvent,
   ctx: PaymentContext,
-): Promise<void> {
-  if (event.refund == null || event.providerTxnRef == null) return;
+): Promise<UnansweredTerminal | null> {
+  if (event.refund == null || event.providerTxnRef == null) return null;
   const [txn] = await db
-    .select()
+    .select({
+      id: paymentTerminalTransactions.id,
+      sessionId: paymentTerminalTransactions.sessionId,
+      currency: paymentTerminalTransactions.currency,
+      paymentRecordId: paymentTerminalTransactions.paymentRecordId,
+      state: paymentTerminalTransactions.state,
+      pendingOperationAt: paymentTerminalTransactions.pendingOperationAt,
+      authorizedAt: paymentTerminalTransactions.authorizedAt,
+    })
     .from(paymentTerminalTransactions)
     .where(
       and(
@@ -956,43 +970,35 @@ async function applyTerminalRefundEvent(
         eq(paymentTerminalTransactions.providerTxnRef, event.providerTxnRef),
       ),
     );
-  if (txn?.paymentRecordId == null) return;
-  const settled = await settleRefund(
+  if (txn?.paymentRecordId == null) {
+    if (txn?.state !== 'authorized' && txn?.state !== 'capture_requested') return null;
+    // Refunded, so it was captured, and the answer of the capture is still open.
+    // The event is forgotten and delivered again: nobody can be asked later. Not
+    // for ever, since a provider can hold back its other events meanwhile.
+    const since = txn.pendingOperationAt ?? txn.authorizedAt;
+    if (since == null || Date.now() - since.getTime() > REFUND_WAITS_FOR_CAPTURE_MS) {
+      ctx.logger.error(
+        { providerTxnRef: event.providerTxnRef, refundRef: event.refund.refundRef },
+        'Refund of a terminal payment whose capture has no answer; check it at the provider',
+      );
+      return {
+        transactionId: txn.id,
+        sessionId: txn.sessionId,
+        amountCents: event.refund.amountCents,
+        currency: txn.currency,
+      };
+    }
+    throw new PaymentProviderUnavailableError(
+      'The capture of the refunded terminal payment is not confirmed yet',
+    );
+  }
+  const { refundRef, amountCents, state } = event.refund;
+  await recordReportedRefund(
     txn.paymentRecordId,
-    {
-      refundId: event.refund.refundRef,
-      paymentId: event.providerTxnRef,
-      amountCents: event.refund.amountCents,
-      outcome: event.refund.state,
-    },
+    { refundId: refundRef, paymentId: event.providerTxnRef, amountCents, state },
     ctx,
   );
-  if (settled.status === 'applied') {
-    const record = settled.record;
-    await db
-      .update(paymentTerminalTransactions)
-      .set({
-        refundedCents: Math.min(record.refundedAmountCents, txn.capturedCents ?? 0),
-        state:
-          record.status === 'refunded'
-            ? 'refunded'
-            : record.refundedAmountCents > 0
-              ? 'partially_refunded'
-              : 'captured',
-        updatedAt: new Date(),
-      })
-      .where(
-        and(
-          eq(paymentTerminalTransactions.id, txn.id),
-          inArray(paymentTerminalTransactions.state, [
-            'refund_pending',
-            'partially_refunded',
-            'captured',
-          ]),
-        ),
-      );
-    announceTerminalTransactionChange(txn);
-  }
+  return null;
 }
 
 // ---------------------------------------------------------------------------
@@ -1002,6 +1008,8 @@ async function applyTerminalRefundEvent(
 export interface AppliedTerminalEvent {
   eventId: string;
   kind: TerminalEvent['kind'];
+  /** A refund of a payment whose capture has no answer: the caller tells operators. */
+  unknownRefund?: UnansweredTerminal;
   /** Set for transaction events. */
   applied?: AppliedTerminalResult;
   /** Set for device events: the caller records the status (service, audit). */
@@ -1103,8 +1111,12 @@ async function applyTerminalEvent(
     };
   }
   if (event.kind === 'refund') {
-    await applyTerminalRefundEvent(providerId, event, ctx);
-    return { eventId: event.eventId, kind: event.kind };
+    const unknownRefund = await applyTerminalRefundEvent(providerId, event, ctx);
+    return {
+      eventId: event.eventId,
+      kind: event.kind,
+      ...(unknownRefund != null ? { unknownRefund } : {}),
+    };
   }
   if (event.txn == null) return { eventId: event.eventId, kind: event.kind };
   const ref = event.txn.providerTxnRef;
@@ -1159,7 +1171,7 @@ export interface TerminalReconcileResult {
   lookedUp: number;
   voided: number;
   settled: number;
-  /** Sessions settled now: the caller finishes their guest sessions (completion, receipt). */
+  /** Sessions settled (or found uncollected) now: the caller finishes their guest sessions (completion, receipt). */
   settledSessionIds: string[];
   errors: number;
 }
@@ -1183,7 +1195,32 @@ export async function reconcileTerminalTransactions(
     errors: 0,
   };
   const stale = new Date(now.getTime() - TERMINAL_CLAIM_STALE_MS);
-  const rows = await db
+  const outages = new Outages();
+  // The longest untouched first; one that was tried without an answer goes to the
+  // back, so a provider that is down does not get the same payments every run.
+  for (const row of await staleTransactions(stale)) {
+    if (outages.isDown(row.txn.provider)) continue;
+    const noAnswer = await reconcileTransaction(row, now, out, ctx);
+    outages.record(row.txn.provider, !noAnswer);
+    if (noAnswer) await touchTransaction(row.txn.id);
+  }
+  return out;
+}
+
+/** Transactions read in a run; more than are open at once, sessions that charge included. */
+const RECONCILE_LIMIT = 5000;
+
+async function touchTransaction(id: string): Promise<void> {
+  const touched = await db
+    .update(paymentTerminalTransactions)
+    .set({ updatedAt: new Date() })
+    .where(eq(paymentTerminalTransactions.id, id))
+    .returning(terminalNoticeColumns());
+  for (const row of touched) announceTerminalTransactionChange(row);
+}
+
+function staleTransactions(stale: Date) {
+  return db
     .select({
       txn: paymentTerminalTransactions,
       deviceId: paymentTerminals.providerDeviceId,
@@ -1210,89 +1247,98 @@ export async function reconcileTerminalTransactions(
         lt(paymentTerminalTransactions.updatedAt, stale),
       ),
     )
-    .limit(200);
-  for (const { txn, deviceId, guestStatus, sessionStatus, sessionEndedAt } of rows) {
-    try {
-      if (txn.state === 'requested' || txn.state === 'presenting') {
-        if (txn.expiresAt > now) continue;
-        out.lookedUp++;
-        const provider = await providerOf(ctx, txn.provider);
-        if (provider != null && txn.providerTxnRef == null && deviceId != null) {
-          // The start never answered: replay it with its key to learn the reference.
-          try {
-            const replay = await provider.startPayment({
-              providerDeviceId: deviceId,
-              amountCents: txn.requestedCents,
-              currency: txn.currency,
-              idempotencyKey: terminalAuthKey(txn.id),
-              reference: txn.id,
-              timeoutSeconds: PAYMENT_TERMINAL_CARD_TIMEOUT_SECONDS,
-              evseChoices: [],
-            });
-            await db
-              .update(paymentTerminalTransactions)
-              .set({ providerTxnRef: replay.providerTxnRef, updatedAt: now })
-              .where(
-                and(
-                  eq(paymentTerminalTransactions.id, txn.id),
-                  isNull(paymentTerminalTransactions.providerTxnRef),
-                ),
-              );
-            announceTerminalTransactionChange(txn);
-          } catch (err: unknown) {
-            ctx.logger.warn({ err, terminalTransactionId: txn.id }, 'Terminal start replay failed');
-          }
+    .orderBy(asc(paymentTerminalTransactions.updatedAt), asc(paymentTerminalTransactions.id))
+    .limit(RECONCILE_LIMIT);
+}
+
+/** Returns whether the provider did not answer. */
+async function reconcileTransaction(
+  row: Awaited<ReturnType<typeof staleTransactions>>[number],
+  now: Date,
+  out: TerminalReconcileResult,
+  ctx: PaymentContext,
+): Promise<boolean> {
+  const { txn, deviceId, guestStatus, sessionStatus, sessionEndedAt } = row;
+  try {
+    if (txn.state === 'requested' || txn.state === 'presenting') {
+      if (txn.expiresAt > now) return false;
+      out.lookedUp++;
+      const provider = await providerOf(ctx, txn.provider);
+      if (provider != null && txn.providerTxnRef == null && deviceId != null) {
+        // The start never answered: replay it with its key to learn the reference.
+        try {
+          const replay = await provider.startPayment({
+            providerDeviceId: deviceId,
+            amountCents: txn.requestedCents,
+            currency: txn.currency,
+            idempotencyKey: terminalAuthKey(txn.id),
+            reference: txn.id,
+            timeoutSeconds: PAYMENT_TERMINAL_CARD_TIMEOUT_SECONDS,
+            evseChoices: [],
+          });
+          await db
+            .update(paymentTerminalTransactions)
+            .set({ providerTxnRef: replay.providerTxnRef, updatedAt: now })
+            .where(
+              and(
+                eq(paymentTerminalTransactions.id, txn.id),
+                isNull(paymentTerminalTransactions.providerTxnRef),
+              ),
+            );
+          announceTerminalTransactionChange(txn);
+        } catch (err: unknown) {
+          ctx.logger.warn({ err, terminalTransactionId: txn.id }, 'Terminal start replay failed');
         }
-        // The driver has gone: whatever the provider holds is released.
-        const voided = await voidTerminalTransaction(txn.id, 'start_expired', ctx);
-        if (voided.transition === 'voided' || voided.transition === 'expired') out.voided++;
-      } else if (txn.state === 'authorized') {
-        const ended = sessionStatus != null && sessionStatus !== 'active';
-        if (txn.sessionId != null && ended) {
-          if (
-            sessionEndedAt != null &&
-            now.getTime() - sessionEndedAt.getTime() < TERMINAL_ENDED_SETTLE_DELAY_MS
-          )
-            continue;
-          const settled = await settleTerminalSession(txn.sessionId, ctx);
-          if (settled.kind === 'captured' || settled.kind === 'voided') {
-            out.settled++;
-            out.settledSessionIds.push(txn.sessionId);
-          }
-          continue;
-        }
-        const unstarted =
-          txn.guestSessionId == null
-            ? txn.authorizedAt != null &&
-              now.getTime() - txn.authorizedAt.getTime() > TERMINAL_UNSTARTED_HOLD_MS
-            : txn.sessionId == null && (guestStatus === 'expired' || guestStatus === 'failed');
-        if (unstarted) {
-          const voided = await voidTerminalTransaction(txn.id, 'charging_not_started', ctx);
-          if (voided.transition === 'voided') out.voided++;
-        }
-      } else if (txn.state === 'capture_requested' && txn.sessionId != null) {
+      }
+      // The driver has gone: whatever the provider holds is released.
+      const voided = await voidTerminalTransaction(txn.id, 'start_expired', ctx);
+      if (voided.transition === 'voided' || voided.transition === 'expired') out.voided++;
+      return voided.noAnswer === true;
+    } else if (txn.state === 'authorized') {
+      const ended = sessionStatus != null && sessionStatus !== 'active';
+      if (txn.sessionId != null && ended) {
+        if (
+          sessionEndedAt != null &&
+          now.getTime() - sessionEndedAt.getTime() < TERMINAL_ENDED_SETTLE_DELAY_MS
+        )
+          return false;
         const settled = await settleTerminalSession(txn.sessionId, ctx);
-        if (settled.kind === 'captured') {
+        if (settled.kind === 'captured' || settled.kind === 'voided') {
           out.settled++;
           out.settledSessionIds.push(txn.sessionId);
-        }
-      } else if (txn.state === 'void_requested') {
-        const voided = await voidTerminalTransaction(
-          txn.id,
-          txn.failureReason ?? 'void_retry',
-          ctx,
-        );
-        if (voided.transition === 'voided') out.voided++;
+        } else if (settled.kind === 'failed') out.settledSessionIds.push(txn.sessionId);
+        return 'noAnswer' in settled && settled.noAnswer;
       }
-    } catch (err: unknown) {
-      out.errors++;
-      ctx.logger.warn(
-        { err, terminalTransactionId: txn.id },
-        'Terminal transaction reconciliation failed',
-      );
+      const unstarted =
+        txn.guestSessionId == null
+          ? txn.authorizedAt != null &&
+            now.getTime() - txn.authorizedAt.getTime() > TERMINAL_UNSTARTED_HOLD_MS
+          : txn.sessionId == null && (guestStatus === 'expired' || guestStatus === 'failed');
+      if (unstarted) {
+        const voided = await voidTerminalTransaction(txn.id, 'charging_not_started', ctx);
+        if (voided.transition === 'voided') out.voided++;
+        return voided.noAnswer === true;
+      }
+    } else if (txn.state === 'capture_requested' && txn.sessionId != null) {
+      const settled = await settleTerminalSession(txn.sessionId, ctx);
+      if (settled.kind === 'captured') {
+        out.settled++;
+        out.settledSessionIds.push(txn.sessionId);
+      } else if (settled.kind === 'failed') out.settledSessionIds.push(txn.sessionId);
+      return settled.kind === 'pending' && settled.noAnswer === true;
+    } else if (txn.state === 'void_requested') {
+      const voided = await voidTerminalTransaction(txn.id, txn.failureReason ?? 'void_retry', ctx);
+      if (voided.transition === 'voided') out.voided++;
+      return voided.noAnswer === true;
     }
+  } catch (err: unknown) {
+    out.errors++;
+    ctx.logger.warn(
+      { err, terminalTransactionId: txn.id },
+      'Terminal transaction reconciliation failed',
+    );
   }
-  return out;
+  return false;
 }
 
 /** True when an authorized hold exists on a terminal transaction with a provider reference (the operator void button). */

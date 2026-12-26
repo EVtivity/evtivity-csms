@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
@@ -96,10 +96,7 @@ vi.mock('@evtivity/database', async () => ({
   ...(await vi.importActual<Record<string, unknown>>(
     '../../../../database/src/lib/session-pricing.js',
   )),
-  // The real register energy rule (session-energy), on the mocked client.
-  ...(await vi.importActual<Record<string, unknown>>(
-    '../../../../database/src/lib/session-energy.js',
-  )),
+  ...(await import('../helpers/session-measurement-fake.js')).sessionMeasurementFake(),
   ...(await vi.importActual<Record<string, unknown>>(
     '../../../../database/src/lib/tariff-resolution.js',
   )),
@@ -126,7 +123,7 @@ vi.mock('../../server/notification-dispatcher.js', () => ({
 vi.mock('../../lib/payments.js', () => ({
   paymentRegistry: {},
   paymentContext: () => ({ registry: {}, logger: {} }),
-  activePaymentProvider: () => Promise.resolve({ id: 'stripe' }),
+  driverPayment: () => Promise.resolve({ kind: 'ready' }),
 }));
 
 // The gate fails the way an undecryptable payment key makes it fail.

@@ -1,8 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { createHash } from 'node:crypto';
-import { and, asc, desc, eq, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, ne, or, sql } from 'drizzle-orm';
 import {
   db,
   driverAuditLog,
@@ -11,6 +11,8 @@ import {
   drivers,
   getCompanyCountry,
   getCompanyCurrency,
+  reservations,
+  resolveReservationFeeTerms,
   writeAudit,
 } from '@evtivity/database';
 import type { PaymentAuditContext, PaymentContext } from './context.js';
@@ -498,10 +500,15 @@ export async function submitDriverMethodSetup(
         customerId: target.customerId,
         payload: input.payload,
         ...(input.browser != null ? { browser: input.browser } : {}),
-        idempotencyKey: `method_setup_${digest(`${input.driverId}:${input.attemptId}`)}`,
+        idempotencyKey: setupKey(input),
       }),
     ctx,
   );
+}
+
+/** The key of one opened card form, and the reference Adyen knows its payment by. */
+function setupKey(input: { driverId: string; attemptId: string }): string {
+  return `method_setup_${digest(`${input.driverId}:${input.attemptId}`)}`;
 }
 
 /**
@@ -522,6 +529,7 @@ export async function continueDriverMethodSetup(
     () =>
       target.provider.continueMethodSetup({
         customerId: target.customerId,
+        merchantReference: setupKey(input),
         details: input.details,
         idempotencyKey: `method_setup_details_${digest(
           `${input.driverId}:${input.attemptId}:${JSON.stringify(input.details ?? null)}`,
@@ -572,18 +580,72 @@ export async function listDriverMethods(
   return rows;
 }
 
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/** Why a driver cannot remove a saved method now, null when nothing needs it. */
+async function removalBlockedBy(
+  tx: Tx,
+  method: DriverPaymentMethod,
+): Promise<'in_use' | 'needed_for_reservation' | null> {
+  const inUse = await tx.execute<{ count: number }>(sql`
+    SELECT COUNT(*)::int AS count
+    FROM payment_records pr
+    JOIN charging_sessions cs ON cs.id = pr.session_id
+    WHERE pr.driver_id = ${method.driverId}
+      AND pr.provider = ${method.provider}
+      AND pr.provider_payment_method_id = ${method.providerPaymentMethodId}
+      AND pr.status IN ('pending', 'pre_authorized')
+      AND cs.status = 'active'`);
+  if ((inUse[0]?.count ?? 0) > 0) return 'in_use';
+  const [other] = await tx
+    .select({ id: driverPaymentMethods.id })
+    .from(driverPaymentMethods)
+    .where(
+      and(
+        eq(driverPaymentMethods.driverId, method.driverId),
+        ne(driverPaymentMethods.id, method.id),
+      ),
+    )
+    .limit(1);
+  if (other != null) return null;
+  // Open, or missed with its fee not charged yet.
+  const open = await tx
+    .select()
+    .from(reservations)
+    .where(
+      and(
+        eq(reservations.driverId, method.driverId),
+        or(
+          inArray(reservations.status, ['scheduled', 'active', 'in_use']),
+          eq(reservations.noShowFeeState, 'due'),
+        ),
+      ),
+    );
+  for (const reservation of open) {
+    const terms = await resolveReservationFeeTerms(reservation);
+    if (terms.cancellationFeeCents > 0 || Number(terms.feePerMinute ?? 0) > 0) {
+      return 'needed_for_reservation';
+    }
+  }
+  return null;
+}
+
 export type RemoveMethodOutcome =
   | { status: 'removed' }
   | { status: 'not_found' }
   /** The method holds an open payment of an active session. */
-  | { status: 'in_use' };
+  | { status: 'in_use' }
+  /** The only method of a driver with an open reservation that can cost a fee. */
+  | { status: 'needed_for_reservation' };
 
 /**
  * Removes a saved method: detached from its provider (best effort, logged),
  * deleted, and when it was the default the oldest remaining method becomes
  * the default so the next charge still finds one. With `blockWhenInUse` a
  * method holding an open payment of an active session is kept (deleting it
- * would strand the hold).
+ * would strand the hold), and so is the last method of a driver whose open
+ * reservation can cost a fee. Both are decided under the lock of the method,
+ * which a booking takes too (`createReservation`), before anything is detached.
  */
 export async function removeDriverMethod(
   input: { driverId: string; methodRowId: number; blockWhenInUse: boolean },
@@ -600,38 +662,19 @@ export async function removeDriverMethod(
     );
   if (method == null) return { status: 'not_found' };
 
-  if (input.blockWhenInUse) {
-    const inUse = await db.execute<{ count: number }>(sql`
-      SELECT COUNT(*)::int AS count
-      FROM payment_records pr
-      JOIN charging_sessions cs ON cs.id = pr.session_id
-      WHERE pr.driver_id = ${input.driverId}
-        AND pr.provider = ${method.provider}
-        AND pr.provider_payment_method_id = ${method.providerPaymentMethodId}
-        AND pr.status IN ('pending', 'pre_authorized')
-        AND cs.status = 'active'
-    `);
-    if ((inUse[0]?.count ?? 0) > 0) return { status: 'in_use' };
-  }
-
-  try {
-    const provider = await pinnedProvider(ctx.registry, method.provider);
-    await provider.detachMethod({
-      customerId: method.providerCustomerId,
-      methodId: method.providerPaymentMethodId,
-    });
-  } catch (err) {
-    // An unconfigured provider or an already detached method is expected;
-    // the provider-side method is left for manual cleanup (P9 fail open).
-    ctx.logger.warn(
-      { err, paymentMethodId: method.providerPaymentMethodId },
-      'Failed to detach the payment method at the provider; deleting the local row anyway',
-    );
-  }
-
-  // Delete and promotion in one transaction, so two concurrent removals
+  // Checks, delete and promotion in one transaction, so two concurrent removals
   // never leave the driver without a default.
   const outcome = await db.transaction(async (tx) => {
+    if (input.blockWhenInUse) {
+      await tx
+        .select({ id: driverPaymentMethods.id })
+        .from(driverPaymentMethods)
+        .where(eq(driverPaymentMethods.driverId, input.driverId))
+        .orderBy(asc(driverPaymentMethods.id))
+        .for('update');
+      const blocked = await removalBlockedBy(tx, method);
+      if (blocked != null) return { blocked, deleted: false, promotedId: null };
+    }
     const deleted = await tx
       .delete(driverPaymentMethods)
       .where(eq(driverPaymentMethods.id, method.id))
@@ -652,6 +695,22 @@ export async function removeDriverMethod(
       .where(eq(driverPaymentMethods.id, next.id));
     return { deleted: true, promotedId: next.id };
   });
+  if ('blocked' in outcome) return { status: outcome.blocked };
+  try {
+    const provider = await pinnedProvider(ctx.registry, method.provider);
+    await provider.detachMethod({
+      customerId: method.providerCustomerId,
+      methodId: method.providerPaymentMethodId,
+    });
+  } catch (err) {
+    // An unconfigured provider or an already detached method is expected;
+    // the provider-side method is left for manual cleanup (P9 fail open).
+    ctx.logger.warn(
+      { err, paymentMethodId: method.providerPaymentMethodId },
+      'Failed to detach the payment method at the provider; deleting the local row anyway',
+    );
+  }
+
   // A concurrent removal of the same method deleted it: that call audits it.
   if (outcome.deleted) {
     await auditMethod(ctx, input.driverId, 'payment_method_removed', {

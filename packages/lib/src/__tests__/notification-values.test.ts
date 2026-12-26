@@ -1,8 +1,9 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it } from 'vitest';
 import {
+  ActorValue,
   formatLocalizedVariables,
   notificationMoney,
   notificationTaxRate,
@@ -56,5 +57,13 @@ describe('notification values', () => {
       'es',
     );
     expect(render(vars)).toBe('Paid 12,50\u00a0€');
+  });
+
+  it('names who changed something in the recipient language', () => {
+    const by = (language: string) =>
+      formatLocalizedVariables({ addedBy: new ActorValue('driver') }, language)['addedBy'];
+    expect(['en', 'de', 'es', 'zh', 'zh-TW'].map(by)).toEqual(['you', 'dir', 'usted', '您', '您']);
+    expect(new ActorValue('operator').format('de-DE')).toBe('dem Betreiber');
+    expect(new ActorValue('system').format('fr')).toBe('the system');
   });
 });

@@ -1,17 +1,9 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { sql } from 'drizzle-orm';
-import {
-  pgTable,
-  text,
-  varchar,
-  timestamp,
-  index,
-  integer,
-  jsonb,
-  check,
-} from 'drizzle-orm/pg-core';
+import { pgTable, text, varchar, timestamp, index, integer, check } from 'drizzle-orm/pg-core';
+import { jsonb } from './jsonb.js';
 import { users, refreshTokens } from './identity.js';
 import { createId } from '../lib/id.js';
 

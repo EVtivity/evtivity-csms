@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { hologramFactory } from './hologram/adapter.js';
@@ -6,8 +6,8 @@ import { oneNceFactory } from './1nce/adapter.js';
 import type { SimProvider, SimProviderId, SimProviderSettings } from './types.js';
 
 /**
- * The order in which a station's ICCID is looked up (owner decision 2026-10-29:
- * Hologram first, then 1NCE; no ICCID prefix routing). A later provider is added here.
+ * The order in which a station's ICCID is looked up (Hologram first, then 1NCE; no ICCID prefix
+ * routing). A later provider is added here.
  */
 export const SIM_PROVIDER_ORDER: readonly SimProviderId[] = ['hologram', '1nce'];
 

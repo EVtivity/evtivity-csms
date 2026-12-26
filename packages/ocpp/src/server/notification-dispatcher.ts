@@ -1,10 +1,10 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import postgres from 'postgres';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CACHE_INVALIDATE_CHANNEL, createLogger } from '@evtivity/lib';
+import { CACHE_INVALIDATE_CHANNEL, createLogger, maskTokenNumbers } from '@evtivity/lib';
 import type {
   DomainEvent,
   DriverNotificationOptions,
@@ -247,11 +247,14 @@ export async function dispatchOcppNotification(
       getSystemTimezoneCached(sql),
     ]);
 
+    // The aggregate of an Authorize is the RFID card number, of a transaction event the
+    // transaction: the station is in the payload.
+    const payloadStationId = event.payload['stationId'];
     const variables: Record<string, unknown> = {
       ...company,
       ...event.payload,
       eventType: event.eventType,
-      stationId: event.aggregateId,
+      stationId: typeof payloadStationId === 'string' ? payloadStationId : event.aggregateId,
       occurredAt: event.occurredAt?.toISOString(),
       isFaulted: event.payload['connectorStatus'] === 'Faulted',
     };
@@ -269,7 +272,9 @@ export async function dispatchOcppNotification(
         let recording = false;
         try {
           const language = settingLanguage !== '' ? settingLanguage : recipient.language;
-          const formattedVariables = formatDateVariables(variables, systemTimezone, language);
+          const eventVariables = formatDateVariables(variables, systemTimezone, language);
+          // What a person reads never shows a token number; the data of a webhook keeps it.
+          const formattedVariables = maskTokenNumbers(eventVariables);
           let channel = settingChannel;
 
           if (channel === 'email' && notificationSettings.smtp == null) {
@@ -324,7 +329,7 @@ export async function dispatchOcppNotification(
                 recipient.address,
                 rendered.subject,
                 rendered.body,
-                formattedVariables,
+                eventVariables,
                 allowedPrivateHosts,
                 notificationSettings.webhookSigningSecret ?? null,
               );

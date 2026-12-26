@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { readCappedBody, ResponseTooLargeError } from './read-capped-body.js';
@@ -12,6 +12,8 @@ export interface RecaptchaResult {
   success: boolean;
   score: number;
   action?: string;
+  /** The host of the page the token was made on. */
+  hostname?: string;
   errorCodes?: string[];
 }
 
@@ -80,6 +82,7 @@ export async function verifyRecaptcha(
     success: data.success && score >= threshold && matches,
     score,
     ...(data.action != null ? { action: data.action } : {}),
+    ...(data.hostname != null ? { hostname: data.hostname } : {}),
     ...(data['error-codes'] != null ? { errorCodes: data['error-codes'] } : {}),
   };
 }

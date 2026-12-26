@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it } from 'vitest';
@@ -19,7 +19,7 @@ describe('operational settings', () => {
     ]) {
       expect(isOperationalSettingKey(key), key).toBe(true);
     }
-    expect(isOperationalSettingKey('ocpp.connectionTimeout')).toBe(false);
+    expect(isOperationalSettingKey('ocpp.heartbeatInterval')).toBe(false);
     expect(isOperationalSettingKey('constructor')).toBe(false);
   });
 

@@ -1,7 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
+import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Key, AlertTriangle } from 'lucide-react';
@@ -32,7 +33,7 @@ import {
 } from '@/components/ui/table';
 import { api } from '@/lib/api';
 import { API_BASE_URL } from '@/lib/config';
-import { useAuth } from '@/lib/auth';
+import { useAuth, useIsFleetUser } from '@/lib/auth';
 import { useToast } from '@/components/ui/toast';
 import { hasPermission } from '@evtivity/lib/permissions';
 import { PermissionEditor } from '@/components/PermissionEditor';
@@ -89,8 +90,17 @@ const EXPIRY_OPTIONS = [
   { value: 'custom', labelKey: 'settings.apiKeyCustomDays' },
 ] as const;
 
+const DEFAULT_EXPIRY = '90';
+
 /** The API refuses a key name longer than this. */
 const API_KEY_NAME_MAX = 255;
+
+/** The rights of a key in one word: every right of its user, reads only, or how many. */
+function rightsLabel(permissions: string[] | null, t: TFunction): string {
+  if (permissions == null) return t('settings.apiKeyAllRights');
+  if (permissions.every((p) => !p.endsWith(':write'))) return t('users.readOnlyRights');
+  return t('settings.apiKeyRightsCount', { count: permissions.length });
+}
 
 export function ApiKeysSettings(): React.JSX.Element {
   const timezone = useUserTimezone();
@@ -101,7 +111,7 @@ export function ApiKeysSettings(): React.JSX.Element {
 
   const [createOpen, setCreateOpen] = useState(false);
   const [name, setName] = useState('');
-  const [expiryOption, setExpiryOption] = useState('0');
+  const [expiryOption, setExpiryOption] = useState(DEFAULT_EXPIRY);
   const [customDays, setCustomDays] = useState('');
   const [createSubmitted, setCreateSubmitted] = useState(false);
 
@@ -155,7 +165,7 @@ export function ApiKeysSettings(): React.JSX.Element {
       void queryClient.invalidateQueries({ queryKey: ['api-keys'] });
       setCreateOpen(false);
       setName('');
-      setExpiryOption('0');
+      setExpiryOption(DEFAULT_EXPIRY);
       setCustomDays('');
       setCreatedToken(data.rawToken);
       setTokenDialogOpen(true);
@@ -163,6 +173,7 @@ export function ApiKeysSettings(): React.JSX.Element {
   });
 
   const revokeMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: (id: string) => api.delete<{ success: boolean }>(`/v1/api-keys/${id}`),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['api-keys'] });
@@ -270,16 +281,20 @@ export function ApiKeysSettings(): React.JSX.Element {
     return new Date(expiresAt) < new Date();
   }
 
+  const isFleetUser = useIsFleetUser();
   const apiUrl = API_BASE_URL || window.location.origin;
+
+  // A fleet user has no station permission: its example reads its own fleets.
+  const examplePath = isFleetUser ? '/v1/fleets' : '/v1/stations';
 
   function getCodeExample(tab: CodeTab): string {
     switch (tab) {
       case 'cURL':
-        return `curl -X GET "${apiUrl}/v1/stations" \\
+        return `curl -X GET "${apiUrl}${examplePath}" \\
   -H "Authorization: Bearer YOUR_API_KEY" \\
   -H "Content-Type: application/json"`;
       case 'JavaScript':
-        return `const response = await fetch("${apiUrl}/v1/stations", {
+        return `const response = await fetch("${apiUrl}${examplePath}", {
   headers: {
     "Authorization": "Bearer YOUR_API_KEY",
     "Content-Type": "application/json",
@@ -292,7 +307,7 @@ console.log(data);`;
         return `import requests
 
 response = requests.get(
-    "${apiUrl}/v1/stations",
+    "${apiUrl}${examplePath}",
     headers={
         "Authorization": "Bearer YOUR_API_KEY",
         "Content-Type": "application/json",
@@ -329,6 +344,7 @@ print(data)`;
                   <TableRow>
                     <TableHead>{t('settings.apiKeyNameColumn')}</TableHead>
                     <TableHead>{t('settings.apiKeyKeyColumn')}</TableHead>
+                    <TableHead>{t('settings.apiKeyPermissions')}</TableHead>
                     <TableHead>{t('settings.apiKeyCreatedColumn')}</TableHead>
                     <TableHead>{t('settings.apiKeyLastUsedColumn')}</TableHead>
                     <TableHead>{t('settings.apiKeyExpiresColumn')}</TableHead>
@@ -340,8 +356,9 @@ print(data)`;
                     <TableRow key={key.id}>
                       <TableCell className="font-medium">{key.name}</TableCell>
                       <TableCell className="text-muted-foreground">
-                        {key.tokenSuffix != null ? `...${key.tokenSuffix}` : 'n/a'}
+                        {key.tokenSuffix != null ? `...${key.tokenSuffix}` : '-'}
                       </TableCell>
+                      <TableCell>{rightsLabel(key.permissions, t)}</TableCell>
                       <TableCell>{formatDate(key.createdAt, timezone)}</TableCell>
                       <TableCell>
                         {key.lastUsedAt != null
@@ -469,6 +486,7 @@ print(data)`;
                     onChange={setSelectedKeyPerms}
                     columns={1}
                     maxHeight="14rem"
+                    presets={userPermissions}
                   />
                 </FormField>
               )}

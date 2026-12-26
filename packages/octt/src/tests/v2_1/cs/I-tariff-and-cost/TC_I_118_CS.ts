@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { CsTestCase, StepResult } from '../../../../cs-types.js';
@@ -70,6 +70,10 @@ export const TC_I_118_CS: CsTestCase = {
       expected: 'status Accepted',
       actual: `status: ${String((setRes as Record<string, unknown>).status)}`,
     });
+
+    // A running cost message every 10 seconds
+    ctx.station.setConfigValue('TariffCostCtrlr.Enabled#RunningCost', 'true');
+    ctx.station.setConfigValue('TariffCostCtrlr.Interval#Cost', '10');
 
     // Start a charging session to trigger local cost calculation
     await ctx.station.plugIn(1);
@@ -152,6 +156,10 @@ export const TC_I_119_CS: CsTestCase = {
       expected: 'status Accepted',
       actual: `status: ${String((setRes as Record<string, unknown>).status)}`,
     });
+
+    // A running cost message every 10 seconds
+    ctx.station.setConfigValue('TariffCostCtrlr.Enabled#RunningCost', 'true');
+    ctx.station.setConfigValue('TariffCostCtrlr.Interval#Cost', '10');
 
     // Start a charging session to trigger local cost calculation
     await ctx.station.plugIn(1);

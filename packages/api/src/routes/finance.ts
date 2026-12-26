@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Finance figures for the Dashboard (GitHub discussion 80): session revenue, invoiced, received, outstanding
@@ -9,6 +9,10 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { getCompanyCurrency, getSystemTimezone } from '@evtivity/database';
+import {
+  PAYMENT_ATTENTION_DESCRIPTION,
+  PAYMENT_ATTENTION_REASONS,
+} from '@evtivity/services/payment-attention';
 import {
   AGE_BUCKETS,
   REFUND_SOURCES,
@@ -24,6 +28,7 @@ import {
 import type { FinanceRange } from '@evtivity/services/finance-summary.service';
 import { financeSessionRevenue } from '@evtivity/services/finance-session-revenue.service';
 import {
+  FINANCE_PAYMENT_METHODS,
   FINANCE_PAYMENT_SOURCES,
   FINANCE_PAYMENT_STATUSES,
   listFinancePayments,
@@ -42,7 +47,6 @@ import {
   parseCalendarDate,
 } from '../lib/date-range.js';
 import { DASHBOARD_RATE_LIMIT } from '../lib/dashboard-rate-limit.js';
-import { paymentRecordsOfOperatorStations } from '../lib/payment-site-scope.js';
 import { financePaymentListSort } from '../lib/sorts/finance-payment-list-sort.js';
 
 const NOT_FOUND = { error: 'Not found', code: 'NOT_FOUND' } as const;
@@ -85,9 +89,11 @@ const paymentsQuery = pageQuery.extend({
       'ledger: received payments; provider: payment records of sessions, reservation fees and guest checkout; refund: provider and recorded refunds',
     ),
   method: z
-    .enum(RECEIVED_PAYMENT_METHODS)
+    .enum(FINANCE_PAYMENT_METHODS)
     .optional()
-    .describe('Only rows of this method; payment records and their refunds count as provider'),
+    .describe(
+      'Only rows of this method; payment records and their refunds count as provider, or prepaid when debited from a prepaid RFID card',
+    ),
   status: z
     .enum(FINANCE_PAYMENT_STATUSES)
     .optional()
@@ -109,6 +115,18 @@ const paymentsQuery = pageQuery.extend({
     .enum(['true', 'false'])
     .optional()
     .describe('true lists only received payments that are not reversed and hold money to assign'),
+  hideInvoiceAssignments: z
+    .enum(['true', 'false'])
+    .optional()
+    .describe(
+      'true leaves out the ledger rows of provider payments assigned to an invoice: the same money is in the list as its payment record',
+    ),
+  needsAttention: z
+    .enum(['true', 'false'])
+    .optional()
+    .describe(
+      'true lists only the payment records an operator has to act on (attentionReason set)',
+    ),
   ...financePaymentListSort.query,
 });
 
@@ -138,6 +156,18 @@ const sessionRevenueResponse = z
       .int()
       .describe('Billed sessions without an electricity cost, left out of the profit'),
     costMissingRevenueCents: cents('Revenue of those sessions, tax included'),
+    uncollectedCents: cents(
+      'Cost of the sessions nobody can be billed for (no driver, no fleet account, no guest payment and no payment), tax included; not part of the revenue',
+    ),
+    uncollectedSessionCount: z.number().int().describe('Number of those sessions'),
+    owedCents: cents(
+      'Part of the revenue drivers still owe (a declined or short credit card payment of a session started in the period), tax included',
+    ),
+    owedSessionCount: z.number().int().describe('Number of the sessions still owed'),
+    waitingCents: cents(
+      'Part of the revenue the payment provider has not answered for (a capture or a top-up whose answer is missing, of a session started in the period), tax included; not in owedCents',
+    ),
+    waitingSessionCount: z.number().int().describe('Number of the sessions of waitingCents'),
   })
   .loose();
 
@@ -167,12 +197,22 @@ const summaryResponse = z
       .describe('Credit notes issued in the range'),
     received: z
       .object({
-        totalCents: cents('Allocated plus unallocated plus held, each payment counted once'),
-        allocatedCents: cents('Active allocations to invoices'),
+        totalCents: cents(
+          'Payments that arrived in the period less the recorded refunds made in the period; may be negative',
+        ),
+        arrivedCents: cents('Payments that arrived in the period'),
+        refundedCents: cents('Recorded refunds made in the period'),
+        allocatedCents: cents(
+          'Active allocations to invoices of the payments that arrived in the period',
+        ),
         unallocatedCents: cents('Credit of recorded payments not yet allocated or refunded'),
         heldCents: cents(
           'Card money a credit note released from a paid invoice, held for the re-bill of its sessions; never assignable',
         ),
+        otherCurrencyCount: z
+          .number()
+          .int()
+          .describe('Payments of the range in another currency, in none of these amounts'),
       })
       .loose()
       .describe('Money received in the range by payment date, reversed payments left out'),
@@ -207,11 +247,21 @@ const summaryResponse = z
         providerCents: cents('Succeeded provider refunds of card payments'),
         providerCount: z.number().int().describe('Their count'),
         recordedCents: cents('Refunds recorded on received payments'),
-        recordedCount: z.number().int().describe('Received payments with a recorded refund'),
+        recordedCount: z.number().int().describe('Recorded refunds, each counted once'),
       })
       .loose()
       .nullable()
       .describe('Refunds made in the range; null without payments:read'),
+    notInvoiced: z
+      .object({
+        cents: cents('Cost of the sessions, tax included, before a fleet discount'),
+        count: z.number().int().describe('Number of the sessions'),
+      })
+      .loose()
+      .nullable()
+      .describe(
+        'Ended sessions billed on account to a fleet that no invoice holds yet, now; null without payments:read',
+      ),
   })
   .loose();
 
@@ -260,6 +310,19 @@ const ageResponse = z
       .describe('Every bucket in order'),
     totalCents: cents('Outstanding amount of every bucket'),
     totalCount: z.number().int().describe('Open invoices of every bucket'),
+    customers: z
+      .array(
+        z
+          .object({
+            driverId: z.string().nullable().describe('The driver, null for a fleet'),
+            fleetId: z.string().nullable().describe('The fleet, null for a driver'),
+            name: z.string().nullable().describe('Recipient name of the invoices'),
+            cents: cents('What the customer still owes on all open invoices'),
+            count: z.number().int().describe('Open invoices'),
+          })
+          .loose(),
+      )
+      .describe('The five customers who owe the most, highest first'),
   })
   .loose();
 
@@ -284,12 +347,17 @@ const paymentsToAssignResponse = z
     data: z.array(paymentToAssignItem),
     total: z.number().int().describe('Payments with money to assign'),
     totalUnassignedCents: cents('Unallocated money of every such payment'),
+    otherCurrencyCount: z
+      .number()
+      .int()
+      .describe('Payments with money to assign in another currency, not listed here'),
   })
   .loose();
 
-const refundItem = z
+/** A refund row, also of the refunds of one invoice (`received-payments.ts`). */
+export const refundItem = z
   .object({
-    id: z.string().describe('provider:<payment record>:<refund id> or recorded:<received payment>'),
+    id: z.string().describe('provider:<payment record>:<refund id> or recorded:<recorded refund>'),
     source: z.enum(REFUND_SOURCES).describe('Provider refund or refund recorded on the ledger'),
     refundedAt: z.coerce
       .date()
@@ -321,7 +389,7 @@ const financePaymentItem = z
     amountCents: cents('Amount, positive; a refund row is money paid back'),
     currency: z.string().describe('ISO 4217 currency of the row'),
     status: z.string().describe('Status of the row in the vocabulary of its source'),
-    method: z.string().describe('Ledger payment method; provider for payment records'),
+    method: z.string().describe('Ledger payment method; provider or prepaid for payment records'),
     reference: z.string().nullable().describe('Payment, provider payment or refund reference'),
     payerName: z.string().nullable().describe('Fleet name, else driver name'),
     payerDriverId: z.string().nullable().describe('Driver who paid'),
@@ -336,6 +404,26 @@ const financePaymentItem = z
       .int()
       .nullable()
       .describe('Ledger rows: money still to assign, in cents (0 when reversed)'),
+    owedCents: z
+      .number()
+      .int()
+      .nullable()
+      .describe(
+        'Payments of a session only: what the driver still owes after a failed or partly captured payment, in cents, 0 once its invoice is paid',
+      ),
+    waitingCents: z
+      .number()
+      .int()
+      .nullable()
+      .describe(
+        'Payments of a session only: the part of the cost the payment provider has not answered for, in cents. It may be paid already, so it is not in owedCents',
+      ),
+    attentionReason: z
+      .enum(PAYMENT_ATTENTION_REASONS)
+      .nullable()
+      .describe(
+        `Payment records only: why an operator has to act. ${PAYMENT_ATTENTION_DESCRIPTION}`,
+      ),
     provider: z.string().nullable().describe('Payment provider of a payment record or refund'),
     paymentSource: z.string().nullable().describe('How a payment record was paid'),
     receivedPaymentId: z.string().nullable().describe('Received payment of the row'),
@@ -521,7 +609,7 @@ export function financeRoutes(app: FastifyInstance): void {
         summary: 'Received payments with money to assign',
         operationId: 'listFinancePaymentsToAssign',
         description:
-          'Received payments that are not reversed and hold unallocated money (amount less the recorded refund and the active allocations), newest first, with the total unassigned amount. Company currency only. A user restricted to some sites gets 404 NOT_FOUND.',
+          'Received payments that are not reversed and hold unallocated money (amount less the recorded refunds and the active allocations), newest first, with the total unassigned amount. Company currency only. A user restricted to some sites gets 404 NOT_FOUND.',
         security: [{ bearerAuth: [] }],
         querystring: zodSchema(pageQuery),
         response: { 200: itemResponse(paymentsToAssignResponse), 404: notFound },
@@ -544,7 +632,7 @@ export function financeRoutes(app: FastifyInstance): void {
         summary: 'Refund history',
         operationId: 'listFinanceRefunds',
         description:
-          'Every refund, newest first: provider refunds of card payments (one row per refund, any state) and refunds of unallocated money recorded on received payments (one row per payment, reversed payments left out). Each row keeps its own currency and links its payment record, session, reservation, received payment or invoice. A user restricted to some sites gets 404 NOT_FOUND.',
+          'Every refund, newest first: provider refunds of card payments (one row per refund, any state) and refunds of unallocated money recorded on received payments (one row per refund, reversed payments left out). Each row keeps its own currency and links its payment record, session, reservation, received payment or invoice. A user restricted to some sites gets 404 NOT_FOUND.',
         security: [{ bearerAuth: [] }],
         querystring: zodSchema(refundsQuery),
         response: { 200: paginatedResponse(refundItem), 400: badRange, 404: notFound },
@@ -569,7 +657,7 @@ export function financeRoutes(app: FastifyInstance): void {
         summary: 'Every payment in one list',
         operationId: 'listFinancePayments',
         description:
-          'The Payments page list, newest first: received payments of the ledger, payment records of sessions, reservation fees and guest checkout (conformance stations left out), and refunds (the refund history rows). Each row keeps its own currency; no totals. Recording and allocating apply to ledger rows only. A user restricted to some sites gets 404 NOT_FOUND.',
+          'The Payments page list, newest first: received payments of the ledger, payment records of sessions, reservation fees and guest checkout (conformance stations left out), and refunds (the refund history rows). Each row keeps its own currency; no totals. A failed payment of a session shows the cost still owed, not the amount once held. Recording and allocating apply to ledger rows only. A user restricted to some sites gets 404 NOT_FOUND.',
         security: [{ bearerAuth: [] }],
         querystring: zodSchema(paymentsQuery),
         response: { 200: paginatedResponse(financePaymentItem), 400: badRange, 404: notFound },
@@ -590,10 +678,11 @@ export function financeRoutes(app: FastifyInstance): void {
         to,
         searchPattern: term === '' ? undefined : `%${escapeLikePattern(term)}%`,
         unassigned: query.unassigned === 'true',
+        needsAttention: query.needsAttention === 'true',
+        hideInvoiceAssignments: query.hideInvoiceAssignments === 'true',
         page: query.page,
         limit: query.limit,
         orderBy: financePaymentListSort.orderBy(query),
-        providerScope: paymentRecordsOfOperatorStations(),
       });
     },
   );

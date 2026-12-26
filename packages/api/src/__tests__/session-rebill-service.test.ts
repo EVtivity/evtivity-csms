@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -20,6 +20,7 @@ const m = vi.hoisted(() => {
     claimSessionRebill: vi.fn(),
     releaseSessionRebill: vi.fn(),
     priceRebill: vi.fn(),
+    previewRebill: vi.fn(),
     completeRebilledSession: vi.fn(),
     writeAudit: vi.fn(),
     chargeSessionRebill: vi.fn(),
@@ -37,6 +38,7 @@ vi.mock('@evtivity/database', () => ({
   claimSessionRebill: m.claimSessionRebill,
   releaseSessionRebill: m.releaseSessionRebill,
   priceRebill: m.priceRebill,
+  previewRebill: m.previewRebill,
   completeRebilledSession: m.completeRebilledSession,
   writeAudit: m.writeAudit,
   sessionAuditLog: { __table: 'session_audit_log' },
@@ -194,7 +196,8 @@ describe('rebillSession', () => {
         action: 'rebilled',
         actor: 'operator',
         actorUserId: 'usr_1',
-        after: expect.objectContaining({ status: 'completed', result: 'charged' }) as unknown,
+        after: expect.objectContaining({ status: 'completed' }) as unknown,
+        facts: expect.objectContaining({ result: 'charged' }) as unknown,
       }),
       undefined,
       log,
@@ -274,7 +277,7 @@ describe('rebillSession', () => {
     );
     expect(m.writeAudit.mock.calls[0]?.[1]).toMatchObject({
       action: 'rebilled',
-      after: expect.objectContaining({ result: 'roaming' }),
+      facts: expect.objectContaining({ result: 'roaming' }),
     });
     // The partner gets the completed Session; the OCPI server then issues its CDR.
     expect(m.publish).toHaveBeenCalledWith(
@@ -616,9 +619,15 @@ describe('getSessionRebillState', () => {
         metadata: { rebill: { requestedAt: new Date().toISOString() } },
       },
     );
-    expect(await getSessionRebillState('ses_1')).toEqual({
+    const preview = { amountCents: 720, passesLimit: true };
+    m.previewRebill.mockResolvedValue(preview);
+    expect(await getSessionRebillState('ses_1', { withPreview: true })).toEqual({
       rebillable: true,
       blockedReason: null,
+      preview,
+    });
+    expect(await getSessionRebillState('ses_1', { withPreview: false })).toMatchObject({
+      preview: null,
     });
   });
 
@@ -629,14 +638,17 @@ describe('getSessionRebillState', () => {
     [{ is_roaming: true, energy_delivered_wh: '0' }, null, 'no_energy'],
   ])('reports why the session cannot be re-billed (%j %j)', async (session, record, reason) => {
     useSession(session, record);
-    expect(await getSessionRebillState('ses_1')).toEqual({
+    m.previewRebill.mockClear();
+    expect(await getSessionRebillState('ses_1', { withPreview: true })).toEqual({
       rebillable: false,
       blockedReason: reason,
+      preview: null,
     });
+    expect(m.previewRebill).not.toHaveBeenCalled();
   });
 
   it('returns null for an unknown session', async () => {
     m.answers.session = [];
-    expect(await getSessionRebillState('ses_x')).toBeNull();
+    expect(await getSessionRebillState('ses_x', { withPreview: true })).toBeNull();
   });
 });

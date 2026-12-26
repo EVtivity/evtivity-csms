@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -37,7 +37,10 @@ vi.mock('@evtivity/database', () => ({
   isFleetChargingEnabled: h.fleetCharging,
   markSitePlanStale: h.markStale,
 }));
-vi.mock('@evtivity/lib', () => ({ dispatchSystemNotification: h.dispatch }));
+vi.mock('@evtivity/lib', () => ({
+  dispatchSystemNotification: h.dispatch,
+  FINANCE_ROLE_NAME: 'Finance Manager',
+}));
 vi.mock('@evtivity/lib/pubsub-instance', () => ({ getPubSub: () => ({ publish: h.publish }) }));
 vi.mock('../template-dirs.js', () => ({ ALL_TEMPLATES_DIRS: ['/t'] }));
 
@@ -71,6 +74,7 @@ function row(overrides: Record<string, unknown> = {}): Record<string, unknown> {
     outcome: null,
     site_id: 'sit_depot',
     site_name: 'North Depot',
+    site_timezone: 'Asia/Bangkok',
     license_plate: 'BUS-12',
     make: 'Volvo',
     model: '7900',
@@ -117,6 +121,8 @@ describe('notifyDepartureAtRisk', () => {
     expect(await notifyDepartureAtRisk(['vdp_1'], deps)).toBe(1);
     expect(h.queries[1]).toContain("p.permission IN ('fleets:read', 'fleets:write')");
     expect(h.queries[1]).toContain('u.has_all_site_access');
+    // A Finance Manager reads fleets for invoices and runs no depot.
+    expect(h.queries[1]).toContain('r.id = u.role_id');
     expect(h.dispatch).toHaveBeenCalledWith(
       expect.anything(),
       'fleet.DepartureAtRisk',
@@ -125,6 +131,7 @@ describe('notifyDepartureAtRisk', () => {
         vehicleName: 'Volvo 7900',
         licensePlate: 'BUS-12',
         siteName: 'North Depot',
+        siteTimezone: 'Asia/Bangkok',
         departureAt: '2026-11-01T05:30:00.000Z',
         cannotMeet: false,
         shortfallKwh: '32.4',
@@ -168,6 +175,12 @@ describe('notifyDepartureAtRisk', () => {
     expect(Object.keys(vars).some((k) => k.startsWith('reason'))).toBe(false);
   });
 
+  it('never says 0.0 kWh short', async () => {
+    h.rows.push([row({ shortfall_kwh: '0.04' })]);
+    await notifyDepartureAtRisk(['vdp_1'], deps);
+    expect((h.dispatch.mock.calls[0]?.[3] as Record<string, unknown>)['shortfallKwh']).toBe('');
+  });
+
   it('logs a failed dispatch and never throws', async () => {
     h.rows.push([row()]);
     h.dispatch.mockRejectedValueOnce(new Error('smtp'));
@@ -207,7 +220,14 @@ describe('closePassedDepartures', () => {
       ...deps,
       pubsub: { publish: h.publish } as never,
     });
-    expect(result).toEqual({ completed: 3, met: 1, short: 1, noVehicle: 1, notified: 2 });
+    expect(result).toEqual({
+      completed: 3,
+      met: 1,
+      short: 1,
+      noVehicle: 1,
+      unknownSoc: 0,
+      notified: 2,
+    });
     expect(h.markStale).toHaveBeenCalledWith('sit_1', 'departure_completed', log, {
       departureAwareOnly: true,
     });

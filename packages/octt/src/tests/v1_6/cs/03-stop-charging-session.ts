@@ -1,6 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { waitForConnectorStatus } from '../../../cs-test-helpers.js';
 import type { CsTestCase, StepResult } from '../../../cs-types.js';
 
 export const TC_068_CS: CsTestCase = {
@@ -53,8 +54,7 @@ export const TC_068_CS: CsTestCase = {
     });
 
     // Step 5: StatusNotification Finishing
-    const sn = await ctx.server.waitForMessage('StatusNotification', 10_000);
-    const snStatus = sn['status'] as string | undefined;
+    const snStatus = await waitForConnectorStatus(ctx.server, 'Finishing');
     steps.push({
       step: 5,
       description: 'Charge Point sends StatusNotification.req with status Finishing',
@@ -133,8 +133,7 @@ export const TC_069_CS: CsTestCase = {
     });
 
     // Step 5: StatusNotification Finishing
-    const sn = await ctx.server.waitForMessage('StatusNotification', 10_000);
-    const snStatus = sn['status'] as string | undefined;
+    const snStatus = await waitForConnectorStatus(ctx.server, 'Finishing');
     steps.push({
       step: 5,
       description: 'Charge Point sends StatusNotification.req with status Finishing',
@@ -201,8 +200,7 @@ export const TC_005_1_CS: CsTestCase = {
     });
 
     // Step 3: StatusNotification Finishing
-    const sn1 = await ctx.server.waitForMessage('StatusNotification', 10_000);
-    const sn1Status = sn1['status'] as string | undefined;
+    const sn1Status = await waitForConnectorStatus(ctx.server, 'Finishing');
     steps.push({
       step: 3,
       description: 'Charge Point sends StatusNotification.req with status Finishing',
@@ -212,8 +210,7 @@ export const TC_005_1_CS: CsTestCase = {
     });
 
     // Step 5: StatusNotification Available (after full unplug)
-    const sn2 = await ctx.server.waitForMessage('StatusNotification', 10_000);
-    const sn2Status = sn2['status'] as string | undefined;
+    const sn2Status = await waitForConnectorStatus(ctx.server, 'Available');
     steps.push({
       step: 5,
       description: 'Charge Point sends StatusNotification.req with status Available',
@@ -280,8 +277,7 @@ export const TC_005_2_CS: CsTestCase = {
     });
 
     // Step 3: StatusNotification Finishing or Available
-    const sn1 = await ctx.server.waitForMessage('StatusNotification', 10_000);
-    const sn1Status = sn1['status'] as string | undefined;
+    const sn1Status = await waitForConnectorStatus(ctx.server, ['Finishing', 'Available']);
     const validStatus = sn1Status === 'Finishing' || sn1Status === 'Available';
     steps.push({
       step: 3,
@@ -353,8 +349,7 @@ export const TC_005_3_CS: CsTestCase = {
     await ctx.station.unplug(1);
 
     // Step 1: StatusNotification SuspendedEV/SuspendedEVSE
-    const sn1 = await ctx.server.waitForMessage('StatusNotification', 10_000);
-    const sn1Status = sn1['status'] as string | undefined;
+    const sn1Status = await waitForConnectorStatus(ctx.server, ['SuspendedEV', 'SuspendedEVSE']);
     const suspended = sn1Status === 'SuspendedEV' || sn1Status === 'SuspendedEVSE';
     steps.push({
       step: 1,
@@ -377,8 +372,7 @@ export const TC_005_3_CS: CsTestCase = {
     });
 
     // Step 5: StatusNotification Finishing
-    const sn2 = await ctx.server.waitForMessage('StatusNotification', 10_000);
-    const sn2Status = sn2['status'] as string | undefined;
+    const sn2Status = await waitForConnectorStatus(ctx.server, ['Finishing', 'Available']);
     const finishOk = sn2Status === 'Finishing' || sn2Status === 'Available';
     steps.push({
       step: 5,

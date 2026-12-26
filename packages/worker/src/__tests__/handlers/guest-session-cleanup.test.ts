@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi } from 'vitest';
@@ -15,6 +15,7 @@ const { mockExpireGuestSessions, mockPaymentContext, ctx } = vi.hoisted(() => {
 
 vi.mock('@evtivity/payments', () => ({
   expireGuestSessions: mockExpireGuestSessions,
+  pruneGuestStartRequests: vi.fn(() => Promise.resolve(0)),
 }));
 
 vi.mock('../../lib/payments.js', () => ({

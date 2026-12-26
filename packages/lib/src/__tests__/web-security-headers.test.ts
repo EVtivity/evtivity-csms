@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The CSMS and portal pages are served with anti-framing, content
@@ -52,6 +52,8 @@ describe.each(['csms', 'portal'])('%s security headers', (app) => {
     expect(csp).toMatch(/script-src 'self'[^;]*;/);
     expect(csp).toMatch(/connect-src 'self'[^;]*;/);
     expect(/script-src ([^;]*);/.exec(csp)?.[1]).not.toContain("'unsafe-inline'");
+    // Google Analytics runs in its own frame only (cases 899 and 1006).
+    expect(csp).not.toContain('googletagmanager');
     expect(snippet).toContain('add_header X-Frame-Options "DENY" always;');
     expect(snippet).toContain('add_header X-Content-Type-Options "nosniff" always;');
     expect(snippet).toContain(
@@ -64,7 +66,11 @@ describe.each(['csms', 'portal'])('%s security headers', (app) => {
     '%s includes the headers in every location that serves the app',
     (file) => {
       const served = locations(read(file)).filter(
-        (l) => /add_header|try_files|alias/.test(l.body) && !/proxy_pass/.test(l.body),
+        (l) =>
+          /add_header|try_files|alias/.test(l.body) &&
+          !/proxy_pass/.test(l.body) &&
+          // Has headers of its own (below).
+          l.match !== '= /analytics-frame.html',
       );
       expect(served.length).toBeGreaterThanOrEqual(3);
       for (const location of served) {
@@ -72,6 +78,33 @@ describe.each(['csms', 'portal'])('%s security headers', (app) => {
       }
     },
   );
+
+  // Google Analytics (case 899): Google's script gets an origin of its own and reaches the
+  // measurement hosts only.
+  it.each(['nginx.conf', 'nginx.dev.conf'])('%s sandboxes the analytics frame', (file) => {
+    const frame = locations(read(file)).find((l) => l.match === '= /analytics-frame.html');
+    const csp = /add_header Content-Security-Policy "([^"]+)" always;/.exec(frame?.body ?? '')?.[1];
+    expect(csp?.split('; ')).toEqual([
+      "default-src 'none'",
+      "script-src 'self' https://www.googletagmanager.com",
+      'connect-src https://*.google-analytics.com https://*.analytics.google.com',
+      'img-src https://*.google-analytics.com',
+      "base-uri 'none'",
+      "form-action 'none'",
+      'sandbox allow-scripts',
+      "frame-ancestors 'self'",
+    ]);
+    expect(frame?.body).toContain('add_header Referrer-Policy "no-referrer" always;');
+    expect(frame?.body).toContain('add_header X-Content-Type-Options "nosniff" always;');
+  });
+
+  it('serves the same analytics frame as the other app', () => {
+    for (const file of ['analytics-frame.html', 'analytics-frame.js']) {
+      expect(read(`public/${file}`)).toBe(
+        readFileSync(join(ROOT, 'packages/portal/public', file), 'utf8'),
+      );
+    }
+  });
 
   it.each(['Dockerfile', 'Dockerfile.dev'])(
     '%s installs the header template and the script that renders it',

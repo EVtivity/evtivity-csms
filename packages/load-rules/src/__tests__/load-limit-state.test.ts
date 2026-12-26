@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it } from 'vitest';
@@ -66,8 +66,8 @@ describe('limitTransition', () => {
 
   it('keeps the highest limit after a lost raise and after an unanswered cut', () => {
     expect(limitMightKw(limitTransition(sent, { type: 'timeout', commandId: 'c1' }))).toBe(11);
-    // A cut never answered counts at what the station held before (owner decision
-    // 2026-12-07, replacing the 2026-11-30 rule of no bound): it holds one of the two.
+    // A cut never answered counts at what the station held before (replacing the 2026-11-30 rule
+    // of no bound): it holds one of the two.
     const cut = limitTransition(acceptedLimit(11), { type: 'send', commandId: 'c2', kw: 5 });
     expect(limitMightKw(limitTransition(cut, { type: 'timeout', commandId: 'c2' }))).toBe(11);
     // A cut from no known limit stays unbound.
@@ -377,7 +377,7 @@ describe('EVSE counting rule: the higher of the limit and the latest reading (I1
   });
 
   it('counts a car that ignores the cut at what it held before', () => {
-    // A reading above the cut shows the car does not follow it (owner decision 2026-12-02):
+    // A reading above the cut shows the car does not follow it:
     // it counts at the 11 kW it held before, not at its 10.5 kW reading.
     const ignored = limitTransition(accepted(4, 1_000), {
       type: 'read',
@@ -531,7 +531,7 @@ describe('EVSE counting rule: the higher of the limit and the latest reading (I1
     expect(lost.state).toBe('lost');
     expect(limitMightKw(lost)).toBe(4.3);
     // A real cut of the same record that is not answered keeps the higher of the
-    // cut and what the EVSE held before (owner decision 3, 2026-12-07), never null.
+    // cut and what the EVSE held before, never null.
     const cut = limitTransition(read, { type: 'send', commandId: 'c3', kw: 3, evse: true });
     const lostCut = limitTransition(cut, { type: 'timeout', commandId: 'c3' });
     expect(limitPartKw(lostCut)).toBe(4);

@@ -1,11 +1,12 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-// Cables of a fixed length (owner rules 2026-11-02): a cable shows its real
+// Cables of a fixed length: a cable shows its real
 // length, hangs as a catenary while it clears the ground, and where it would
 // reach the ground it rests on it, the rest lying in a bow on the surface
 // under it. Pure: no three.js.
 
+import { drawnSelfClearance } from './site-layout-cable-curve';
 import { relaxCableBends } from './site-layout-cable-relax';
 import { catenaryPoints, routeLength } from './site-layout-charger-cables';
 import {
@@ -186,6 +187,8 @@ export function plugRoute(o: {
   blocked?: (p: Vec3) => boolean;
   /** The x range the cable keeps to (its stall), in the station frame. */
   bounds?: { minX: number; maxX: number };
+  /** With `lengthM`: the ground route with its bow only, never the span through the air. */
+  groundOnly?: boolean;
 }): PlugRoute {
   const r = o.radiusM;
   const start = o.from[o.from.length - 1] ?? [0, 1, 0];
@@ -282,7 +285,7 @@ export function plugRoute(o: {
   // A fixed cable first spans straight from its anchor toward the port and
   // lets the rest down onto the ground between them, bowed away from the car;
   // when that would touch the car, a tire or an obstacle, the ground route.
-  if (o.lengthM != null) {
+  if (o.lengthM != null && o.groundOnly !== true) {
     const fixed = routeLength([...o.from]) + routeLength([into, o.plug.lead, o.plug.end]);
     const chord = [into[0] - start[0], into[2] - start[2]] as const;
     const cl = Math.hypot(chord[0], chord[1]) || 1;
@@ -326,20 +329,29 @@ export function plugRoute(o: {
     );
   // A bow whose depth could not take the whole length (a short chord) is no fit.
   const full = (pts: Vec3[]): boolean => Math.abs(routeLength(pts) - length) <= 0.01 * length;
+  // A bow that folds back on itself (a short way with a long spare) is no fit either.
+  const clearSelf = (pts: Vec3[]): boolean => drawnSelfClearance(rest(pts), 2 * r) >= 2 * r;
   const first = bowed(false);
-  if (o.bounds == null || (inside(first) && full(first))) {
-    return { points: rest(first), reaches: true };
-  }
   const second = bowed(true);
-  if (inside(second) && full(second)) return { points: rest(second), reaches: true };
+  // A short spare left beside a cable's turns (`groundOnly`) lies in gentle bends
+  // along the way rather than one bow bulging off it.
+  if (o.groundOnly !== true) {
+    if ((o.bounds == null || (inside(first) && full(first))) && clearSelf(first)) {
+      return { points: rest(first), reaches: true };
+    }
+    if ((o.bounds == null || (inside(second) && full(second))) && clearSelf(second)) {
+      return { points: rest(second), reaches: true };
+    }
+  }
   // Neither bow stays in the stall with the whole length: the slack lies in
   // bends one after the other inside it, as deep as the stall allows, clear
   // of the car, measured as drawn (kept inside the stall, `rest`)
-  // (independent review 2026-11-10, M1: a bow clamped into the stall lost
+  // (a bow clamped into the stall lost
   // its slack).
   const drawn = (x: number, flip: boolean, waves: number): Vec3[] => rest(build(x, flip, waves));
   const clearOfCar = (pts: Vec3[]): boolean =>
     pts.slice(0, -3).every((p) => o.blocked == null || !o.blocked(p));
+  let folded: Vec3[] | null = null;
   for (const waves of [2, 3, 4, 5, 6]) {
     for (const flip of [false, true]) {
       let lo2 = 0;
@@ -351,8 +363,16 @@ export function plugRoute(o: {
       }
       if (routeLength(drawn(lo2, flip, waves)) < length) continue;
       const depth = solveIncreasing((x) => routeLength(drawn(x, flip, waves)), 0, lo2, length);
-      return { points: drawn(depth, flip, waves), reaches: true };
+      const points = drawn(depth, flip, waves);
+      if (drawnSelfClearance(points, 2 * r) >= 2 * r) return { points, reaches: true };
+      folded ??= points;
     }
   }
-  return { points: rest(inside(second) ? second : first), reaches: true };
+  // Every way that holds the length folds against itself: the first of them,
+  // the length kept.
+  if (folded != null) return { points: folded, reaches: true };
+  return {
+    points: rest(o.bounds == null || !inside(second) ? first : second),
+    reaches: true,
+  };
 }

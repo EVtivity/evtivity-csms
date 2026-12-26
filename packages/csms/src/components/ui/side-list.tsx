@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { cn } from '@/lib/utils';
@@ -6,6 +6,8 @@ import { cn } from '@/lib/utils';
 export interface SideListItem {
   value: string;
   label: string;
+  /** A second, small line under the label (the technical name of an event). */
+  hint?: string;
   /** Content after the label, outside the select button (a status dot, a switch). */
   trailing?: React.ReactNode;
   'data-testid'?: string;
@@ -63,6 +65,11 @@ export function SideList({
           }}
         >
           {item.label}
+          {item.hint != null && (
+            <span className="block truncate text-xs font-normal text-muted-foreground">
+              {item.hint}
+            </span>
+          )}
         </button>
         {item.trailing}
       </li>

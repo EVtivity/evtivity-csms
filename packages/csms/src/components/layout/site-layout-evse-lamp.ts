@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The state an EVSE's own status light shows on its number plate in the 3D
@@ -26,7 +26,11 @@ const STATION_WIDE: ReadonlySet<StationDisplayState> = new Set([
 export function evseLampState(
   station: { status: string | null; state: StationDisplayState },
   evse: {
-    connectors: ReadonlyArray<{ status: string; isPluggedIn?: boolean | undefined }>;
+    connectors: ReadonlyArray<{
+      status: string;
+      isPluggedIn?: boolean | undefined;
+      energyDeliveredWh?: number | null | undefined;
+    }>;
   },
 ): { state: StationDisplayState; pulsing: boolean; blinking: boolean } {
   const state =

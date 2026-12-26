@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -24,7 +24,7 @@ let ops: DbOp[] = [];
 function makeChain(entry: DbOp): Record<string, unknown> {
   ops.push(entry);
   const chain: Record<string, unknown> = {};
-  for (const m of ['where', 'limit', 'for']) {
+  for (const m of ['where', 'limit', 'for', 'onConflictDoNothing']) {
     chain[m] = vi.fn(() => chain);
   }
   chain['from'] = vi.fn((table: unknown) => {
@@ -242,7 +242,8 @@ describe('handleRegistration', () => {
 
   it('refuses a registration token another request already claimed, writing nothing', async () => {
     partnerOffers(BOTH);
-    dbResults = [[PENDING_PARTNER], []]; // partner, claim UPDATE ... RETURNING no row
+    // partner, locked partner, claim UPDATE ... RETURNING no row
+    dbResults = [[PENDING_PARTNER], [{ status: 'pending' }], []];
     const err = await svc.handleRegistration(PARTNER_CREDENTIALS, AUTH).catch((e: unknown) => e);
     expect(err).toMatchObject({ httpStatus: 401, message: 'Invalid token' });
     expect(opsOn(ocpiPartners, 'update')).toHaveLength(0);
@@ -262,7 +263,7 @@ describe('handleRegistration', () => {
 
   it('connects the bound partner, stores endpoints and both tokens in one transaction', async () => {
     partnerOffers(BOTH);
-    dbResults = [[PENDING_PARTNER], [{ id: 9 }], [{ status: 'pending' }]];
+    dbResults = [[PENDING_PARTNER], [{ status: 'pending' }], [{ id: 9 }]];
     const result = await svc.handleRegistration(PARTNER_CREDENTIALS, AUTH, '2.3.0');
 
     expect(clientGet.mock.calls.map((c) => c[0])).toEqual([
@@ -306,7 +307,8 @@ describe('handleRegistration', () => {
     expect(mockWriteAudit).toHaveBeenCalledTimes(2);
     expect(mockWriteAudit.mock.calls[1]?.[1]).toMatchObject({
       action: 'updated',
-      after: { approvedRoles: [], heldRoles: ['EMSP'] },
+      after: { approvedRoles: [] },
+      facts: { heldRoles: ['EMSP'] },
     });
     const [config, args] = mockWriteAudit.mock.calls[0] as [unknown, Record<string, unknown>];
     expect(config).toEqual({ table: ocpiPartnerAuditLog, idColumn: 'ocpi_partner_id' });
@@ -326,8 +328,8 @@ describe('handleRegistration', () => {
     partnerOffers([{ version: '2.2.1', url: 'https://partner.example.com/ocpi/2.2.1' }], []);
     dbResults = [
       [{ ...PENDING_PARTNER, allowPrivateNetwork: true, allowRawToken: true }],
-      [{ id: 9 }],
       [{ status: 'pending' }],
+      [{ id: 9 }],
     ];
     await svc.handleRegistration(PARTNER_CREDENTIALS, AUTH, '2.3.0');
     expect(clientGet).toHaveBeenLastCalledWith('https://partner.example.com/ocpi/2.2.1');
@@ -341,7 +343,7 @@ describe('handleRegistration', () => {
     await expect(svc.handleRegistration(PARTNER_CREDENTIALS, AUTH)).rejects.toMatchObject({
       httpStatus: 405,
     });
-    dbResults = [[PENDING_PARTNER], [{ id: 9 }], [{ status: 'suspended' }]];
+    dbResults = [[PENDING_PARTNER], [{ status: 'suspended' }], [{ id: 9 }]];
     await expect(svc.handleRegistration(PARTNER_CREDENTIALS, AUTH)).rejects.toMatchObject({
       httpStatus: 405,
     });
@@ -350,7 +352,7 @@ describe('handleRegistration', () => {
 
   it('answers 405 when the partner got connected while the request ran', async () => {
     partnerOffers(BOTH);
-    dbResults = [[PENDING_PARTNER], [{ id: 9 }], [{ status: 'connected' }]];
+    dbResults = [[PENDING_PARTNER], [{ status: 'connected' }], [{ id: 9 }]];
     await expect(svc.handleRegistration(PARTNER_CREDENTIALS, AUTH)).rejects.toMatchObject({
       httpStatus: 405,
     });
@@ -390,7 +392,9 @@ describe('handleCredentialUpdate', () => {
       ...PARTNER_CREDENTIALS,
       roles: [{ ...PARTNER_CREDENTIALS.roles[0]!, party_id: 'XYZ' }],
     };
-    await expect(svc.handleCredentialUpdate(other, 'opr_000000000042')).rejects.toMatchObject({
+    await expect(
+      svc.handleCredentialUpdate(other, { tokenId: 5, partnerId: 'opr_000000000042' }),
+    ).rejects.toMatchObject({
       httpStatus: 400,
       ocpiStatus: 2001,
     });
@@ -398,8 +402,11 @@ describe('handleCredentialUpdate', () => {
 
   it('refreshes the partner, endpoints and both tokens, keeping its status', async () => {
     partnerOffers(BOTH);
-    dbResults = [[{ ...CONNECTED, allowPrivateNetwork: true }], [LOCKED_DECIDED]];
-    const result = await svc.handleCredentialUpdate(PARTNER_CREDENTIALS, 'opr_000000000042');
+    dbResults = [[{ ...CONNECTED, allowPrivateNetwork: true }], [LOCKED_DECIDED], [{ id: 5 }]];
+    const result = await svc.handleCredentialUpdate(PARTNER_CREDENTIALS, {
+      tokenId: 5,
+      partnerId: 'opr_000000000042',
+    });
     expect(mockWriteAudit.mock.calls[0]?.[1]).toMatchObject({
       entityId: 'opr_000000000042',
       action: 'updated',
@@ -418,8 +425,12 @@ describe('handleCredentialUpdate', () => {
 
   it('completes the handshake of a pending partner (connected, token C cleared)', async () => {
     partnerOffers(BOTH, []);
-    dbResults = [[PENDING_PARTNER], [LOCKED_UNDECIDED]];
-    await svc.handleCredentialUpdate(PARTNER_CREDENTIALS, 'opr_000000000042', '2.3.0');
+    dbResults = [[PENDING_PARTNER], [LOCKED_UNDECIDED], [{ id: 5 }]];
+    await svc.handleCredentialUpdate(
+      PARTNER_CREDENTIALS,
+      { tokenId: 5, partnerId: 'opr_000000000042' },
+      '2.3.0',
+    );
     const [partnerUpdate] = opsOn(ocpiPartners, 'update');
     expect(partnerUpdate?.set).toMatchObject({
       status: 'connected',
@@ -430,16 +441,22 @@ describe('handleCredentialUpdate', () => {
 
   it('keeps a suspended partner suspended', async () => {
     partnerOffers(BOTH, []);
-    dbResults = [[{ ...CONNECTED, status: 'suspended' }], [LOCKED_DECIDED]];
-    await svc.handleCredentialUpdate(PARTNER_CREDENTIALS, 'opr_000000000042');
+    dbResults = [[{ ...CONNECTED, status: 'suspended' }], [LOCKED_DECIDED], [{ id: 5 }]];
+    await svc.handleCredentialUpdate(PARTNER_CREDENTIALS, {
+      tokenId: 5,
+      partnerId: 'opr_000000000042',
+    });
     const [partnerUpdate] = opsOn(ocpiPartners, 'update');
     expect(partnerUpdate?.set?.['status']).toBeUndefined();
   });
 
   it('decides on the locked row: a suspension after the first read stays', async () => {
     partnerOffers(BOTH, []);
-    dbResults = [[PENDING_PARTNER], [{ ...LOCKED_UNDECIDED, status: 'suspended' }]];
-    await svc.handleCredentialUpdate(PARTNER_CREDENTIALS, 'opr_000000000042');
+    dbResults = [[PENDING_PARTNER], [{ ...LOCKED_UNDECIDED, status: 'suspended' }], [{ id: 5 }]];
+    await svc.handleCredentialUpdate(PARTNER_CREDENTIALS, {
+      tokenId: 5,
+      partnerId: 'opr_000000000042',
+    });
     const [partnerUpdate] = opsOn(ocpiPartners, 'update');
     expect(partnerUpdate?.set?.['status']).toBeUndefined();
     expect(mockWriteAudit.mock.calls[0]?.[1]).toMatchObject({
@@ -451,7 +468,10 @@ describe('handleCredentialUpdate', () => {
   it('answers 405 when the partner row is missing', async () => {
     dbResults = [[]];
     await expect(
-      svc.handleCredentialUpdate(PARTNER_CREDENTIALS, 'opr_000000000042'),
+      svc.handleCredentialUpdate(PARTNER_CREDENTIALS, {
+        tokenId: 5,
+        partnerId: 'opr_000000000042',
+      }),
     ).rejects.toMatchObject({ httpStatus: 405 });
   });
 });
@@ -488,6 +508,7 @@ describe('initiateRegistration', () => {
     allowPrivateNetwork: false,
     allowRawToken: false,
     partnerRegistrationTokenEnc: encryptString('token-C-registration', KEY),
+    registrationEpoch: 0,
   };
 
   it('fails for an unknown partner', async () => {
@@ -511,7 +532,7 @@ describe('initiateRegistration', () => {
 
   it('fails when the partner has no credentials endpoint', async () => {
     partnerOffers(BOTH, [ENDPOINTS[1]]);
-    dbResults = [[PARTNER_ROW]];
+    dbResults = [[PARTNER_ROW], [{ id: 77 }]];
     await expect(svc.initiateRegistration('opr_000000000001')).rejects.toThrow(
       'Partner does not expose a credentials endpoint',
     );
@@ -537,7 +558,8 @@ describe('initiateRegistration', () => {
     const updates = opsOn(ocpiCredentialsTokens, 'update');
     expect(updates).toHaveLength(1);
     expect(updates[0]?.set).toEqual({ isActive: false });
-    expect(mockTransaction).not.toHaveBeenCalled();
+    // The transactions that stored and withdrew token A.
+    expect(mockTransaction).toHaveBeenCalledTimes(2);
     expect(mockWriteAudit).not.toHaveBeenCalled();
   });
 
@@ -545,7 +567,7 @@ describe('initiateRegistration', () => {
     const theirs = { ...PARTNER_CREDENTIALS, token: 'token-B-from-partner' };
     partnerOffers(BOTH);
     clientPost.mockResolvedValue(envelope(theirs));
-    dbResults = [[PARTNER_ROW], [{ id: 77 }]];
+    dbResults = [[PARTNER_ROW], [{ id: 77 }], [{ status: 'pending', registrationEpoch: 0 }]];
 
     const result = await svc.initiateRegistration('opr_000000000001', '2.3.0');
     expect(result).toEqual(theirs);
@@ -585,7 +607,8 @@ describe('initiateRegistration', () => {
       versionUrl: VERSIONS_URL,
       partnerRegistrationTokenEnc: null,
     });
-    expect(mockTransaction).toHaveBeenCalledTimes(1);
+    // The start and the end of the handshake.
+    expect(mockTransaction).toHaveBeenCalledTimes(2);
     expect(mockWriteAudit.mock.calls[0]?.[1]).toMatchObject({
       entityId: 'opr_000000000001',
       action: 'registered',
@@ -595,6 +618,29 @@ describe('initiateRegistration', () => {
     const stored = JSON.stringify(mockWriteAudit.mock.calls[0]?.[1]);
     expect(stored).not.toContain('token-B-from-partner');
     expect(stored).not.toContain('token-C-registration');
+  });
+
+  it.each([
+    'ftp://partner.example.com/locations',
+    'not an address',
+    `https://partner.example.com/${'a'.repeat(2048)}`,
+    undefined,
+  ])('refuses a handshake that names the endpoint %.40s', async (url) => {
+    partnerOffers(BOTH, [
+      ...ENDPOINTS,
+      { identifier: 'locations', role: 'RECEIVER', url } as (typeof ENDPOINTS)[number],
+    ]);
+    dbResults = [[PARTNER_ROW], [{ id: 77 }]];
+    await expect(svc.initiateRegistration('opr_000000000001')).rejects.toThrow('web address');
+    expect(clientPost).not.toHaveBeenCalled();
+  });
+
+  it('leaves the tokens of a handshake the partner completed with PUT meanwhile', async () => {
+    partnerOffers(BOTH);
+    clientPost.mockResolvedValue(envelope({ ...PARTNER_CREDENTIALS, token: 'token-B-xyz' }));
+    dbResults = [[PARTNER_ROW], [{ id: 77 }], [{ status: 'connected', registrationEpoch: 0 }]];
+    await svc.initiateRegistration('opr_000000000001');
+    expect(opsOn(ocpiCredentialsTokens, 'update')).toHaveLength(0);
   });
 
   it('skips the endpoint insert when rediscovery returns none', async () => {
@@ -607,7 +653,7 @@ describe('initiateRegistration', () => {
       );
     });
     clientPost.mockResolvedValue(envelope({ ...PARTNER_CREDENTIALS, token: 'token-B-xyz' }));
-    dbResults = [[PARTNER_ROW], [{ id: 77 }]];
+    dbResults = [[PARTNER_ROW], [{ id: 77 }], [{ status: 'pending', registrationEpoch: 0 }]];
     await svc.initiateRegistration('opr_000000000001');
     expect(opsOn(ocpiPartnerEndpoints, 'delete')).toHaveLength(1);
     expect(opsOn(ocpiPartnerEndpoints, 'insert')).toHaveLength(0);
@@ -620,8 +666,12 @@ describe('approved roles of a credentials update', () => {
     dbResults = [
       [PENDING_PARTNER],
       [{ status: 'pending', approvedRoles: [], rolesApprovedAt: null }],
+      [{ id: 5 }],
     ];
-    await svc.handleCredentialUpdate(PARTNER_CREDENTIALS, 'opr_000000000042');
+    await svc.handleCredentialUpdate(PARTNER_CREDENTIALS, {
+      tokenId: 5,
+      partnerId: 'opr_000000000042',
+    });
     const updates = opsOn(ocpiPartners, 'update');
     expect(
       updates.some(
@@ -637,8 +687,12 @@ describe('approved roles of a credentials update', () => {
     dbResults = [
       [{ ...PENDING_PARTNER, status: 'connected' }],
       [{ status: 'connected', approvedRoles: [], rolesApprovedAt: null }],
+      [{ id: 5 }],
     ];
-    await svc.handleCredentialUpdate(PARTNER_CREDENTIALS, 'opr_000000000042');
+    await svc.handleCredentialUpdate(PARTNER_CREDENTIALS, {
+      tokenId: 5,
+      partnerId: 'opr_000000000042',
+    });
     const updates = opsOn(ocpiPartners, 'update');
     expect(updates.some((u) => u.set != null && 'approvedRoles' in u.set)).toBe(false);
   });
@@ -648,8 +702,12 @@ describe('approved roles of a credentials update', () => {
     dbResults = [
       [PENDING_PARTNER],
       [{ status: 'pending', approvedRoles: [], rolesApprovedAt: new Date() }],
+      [{ id: 5 }],
     ];
-    await svc.handleCredentialUpdate(PARTNER_CREDENTIALS, 'opr_000000000042');
+    await svc.handleCredentialUpdate(PARTNER_CREDENTIALS, {
+      tokenId: 5,
+      partnerId: 'opr_000000000042',
+    });
     const updates = opsOn(ocpiPartners, 'update');
     expect(updates.some((u) => u.set != null && 'approvedRoles' in u.set)).toBe(false);
   });

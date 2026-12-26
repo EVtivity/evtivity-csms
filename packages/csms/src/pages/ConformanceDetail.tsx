@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useEffect, useState } from 'react';
@@ -107,7 +107,7 @@ function testStatusBadge(status: string, t: TFunction): React.JSX.Element {
 /** Pass rate over the tests that apply: the PICS excludes notApplicable tests. */
 function passRate(passed: number, total: number, notApplicable: number, digits: number): string {
   const applicable = total - notApplicable;
-  return applicable > 0 ? `${formatNumber((passed / applicable) * 100, digits)}%` : 'n/a';
+  return applicable > 0 ? `${formatNumber((passed / applicable) * 100, digits)}%` : '-';
 }
 
 export function ConformanceDetail(): React.JSX.Element {
@@ -197,7 +197,7 @@ export function ConformanceDetail(): React.JSX.Element {
         <StatTile label={t('conformance.passRate')} value={rate} />
         <StatTile
           label={t('conformance.duration')}
-          value={run.durationMs != null ? `${formatNumber(run.durationMs / 1000, 1)}s` : 'n/a'}
+          value={run.durationMs != null ? `${formatNumber(run.durationMs / 1000, 1)}s` : '-'}
         />
       </div>
 
@@ -422,8 +422,8 @@ function ResultRow({
                     <TableRow key={step.step}>
                       <TableCell>{step.step}</TableCell>
                       <TableCell>{step.description}</TableCell>
-                      <TableCell className="text-xs">{step.expected ?? 'n/a'}</TableCell>
-                      <TableCell className="text-xs">{step.actual ?? 'n/a'}</TableCell>
+                      <TableCell className="text-xs">{step.expected ?? '-'}</TableCell>
+                      <TableCell className="text-xs">{step.actual ?? '-'}</TableCell>
                       <TableCell>
                         {step.status === 'passed' ? (
                           <CheckCircle className="h-4 w-4 text-success" />

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -96,7 +96,12 @@ describe('StationThumbnailCache', () => {
     vi.useRealTimers();
   });
 
-  const req: ThumbnailRequest = { model: 'dc-dispenser', plateColor: '#EA7A1A', dark: false };
+  const req: ThumbnailRequest = {
+    model: 'dc-dispenser',
+    plateColor: '#EA7A1A',
+    dark: false,
+    region: 'us',
+  };
 
   function fakeRenderer() {
     return {
@@ -119,9 +124,13 @@ describe('StationThumbnailCache', () => {
     expect(a).toContain('dc-dispenser:#ea7a1a:light');
     expect(await cache.get(req)).toBe(a);
     await cache.get({ ...req, dark: true });
-    expect(renderer.render).toHaveBeenCalledTimes(2);
+    // A German site's picture is its own render (its socket pedestal, labels and displays).
+    const de = await cache.get({ ...req, region: 'de' });
+    expect(de).not.toBe(a);
+    expect(de).toContain(':de');
+    expect(renderer.render).toHaveBeenCalledTimes(3);
     expect(factory).toHaveBeenCalledTimes(1);
-    expect(listener).toHaveBeenCalledTimes(2);
+    expect(listener).toHaveBeenCalledTimes(3);
     expect(cache.peek(req)).toBe(a);
   });
 

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it } from 'vitest';
@@ -29,7 +29,7 @@ function answer(chunks: Uint8Array[], headers: Record<string, string> = {}): typ
     );
 }
 
-// Security review OO-I2: the validator fetch stops a slow or oversized answer.
+// The validator fetch stops a slow or oversized answer.
 describe('validator download limits', () => {
   it('returns the body within the cap', async () => {
     const bytes = await downloadLimited('https://example.test/a.zip', {

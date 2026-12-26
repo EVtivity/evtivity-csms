@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The safety spec's property test (rules R1 to R11 of 2026-12-01): a model
@@ -664,7 +664,7 @@ async function runCase(
           if (e.kind === 'reboot') {
             applyEvent(h, model, { type: 'boot' });
             // A boot ends every backoff: the answers still to come start none.
-            // A boot counts as unbound (owner decision 2026-12-01, review M-LM2):
+            // A boot counts as unbound:
             // the station's latest limits count as failed calls the next cycle acts
             // on, so a floor window that waited on them ends with that cycle (R1).
             h.failedLimitCalls ??= new Map();
@@ -845,7 +845,7 @@ describe('load management safety property (R1 to R11)', () => {
     shared.harness = null;
   });
 
-  // Review M1: a station moved to EVSE Default Limits while idle, a car plugging in
+  // A station moved to EVSE Default Limits while idle, a car plugging in
   // before the next cycle reads the EVSE idle and a second car beside it, both charging
   // to the end. A default that counts what its EVSE held before never sees an idle read,
   // so the station limit of the earlier method must still clear, and every rule hold meanwhile.
@@ -1000,7 +1000,7 @@ describe('load management safety property (R1 to R11)', () => {
     },
   );
 
-  // Review M2: a car that keeps its start default after a cut holds the raises of its own
+  // A car that keeps its start default after a cut holds the raises of its own
   // station only. A station on the other circuit, beside it under the panel with room to
   // spare, gets its raise when its car plugs in.
   it(
@@ -1070,7 +1070,7 @@ describe('load management safety property (R1 to R11)', () => {
     },
   );
 
-  // Review L2: a station that refuses every credit profile, over enough cycles for the
+  // A station that refuses every credit profile, over enough cycles for the
   // accepted clear of the refused credit and the next credit send. The refusal backoff
   // stays across the accepted clear, so the credit goes out again only after the doubled wait.
   it('keeps the credit refusal backoff across an accepted clear of the refused credit', async () => {

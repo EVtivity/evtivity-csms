@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -149,5 +149,15 @@ describe('AccountPersonalInfo phone number', () => {
     save(field);
     const error = await screen.findByText('profile.profileUpdateFailed');
     expect(error.getAttribute('role')).toBe('alert');
+  });
+
+  it('names a name of only spaces at its field and saves nothing', () => {
+    const field = mount();
+    const last = screen.getByLabelText<HTMLInputElement>('profile.lastName');
+    fireEvent.change(last, { target: { value: '   ' } });
+    save(field);
+    expect(screen.getByText('validation.required')).toBeTruthy();
+    expect(last.getAttribute('aria-invalid')).toBe('true');
+    expect(patchMock).not.toHaveBeenCalled();
   });
 });

@@ -1,16 +1,17 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
-import { DateTimeInput } from '@/components/ui/date-time-input';
+import { DateTimeInput, DateTimeZoneHint } from '@/components/ui/date-time-input';
 import { Label } from '@/components/ui/label';
 import { dateTimeRangeError } from '@/lib/date-time-range';
+import { useUserTimezone } from '@/lib/timezone';
 import { cn } from '@/lib/utils';
 
 export interface DateTimeRangeControlProps {
   /** The date fields get the ids `<id>-from` and `<id>-to`. */
   id: string;
-  /** Start and end as `YYYY-MM-DDTHH:mm` in local time; '' when unset. */
+  /** Start and end as `YYYY-MM-DDTHH:mm` in the user's time zone (`toZonedInput`); '' when unset. */
   from: string;
   to: string;
   onFromChange: (value: string) => void;
@@ -32,6 +33,8 @@ export interface DateTimeRangeControlProps {
   size?: 'default' | 'sm' | undefined;
   /** Renders the end cell only (an event that already started); no order error then. */
   startHidden?: boolean | undefined;
+  /** Always names the time zone of the fields (`DateTimeZoneHint`). */
+  alwaysNameZone?: boolean | undefined;
 }
 
 /**
@@ -54,11 +57,14 @@ export function DateTimeRangeControl({
   cellClassName,
   size = 'default',
   startHidden = false,
+  alwaysNameZone = false,
 }: DateTimeRangeControlProps): React.JSX.Element {
   const { t } = useTranslation();
+  const timezone = useUserTimezone();
   const fromId = `${id}-from`;
   const toId = `${id}-to`;
-  const toError = errors?.to ?? (startHidden ? undefined : dateTimeRangeError(from, to, t));
+  const toError =
+    errors?.to ?? (startHidden ? undefined : dateTimeRangeError(from, to, timezone, t));
   const fromError = errors?.from;
   const cell = cn(size === 'sm' ? 'min-w-0 space-y-1' : 'space-y-2', cellClassName);
   const labelClass = size === 'sm' ? 'text-xs leading-6' : 'leading-6';
@@ -76,12 +82,14 @@ export function DateTimeRangeControl({
         min={startHidden || from === '' ? undefined : from}
         onChange={onToChange}
         invalid={toError != null}
+        zoneHint={false}
       />
       {toError != null && (
         <p id={`${toId}-error`} className="text-sm text-destructive">
           {toError}
         </p>
       )}
+      <DateTimeZoneHint value={to} always={alwaysNameZone} />
     </div>
   );
 
@@ -100,6 +108,7 @@ export function DateTimeRangeControl({
           value={from}
           onChange={onFromChange}
           invalid={fromError != null}
+          zoneHint={false}
         />
         {fromError != null && (
           <p id={`${fromId}-error`} className="text-sm text-destructive">

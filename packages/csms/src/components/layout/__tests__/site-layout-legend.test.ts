@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect } from 'vitest';
@@ -71,7 +71,7 @@ describe('layout legend', () => {
     expect(legend.busBay).toBe(true);
     expect(legend.truckLane).toBe(false);
     expect(layoutLegend({ stations: dcOnly, settings: depot, show3d: false }).dc).toBe(false);
-    // The 2D view draws no ground marks, so it lists none (owner rule 2026-11-02).
+    // The 2D view draws no ground marks, so it lists none.
     expect(layoutLegend({ stations: dcOnly, settings: depot, show3d: false })).toMatchObject({
       busBay: false,
       truckLane: false,
@@ -97,7 +97,14 @@ describe('layout legend', () => {
       settings: lot,
       show3d: true,
     });
-    expect(plain.states).toEqual(['faulted', 'unavailable', 'offline', 'charging', 'available']);
+    expect(plain.states).toEqual([
+      'faulted',
+      'unavailable',
+      'offline',
+      'charging',
+      'ev_connected',
+      'available',
+    ]);
     const shown = layoutLegend({
       stations: [
         station('a', 'CCS1', 150, { inMaintenance: true, status: 'unavailable' }),
@@ -114,6 +121,7 @@ describe('layout legend', () => {
       'offline',
       'reserved',
       'charging',
+      'ev_connected',
       'available',
     ]);
     // A site taking reservations lists Reserved before any station is reserved.

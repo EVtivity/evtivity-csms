@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import 'reflect-metadata';
@@ -1167,7 +1167,7 @@ describe('authenticateConnection with a pending security profile upgrade', () =>
     );
 
     expect(result.authenticated).toBe(true);
-    expect(queries.some((q) => q.text.includes('UPDATE charging_stations'))).toBe(false);
+    expect(queries.some((q) => q.text.includes('SET security_profile'))).toBe(false);
     expect(queries.some((q) => q.values.includes('auth_failed'))).toBe(false);
   });
 
@@ -1186,7 +1186,7 @@ describe('authenticateConnection with a pending security profile upgrade', () =>
     );
 
     expect(result.authenticated).toBe(true);
-    expect(queries.some((q) => q.text.includes('UPDATE charging_stations'))).toBe(false);
+    expect(queries.some((q) => q.text.includes('SET security_profile'))).toBe(false);
   });
 
   it('rejects the lower profile once the upgrade is promoted (A05.FR.07)', async () => {

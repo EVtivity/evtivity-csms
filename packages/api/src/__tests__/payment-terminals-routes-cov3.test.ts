@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Payment terminal routes: the feature status, the list views, the provider
@@ -343,16 +343,15 @@ describe('payment terminal routes', () => {
       ]);
     });
 
-    it('answers 502 with the kind for a provider error', async () => {
+    it('answers 409 with its own code for a terminal that is offline', async () => {
       m.getProvider.mockResolvedValue({
         listDevices: vi.fn().mockRejectedValue(new TerminalProviderError('device_offline', 'x')),
       });
       const res = await send('GET', url);
-      expect(res.statusCode).toBe(502);
+      expect(res.statusCode).toBe(409);
       expect(res.json()).toEqual({
         error: 'The payment terminal is offline',
-        code: 'PAYMENT_TERMINAL_PROVIDER_ERROR',
-        kind: 'device_offline',
+        code: 'PAYMENT_TERMINAL_OFFLINE',
       });
     });
 

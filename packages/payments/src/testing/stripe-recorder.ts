@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
@@ -41,6 +41,16 @@ export interface FakeIntent {
   application_fee_amount: number | null;
   client_secret: string;
   last_payment_error: null;
+}
+
+export interface FakeRefund {
+  id: string;
+  object: 'refund';
+  amount: number;
+  payment_intent: string;
+  status: 'succeeded' | 'pending' | 'failed';
+  metadata: Record<string, string>;
+  created: number;
 }
 
 /** A webhook endpoint as Stripe returns it; `secret` only on create. */
@@ -150,6 +160,8 @@ class StripeRecorder {
   callFailures = new Map<string, Array<Error | null>>();
   /** Connected accounts of the platform (v1 shape), by id. */
   payoutAccounts = new Map<string, FakePayoutAccount>();
+  /** Refunds, by id: those the CSMS made and those seeded as made in the dashboard. */
+  refunds = new Map<string, FakeRefund>();
   private counters = new Map<string, number>();
 
   reset(): void {
@@ -168,6 +180,7 @@ class StripeRecorder {
     this.paymentMethodDomains.clear();
     this.callFailures.clear();
     this.payoutAccounts.clear();
+    this.refunds.clear();
     this.counters.clear();
   }
 
@@ -175,6 +188,21 @@ class StripeRecorder {
   failIfQueued(call: string): void {
     const failure = this.callFailures.get(call)?.shift();
     if (failure != null) throw failure;
+  }
+
+  /** A refund made in the Stripe dashboard. */
+  seedRefund(
+    fields: Partial<FakeRefund> & { id: string; payment_intent: string; amount: number },
+  ): FakeRefund {
+    const refund: FakeRefund = {
+      object: 'refund',
+      status: 'succeeded',
+      metadata: {},
+      created: Math.floor(Date.now() / 1000),
+      ...fields,
+    };
+    this.refunds.set(refund.id, refund);
+    return refund;
   }
 
   /** A webhook endpoint that exists in Stripe before the scenario. */
@@ -429,14 +457,22 @@ class FakeStripe {
             { code: 'amount_too_large', statusCode: 400 },
           );
         }
-        return {
+        return stripeRecorder.seedRefund({
           id: options?.idempotencyKey != null ? `re_${options.idempotencyKey}` : 're_nokey',
-          object: 'refund',
           amount,
           payment_intent: intent.id,
-          status: 'succeeded',
-        };
+          metadata: (params['metadata'] as Record<string, string> | undefined) ?? {},
+        });
       });
+    },
+    list: (params: { payment_intent: string }): Promise<unknown> => {
+      stripeRecorder.record('refunds.list', [params]);
+      return settle(() => ({
+        has_more: false,
+        data: [...stripeRecorder.refunds.values()].filter(
+          (r) => r.payment_intent === params.payment_intent,
+        ),
+      }));
     },
   };
 

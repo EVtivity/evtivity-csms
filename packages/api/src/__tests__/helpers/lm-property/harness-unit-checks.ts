@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { parseAppliedAllocations } from '@evtivity/load-rules/load-limit-records';
@@ -88,7 +88,7 @@ function unreadClimbsA(m: ModelStation, unitId: string, nowMs: number): PhaseKw 
  * continuous limit (`boxCapA`), now or from now on (a new car on every EVSE
  * under every profile set the station may hold, defaults the station may not
  * hold included). A station limited as a whole and not on the connector method
- * has no per-box limit (owner decision 2 of 2026-11-24). Allowed above it: a
+ * has no per-box limit. Allowed above it: a
  * box of a station counted with no bound (the unavoidable breach, which the
  * cycle must record by the unit id, `breachesAtRead`), and the R9 window
  * (`floor-window.ts`).
@@ -97,7 +97,7 @@ export function checkUnits(h: Harness, moment: string): void {
   const nowMs = Date.now();
   const unbound =
     h.strictNodes === true ? (h.startUnbound ?? new Set<string>()) : countedUnboundedIds(h, nowMs);
-  // A station with only some EVSE defaults unbound: a box holding one of them (review L1).
+  // A station with only some EVSE defaults unbound: a box holding one of them.
   const partly =
     h.strictNodes === true ? new Map<string, Set<number>>() : unboundEvseNumbers(h, nowMs);
   for (const m of h.models) {

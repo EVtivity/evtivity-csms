@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
@@ -35,7 +35,7 @@ export function VehicleAppearanceSelects({
   const { t } = useTranslation();
   const named = (field: string): string => (label != null ? `${field}: ${label}` : field);
   return (
-    <div className="grid grid-cols-2 gap-2">
+    <div className="grid grid-cols-1 gap-2 min-[430px]:grid-cols-2">
       <Select
         aria-label={named(t('vehicles.color'))}
         value={value.color ?? ''}

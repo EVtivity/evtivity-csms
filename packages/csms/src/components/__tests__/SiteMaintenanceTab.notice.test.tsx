@@ -1,8 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { BrowserRouter } from 'react-router';
 
@@ -25,7 +25,7 @@ vi.mock('@/lib/api', () => {
   return { api: { get: getMock, post: vi.fn(), patch: vi.fn(), delete: vi.fn() }, ApiError };
 });
 
-vi.mock('@/lib/auth', () => ({ useHasPermission: () => true }));
+vi.mock('@/lib/auth', () => ({ useAuth: () => null, useHasPermission: () => true }));
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: vi.fn() }) }));
 
 import { SiteMaintenanceTab } from '../SiteMaintenanceTab';
@@ -76,5 +76,92 @@ describe('SiteMaintenanceTab active window notice', () => {
     expect(alert?.textContent).toContain('Cable replacement');
     expect(alert?.textContent).toContain('common.edit');
     expect(alert?.textContent).toContain('maintenance.endNow');
+  });
+});
+
+describe('SiteMaintenanceTab impact of a new window', () => {
+  const STATION = {
+    id: 'sta_1',
+    stationId: 'CS-1',
+    isOnline: true,
+    hasActiveSession: true,
+    upcomingReservationCount: 0,
+  };
+  async function openCreate(upcomingReservationCount: number): Promise<void> {
+    getMock.mockImplementation((url: string) => {
+      if (url.includes('/station-preview')) {
+        return Promise.resolve([{ ...STATION, upcomingReservationCount }]);
+      }
+      if (url.endsWith('/maintenance/status')) {
+        return Promise.resolve({ current: null, upcoming: [] });
+      }
+      return Promise.resolve({ data: [], total: 0 });
+    });
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <BrowserRouter>
+          <SiteMaintenanceTab siteId="sit_1" timezone="UTC" />
+        </BrowserRouter>
+      </QueryClientProvider>,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'maintenance.schedule' }));
+    await screen.findByText('CS-1');
+  }
+
+  it('says that the sessions keep running, and stops them only with that choice', async () => {
+    await openCreate(2);
+    const impact = await screen.findByTestId('maintenance-impact-preview');
+    expect(impact.textContent).toContain('maintenance.impactSessionsRun');
+    expect(impact.textContent).toContain('maintenance.impactReservations');
+    fireEvent.change(screen.getByLabelText('maintenance.sessionPolicy'), {
+      target: { value: 'stop_graceful' },
+    });
+    expect(impact.textContent).toContain('maintenance.impactSessionsStop');
+    expect(impact.textContent).not.toContain('maintenance.impactSessionsRun');
+  });
+
+  it('warns of nothing when the sessions keep running and no reservation is cancelled', async () => {
+    await openCreate(0);
+    expect(screen.queryByTestId('maintenance-impact-preview')).toBeNull();
+  });
+});
+
+describe('SiteMaintenanceTab with an empty date', () => {
+  const clear = (label: string): void => {
+    const date = screen.getByLabelText<HTMLInputElement>(label, { selector: 'input' });
+    fireEvent.change(date, { target: { value: '' } });
+    fireEvent.blur(date);
+  };
+
+  function renderTab(current: unknown): void {
+    getMock.mockImplementation((url: string) => {
+      if (url.endsWith('/maintenance/status')) return Promise.resolve({ current, upcoming: [] });
+      if (url.includes('/station-preview')) return Promise.resolve([]);
+      return Promise.resolve({ data: [], total: 0 });
+    });
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <BrowserRouter>
+          <SiteMaintenanceTab siteId="sit_1" timezone="UTC" />
+        </BrowserRouter>
+      </QueryClientProvider>,
+    );
+  }
+
+  it('keeps the edit form of a window whose end is cleared', async () => {
+    renderTab(ACTIVE_WINDOW);
+    fireEvent.click(await screen.findByRole('button', { name: /common\.edit/ }));
+    clear('maintenance.endsAtLabel');
+    expect(screen.getByText('maintenance.editingActive')).toBeTruthy();
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: /common\.save/ }).disabled).toBe(
+      true,
+    );
+  });
+
+  it('keeps the form of a new window whose end is cleared', async () => {
+    renderTab(null);
+    fireEvent.click(await screen.findByRole('button', { name: 'maintenance.schedule' }));
+    clear('maintenance.end');
+    expect(screen.getByLabelText('maintenance.sessionPolicy')).toBeTruthy();
   });
 });

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect } from 'vitest';
@@ -15,7 +15,12 @@ const SOURCES = import.meta.glob<string>(['../../**/*.{ts,tsx}', '!**/__tests__/
 // opens to settings readers, may call them. Other pages read the public
 // endpoints: /v1/portal/features, /v1/portal/branding, /v1/portal/chargers/map-config.
 function isSettingsPage(file: string): boolean {
-  return file === '../../pages/Settings.tsx' || file.startsWith('../../components/settings/');
+  return (
+    file === '../../pages/Settings.tsx' ||
+    file.startsWith('../../components/settings/') ||
+    // The save of the settings forms reads what is stored before it writes.
+    file === '../../hooks/use-settings-save.ts'
+  );
 }
 
 const SETTINGS_READ =

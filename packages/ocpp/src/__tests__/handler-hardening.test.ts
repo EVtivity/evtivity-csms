@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -40,6 +40,7 @@ vi.mock('@evtivity/database', async () => ({
   ...(await vi.importActual<Record<string, unknown>>(
     '../../../database/src/lib/station-token-match.js',
   )),
+  ...(await vi.importActual<Record<string, unknown>>('../../../database/src/lib/pg-errors.js')),
   db: { select: mockSelect },
   drivers: { id: 'drivers.id', isActive: 'drivers.is_active' },
   driverTokens: { idToken: 'idToken', isActive: 'isActive' },
@@ -150,7 +151,7 @@ describe('Authorize 1.6 - hardened', () => {
 
   it('returns Accepted on database error (fail-open)', async () => {
     mockSelect.mockImplementationOnce(() => {
-      throw new Error('DB unavailable');
+      throw Object.assign(new Error('DB unavailable'), { code: 'ECONNREFUSED' });
     });
 
     const ctx = makeCtx('Authorize', { idTag: 'ANY-TAG' });

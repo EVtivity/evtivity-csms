@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -33,7 +33,10 @@ function makeSql(answers: Array<[string, Record<string, unknown>[]]> = []): {
     const match = answers.find(([fragment]) => text.includes(fragment));
     return Promise.resolve(match?.[1] ?? []);
   };
-  return { sql: fn as unknown as postgres.Sql, calls };
+  return {
+    sql: Object.assign(fn, { unsafe: (text: string) => text }) as unknown as postgres.Sql,
+    calls,
+  };
 }
 
 beforeEach(() => {
@@ -382,7 +385,13 @@ describe('listMovableFleetSessions', () => {
       }),
     ).toEqual(['ses_1']);
     // Moving to the member invoice takes the fleet's own sessions (not member billed).
-    expect(calls[0]?.values).toEqual(['flt_1', ['drv_1'], false, endsBefore]);
+    expect(calls[0]?.values).toEqual([
+      'flt_1',
+      ['drv_1'],
+      false,
+      endsBefore,
+      "(pr.status NOT IN ('failed', 'cancelled') OR pr.open_call IS NOT NULL)",
+    ]);
     expect(calls[0]?.text).toContain('NOT EXISTS (SELECT 1 FROM payment_records');
     expect(
       await listMovableFleetSessions(sql, {

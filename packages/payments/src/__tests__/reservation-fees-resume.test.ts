@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -18,6 +18,7 @@ const m = vi.hoisted(() => {
     getSitePaymentConfig: vi.fn(),
     markChargeCaptured: vi.fn(),
     markChargeFailed: vi.fn(),
+    touchRecord: vi.fn(),
     sitePayoutReadiness: vi.fn(),
     writeReservationAudit: vi.fn(),
   };
@@ -51,6 +52,7 @@ vi.mock('../payout-accounts.js', () => ({
 }));
 vi.mock('../payment-records.js', () => ({
   recordPendingCharge: vi.fn(),
+  touchRecord: m.touchRecord,
   findReservationCharge: vi.fn(),
   markChargeCaptured: m.markChargeCaptured,
   markChargeFailed: m.markChargeFailed,
@@ -59,6 +61,7 @@ vi.mock('../payment-records.js', () => ({
 }));
 
 import { resumeStaleReservationFees } from '../reservation-fees.js';
+import { PaymentDeclinedError, PaymentProviderUnavailableError } from '../errors.js';
 import type { PaymentContext } from '../context.js';
 import type { PaymentProviderRegistry } from '../registry.js';
 
@@ -78,8 +81,8 @@ function staleRecord(hoursOld: number, overrides: Record<string, unknown> = {}) 
     reservationId: 'rsv_9',
     driverId: 'drv_9',
     provider: 'stripe',
-    customerId: 'cus_9',
-    methodId: 'pm_9',
+    providerCustomerId: 'cus_9',
+    providerPaymentMethodId: 'pm_9',
     currency: 'EUR',
     metadata: null,
     createdAt: new Date(NOW.getTime() - hoursOld * 3_600_000),
@@ -123,7 +126,13 @@ describe('TC-RES-15: resumeStaleReservationFees', () => {
 
     const result = await resumeStaleReservationFees(ctx, NOW);
 
-    expect(result).toEqual({ resumed: 1, expired: 0, errors: [] });
+    expect(result).toEqual({
+      resumed: 1,
+      expired: 0,
+      expiredIds: [],
+      cancellationFees: [],
+      errors: [],
+    });
     expect(provider.chargeSavedMethod).toHaveBeenCalledWith(
       expect.objectContaining({
         customerId: 'cus_9',
@@ -188,18 +197,68 @@ describe('TC-RES-15: resumeStaleReservationFees', () => {
 
     const result = await resumeStaleReservationFees(ctx, NOW);
 
-    expect(result).toEqual({ resumed: 0, expired: 1, errors: [] });
+    expect(result).toEqual({
+      resumed: 0,
+      expired: 1,
+      expiredIds: [41],
+      cancellationFees: [],
+      errors: [],
+    });
     expect(provider.chargeSavedMethod).not.toHaveBeenCalled();
     expect(m.markChargeFailed).toHaveBeenCalledWith(
       41,
       'No provider answer within 23 hours; check the provider for a payment with the key no-show-fee-rsv_9',
       ctx,
+      expect.stringContaining('fee'),
     );
     expect(m.writeReservationAudit).toHaveBeenCalledWith(
       expect.objectContaining({ action: 'fee_failed', reason: 'provider_error' }),
       undefined,
       expect.anything(),
     );
+  });
+
+  const lost = { feeRequest: { grossCents: 450, platformFeePercent: 7, payoutAccountId: null } };
+
+  it.each([
+    [{ state: 'charged', paymentId: 'pi_found' }, 1, 0],
+    [{ state: 'none' }, 0, 1],
+    [{ state: 'refused' }, 0, 1],
+    [{ state: 'open' }, 0, 0],
+  ])('looks a record past the key window up: %j', async (found, captured, failed) => {
+    m.queue.push([staleRecord(30, { metadata: lost })]);
+    const findCharge = vi.fn().mockResolvedValue(found);
+    registry.getPaymentProvider.mockResolvedValue({ ...provider, findCharge });
+
+    const result = await resumeStaleReservationFees(ctx, NOW);
+
+    expect(findCharge).toHaveBeenCalledWith(
+      expect.objectContaining({
+        customerId: 'cus_9',
+        amountCents: 450,
+        metadata: { reservationId: 'rsv_9', type: 'reservation_no_show_fee' },
+      }),
+    );
+    expect(provider.chargeSavedMethod).not.toHaveBeenCalled();
+    expect(m.markChargeCaptured).toHaveBeenCalledTimes(captured);
+    expect(m.markChargeFailed).toHaveBeenCalledTimes(failed);
+    // Only a charge nobody can look up needs an operator.
+    expect(result.expiredIds).toEqual([]);
+  });
+
+  it('leaves a fee without an answer pending and its provider alone after three', async () => {
+    m.queue.push(
+      [1, 2, 3, 4].map((id) => staleRecord(2, { id })),
+      [reservationRow],
+      [reservationRow],
+      [reservationRow],
+      [reservationRow],
+    );
+    provider.chargeSavedMethod.mockRejectedValue(new PaymentProviderUnavailableError('timeout'));
+
+    expect(await resumeStaleReservationFees(ctx, NOW)).toMatchObject({ resumed: 0, errors: [] });
+    expect(provider.chargeSavedMethod).toHaveBeenCalledTimes(3);
+    expect(m.markChargeFailed).not.toHaveBeenCalled();
   });
 
   it('reports a record whose reservation is gone without charging', async () => {
@@ -222,7 +281,7 @@ describe('TC-RES-15: resumeStaleReservationFees', () => {
       feePerMinute: null,
       cancellationFeeCents: 500,
     });
-    provider.chargeSavedMethod.mockRejectedValue(new Error('card declined'));
+    provider.chargeSavedMethod.mockRejectedValue(new PaymentDeclinedError('card declined'));
 
     const result = await resumeStaleReservationFees(ctx, NOW);
 

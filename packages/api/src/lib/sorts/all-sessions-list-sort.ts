@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { sql } from 'drizzle-orm';
@@ -11,10 +11,13 @@ import {
   sessionStationSort,
 } from './session-list-sort.js';
 
-/** The display name of a session's linked vehicle (year make model, else the plate). */
+/**
+ * The display name of a session's vehicle (year make model, else the plate), and the name a
+ * deleted one had.
+ */
 export const sessionVehicleNameSql = sql<
   string | null
->`NULLIF(coalesce(NULLIF(concat_ws(' ', ${vehicles.year}, ${vehicles.make}, ${vehicles.model}), ''), ${vehicles.licensePlate}), '')`;
+>`NULLIF(coalesce(NULLIF(concat_ws(' ', ${vehicles.year}, ${vehicles.make}, ${vehicles.model}), ''), ${vehicles.licensePlate}, ${chargingSessions.deletedVehicleName}), '')`;
 
 /**
  * The sortable columns of `GET /v1/sessions` (`api/routes.md`, "List sorting"), which also

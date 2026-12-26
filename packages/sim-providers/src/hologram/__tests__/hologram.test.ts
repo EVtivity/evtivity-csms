@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, describe, it, expect, vi } from 'vitest';
@@ -226,7 +226,7 @@ describe('Hologram adapter requests', () => {
       }
       expect(req.url.href.startsWith(`${BASE}/`)).toBe(true);
       expect(req.url.searchParams.has('getlocationinfo')).toBe(false);
-      // A redirect is refused, as for 1NCE (security review OO-I2).
+      // A redirect is refused, as for 1NCE.
       expect(req.redirect).toBe('error');
     }
   });

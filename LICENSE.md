@@ -6,7 +6,7 @@ License text: https://mariadb.com/bsl11/
 
 **Licensed Work:** EVtivity CSMS (Charging Station Management System)
 
-The Licensed Work is (c) 2026 EVtivity.
+The Licensed Work is (c) 2026-2027 EVtivity.
 
 **Additional Use Grant:**
 

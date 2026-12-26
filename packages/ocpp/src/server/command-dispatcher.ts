@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { Logger } from '@evtivity/lib';
@@ -7,6 +7,18 @@ import type { MessageCorrelator, SendCallOptions } from './message-correlator.js
 import { isOcpp21OnlyAction } from '@evtivity/lib';
 import { translateCommand, translateResponse } from './command-translation.js';
 import { Ocpp201CommandError } from './ocpp201/to-ocpp201.js';
+
+/**
+ * The station has no connection on this process, so nothing was sent. The
+ * command listener queues or answers it as offline by this type, never by the
+ * message text: a station's own CALLERROR may say "EV is not connected".
+ */
+export class StationNotConnectedError extends Error {
+  constructor(stationId: string) {
+    super(`Station ${stationId} is not connected`);
+    this.name = 'StationNotConnectedError';
+  }
+}
 
 export class CommandDispatcher {
   private readonly connectionManager: ConnectionManager;
@@ -27,7 +39,7 @@ export class CommandDispatcher {
   ): Promise<Record<string, unknown>> {
     const connection = this.connectionManager.get(stationId);
     if (connection == null) {
-      throw new Error(`Station ${stationId} is not connected`);
+      throw new StationNotConnectedError(stationId);
     }
 
     this.logger.info({ stationId, action }, 'Dispatching command to station');
@@ -58,7 +70,7 @@ export class CommandDispatcher {
   ): Promise<Record<string, unknown>> {
     const connection = this.connectionManager.get(stationId);
     if (connection == null) {
-      throw new Error(`Station ${stationId} is not connected`);
+      throw new StationNotConnectedError(stationId);
     }
 
     const version = connection.session.ocppProtocol;

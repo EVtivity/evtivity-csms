@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { EmptyState } from '@/components/ui/content-state';
+import { Ocpp201Option } from '@/components/ocpp201-option';
 import { Pagination } from '@/components/ui/pagination';
 import { Select } from '@/components/ui/select';
 import {
@@ -52,9 +53,13 @@ interface StationCertificate {
 
 interface StationCertificatesProps {
   stationId: string;
+  ocppProtocol: string | null;
 }
 
-export function StationCertificates({ stationId }: StationCertificatesProps): React.JSX.Element {
+export function StationCertificates({
+  stationId,
+  ocppProtocol,
+}: StationCertificatesProps): React.JSX.Element {
   const { t } = useTranslation();
   const timezone = useUserTimezone();
   const queryClient = useQueryClient();
@@ -81,6 +86,7 @@ export function StationCertificates({ stationId }: StationCertificatesProps): Re
   });
 
   const installMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: (body: { certificateType: string; certificate: string }) =>
       api.post(`/v1/stations/${stationId}/certificates/install`, body),
     onSuccess: () => {
@@ -91,6 +97,7 @@ export function StationCertificates({ stationId }: StationCertificatesProps): Re
   });
 
   const queryInstalledMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: () => api.post(`/v1/stations/${stationId}/certificates/query`, {}),
   });
 
@@ -157,7 +164,7 @@ export function StationCertificates({ stationId }: StationCertificatesProps): Re
                   <TableCell>
                     {
                       <Badge variant={stationCertificateStatusVariant(cert.status)}>
-                        {cert.status}
+                        {t(`pnc.${cert.status}` as 'pnc.active', { defaultValue: cert.status })}
                       </Badge>
                     }
                   </TableCell>
@@ -197,6 +204,11 @@ export function StationCertificates({ stationId }: StationCertificatesProps): Re
                   <option value="ManufacturerRootCertificate">
                     {t('pnc.certificateTypes.ManufacturerRootCertificate')}
                   </option>
+                  <Ocpp201Option
+                    value="OEMRootCertificate"
+                    label={t('pnc.certificateTypes.OEMRootCertificate')}
+                    unavailable={ocppProtocol === 'ocpp2.0.1'}
+                  />
                 </Select>
               </FormField>
               <FormField id="install-pem" label="PEM">

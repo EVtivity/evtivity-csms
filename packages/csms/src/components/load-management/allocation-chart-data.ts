@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { TFunction } from 'i18next';
@@ -66,7 +66,7 @@ interface ChartSeries {
 const CHART_START_LEAD_MS = 5 * 60_000;
 
 /**
- * Where the time axis starts (owner request 2026-12-03): shortly before the first limit
+ * Where the time axis starts: shortly before the first limit
  * above 0 in the range, so a site that charged only in its last minutes is not drawn as a
  * thin band at the right edge; the range start when no limit was above 0. The lead is a
  * tenth of the span shown, at least 5 minutes.

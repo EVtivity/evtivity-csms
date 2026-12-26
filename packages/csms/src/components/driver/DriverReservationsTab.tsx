@@ -1,6 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { stateText } from '@/lib/state-text';
 import { EntityLink } from '@/components/entity-link';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -41,6 +42,8 @@ interface DriverReservation {
   stationId: string;
   stationOcppId: string;
   siteName: string | null;
+  /** IANA time zone of the site. */
+  siteTimezone?: string | null;
   status: string;
   startsAt: string | null;
   expiresAt: string;
@@ -100,19 +103,11 @@ export function DriverReservationsTab({ driverId, timezone }: Props): React.JSX.
   const reservations = data?.data ?? [];
 
   function formatCancelReason(r: DriverReservation): string {
-    if (r.cancelledBy == null) return 'n/a';
+    if (r.cancelledBy == null) return '-';
     // i18next type config requires literal keys; build dynamic keys here.
-    const actor: string = t(
-      // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
-      `reservations.cancelledByActor.${r.cancelledBy}` as never,
-    );
+    const actor: string = t(`reservations.cancelledByActor.${r.cancelledBy}` as never);
     const reason: string =
-      r.cancelReason != null
-        ? t(
-            // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
-            `reservations.cancelReason.${r.cancelReason}` as never,
-          )
-        : '';
+      r.cancelReason != null ? t(`reservations.cancelReason.${r.cancelReason}` as never) : '';
     const note = r.cancelNote != null && r.cancelNote.trim() !== '' ? ` (${r.cancelNote})` : '';
     return reason !== '' ? `${actor} - ${reason}${note}` : `${actor}${note}`;
   }
@@ -132,7 +127,7 @@ export function DriverReservationsTab({ driverId, timezone }: Props): React.JSX.
   const feeCurrency = policyQuery.data?.currency;
 
   function formatFee(cents: number): string {
-    return cents > 0 && feeCurrency != null ? formatCents(cents, feeCurrency) : 'n/a';
+    return cents > 0 && feeCurrency != null ? formatCents(cents, feeCurrency) : '-';
   }
 
   return (
@@ -186,12 +181,18 @@ export function DriverReservationsTab({ driverId, timezone }: Props): React.JSX.
                   )}
                 </TableCell>
                 <TableCell>
-                  <Badge variant={STATUS_VARIANT[r.status] ?? 'outline'}>{r.status}</Badge>
+                  <Badge variant={STATUS_VARIANT[r.status] ?? 'outline'}>
+                    {stateText(t, r.status)}
+                  </Badge>
                 </TableCell>
                 <TableCell className="text-xs">
-                  {r.startsAt != null ? formatDateTime(r.startsAt, timezone) : 'n/a'}
+                  {r.startsAt != null
+                    ? formatDateTime(r.startsAt, r.siteTimezone ?? timezone)
+                    : '-'}
                 </TableCell>
-                <TableCell className="text-xs">{formatDateTime(r.expiresAt, timezone)}</TableCell>
+                <TableCell className="text-xs">
+                  {formatDateTime(r.expiresAt, r.siteTimezone ?? timezone)}
+                </TableCell>
                 <TableCell className="text-xs">{formatCancelReason(r)}</TableCell>
                 <TableCell className="text-xs text-right">
                   {formatFee(r.cancellationFeeCents)}

@@ -1,0 +1,11 @@
+<p style='color:#4b5563;line-height:1.6;margin:0 0 16px 0;'>{{#if firstName}}{{firstName}}，您好：{{else}}您好：{{/if}}</p>
+<p style='color:#4b5563;line-height:1.6;margin:0 0 16px 0;'>有付款需要您处理。</p>
+{{#if unknownCount}}<p style='color:#4b5563;line-height:1.6;margin:0 0 16px 0;'><strong>结果未知（{{unknownCount}}）。</strong>支付服务商没有告知这些付款是否已完成。在服务商保留请求期间，EVtivity 会自动再次询问，不会重复扣款。请在支付服务商控制台中核对：{{unknownPayments}}</p>{{/if}}
+{{#if leftCount}}<p style='color:#4b5563;line-height:1.6;margin:0 0 16px 0;'><strong>需要您决定（{{leftCount}}）。</strong>充电会话结束后，这些预授权仍未处理。EVtivity 不会扣款，也不会释放，原因是该会话已在发票上、预授权是在会话结束后创建的，或支付服务商拒绝了对它的请求。请逐一打开，扣款或释放预授权：{{leftPayments}}</p>{{/if}}
+{{#if failedCount}}<p style='color:#4b5563;line-height:1.6;margin:0 0 16px 0;'><strong>被拒绝（{{failedCount}}）。</strong>支付服务商拒绝了这些付款：{{failedPayments}}</p>{{/if}}
+{{#if foundCount}}<p style='color:#4b5563;line-height:1.6;margin:0 0 16px 0;'><strong>已找到并记录（{{foundCount}}）。</strong>支付服务商已完成这些付款，但 EVtivity 之前没有记录。现已记录：{{foundPayments}}。如果会话已在发票上，可能重复付款。</p>{{/if}}
+{{#if invoicedCount}}<p style='color:#4b5563;line-height:1.6;margin:0 0 16px 0;'><strong>已付款且已开票（{{invoicedCount}}）。</strong>这些会话的费用已付清，但一张未付发票也对其计费。请退还付款，或用贷项通知单冲销发票：{{invoicedPayments}}</p>{{/if}}
+{{#if returnedCount}}<p style='color:#4b5563;line-height:1.6;margin:0 0 16px 0;'><strong>被退回的退款（{{returnedCount}}）。</strong>这些退款在完成后失败，例如银行退回了款项。驾驶员没有收到这笔钱，该金额可以再次退款：{{returnedRefunds}}</p>{{/if}}
+{{#if differenceCount}}<p style='color:#4b5563;line-height:1.6;margin:0 0 16px 0;'><strong>差异（{{differenceCount}}）。</strong>每日对账发现 EVtivity 与支付服务商之间不一致的付款，或无人收取的付款。</p>{{/if}}
+<p style='color:#6b7280;line-height:1.6;margin:0;font-size:14px;'>每一项显示付款 ID、充电会话或预约、金额，以及可以进行处理的页面网址。</p>
+<table cellpadding='0' cellspacing='0' border='0' width='100%' style='border-collapse:collapse;border-spacing:0;'><tr><td align='center' style='padding:24px 0;'><a href='{{paymentsUrl}}' style='display:inline-block;background-color:#2563eb;color:#ffffff;padding:12px 24px;border-radius:6px;text-decoration:none;font-weight:600;font-size:16px;'>打开需要处理的付款</a></td></tr></table>

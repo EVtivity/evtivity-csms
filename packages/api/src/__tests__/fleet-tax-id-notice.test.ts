@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -94,7 +94,7 @@ describe('notifyFleetTaxIdChanged', () => {
     expect(query).toContain('IS DISTINCT FROM');
   });
 
-  // Security review PP-M1: the billing country decides reverse charge too.
+  // The billing country decides reverse charge too.
   it('names a billing country change and reverse charge', async () => {
     await notifyFleetTaxIdChanged(
       {

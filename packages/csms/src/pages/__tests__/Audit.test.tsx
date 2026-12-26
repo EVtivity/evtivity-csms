@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -105,8 +105,8 @@ describe('Audit page', () => {
     expect(q.get('entityType')).toBe('site');
     expect(q.get('actor')).toBe('operator');
     expect(q.get('action')).toBe('updated');
-    expect(q.get('from')).toBe(new Date('2026-10-01T00:00:00').toISOString());
-    expect(q.get('to')).toBe(new Date('2026-10-02T23:59:59.999').toISOString());
+    expect(q.get('from')).toBe('2026-10-01T00:00:00.000Z');
+    expect(q.get('to')).toBe('2026-10-02T23:59:59.999Z');
   });
 
   it('writes a picked day to the URL', async () => {
@@ -119,7 +119,7 @@ describe('Audit page', () => {
       expect(new URLSearchParams(lastSearch).get('from')).toBe('2026-10-05');
     });
     await waitFor(() => {
-      expect(lastQuery().get('from')).toBe(new Date('2026-10-05T00:00:00').toISOString());
+      expect(lastQuery().get('from')).toBe('2026-10-05T00:00:00.000Z');
     });
   });
 
@@ -142,6 +142,18 @@ describe('Audit page', () => {
     expect(await screen.findByRole('dialog')).toBeTruthy();
     expect(screen.getByTestId('audit-field-name')).toBeTruthy();
     expect(screen.queryByTestId('audit-field-city')).toBeNull();
+  });
+
+  it('shows the note in the language of the user and no stored code beside the action', async () => {
+    apiMock.get.mockResolvedValue({
+      data: [{ ...ROW, action: 'onboarding_status_changed', notes: 'Station approved' }],
+      total: 1,
+    });
+    renderPage('/audit');
+    const row = await screen.findByTestId('audit-row-site-7');
+    expect(row.textContent).toContain('audit.stationNotes.stationApproved');
+    expect(row.textContent).not.toContain('onboarding_status_changedonboarding');
+    expect(row.textContent).not.toContain('Station approved');
   });
 
   it('shows the entity name, never its id, and an actor kind without a name', async () => {

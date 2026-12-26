@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -70,10 +70,14 @@ describe('ReservationFeePayments', () => {
     expect(screen.queryByText('sessions.preAuthAmount')).toBeNull();
 
     fireEvent.click(screen.getByText('sessions.refund'));
+    fireEvent.change(screen.getByLabelText('sessions.refundReason'), {
+      target: { value: 'Station was out of order' },
+    });
     fireEvent.click(screen.getAllByText('sessions.refundConfirm').at(-1) as HTMLElement);
     await waitFor(() => {
       expect(postMock).toHaveBeenCalledWith('/v1/reservations/rsv_1/fee-payments/7/refund', {
         amountCents: 1190,
+        reason: 'Station was out of order',
       });
     });
   });

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type postgres from 'postgres';
@@ -62,6 +62,7 @@ import {
   type StepRun,
   stationIdleState,
 } from './station-limit-check-steps.js';
+import type { AuditChange } from '@evtivity/database';
 
 export type { LimitCheckDeps } from './station-limit-check-steps.js';
 
@@ -185,14 +186,14 @@ async function readCheck(
   return row ?? null;
 }
 
-async function audit(
+async function audit<B, A>(
   actor: LimitCheckActor,
   stationId: string,
   notes: string,
-  change: { before?: unknown; after?: unknown } = {},
+  change: AuditChange<B, A> = {},
   log?: ServiceLogger,
 ): Promise<void> {
-  await writeAudit(
+  await writeAudit<unknown, unknown>(
     { table: stationAuditLog, idColumn: 'station_id' },
     {
       entityId: stationId,
@@ -202,7 +203,9 @@ async function audit(
       actorUserId: actor.actorUserId ?? null,
       actorApiKeyId: actor.actorApiKeyId ?? null,
       notes,
-      ...change,
+      before: change.before,
+      after: change.after,
+      facts: change.facts,
     },
     db,
     log,
@@ -513,7 +516,7 @@ export async function startLimitCheck(
   if (station == null) return { ok: false, error: 'station_not_found' };
   if (!station.online) return { ok: false, error: 'station_offline' };
   // A Local Controller sets the limits of a member of its zone (plan I4), and
-  // the controller's own station limit is the zone budget (CSMS review H1): no test profiles.
+  // the controller's own station limit is the zone budget: no test profiles.
   const [zone] = await deps.sql<{ n: number }[]>`
     SELECT count(*)::int AS n FROM charging_stations cs
     JOIN panels p ON p.local_controller_id = COALESCE(cs.local_controller_id, cs.id)
@@ -763,7 +766,7 @@ export async function applyLimitCheckMethod(
   if (station.siteId == null) return { ok: false, error: 'station_not_on_site' };
   const method = input.method;
   // The running check, the newest check, the firmware, the protocol and the EVSE set
-  // are read under the method writer's site and station locks (review L2).
+  // are read under the method writer's site and station locks.
   const change = await changeStationLoadLimitMethodForCheck(deps.sql, {
     siteId: station.siteId,
     stationId: station.id,
@@ -794,7 +797,8 @@ export async function applyLimitCheckMethod(
     'load limit method changed by the Charging Limit Check',
     {
       before: { loadLimitMethod: change.before },
-      after: { loadLimitMethod: method, limitCheckId: current.id },
+      after: { loadLimitMethod: method },
+      facts: { limitCheckId: current.id },
     },
     deps.log,
   );

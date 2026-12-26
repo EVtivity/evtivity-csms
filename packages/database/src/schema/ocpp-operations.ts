@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import {
@@ -11,11 +11,11 @@ import {
   numeric,
   boolean,
   timestamp,
-  jsonb,
   index,
   uniqueIndex,
   foreignKey,
 } from 'drizzle-orm/pg-core';
+import { jsonb, packedJsonb } from './jsonb.js';
 import { sql } from 'drizzle-orm';
 import { chargingStations } from './assets.js';
 import { users } from './identity.js';
@@ -104,7 +104,7 @@ export const stationEvents = pgTable(
     generatedAt: timestamp('generated_at', { withTimezone: true }).notNull(),
     seqNo: integer('seq_no').notNull(),
     tbc: boolean('tbc').notNull().default(false),
-    eventData: jsonb('event_data').notNull(),
+    eventData: packedJsonb('event_data').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
@@ -124,7 +124,7 @@ export const monitoringReports = pgTable(
     seqNo: integer('seq_no').notNull(),
     generatedAt: timestamp('generated_at', { withTimezone: true }).notNull(),
     tbc: boolean('tbc').notNull().default(false),
-    monitor: jsonb('monitor'),
+    monitor: packedJsonb('monitor'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
@@ -145,7 +145,7 @@ export const chargingProfiles = pgTable(
     requestId: integer('request_id'),
     chargingLimitSource: varchar('charging_limit_source', { length: 50 }),
     tbc: boolean('tbc').notNull().default(false),
-    profileData: jsonb('profile_data').notNull(),
+    profileData: packedJsonb('profile_data').notNull(),
     sentAt: timestamp('sent_at', { withTimezone: true }),
     reportedAt: timestamp('reported_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -286,7 +286,7 @@ export const evChargingNeeds = pgTable(
       .notNull()
       .references(() => chargingStations.id, { onDelete: 'cascade' }),
     evseId: integer('evse_id').notNull(),
-    chargingNeeds: jsonb('charging_needs').notNull(),
+    chargingNeeds: packedJsonb('charging_needs').notNull(),
     departureTime: timestamp('departure_time', { withTimezone: true }),
     requestedEnergyTransfer: varchar('requested_energy_transfer', { length: 50 }),
     controlMode: varchar('control_mode', { length: 50 }),
@@ -311,7 +311,7 @@ export const evChargingSchedules = pgTable(
       .references(() => chargingStations.id, { onDelete: 'cascade' }),
     evseId: integer('evse_id').notNull(),
     timeBase: timestamp('time_base', { withTimezone: true }),
-    chargingSchedule: jsonb('charging_schedule').notNull(),
+    chargingSchedule: packedJsonb('charging_schedule').notNull(),
     /** The CSMS check of the schedule against its own (K15.FR.11/12); null when not checked. */
     withinLimits: boolean('within_limits'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -378,7 +378,7 @@ export const offlineCommandQueue = pgTable(
     stationId: text('station_id').notNull(),
     commandId: varchar('command_id', { length: 36 }).notNull().unique(),
     action: varchar('action', { length: 100 }).notNull(),
-    payload: jsonb('payload').notNull(),
+    payload: packedJsonb('payload').notNull(),
     version: varchar('version', { length: 20 }),
     status: offlineCommandStatusEnum('status').notNull().default('pending'),
     expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
@@ -411,7 +411,7 @@ export const batterySwapEvents = pgTable(
       .references(() => chargingStations.id, { onDelete: 'cascade' }),
     eventType: varchar('event_type', { length: 50 }).notNull(),
     transactionId: text('transaction_id'),
-    idToken: jsonb('id_token'),
+    idToken: packedJsonb('id_token'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [index('idx_battery_swap_events_station').on(table.stationId)],
@@ -425,10 +425,15 @@ export const periodicEventStreams = pgTable(
       .notNull()
       .references(() => chargingStations.id, { onDelete: 'cascade' }),
     streamId: integer('stream_id').notNull(),
-    data: jsonb('data').notNull().default([]),
+    // The time the offsets (`t`) of the values count from.
+    baseTime: timestamp('base_time', { withTimezone: true }),
+    data: packedJsonb('data').notNull().default([]),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (table) => [index('idx_periodic_event_streams_station').on(table.stationId)],
+  (table) => [
+    index('idx_periodic_event_streams_station').on(table.stationId),
+    index('idx_periodic_event_streams_created_at').on(table.createdAt),
+  ],
 );
 
 // -- OCPP 2.1 additional stub persistence tables --
@@ -455,7 +460,7 @@ export const allowedEnergyTransferEvents = pgTable(
       .notNull()
       .references(() => chargingStations.id, { onDelete: 'cascade' }),
     transactionId: text('transaction_id'),
-    allowedEnergyTransfer: jsonb('allowed_energy_transfer'),
+    allowedEnergyTransfer: packedJsonb('allowed_energy_transfer'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [index('idx_allowed_energy_transfer_events_station').on(table.stationId)],
@@ -470,7 +475,7 @@ export const derAlarmEvents = pgTable(
       .references(() => chargingStations.id, { onDelete: 'cascade' }),
     controlType: text('control_type'),
     timestamp: timestamp('timestamp', { withTimezone: true }),
-    gridEventFault: jsonb('grid_event_fault'),
+    gridEventFault: packedJsonb('grid_event_fault'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [index('idx_der_alarm_events_station').on(table.stationId)],
@@ -501,7 +506,7 @@ export const derControlReports = pgTable(
     requestId: integer('request_id'),
     seqNo: integer('seq_no'),
     tbc: boolean('tbc').notNull().default(false),
-    derControl: jsonb('der_control'),
+    derControl: packedJsonb('der_control'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [index('idx_der_control_reports_station').on(table.stationId)],

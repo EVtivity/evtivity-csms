@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi, beforeEach } from 'vitest';
@@ -1183,7 +1183,6 @@ describe('Fleet routes - handler logic', () => {
       );
     });
 
-    // Security review AF-M1 (owner decision 2026-12-04).
     it('refuses adding a member to an account-billing fleet without payments:write', async () => {
       heldPayments.read = false;
       try {
@@ -1379,6 +1378,7 @@ describe('Fleet routes - handler logic', () => {
           model: 'Model X',
           securityProfile: null,
           ocppProtocol: null,
+          onboardingStatus: 'accepted',
           status: 'online',
           statusReason: null,
           connectorCount: 2,
@@ -1599,6 +1599,7 @@ describe('Fleet routes - handler logic', () => {
         unitName: null,
         connectorId: null,
         connectorType: null,
+        co2AvoidedKg: '0.74',
         transactionId: null,
         status: 'completed',
         startedAt: null,
@@ -1743,6 +1744,7 @@ describe('Fleet routes - handler logic', () => {
         totalSessions: 10,
         completedSessions: 8,
         faultedSessions: 1,
+        endedSessions: 10,
         sessionSuccessPercent: 80,
         totalEnergyWh: 50000,
         avgSessionDurationMinutes: 45,
@@ -1771,6 +1773,7 @@ describe('Fleet routes - handler logic', () => {
         totalSessions: 0,
         completedSessions: 0,
         faultedSessions: 0,
+        endedSessions: 0,
         sessionSuccessPercent: 0,
         totalEnergyWh: 0,
         avgSessionDurationMinutes: 0,
@@ -2048,6 +2051,7 @@ describe('Fleet routes - handler logic', () => {
         totalSessions: 0,
         completedSessions: 0,
         faultedSessions: 0,
+        endedSessions: 0,
         sessionSuccessPercent: 100,
         totalEnergyWh: 0,
         avgSessionDurationMinutes: 0,
@@ -2311,28 +2315,31 @@ describe('Fleet routes - fleet user (access scope fleets)', () => {
   });
 
   it('exports the fleet sessions without RFID card values, and refuses another fleet', async () => {
-    mockFleetService.listFleetSessionsForExport.mockResolvedValue([
-      {
-        id: 'ses_000000000001',
-        status: 'completed',
-        startedAt: new Date('2026-11-02T10:00:00Z'),
-        endedAt: null,
-        energyDeliveredWh: 1000,
-        siteName: 'Depot',
-        stationName: 'CS-1',
-        unitName: null,
-        evseId: 1,
-        connectorId: 1,
-        connectorType: 'CCS2',
-        driverName: 'Ana Lopez',
-        cardLabel: null,
-        idToken: null,
-        transactionId: null,
-        currentCostCents: null,
-        finalCostCents: 500,
-        currency: 'USD',
-      },
-    ]);
+    mockFleetService.listFleetSessionsForExport.mockResolvedValue({
+      limited: 'rows',
+      rows: [
+        {
+          id: 'ses_000000000001',
+          status: 'completed',
+          startedAt: new Date('2026-11-02T10:00:00Z'),
+          endedAt: null,
+          energyDeliveredWh: 1000,
+          siteName: 'Depot',
+          stationName: 'CS-1',
+          unitName: null,
+          evseId: 1,
+          connectorId: 1,
+          connectorType: 'CCS2',
+          driverName: 'Ana Lopez',
+          cardLabel: null,
+          idToken: null,
+          transactionId: null,
+          currentCostCents: null,
+          finalCostCents: 500,
+          currency: 'USD',
+        },
+      ],
+    });
     const res = await app.inject({
       method: 'GET',
       url: `/fleets/${VALID_FLEET_ID}/sessions/export?driverId=drv_000000000001`,
@@ -2343,12 +2350,13 @@ describe('Fleet routes - fleet user (access scope fleets)', () => {
     expect(res.body).toContain('ses_000000000001');
     expect(res.body).toContain('cost,currency');
     expect(res.body).not.toContain('rfidCard');
-    const [fleetArg, reader, filters] = mockFleetService.listFleetSessionsForExport.mock
-      .calls[0] as [string, unknown, { driverId: string; from: Date; to: Date }];
+    expect(res.headers['x-export-limited']).toBe('rows');
+    const [fleetArg, reader, range, filters] = mockFleetService.listFleetSessionsForExport.mock
+      .calls[0] as [string, unknown, { from: Date; to: Date }, { driverId: string }];
     expect(fleetArg).toBe(VALID_FLEET_ID);
     expect(reader).toEqual(FLEET_READER);
     expect(filters.driverId).toBe('drv_000000000001');
-    expect(filters.to.getTime() - filters.from.getTime()).toBe(366 * 86_400_000);
+    expect(range.to.getTime() - range.from.getTime()).toBe(366 * 86_400_000);
 
     const other = await app.inject({
       method: 'GET',
@@ -2585,6 +2593,7 @@ describe('Fleet routes - fleet user (access scope fleets)', () => {
       totalSessions: 0,
       completedSessions: 0,
       faultedSessions: 0,
+      endedSessions: 0,
       sessionSuccessPercent: 100,
       totalEnergyWh: 0,
       avgSessionDurationMinutes: 0,

@@ -1,16 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import {
-  index,
-  jsonb,
-  pgEnum,
-  pgTable,
-  serial,
-  text,
-  timestamp,
-  varchar,
-} from 'drizzle-orm/pg-core';
+import { index, pgEnum, pgTable, serial, text, timestamp, varchar } from 'drizzle-orm/pg-core';
+import { jsonb } from './jsonb.js';
 
 // Shared actor enum across every audit table. operator / driver / api_key /
 // system / ocpp -- cron handlers and event projections write rows with
@@ -162,6 +154,11 @@ export const driverAuditActionEnum = pgEnum('driver_audit_action', [
   'legal_accepted',
   // The driver downloaded the own data (v0.1.53, 0492 block P).
   'data_exported',
+  // A renewal repeated after a lost answer, and a replaced refresh token used after its
+  // successor (v0.1.57, 0496).
+  'session_renewal_repeated',
+  'session_token_reused',
+  'mfa_reset',
 ]);
 
 export const driverAuditLog = pgTable(
@@ -261,6 +258,11 @@ export const userAuditActionEnum = pgEnum('user_audit_action', [
   'sso_link_allowed',
   // An admin cleared the IdP subject bound to an account (v0.1.48, 0479).
   'sso_unlinked',
+  // A renewal repeated after a lost answer, and a replaced refresh token used after its
+  // successor (v0.1.57, 0496).
+  'session_renewal_repeated',
+  'session_token_reused',
+  'account_unlocked',
 ]);
 
 export const userAuditLog = pgTable(
@@ -421,6 +423,7 @@ export const certificateAuditActionEnum = pgEnum('certificate_audit_action', [
   'pnc_settings_updated',
   // Complete audit coverage (v0.1.46, 0475).
   'expired',
+  'certificate_refused',
 ]);
 
 export const certificateAuditLog = pgTable(
@@ -970,6 +973,10 @@ export const sessionAuditActionEnum = pgEnum('session_audit_action', [
   // An operator moved an unbilled account session between the fleet invoice
   // and the member invoice (v0.1.47, 0477).
   'billing_reassigned',
+  // An operator checked a session whose station sent impossible values (v0.1.57, 0496).
+  'billing_checked',
+  // A roaming credit an operator settled with the partner outside OCPI (v0.1.57, 0496).
+  'cdr_settled_outside',
 ]);
 
 export const sessionAuditLog = pgTable(

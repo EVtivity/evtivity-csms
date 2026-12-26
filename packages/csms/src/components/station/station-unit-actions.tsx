@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -20,11 +20,12 @@ import { CancelButton } from '@/components/cancel-button';
 import { SaveButton } from '@/components/save-button';
 import { CreateButton } from '@/components/create-button';
 import { useToast } from '@/components/ui/toast';
-import { api } from '@/lib/api';
+import { api, ApiError } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
 import { useSavedToast } from '@/components/saved-message';
 import type { StationUnit } from '@/lib/station-units';
+import { apiFieldErrors } from '@evtivity/lib/api-field-errors';
 import { FormField } from '@/components/ui/form-field';
 
 /** The longest unit name the API stores (after trimming). */
@@ -158,8 +159,18 @@ export function StationUnitNameDialog({
       onDraftChange(null);
       refresh();
     },
-    onError,
+    onError: (err) => {
+      if (apiFieldErrors(err instanceof ApiError ? err.body : null)['ipAddress'] == null) {
+        onError(err);
+      }
+    },
   });
+  // The field takes the whole name and says that it is too long, so nothing is left out silently.
+  const nameLength = draft?.name.length ?? 0;
+  const nameTooLong = nameLength > UNIT_NAME_MAX;
+  // A refused IP address shows at its field, any other refusal as a message.
+  const ipRefused =
+    apiFieldErrors(save.error instanceof ApiError ? save.error.body : null)['ipAddress'] != null;
   return (
     <Dialog
       open={draft != null}
@@ -180,14 +191,22 @@ export function StationUnitNameDialog({
           className="space-y-4"
           onSubmit={(e) => {
             e.preventDefault();
-            if (draft != null) save.mutate(draft);
+            if (draft != null && !nameTooLong) save.mutate(draft);
           }}
         >
-          <FormField id="station-unit-name" label={t('stationUnits.unitName')}>
+          <FormField
+            id="station-unit-name"
+            label={t('stationUnits.unitName')}
+            help={nameTooLong ? undefined : t('stationUnits.unitNameHint', { max: UNIT_NAME_MAX })}
+            error={
+              nameTooLong
+                ? t('stationUnits.unitNameTooLong', { max: UNIT_NAME_MAX, count: nameLength })
+                : undefined
+            }
+          >
             <Input
               id="station-unit-name"
               required
-              maxLength={UNIT_NAME_MAX}
               value={draft?.name ?? ''}
               onChange={(e) => {
                 if (draft != null) onDraftChange({ ...draft, name: e.target.value });
@@ -220,6 +239,7 @@ export function StationUnitNameDialog({
             id="station-unit-ip"
             label={t('stationUnits.ipAddress')}
             help={t('stationUnits.ipAddressHint')}
+            error={ipRefused ? t('stationUnits.ipAddressInvalid') : undefined}
           >
             <Input
               id="station-unit-ip"
@@ -229,6 +249,7 @@ export function StationUnitNameDialog({
               placeholder="192.168.1.20"
               value={draft?.ipAddress ?? ''}
               onChange={(e) => {
+                save.reset();
                 if (draft != null) onDraftChange({ ...draft, ipAddress: e.target.value });
               }}
             />
@@ -237,6 +258,7 @@ export function StationUnitNameDialog({
             <FormField id="station-unit-latitude" label={t('stations.latitude')}>
               <DecimalInput
                 id="station-unit-latitude"
+                grouping={false}
                 value={draft?.latitude ?? ''}
                 onChange={(value) => {
                   if (draft != null) onDraftChange({ ...draft, latitude: value });
@@ -248,6 +270,7 @@ export function StationUnitNameDialog({
             <FormField id="station-unit-longitude" label={t('stations.longitude')}>
               <DecimalInput
                 id="station-unit-longitude"
+                grouping={false}
                 value={draft?.longitude ?? ''}
                 onChange={(value) => {
                   if (draft != null) onDraftChange({ ...draft, longitude: value });

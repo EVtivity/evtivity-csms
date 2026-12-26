@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyServerOptions } from 'fastify';
@@ -71,7 +71,7 @@ async function start(): Promise<void> {
 
   // Start outbound-registration listener so the operator-triggered
   // /v1/ocpi/partners/:id/register endpoint actually drives a handshake.
-  const registerListener = new OcpiRegisterListener(pubsub);
+  const registerListener = new OcpiRegisterListener(pubsub, lockRedis);
   await registerListener.start();
 
   // Start command callback service for OCPI-initiated OCPP commands

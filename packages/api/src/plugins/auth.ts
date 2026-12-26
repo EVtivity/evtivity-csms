@@ -1,6 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { refusedForPageAccount } from '../lib/page-account.js';
+import { loggablePath } from '@evtivity/lib/request-log';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import jwt from '@fastify/jwt';
 import { db, writeAudit, apiKeyAuditLog } from '@evtivity/database';
@@ -201,7 +203,7 @@ export async function registerAuth(app: FastifyInstance): Promise<void> {
     },
   });
 
-  app.decorate('authenticate', async (request: FastifyRequest, reply: FastifyReply) => {
+  const verifyOperator = async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
     try {
       // Try standard jwtVerify first (checks Authorization header + portal_token cookie)
       await request.jwtVerify();
@@ -361,7 +363,10 @@ export async function registerAuth(app: FastifyInstance): Promise<void> {
                         actor: 'api_key',
                         actorUserId: user.id,
                         actorApiKeyId: String(row.id),
-                        after: { ...authRequestOrigin(request), path: request.url.split('?')[0] },
+                        after: {
+                          ...authRequestOrigin(request),
+                          path: loggablePath(request.url, request.routeOptions.url),
+                        },
                         notes: 'First use in the hour',
                       },
                       db,
@@ -386,6 +391,12 @@ export async function registerAuth(app: FastifyInstance): Promise<void> {
 
       await reply.status(401).send({ error: 'Unauthorized', code: 'UNAUTHORIZED' });
     }
+  };
+
+  app.decorate('authenticate', async (request: FastifyRequest, reply: FastifyReply) => {
+    await verifyOperator(request, reply);
+    if (!reply.sent)
+      await refusedForPageAccount(request, reply, (request.user as JwtPayload).userId);
   });
 
   app.decorateRequest('driverAuthSource', null);
@@ -413,12 +424,11 @@ export async function registerAuth(app: FastifyInstance): Promise<void> {
       await reply.status(status).send(body);
       return;
     }
+    const { driverId } = request.user as DriverJwtPayload;
+    if (await refusedForPageAccount(request, reply, driverId)) return;
     // Every driver route also waits for the legal documents to be answered,
     // except the allow list (legal-acceptance-gate.ts).
-    const legal = await legalAcceptanceRejection(
-      request,
-      (request.user as DriverJwtPayload).driverId,
-    );
+    const legal = await legalAcceptanceRejection(request, driverId);
     if (legal != null) {
       await reply.status(legal.status).send(legal.body);
       return;

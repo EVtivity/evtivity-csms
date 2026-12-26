@@ -1,8 +1,10 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { GASOLINE_CO2_KG_PER_KWH } from '@evtivity/lib/carbon';
+import { InfoNote } from '@/components/ui/info-note';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { TabsContent } from '@/components/ui/tabs';
 import { Select } from '@/components/ui/select';
@@ -113,6 +115,19 @@ export function SiteCarbonRegionTab({ site, siteId }: SiteCarbonRegionTabProps):
             </span>
           )}
         </div>
+        {site.carbonRegionCode == null ? (
+          <InfoNote tone="warning">{t('sites.carbonRegionMissing')}</InfoNote>
+        ) : (
+          current != null &&
+          Number(current.carbonIntensityKgPerKwh) >= GASOLINE_CO2_KG_PER_KWH && (
+            <InfoNote>
+              {t('sites.carbonRegionNoSaving', {
+                grid: gramsPerKwh(current),
+                gasoline: Math.round(GASOLINE_CO2_KG_PER_KWH * 1000),
+              })}
+            </InfoNote>
+          )
+        )}
         {carbonRegionMutation.isError && <SaveError error={carbonRegionMutation.error} />}
       </TabPanel>
     </TabsContent>

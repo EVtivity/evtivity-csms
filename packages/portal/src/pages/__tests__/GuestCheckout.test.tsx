@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -23,6 +23,7 @@ vi.mock('@/lib/legal', async (importOriginal) => ({
 }));
 
 vi.mock('react-i18next', () => ({
+  initReactI18next: { type: '3rdParty', init: () => undefined },
   useTranslation: () => ({
     t: (key: string) => (key.startsWith('errors.') ? `translated:${key}` : key),
     i18n: { language: 'en' },
@@ -87,7 +88,21 @@ function renderCheckout(): void {
   );
 }
 
+/** Types a card into the form; the expiration date is always in the future. */
+async function typeCard(): Promise<void> {
+  await screen.findByLabelText('paymentProviders.simulated.cardNumber');
+  const type = (label: string, value: string): void => {
+    fireEvent.change(screen.getByLabelText(`paymentProviders.simulated.${label}`), {
+      target: { value },
+    });
+  };
+  type('cardNumber', '4242424242424242');
+  type('expiry', '1299');
+  type('cvc', '123');
+}
+
 afterEach(() => {
+  localStorage.clear();
   cleanup();
   getMock.mockReset();
   postMock.mockReset();
@@ -102,6 +117,7 @@ describe('GuestCheckout', () => {
     fireEvent.change(await screen.findByLabelText('guest.emailForReceipt'), {
       target: { value: 'guest@example.com' },
     });
+    await typeCard();
     fireEvent.click(await screen.findByRole('button', { name: 'guest.startCharging' }));
 
     expect(await screen.findByText('guest session page')).toBeTruthy();
@@ -110,6 +126,7 @@ describe('GuestCheckout', () => {
       guestEmail: 'guest@example.com',
       maxEnergyWh: 10000,
       language: 'en',
+      startKey: expect.any(String) as string,
       legalAcceptances: [],
     });
   });
@@ -117,6 +134,7 @@ describe('GuestCheckout', () => {
   it('asks for the email before starting', async () => {
     getMock.mockResolvedValue(chargerConfig());
     renderCheckout();
+    await typeCard();
     fireEvent.click(await screen.findByRole('button', { name: 'guest.startCharging' }));
     expect(await screen.findByText('guest.emailRequired')).toBeTruthy();
     expect(postMock).not.toHaveBeenCalled();
@@ -129,6 +147,7 @@ describe('GuestCheckout', () => {
     fireEvent.change(await screen.findByLabelText('guest.emailForReceipt'), {
       target: { value: 'guest@example.com' },
     });
+    await typeCard();
     fireEvent.click(await screen.findByRole('button', { name: 'guest.startCharging' }));
     const error = await screen.findByText('translated:errors.PAYMENT_FAILED');
     expect(error.getAttribute('role')).toBe('alert');
@@ -152,7 +171,7 @@ describe('GuestCheckout', () => {
     renderCheckout();
     expect(await screen.findByText('charger.freeCharging')).toBeTruthy();
     await waitFor(() => {
-      expect(screen.queryByText('paymentProviders.simulated.testMode')).toBeNull();
+      expect(screen.queryByLabelText('paymentProviders.simulated.cardNumber')).toBeNull();
     });
   });
 });

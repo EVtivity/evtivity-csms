@@ -1,6 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { PlainName } from '@/components/ui/plain-name';
+import { authorizeReasonName } from '@/lib/plain-names';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { EntityLink } from '@/components/entity-link';
@@ -173,7 +175,7 @@ export function AuthorizeLogView({
           >
             {OUTCOMES.map((o) => (
               <option key={o} value={o}>
-                {o === '' ? t('tokens.filterOutcome') : o}
+                {o === '' ? t('tokens.filterOutcome') : t(`tokens.outcomes.${o}`)}
               </option>
             ))}
           </Select>
@@ -246,12 +248,12 @@ export function AuthorizeLogView({
                             {row.stationOcppId ?? t('common.unnamedStation')}
                           </EntityLink>
                         ) : (
-                          (row.stationOcppId ?? 'n/a')
+                          (row.stationOcppId ?? '-')
                         )}
                       </TableCell>
                     )}
                     <TableCell>{row.idToken}</TableCell>
-                    <TableCell>{row.tokenType ?? 'n/a'}</TableCell>
+                    <TableCell>{row.tokenType ?? '-'}</TableCell>
                     <TableCell className="whitespace-nowrap">
                       {row.vehicleIdValue != null ? (
                         <span>
@@ -271,10 +273,16 @@ export function AuthorizeLogView({
                       )}
                     </TableCell>
                     <TableCell>
-                      <Badge variant={outcomeVariant(row.outcome)}>{row.outcome}</Badge>
+                      <Badge variant={outcomeVariant(row.outcome)}>
+                        {t(`tokens.outcomes.${row.outcome}`, { defaultValue: row.outcome })}
+                      </Badge>
                     </TableCell>
                     <TableCell className="text-xs text-muted-foreground">
-                      {row.reason ?? 'n/a'}
+                      {row.reason != null ? (
+                        <PlainName name={authorizeReasonName(t, row.reason)} code={row.reason} />
+                      ) : (
+                        '-'
+                      )}
                     </TableCell>
                     {!hideMatchedTokenColumn && (
                       <TableCell>
@@ -286,7 +294,7 @@ export function AuthorizeLogView({
                             {row.matchedTokenValue ?? row.idToken}
                           </EntityLink>
                         ) : (
-                          'n/a'
+                          '-'
                         )}
                       </TableCell>
                     )}
@@ -304,7 +312,7 @@ export function AuthorizeLogView({
                             )}
                           </EntityLink>
                         ) : (
-                          'n/a'
+                          '-'
                         )}
                       </TableCell>
                     )}

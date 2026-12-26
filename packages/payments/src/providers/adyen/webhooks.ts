@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { createLogger, tryParseJson } from '@evtivity/lib';
@@ -114,11 +114,21 @@ export function normalizeAdyenItem(item: AdyenNotificationItem): NormalizedPayme
           ...(currency != null ? { currency } : {}),
         };
 
+  const merchantReference = nonEmpty(item.merchantReference);
+  const reference = merchantReference == null ? {} : { merchantReference };
+
   switch (eventCode) {
     case 'AUTHORISATION': {
       if (pspReference === '') return ignored;
       if (!success) {
-        return { eventId, type: 'payment.failed', paymentId: pspReference, reason, occurredAt: at };
+        return {
+          eventId,
+          type: 'payment.failed',
+          paymentId: pspReference,
+          reason,
+          occurredAt: at,
+          ...reference,
+        };
       }
       if (amount == null) return ignored;
       const method = storedMethod(item);
@@ -164,14 +174,14 @@ export function normalizeAdyenItem(item: AdyenNotificationItem): NormalizedPayme
       return success
         ? {
             ...modification,
+            ...reference,
             type: 'payment.refunded',
             refundId: pspReference,
             amountCents: amount,
-            cumulativeRefundedCents: null,
-            capturedCents: null,
           }
         : {
             ...modification,
+            ...reference,
             type: 'payment.refund_failed',
             refundId: pspReference,
             amountCents: amount,
@@ -181,6 +191,7 @@ export function normalizeAdyenItem(item: AdyenNotificationItem): NormalizedPayme
       if (modification == null || amount == null) return ignored;
       return {
         ...modification,
+        ...reference,
         type: 'payment.refund_failed',
         refundId: pspReference,
         amountCents: amount,

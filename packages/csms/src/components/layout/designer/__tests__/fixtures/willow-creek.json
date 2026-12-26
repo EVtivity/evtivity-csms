@@ -1,0 +1,1626 @@
+{
+  "name": "Willow Creek Park and Ride",
+  "site": {
+    "id": "sit_demolayout05",
+    "name": "Willow Creek Park and Ride",
+    "address": "75 Willow Creek Road",
+    "city": "Clifton Park",
+    "state": "NY",
+    "postalCode": "12207",
+    "country": "US",
+    "latitude": "42.865600",
+    "longitude": "-73.770900",
+    "timezone": "America/New_York",
+    "contactIsPublic": false,
+    "hoursOfOperation": "24/7",
+    "metadata": null,
+    "createdAt": "2026-10-06T15:50:10.392Z",
+    "updatedAt": "2026-12-05T15:50:39.688Z",
+    "stationCount": 8,
+    "loadManagementEnabled": true,
+    "underMaintenance": false,
+    "maxPowerKw": null,
+    "totalDrawKw": 0,
+    "stationMessageLanguage": null,
+    "aiInsightsEnabled": false,
+    "dataPlan": null,
+    "layoutSettings": {
+      "spotsPerRow": 10,
+      "rows": 2,
+      "facingDeg": 0,
+      "transformers": [
+        {
+          "id": "tfm_51570c0c185a",
+          "x": -26.5,
+          "z": -21
+        }
+      ],
+      "siteType": "custom",
+      "energyAssets": [
+        {
+          "id": "ena_6364a56b8794",
+          "x": -26.5,
+          "z": -25.5
+        },
+        {
+          "id": "ena_6bb784fc1b8f",
+          "x": 4.5,
+          "z": -23,
+          "row": 0,
+          "rotationDeg": 0
+        }
+      ]
+    },
+    "aiMonthlyTokenBudget": null,
+    "aiInsightsSuppressed": false,
+    "aiInsightsSuppressedSources": [],
+    "aiInsightsSuppressedAt": null,
+    "aiInsightsSuppressedUntil": null,
+    "aiInsightsSuppressedBy": null,
+    "aiInsightsSuppressedByName": null,
+    "aiInsightsSuppressedReason": null,
+    "aiInsightsScope": {
+      "enabled": false,
+      "reason": "site_not_selected"
+    },
+    "powerEquipment": {
+      "transformers": [
+        {
+          "id": "tfm_51570c0c185a",
+          "kind": "service",
+          "name": "Pad Transformer",
+          "ratedKva": 750,
+          "maxContinuousKw": 712.5,
+          "stationIds": [
+            "sta_demolayout34",
+            "sta_demolayout37",
+            "sta_demolayout41",
+            "sta_demolayout35",
+            "sta_demolayout36",
+            "sta_demolayout38",
+            "sta_demolayout39",
+            "sta_demolayout40"
+          ]
+        },
+        {
+          "id": "tfm_b709cf86e7c7",
+          "kind": "step_down",
+          "name": "Step-Down Transformer LP-1",
+          "ratedKva": 75,
+          "maxContinuousKw": 71.25,
+          "stationIds": [
+            "sta_demolayout35",
+            "sta_demolayout36",
+            "sta_demolayout38",
+            "sta_demolayout39",
+            "sta_demolayout40"
+          ]
+        }
+      ],
+      "energyAssets": [
+        {
+          "id": "ena_6364a56b8794",
+          "type": "battery",
+          "name": "Battery Storage",
+          "capacityKwh": 500,
+          "peakKwp": null
+        },
+        {
+          "id": "ena_6bb784fc1b8f",
+          "type": "solar",
+          "name": "Solar Carport",
+          "capacityKwh": null,
+          "peakKwp": 9
+        }
+      ]
+    },
+    "reservationsEnabled": true,
+    "autochargeEnabled": null,
+    "freeVendEnabled": false,
+    "freeVendTemplateId21": null,
+    "freeVendTemplateId16": null,
+    "freeVendRestoreTemplateId21": null,
+    "freeVendRestoreTemplateId16": null
+  },
+  "layout": [
+    {
+      "id": "sta_demolayout34",
+      "stationId": "CS-3034",
+      "model": "Terra 184",
+      "status": "available",
+      "statusReason": null,
+      "isOnline": true,
+      "securityProfile": 1,
+      "positionX": 20,
+      "positionY": 20,
+      "placed": true,
+      "freePosition": {
+        "x": -21.5,
+        "z": -11,
+        "rotationDeg": 297
+      },
+      "boardPosition": null,
+      "chargingKind": "dc",
+      "cellular": false,
+      "connectionType": "wifi_or_wired",
+      "ocppVersion": "2.1",
+      "networkType": null,
+      "signal": null,
+      "inMaintenance": false,
+      "isSimulator": true,
+      "displayMessage": null,
+      "screenMessage": {
+        "text": "EVtivity\nCS-3034\nEnergy: $0.18/kWh | Session: $0.50\nexcl. 8.25% tax\nPlug in to start",
+        "source": "station_message_template"
+      },
+      "evses": [
+        {
+          "evseId": 1,
+          "unitId": null,
+          "retired": false,
+          "connectors": [
+            {
+              "connectorId": 1,
+              "retired": false,
+              "connectorType": "CCS1",
+              "maxPowerKw": 150,
+              "status": "available",
+              "isPluggedIn": false,
+              "energyDeliveredWh": null
+            }
+          ]
+        },
+        {
+          "evseId": 2,
+          "unitId": null,
+          "retired": false,
+          "connectors": [
+            {
+              "connectorId": 1,
+              "retired": false,
+              "connectorType": "CCS1",
+              "maxPowerKw": 150,
+              "status": "available",
+              "isPluggedIn": false,
+              "energyDeliveredWh": null
+            }
+          ]
+        }
+      ],
+      "units": []
+    },
+    {
+      "id": "sta_demolayout35",
+      "stationId": "CS-3035",
+      "model": "Pulsar Plus",
+      "status": "available",
+      "statusReason": null,
+      "isOnline": true,
+      "securityProfile": 1,
+      "positionX": 620,
+      "positionY": 20,
+      "placed": true,
+      "freePosition": {
+        "x": -4,
+        "z": -24,
+        "rotationDeg": 0
+      },
+      "boardPosition": null,
+      "chargingKind": "ac",
+      "cellular": false,
+      "connectionType": "wifi_or_wired",
+      "ocppVersion": "2.1",
+      "networkType": null,
+      "signal": null,
+      "inMaintenance": false,
+      "isSimulator": true,
+      "displayMessage": null,
+      "screenMessage": {
+        "text": "EVtivity\nCS-3035\nEnergy: $0.18/kWh | Session: $0.50\nexcl. 8.25% tax\nPlug in to start",
+        "source": "station_message_template"
+      },
+      "evses": [
+        {
+          "evseId": 1,
+          "unitId": null,
+          "retired": false,
+          "connectors": [
+            {
+              "connectorId": 1,
+              "retired": false,
+              "connectorType": "Type1",
+              "maxPowerKw": 6.66,
+              "status": "available",
+              "isPluggedIn": false,
+              "energyDeliveredWh": null
+            }
+          ]
+        }
+      ],
+      "units": []
+    },
+    {
+      "id": "sta_demolayout36",
+      "stationId": "CS-3036",
+      "model": "Pulsar Plus",
+      "status": "available",
+      "statusReason": null,
+      "isOnline": true,
+      "securityProfile": 1,
+      "positionX": 1420,
+      "positionY": 20,
+      "placed": true,
+      "freePosition": {
+        "x": 16,
+        "z": -19,
+        "rotationDeg": 40
+      },
+      "boardPosition": null,
+      "chargingKind": "ac",
+      "cellular": true,
+      "connectionType": "cellular",
+      "ocppVersion": "2.1",
+      "networkType": null,
+      "signal": null,
+      "inMaintenance": false,
+      "isSimulator": true,
+      "displayMessage": null,
+      "screenMessage": {
+        "text": "EVtivity\nCS-3036\nEnergy: $0.18/kWh | Session: $0.50\nexcl. 8.25% tax\nPlug in to start",
+        "source": "station_message_template"
+      },
+      "evses": [
+        {
+          "evseId": 1,
+          "unitId": null,
+          "retired": false,
+          "connectors": [
+            {
+              "connectorId": 1,
+              "retired": false,
+              "connectorType": "Type1",
+              "maxPowerKw": 6.66,
+              "status": "available",
+              "isPluggedIn": false,
+              "energyDeliveredWh": null
+            }
+          ]
+        }
+      ],
+      "units": []
+    },
+    {
+      "id": "sta_demolayout37",
+      "stationId": "CS-3037",
+      "model": "Terra 184",
+      "status": "available",
+      "statusReason": null,
+      "isOnline": true,
+      "securityProfile": 1,
+      "positionX": 220,
+      "positionY": 20,
+      "placed": true,
+      "freePosition": {
+        "x": -17.5,
+        "z": -17.5,
+        "rotationDeg": 315
+      },
+      "boardPosition": null,
+      "chargingKind": "dc",
+      "cellular": false,
+      "connectionType": "wifi_or_wired",
+      "ocppVersion": "2.1",
+      "networkType": null,
+      "signal": null,
+      "inMaintenance": false,
+      "isSimulator": true,
+      "displayMessage": "Welcome to Willow Creek. Idle fees apply 15 minutes after charging ends.",
+      "screenMessage": {
+        "text": "Welcome to Willow Creek. Idle fees apply 15 minutes after charging ends.",
+        "source": "display_message"
+      },
+      "evses": [
+        {
+          "evseId": 1,
+          "unitId": null,
+          "retired": false,
+          "connectors": [
+            {
+              "connectorId": 1,
+              "retired": false,
+              "connectorType": "CCS1",
+              "maxPowerKw": 150,
+              "status": "available",
+              "isPluggedIn": false,
+              "energyDeliveredWh": null
+            }
+          ]
+        },
+        {
+          "evseId": 2,
+          "unitId": null,
+          "retired": false,
+          "connectors": [
+            {
+              "connectorId": 1,
+              "retired": false,
+              "connectorType": "CCS1",
+              "maxPowerKw": 150,
+              "status": "available",
+              "isPluggedIn": false,
+              "energyDeliveredWh": null
+            }
+          ]
+        }
+      ],
+      "units": []
+    },
+    {
+      "id": "sta_demolayout38",
+      "stationId": "CS-3038",
+      "model": "Pulsar Plus",
+      "status": "available",
+      "statusReason": null,
+      "isOnline": true,
+      "securityProfile": 1,
+      "positionX": 820,
+      "positionY": 20,
+      "placed": true,
+      "freePosition": {
+        "x": 1.5,
+        "z": -24,
+        "rotationDeg": 0
+      },
+      "boardPosition": null,
+      "chargingKind": "ac",
+      "cellular": false,
+      "connectionType": "wifi_or_wired",
+      "ocppVersion": "2.1",
+      "networkType": null,
+      "signal": null,
+      "inMaintenance": false,
+      "isSimulator": true,
+      "displayMessage": null,
+      "screenMessage": {
+        "text": "EVtivity\nCS-3038\nEnergy: $0.18/kWh | Session: $0.50\nexcl. 8.25% tax\nPlug in to start",
+        "source": "station_message_template"
+      },
+      "evses": [
+        {
+          "evseId": 1,
+          "unitId": null,
+          "retired": false,
+          "connectors": [
+            {
+              "connectorId": 1,
+              "retired": false,
+              "connectorType": "Type1",
+              "maxPowerKw": 6.66,
+              "status": "available",
+              "isPluggedIn": false,
+              "energyDeliveredWh": null
+            }
+          ]
+        }
+      ],
+      "units": []
+    },
+    {
+      "id": "sta_demolayout39",
+      "stationId": "CS-3039",
+      "model": "Pulsar Plus",
+      "status": "available",
+      "statusReason": null,
+      "isOnline": true,
+      "securityProfile": 1,
+      "positionX": 1020,
+      "positionY": 20,
+      "placed": true,
+      "freePosition": {
+        "x": 4.5,
+        "z": -24,
+        "rotationDeg": 0
+      },
+      "boardPosition": null,
+      "chargingKind": "ac",
+      "cellular": false,
+      "connectionType": "wifi_or_wired",
+      "ocppVersion": "2.1",
+      "networkType": null,
+      "signal": null,
+      "inMaintenance": false,
+      "isSimulator": true,
+      "displayMessage": null,
+      "screenMessage": {
+        "text": "EVtivity\nCS-3039\nEnergy: $0.18/kWh | Session: $0.50\nexcl. 8.25% tax\nPlug in to start",
+        "source": "station_message_template"
+      },
+      "evses": [
+        {
+          "evseId": 1,
+          "unitId": null,
+          "retired": false,
+          "connectors": [
+            {
+              "connectorId": 1,
+              "retired": false,
+              "connectorType": "Type1",
+              "maxPowerKw": 6.66,
+              "status": "available",
+              "isPluggedIn": false,
+              "energyDeliveredWh": null
+            }
+          ]
+        }
+      ],
+      "units": []
+    },
+    {
+      "id": "sta_demolayout40",
+      "stationId": "CS-3040",
+      "model": "Pulsar Plus",
+      "status": "available",
+      "statusReason": null,
+      "isOnline": true,
+      "securityProfile": 1,
+      "positionX": 1220,
+      "positionY": 20,
+      "placed": true,
+      "freePosition": {
+        "x": 7.5,
+        "z": -24,
+        "rotationDeg": 0
+      },
+      "boardPosition": null,
+      "chargingKind": "ac",
+      "cellular": false,
+      "connectionType": "wifi_or_wired",
+      "ocppVersion": "2.1",
+      "networkType": null,
+      "signal": null,
+      "inMaintenance": false,
+      "isSimulator": true,
+      "displayMessage": null,
+      "screenMessage": {
+        "text": "EVtivity\nCS-3040\nEnergy: $0.18/kWh | Session: $0.50\nexcl. 8.25% tax\nPlug in to start",
+        "source": "station_message_template"
+      },
+      "evses": [
+        {
+          "evseId": 1,
+          "unitId": null,
+          "retired": false,
+          "connectors": [
+            {
+              "connectorId": 1,
+              "retired": false,
+              "connectorType": "Type1",
+              "maxPowerKw": 6.66,
+              "status": "available",
+              "isPluggedIn": false,
+              "energyDeliveredWh": null
+            }
+          ]
+        }
+      ],
+      "units": []
+    },
+    {
+      "id": "sta_demolayout41",
+      "stationId": "CS-3041",
+      "model": "Terra 184",
+      "status": "available",
+      "statusReason": null,
+      "isOnline": true,
+      "securityProfile": 1,
+      "positionX": 420,
+      "positionY": 20,
+      "placed": true,
+      "freePosition": {
+        "x": -11.5,
+        "z": -21,
+        "rotationDeg": 332
+      },
+      "boardPosition": null,
+      "chargingKind": "dc",
+      "cellular": false,
+      "connectionType": "wifi_or_wired",
+      "ocppVersion": "2.1",
+      "networkType": null,
+      "signal": null,
+      "inMaintenance": false,
+      "isSimulator": true,
+      "displayMessage": null,
+      "screenMessage": {
+        "text": "EVtivity\nCS-3041\nEnergy: $0.18/kWh | Session: $0.50\nexcl. 8.25% tax\nPlug in to start",
+        "source": "station_message_template"
+      },
+      "evses": [
+        {
+          "evseId": 1,
+          "unitId": null,
+          "retired": false,
+          "connectors": [
+            {
+              "connectorId": 1,
+              "retired": false,
+              "connectorType": "CCS1",
+              "maxPowerKw": 150,
+              "status": "available",
+              "isPluggedIn": false,
+              "energyDeliveredWh": null
+            }
+          ]
+        },
+        {
+          "evseId": 2,
+          "unitId": null,
+          "retired": false,
+          "connectors": [
+            {
+              "connectorId": 1,
+              "retired": false,
+              "connectorType": "CCS1",
+              "maxPowerKw": 150,
+              "status": "available",
+              "isPluggedIn": false,
+              "energyDeliveredWh": null
+            }
+          ]
+        }
+      ],
+      "units": []
+    }
+  ],
+  "loadManagement": {
+    "config": {
+      "strategy": "equal_share",
+      "isEnabled": true,
+      "departureBufferMinutes": 30
+    },
+    "hierarchy": [
+      {
+        "type": "transformer",
+        "id": "tfm_51570c0c185a",
+        "name": "Pad Transformer",
+        "maxContinuousKw": 712.5,
+        "continuousLoad": null,
+        "safetyMarginKw": 0,
+        "unmanagedLoadKw": 0,
+        "availableKw": 712.5,
+        "capacityKw": 712.5,
+        "ownFixedKw": 0,
+        "utilization": 0,
+        "totalConnectedKw": 0,
+        "phaseConnections": null,
+        "circuits": [],
+        "childPanels": [
+          {
+            "type": "panel",
+            "id": "pnl_demolayout07",
+            "name": "Main Switchboard",
+            "maxContinuousKw": 797.76,
+            "continuousLoad": {
+              "percent": 80,
+              "source": "country"
+            },
+            "safetyMarginKw": 0,
+            "unmanagedLoadKw": 0,
+            "availableKw": 797.76,
+            "capacityKw": 797.76,
+            "ownFixedKw": 0,
+            "utilization": 0,
+            "totalConnectedKw": 900,
+            "phases": 3,
+            "breakerRatingAmps": 1200,
+            "voltageV": 277,
+            "oversubscriptionRatio": 1.25,
+            "phaseConnections": null,
+            "phaseLoad": {
+              "L1": 0,
+              "L2": 0,
+              "L3": 0
+            },
+            "perPhaseCapacityKw": 265.92,
+            "supplyCreditKw": 0,
+            "supplyLoadKw": 0,
+            "energyAssets": [
+              {
+                "id": "ena_6bb784fc1b8f",
+                "name": "Solar Carport",
+                "type": "solar",
+                "connection": "panel",
+                "supply": {
+                  "state": "stale",
+                  "creditKw": 0,
+                  "loadKw": 0,
+                  "creditApplied": false,
+                  "readingReceivedAt": "2026-12-05T15:35:10.392Z",
+                  "socPercent": null
+                }
+              }
+            ],
+            "circuits": [
+              {
+                "id": "cir_demolayout07",
+                "name": "Charger CS-3034",
+                "breakerRatingAmps": 300,
+                "maxContinuousKw": 199.44,
+                "continuousLoad": {
+                  "percent": 80,
+                  "source": "country"
+                },
+                "totalConnectedKw": 300,
+                "availableKw": 199.44,
+                "phaseConnections": null,
+                "voltageV": null,
+                "phaseRotation": null,
+                "stations": [
+                  {
+                    "id": "sta_demolayout34",
+                    "stationId": "CS-3034",
+                    "allocatedLimitKw": null,
+                    "maxPowerKw": 300,
+                    "isOnline": true,
+                    "hasActiveSession": false
+                  }
+                ],
+                "unmanagedLoads": []
+              },
+              {
+                "id": "cir_demoevse37",
+                "name": "Charger CS-3037",
+                "breakerRatingAmps": 300,
+                "maxContinuousKw": 199.44,
+                "continuousLoad": {
+                  "percent": 80,
+                  "source": "country"
+                },
+                "totalConnectedKw": 300,
+                "availableKw": 199.44,
+                "phaseConnections": null,
+                "voltageV": null,
+                "phaseRotation": null,
+                "stations": [
+                  {
+                    "id": "sta_demolayout37",
+                    "stationId": "CS-3037",
+                    "allocatedLimitKw": null,
+                    "maxPowerKw": 300,
+                    "isOnline": true,
+                    "hasActiveSession": false
+                  }
+                ],
+                "unmanagedLoads": []
+              },
+              {
+                "id": "cir_demoevse41",
+                "name": "Charger CS-3041",
+                "breakerRatingAmps": 300,
+                "maxContinuousKw": 199.44,
+                "continuousLoad": {
+                  "percent": 80,
+                  "source": "country"
+                },
+                "totalConnectedKw": 300,
+                "availableKw": 199.44,
+                "phaseConnections": null,
+                "voltageV": null,
+                "phaseRotation": null,
+                "stations": [
+                  {
+                    "id": "sta_demolayout41",
+                    "stationId": "CS-3041",
+                    "allocatedLimitKw": null,
+                    "maxPowerKw": 300,
+                    "isOnline": true,
+                    "hasActiveSession": false
+                  }
+                ],
+                "unmanagedLoads": []
+              }
+            ],
+            "childPanels": [
+              {
+                "type": "transformer",
+                "id": "tfm_b709cf86e7c7",
+                "name": "Step-Down Transformer LP-1",
+                "maxContinuousKw": 71.25,
+                "continuousLoad": null,
+                "safetyMarginKw": 0,
+                "unmanagedLoadKw": 0,
+                "availableKw": 71.25,
+                "capacityKw": 71.25,
+                "ownFixedKw": 0,
+                "utilization": 0,
+                "totalConnectedKw": 0,
+                "phases": 3,
+                "breakerRatingAmps": 0,
+                "voltageV": 120,
+                "oversubscriptionRatio": 1,
+                "phaseConnections": null,
+                "phaseLoad": {
+                  "L1": 0,
+                  "L2": 0,
+                  "L3": 0
+                },
+                "perPhaseCapacityKw": 23.75,
+                "transformerKind": "step_down",
+                "supplyCreditKw": 0,
+                "supplyLoadKw": 0,
+                "energyAssets": [],
+                "circuits": [],
+                "childPanels": [
+                  {
+                    "type": "panel",
+                    "id": "pnl_demolayout14",
+                    "name": "Panelboard LP-1",
+                    "maxContinuousKw": 64.8,
+                    "continuousLoad": {
+                      "percent": 80,
+                      "source": "country"
+                    },
+                    "safetyMarginKw": 0,
+                    "unmanagedLoadKw": 0,
+                    "availableKw": 64.8,
+                    "capacityKw": 64.8,
+                    "ownFixedKw": 0,
+                    "utilization": 0,
+                    "totalConnectedKw": 33.3,
+                    "phases": 3,
+                    "breakerRatingAmps": 225,
+                    "voltageV": 120,
+                    "oversubscriptionRatio": 1,
+                    "phaseConnections": null,
+                    "phaseLoad": {
+                      "L1": 0,
+                      "L2": 0,
+                      "L3": 0
+                    },
+                    "perPhaseCapacityKw": 21.599999999999998,
+                    "supplyCreditKw": 0,
+                    "supplyLoadKw": 0,
+                    "energyAssets": [],
+                    "circuits": [
+                      {
+                        "id": "cir_demolayout08",
+                        "name": "Charger CS-3035",
+                        "breakerRatingAmps": 40,
+                        "maxContinuousKw": 6.651075101064489,
+                        "continuousLoad": {
+                          "percent": 80,
+                          "source": "country"
+                        },
+                        "totalConnectedKw": 6.66,
+                        "availableKw": 6.651075101064489,
+                        "phaseConnections": "L1L2",
+                        "voltageV": null,
+                        "phaseRotation": null,
+                        "stations": [
+                          {
+                            "id": "sta_demolayout35",
+                            "stationId": "CS-3035",
+                            "allocatedLimitKw": null,
+                            "maxPowerKw": 6.66,
+                            "isOnline": true,
+                            "hasActiveSession": false
+                          }
+                        ],
+                        "unmanagedLoads": []
+                      },
+                      {
+                        "id": "cir_demoevse36",
+                        "name": "Charger CS-3036",
+                        "breakerRatingAmps": 40,
+                        "maxContinuousKw": 6.651075101064489,
+                        "continuousLoad": {
+                          "percent": 80,
+                          "source": "country"
+                        },
+                        "totalConnectedKw": 6.66,
+                        "availableKw": 6.651075101064489,
+                        "phaseConnections": "L2L3",
+                        "voltageV": null,
+                        "phaseRotation": null,
+                        "stations": [
+                          {
+                            "id": "sta_demolayout36",
+                            "stationId": "CS-3036",
+                            "allocatedLimitKw": null,
+                            "maxPowerKw": 6.66,
+                            "isOnline": true,
+                            "hasActiveSession": false
+                          }
+                        ],
+                        "unmanagedLoads": []
+                      },
+                      {
+                        "id": "cir_demoevse38",
+                        "name": "Charger CS-3038",
+                        "breakerRatingAmps": 40,
+                        "maxContinuousKw": 6.651075101064489,
+                        "continuousLoad": {
+                          "percent": 80,
+                          "source": "country"
+                        },
+                        "totalConnectedKw": 6.66,
+                        "availableKw": 6.651075101064489,
+                        "phaseConnections": "L1L3",
+                        "voltageV": null,
+                        "phaseRotation": null,
+                        "stations": [
+                          {
+                            "id": "sta_demolayout38",
+                            "stationId": "CS-3038",
+                            "allocatedLimitKw": null,
+                            "maxPowerKw": 6.66,
+                            "isOnline": true,
+                            "hasActiveSession": false
+                          }
+                        ],
+                        "unmanagedLoads": []
+                      },
+                      {
+                        "id": "cir_demoevse39",
+                        "name": "Charger CS-3039",
+                        "breakerRatingAmps": 40,
+                        "maxContinuousKw": 6.651075101064489,
+                        "continuousLoad": {
+                          "percent": 80,
+                          "source": "country"
+                        },
+                        "totalConnectedKw": 6.66,
+                        "availableKw": 6.651075101064489,
+                        "phaseConnections": "L1L2",
+                        "voltageV": null,
+                        "phaseRotation": null,
+                        "stations": [
+                          {
+                            "id": "sta_demolayout39",
+                            "stationId": "CS-3039",
+                            "allocatedLimitKw": null,
+                            "maxPowerKw": 6.66,
+                            "isOnline": true,
+                            "hasActiveSession": false
+                          }
+                        ],
+                        "unmanagedLoads": []
+                      },
+                      {
+                        "id": "cir_demoevse40",
+                        "name": "Charger CS-3040",
+                        "breakerRatingAmps": 40,
+                        "maxContinuousKw": 6.651075101064489,
+                        "continuousLoad": {
+                          "percent": 80,
+                          "source": "country"
+                        },
+                        "totalConnectedKw": 6.66,
+                        "availableKw": 6.651075101064489,
+                        "phaseConnections": "L2L3",
+                        "voltageV": null,
+                        "phaseRotation": null,
+                        "stations": [
+                          {
+                            "id": "sta_demolayout40",
+                            "stationId": "CS-3040",
+                            "allocatedLimitKw": null,
+                            "maxPowerKw": 6.66,
+                            "isOnline": true,
+                            "hasActiveSession": false
+                          }
+                        ],
+                        "unmanagedLoads": []
+                      }
+                    ],
+                    "childPanels": [],
+                    "unmanagedLoads": []
+                  }
+                ],
+                "unmanagedLoads": []
+              }
+            ],
+            "unmanagedLoads": []
+          }
+        ],
+        "unmanagedLoads": [],
+        "phases": 3,
+        "breakerRatingAmps": 0,
+        "voltageV": 277,
+        "oversubscriptionRatio": 1,
+        "phaseLoad": {
+          "L1": 0,
+          "L2": 0,
+          "L3": 0
+        },
+        "perPhaseCapacityKw": 237.5,
+        "transformerKind": "service",
+        "supplyCreditKw": 0,
+        "supplyLoadKw": 0,
+        "energyAssets": [
+          {
+            "id": "ena_6364a56b8794",
+            "name": "Battery Storage",
+            "type": "battery",
+            "connection": "transformer",
+            "supply": {
+              "state": "fresh",
+              "creditKw": 0,
+              "loadKw": 0,
+              "creditApplied": false,
+              "readingReceivedAt": "2026-12-10T04:27:33.804Z",
+              "socPercent": 10
+            }
+          }
+        ]
+      }
+    ],
+    "stations": [
+      {
+        "id": "sta_demolayout40",
+        "stationId": "CS-3040",
+        "chargingKind": "ac",
+        "limitAppliedAt": "2026-12-10T04:25:39.535Z",
+        "stationLimit": {
+          "allocatedKw": 0,
+          "limitA": 0,
+          "rateUnit": "A",
+          "status": "accepted",
+          "profileId": 1000000000,
+          "profile": {
+            "evseId": 0,
+            "chargingProfile": {
+              "id": 1000000000,
+              "stackLevel": 1,
+              "chargingProfilePurpose": "ChargingStationMaxProfile",
+              "chargingProfileKind": "Absolute",
+              "chargingSchedule": [
+                {
+                  "id": 1,
+                  "startSchedule": "2026-12-10T04:26:33.000Z",
+                  "chargingRateUnit": "A",
+                  "chargingSchedulePeriod": [
+                    {
+                      "startPeriod": 0,
+                      "limit": 0
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          "limitAt": "2026-12-10T04:25:39.535Z",
+          "voltageV": 120,
+          "phases": 3
+        },
+        "limitRecords": {
+          "kind": "station_limit",
+          "records": [
+            {
+              "evseNumber": 0,
+              "status": "accepted"
+            }
+          ]
+        },
+        "maxPowerKw": 6.66,
+        "stationMaxKw": 6.66,
+        "maxPowerParts": {
+          "evses": [
+            {
+              "evseNumber": 1,
+              "unitId": null,
+              "kw": 6.66
+            }
+          ],
+          "units": []
+        },
+        "allocatedLimitKw": 0,
+        "limitReserved": false,
+        "allocationLimitedBy": "idle",
+        "loadPriority": 5,
+        "loadMinPowerKw": null,
+        "minPowerApplies": false,
+        "rateUnit": "A",
+        "isOnline": true,
+        "hasActiveSession": false,
+        "balancingMode": "station",
+        "effectiveBalancingMode": "station",
+        "loadLimitMethod": null,
+        "provenRateUnits": ["A"],
+        "limitCheckStatus": "not_checked",
+        "limitCheckPassedMethod": null,
+        "limitRefusalBackoff": false,
+        "ocppProtocol": "ocpp2.1",
+        "evseLimits": [],
+        "unitBoxBudgets": false,
+        "usesUnits": false,
+        "tariffLimitsNotEnforced": false,
+        "sessions": []
+      },
+      {
+        "id": "sta_demolayout36",
+        "stationId": "CS-3036",
+        "chargingKind": "ac",
+        "limitAppliedAt": "2026-12-10T04:25:39.535Z",
+        "stationLimit": {
+          "allocatedKw": 0,
+          "limitA": 0,
+          "rateUnit": "A",
+          "status": "accepted",
+          "profileId": 1000000000,
+          "profile": {
+            "evseId": 0,
+            "chargingProfile": {
+              "id": 1000000000,
+              "stackLevel": 1,
+              "chargingProfilePurpose": "ChargingStationMaxProfile",
+              "chargingProfileKind": "Absolute",
+              "chargingSchedule": [
+                {
+                  "id": 1,
+                  "startSchedule": "2026-12-10T04:26:33.000Z",
+                  "chargingRateUnit": "A",
+                  "chargingSchedulePeriod": [
+                    {
+                      "startPeriod": 0,
+                      "limit": 0
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          "limitAt": "2026-12-10T04:25:39.535Z",
+          "voltageV": 120,
+          "phases": 3
+        },
+        "limitRecords": {
+          "kind": "station_limit",
+          "records": [
+            {
+              "evseNumber": 0,
+              "status": "accepted"
+            }
+          ]
+        },
+        "maxPowerKw": 6.66,
+        "stationMaxKw": 6.66,
+        "maxPowerParts": {
+          "evses": [
+            {
+              "evseNumber": 1,
+              "unitId": null,
+              "kw": 6.66
+            }
+          ],
+          "units": []
+        },
+        "allocatedLimitKw": 0,
+        "limitReserved": false,
+        "allocationLimitedBy": "idle",
+        "loadPriority": 5,
+        "loadMinPowerKw": null,
+        "minPowerApplies": false,
+        "rateUnit": "A",
+        "isOnline": true,
+        "hasActiveSession": false,
+        "balancingMode": "station",
+        "effectiveBalancingMode": "station",
+        "loadLimitMethod": null,
+        "provenRateUnits": ["A"],
+        "limitCheckStatus": "not_checked",
+        "limitCheckPassedMethod": null,
+        "limitRefusalBackoff": false,
+        "ocppProtocol": "ocpp2.1",
+        "evseLimits": [],
+        "unitBoxBudgets": false,
+        "usesUnits": false,
+        "tariffLimitsNotEnforced": false,
+        "sessions": []
+      },
+      {
+        "id": "sta_demolayout41",
+        "stationId": "CS-3041",
+        "chargingKind": "dc",
+        "limitAppliedAt": "2026-12-10T04:25:39.535Z",
+        "stationLimit": {
+          "allocatedKw": 0,
+          "limitA": null,
+          "rateUnit": "W",
+          "status": "accepted",
+          "profileId": 1000000000,
+          "profile": {
+            "evseId": 0,
+            "chargingProfile": {
+              "id": 1000000000,
+              "stackLevel": 1,
+              "chargingProfilePurpose": "ChargingStationMaxProfile",
+              "chargingProfileKind": "Absolute",
+              "chargingSchedule": [
+                {
+                  "id": 1,
+                  "startSchedule": "2026-12-10T04:26:33.000Z",
+                  "chargingRateUnit": "W",
+                  "chargingSchedulePeriod": [
+                    {
+                      "startPeriod": 0,
+                      "limit": 0
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          "limitAt": "2026-12-10T04:25:39.535Z",
+          "voltageV": 277,
+          "phases": 3
+        },
+        "limitRecords": {
+          "kind": "station_limit",
+          "records": [
+            {
+              "evseNumber": 0,
+              "status": "accepted"
+            }
+          ]
+        },
+        "maxPowerKw": 300,
+        "stationMaxKw": 300,
+        "maxPowerParts": {
+          "evses": [
+            {
+              "evseNumber": 1,
+              "unitId": null,
+              "kw": 150
+            },
+            {
+              "evseNumber": 2,
+              "unitId": null,
+              "kw": 150
+            }
+          ],
+          "units": []
+        },
+        "allocatedLimitKw": 0,
+        "limitReserved": false,
+        "allocationLimitedBy": "idle",
+        "loadPriority": 5,
+        "loadMinPowerKw": null,
+        "minPowerApplies": true,
+        "rateUnit": "W",
+        "isOnline": true,
+        "hasActiveSession": false,
+        "balancingMode": "station",
+        "effectiveBalancingMode": "station",
+        "loadLimitMethod": null,
+        "provenRateUnits": ["W"],
+        "limitCheckStatus": "not_checked",
+        "limitCheckPassedMethod": null,
+        "limitRefusalBackoff": false,
+        "ocppProtocol": "ocpp2.1",
+        "evseLimits": [],
+        "unitBoxBudgets": false,
+        "usesUnits": false,
+        "tariffLimitsNotEnforced": false,
+        "sessions": []
+      },
+      {
+        "id": "sta_demolayout35",
+        "stationId": "CS-3035",
+        "chargingKind": "ac",
+        "limitAppliedAt": "2026-12-10T04:25:39.535Z",
+        "stationLimit": {
+          "allocatedKw": 0,
+          "limitA": 0,
+          "rateUnit": "A",
+          "status": "accepted",
+          "profileId": 1000000000,
+          "profile": {
+            "evseId": 0,
+            "chargingProfile": {
+              "id": 1000000000,
+              "stackLevel": 1,
+              "chargingProfilePurpose": "ChargingStationMaxProfile",
+              "chargingProfileKind": "Absolute",
+              "chargingSchedule": [
+                {
+                  "id": 1,
+                  "startSchedule": "2026-12-10T04:26:33.000Z",
+                  "chargingRateUnit": "A",
+                  "chargingSchedulePeriod": [
+                    {
+                      "startPeriod": 0,
+                      "limit": 0
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          "limitAt": "2026-12-10T04:25:39.535Z",
+          "voltageV": 120,
+          "phases": 3
+        },
+        "limitRecords": {
+          "kind": "station_limit",
+          "records": [
+            {
+              "evseNumber": 0,
+              "status": "accepted"
+            }
+          ]
+        },
+        "maxPowerKw": 6.66,
+        "stationMaxKw": 6.66,
+        "maxPowerParts": {
+          "evses": [
+            {
+              "evseNumber": 1,
+              "unitId": null,
+              "kw": 6.66
+            }
+          ],
+          "units": []
+        },
+        "allocatedLimitKw": 0,
+        "limitReserved": false,
+        "allocationLimitedBy": "idle",
+        "loadPriority": 5,
+        "loadMinPowerKw": null,
+        "minPowerApplies": false,
+        "rateUnit": "A",
+        "isOnline": true,
+        "hasActiveSession": false,
+        "balancingMode": "station",
+        "effectiveBalancingMode": "station",
+        "loadLimitMethod": null,
+        "provenRateUnits": ["A"],
+        "limitCheckStatus": "not_checked",
+        "limitCheckPassedMethod": null,
+        "limitRefusalBackoff": false,
+        "ocppProtocol": "ocpp2.1",
+        "evseLimits": [],
+        "unitBoxBudgets": false,
+        "usesUnits": false,
+        "tariffLimitsNotEnforced": false,
+        "sessions": []
+      },
+      {
+        "id": "sta_demolayout38",
+        "stationId": "CS-3038",
+        "chargingKind": "ac",
+        "limitAppliedAt": "2026-12-10T04:25:39.535Z",
+        "stationLimit": {
+          "allocatedKw": 0,
+          "limitA": 0,
+          "rateUnit": "A",
+          "status": "accepted",
+          "profileId": 1000000000,
+          "profile": {
+            "evseId": 0,
+            "chargingProfile": {
+              "id": 1000000000,
+              "stackLevel": 1,
+              "chargingProfilePurpose": "ChargingStationMaxProfile",
+              "chargingProfileKind": "Absolute",
+              "chargingSchedule": [
+                {
+                  "id": 1,
+                  "startSchedule": "2026-12-10T04:26:33.000Z",
+                  "chargingRateUnit": "A",
+                  "chargingSchedulePeriod": [
+                    {
+                      "startPeriod": 0,
+                      "limit": 0
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          "limitAt": "2026-12-10T04:25:39.535Z",
+          "voltageV": 120,
+          "phases": 3
+        },
+        "limitRecords": {
+          "kind": "station_limit",
+          "records": [
+            {
+              "evseNumber": 0,
+              "status": "accepted"
+            }
+          ]
+        },
+        "maxPowerKw": 6.66,
+        "stationMaxKw": 6.66,
+        "maxPowerParts": {
+          "evses": [
+            {
+              "evseNumber": 1,
+              "unitId": null,
+              "kw": 6.66
+            }
+          ],
+          "units": []
+        },
+        "allocatedLimitKw": 0,
+        "limitReserved": false,
+        "allocationLimitedBy": "idle",
+        "loadPriority": 5,
+        "loadMinPowerKw": null,
+        "minPowerApplies": false,
+        "rateUnit": "A",
+        "isOnline": true,
+        "hasActiveSession": false,
+        "balancingMode": "station",
+        "effectiveBalancingMode": "station",
+        "loadLimitMethod": null,
+        "provenRateUnits": ["A"],
+        "limitCheckStatus": "not_checked",
+        "limitCheckPassedMethod": null,
+        "limitRefusalBackoff": false,
+        "ocppProtocol": "ocpp2.1",
+        "evseLimits": [],
+        "unitBoxBudgets": false,
+        "usesUnits": false,
+        "tariffLimitsNotEnforced": false,
+        "sessions": []
+      },
+      {
+        "id": "sta_demolayout34",
+        "stationId": "CS-3034",
+        "chargingKind": "dc",
+        "limitAppliedAt": "2026-12-10T04:25:39.535Z",
+        "stationLimit": {
+          "allocatedKw": 0,
+          "limitA": null,
+          "rateUnit": "W",
+          "status": "accepted",
+          "profileId": 1000000000,
+          "profile": {
+            "evseId": 0,
+            "chargingProfile": {
+              "id": 1000000000,
+              "stackLevel": 1,
+              "chargingProfilePurpose": "ChargingStationMaxProfile",
+              "chargingProfileKind": "Absolute",
+              "chargingSchedule": [
+                {
+                  "id": 1,
+                  "startSchedule": "2026-12-10T04:26:33.000Z",
+                  "chargingRateUnit": "W",
+                  "chargingSchedulePeriod": [
+                    {
+                      "startPeriod": 0,
+                      "limit": 0
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          "limitAt": "2026-12-10T04:25:39.535Z",
+          "voltageV": 277,
+          "phases": 3
+        },
+        "limitRecords": {
+          "kind": "station_limit",
+          "records": [
+            {
+              "evseNumber": 0,
+              "status": "accepted"
+            }
+          ]
+        },
+        "maxPowerKw": 300,
+        "stationMaxKw": 300,
+        "maxPowerParts": {
+          "evses": [
+            {
+              "evseNumber": 1,
+              "unitId": null,
+              "kw": 150
+            },
+            {
+              "evseNumber": 2,
+              "unitId": null,
+              "kw": 150
+            }
+          ],
+          "units": []
+        },
+        "allocatedLimitKw": 0,
+        "limitReserved": false,
+        "allocationLimitedBy": "idle",
+        "loadPriority": 5,
+        "loadMinPowerKw": null,
+        "minPowerApplies": true,
+        "rateUnit": "W",
+        "isOnline": true,
+        "hasActiveSession": false,
+        "balancingMode": "station",
+        "effectiveBalancingMode": "station",
+        "loadLimitMethod": null,
+        "provenRateUnits": ["W"],
+        "limitCheckStatus": "not_checked",
+        "limitCheckPassedMethod": null,
+        "limitRefusalBackoff": false,
+        "ocppProtocol": "ocpp2.1",
+        "evseLimits": [],
+        "unitBoxBudgets": false,
+        "usesUnits": false,
+        "tariffLimitsNotEnforced": false,
+        "sessions": []
+      },
+      {
+        "id": "sta_demolayout39",
+        "stationId": "CS-3039",
+        "chargingKind": "ac",
+        "limitAppliedAt": "2026-12-10T04:25:39.535Z",
+        "stationLimit": {
+          "allocatedKw": 0,
+          "limitA": 0,
+          "rateUnit": "A",
+          "status": "accepted",
+          "profileId": 1000000000,
+          "profile": {
+            "evseId": 0,
+            "chargingProfile": {
+              "id": 1000000000,
+              "stackLevel": 1,
+              "chargingProfilePurpose": "ChargingStationMaxProfile",
+              "chargingProfileKind": "Absolute",
+              "chargingSchedule": [
+                {
+                  "id": 1,
+                  "startSchedule": "2026-12-10T04:26:33.000Z",
+                  "chargingRateUnit": "A",
+                  "chargingSchedulePeriod": [
+                    {
+                      "startPeriod": 0,
+                      "limit": 0
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          "limitAt": "2026-12-10T04:25:39.535Z",
+          "voltageV": 120,
+          "phases": 3
+        },
+        "limitRecords": {
+          "kind": "station_limit",
+          "records": [
+            {
+              "evseNumber": 0,
+              "status": "accepted"
+            }
+          ]
+        },
+        "maxPowerKw": 6.66,
+        "stationMaxKw": 6.66,
+        "maxPowerParts": {
+          "evses": [
+            {
+              "evseNumber": 1,
+              "unitId": null,
+              "kw": 6.66
+            }
+          ],
+          "units": []
+        },
+        "allocatedLimitKw": 0,
+        "limitReserved": false,
+        "allocationLimitedBy": "idle",
+        "loadPriority": 5,
+        "loadMinPowerKw": null,
+        "minPowerApplies": false,
+        "rateUnit": "A",
+        "isOnline": true,
+        "hasActiveSession": false,
+        "balancingMode": "station",
+        "effectiveBalancingMode": "station",
+        "loadLimitMethod": null,
+        "provenRateUnits": ["A"],
+        "limitCheckStatus": "not_checked",
+        "limitCheckPassedMethod": null,
+        "limitRefusalBackoff": false,
+        "ocppProtocol": "ocpp2.1",
+        "evseLimits": [],
+        "unitBoxBudgets": false,
+        "usesUnits": false,
+        "tariffLimitsNotEnforced": false,
+        "sessions": []
+      },
+      {
+        "id": "sta_demolayout37",
+        "stationId": "CS-3037",
+        "chargingKind": "dc",
+        "limitAppliedAt": "2026-12-10T04:25:39.535Z",
+        "stationLimit": {
+          "allocatedKw": 0,
+          "limitA": null,
+          "rateUnit": "W",
+          "status": "accepted",
+          "profileId": 1000000000,
+          "profile": {
+            "evseId": 0,
+            "chargingProfile": {
+              "id": 1000000000,
+              "stackLevel": 1,
+              "chargingProfilePurpose": "ChargingStationMaxProfile",
+              "chargingProfileKind": "Absolute",
+              "chargingSchedule": [
+                {
+                  "id": 1,
+                  "startSchedule": "2026-12-10T04:26:33.000Z",
+                  "chargingRateUnit": "W",
+                  "chargingSchedulePeriod": [
+                    {
+                      "startPeriod": 0,
+                      "limit": 0
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          "limitAt": "2026-12-10T04:25:39.535Z",
+          "voltageV": 277,
+          "phases": 3
+        },
+        "limitRecords": {
+          "kind": "station_limit",
+          "records": [
+            {
+              "evseNumber": 0,
+              "status": "accepted"
+            }
+          ]
+        },
+        "maxPowerKw": 300,
+        "stationMaxKw": 300,
+        "maxPowerParts": {
+          "evses": [
+            {
+              "evseNumber": 1,
+              "unitId": null,
+              "kw": 150
+            },
+            {
+              "evseNumber": 2,
+              "unitId": null,
+              "kw": 150
+            }
+          ],
+          "units": []
+        },
+        "allocatedLimitKw": 0,
+        "limitReserved": false,
+        "allocationLimitedBy": "idle",
+        "loadPriority": 5,
+        "loadMinPowerKw": null,
+        "minPowerApplies": true,
+        "rateUnit": "W",
+        "isOnline": true,
+        "hasActiveSession": false,
+        "balancingMode": "station",
+        "effectiveBalancingMode": "station",
+        "loadLimitMethod": null,
+        "provenRateUnits": ["W"],
+        "limitCheckStatus": "not_checked",
+        "limitCheckPassedMethod": null,
+        "limitRefusalBackoff": false,
+        "ocppProtocol": "ocpp2.1",
+        "evseLimits": [],
+        "unitBoxBudgets": false,
+        "usesUnits": false,
+        "tariffLimitsNotEnforced": false,
+        "sessions": []
+      }
+    ],
+    "unboundBreach": null,
+    "simulatedEnergyAssetsAllowed": true
+  }
+}

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { PRE_AUTH_AMOUNT_MAX_CENTS, PRE_AUTH_AMOUNT_MIN_CENTS } from '@evtivity/lib/currency';
@@ -391,15 +391,13 @@ function PaymentProviderForm({ data }: { data: PaymentSettingsResponse }): React
               help={t('paymentProviders.general.preAuthHint')}
               error={fieldMessage('preAuthAmount')}
             >
-              <Input
+              <DecimalInput
                 id="payments-pre-auth"
                 disabled={!canWrite}
-                type="number"
-                min={0.01}
-                step="0.01"
+                decimalScale={2}
                 value={form.preAuthAmount}
-                onChange={(e) => {
-                  update({ preAuthAmount: e.target.value });
+                onChange={(value) => {
+                  update({ preAuthAmount: value });
                 }}
               />
             </FormField>

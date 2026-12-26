@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Guard: every load management decision (rules R1 to R11) lives in one pure
@@ -21,7 +21,7 @@ const RULES = 'load-management-rules.ts';
 const at = (file: string): string =>
   existsSync(join(RULES_SRC, file)) ? join(RULES_SRC, file) : join(SERVICES_SRC, file);
 
-/** The decision modules merged into the rules module (owner decision 2026-12-01). */
+/** The decision modules merged into the rules module. */
 const MERGED = [
   'load-management-allocation.ts',
   'load-management-allowances.ts',
@@ -44,6 +44,7 @@ const MODULES: Record<string, string> = {
   'load-management-hierarchy.ts': 'reads the tree',
   'load-management-energy-assets.ts': 'reads batteries, solar and local generation onto the tree',
   'load-management-site-allocation.ts': 'reads the stored limits, then allocateZone',
+  'load-management-zone.ts': 'who decides about the sessions of a station (LCD-84)',
   'load-management-allocate.ts': 'calls the rules in order on the inputs read (allocateZone)',
   'load-management-send.ts': 'the send pipeline: publishes in the order the rules give',
   'load-management-session-stops.ts': 'sends the session ends the rules choose',

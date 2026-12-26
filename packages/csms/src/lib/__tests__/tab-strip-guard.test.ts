@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it } from 'vitest';
@@ -10,7 +10,7 @@ import ts from 'typescript';
  * tabs do not fit. A wrapper that scrolls, clips or caps the width of a
  * `TabsList` hid tabs with no cue: under Roaming a `<div className="overflow-x-auto">`
  * beside the create button cut tabs off on desktop while the shared fade
- * never showed (owner report 2026-11-11). This guard parses every CSMS and
+ * never showed. This guard parses every CSMS and
  * portal source file and fails on
  * - a `TabsList` whose direct parent element, or the `TabsList` itself, has an
  *   `overflow-*` class or a width cap (`max-w-*` other than `max-w-full` or

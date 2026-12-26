@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, inject, it } from 'vitest';
@@ -60,6 +60,12 @@ describe('planDepotCharging runtime', () => {
     const result = planDepotCharging(input);
     expect(checkPlanInvariants(input, result)).toEqual([]);
     expect(result.entries.some((e) => e.shortfallKwh > 0)).toBe(true);
+  });
+
+  it('keeps every limit with 300 vehicles of one priority over 48 hours', () => {
+    const input = depotInput(300);
+    for (const v of input.vehicles) v.priority = 5;
+    expect(checkPlanInvariants(input, planDepotCharging(input))).toEqual([]);
   });
 
   // Coverage instrumentation slows the planner several times over, so the

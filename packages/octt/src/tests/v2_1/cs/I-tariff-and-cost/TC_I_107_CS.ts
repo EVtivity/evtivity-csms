@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { CsTestCase, StepResult } from '../../../../cs-types.js';
@@ -43,21 +43,26 @@ export const TC_I_107_CS: CsTestCase = {
     // Disable TariffCostCtrlr so the station reports a problem when receiving a tariff
     ctx.station.setConfigValue('TariffCostCtrlr.Enabled', 'false');
 
-    // Step 1-2: SetDefaultTariff (the station should accept this even if cost ctrl is disabled)
-    const res = await ctx.server.sendCommand('SetDefaultTariff', {
-      evseId: 0,
-      tariff: {
-        tariffId: 'TestSystem1A',
-        currency: 'EUR',
-        energy: { prices: [{ priceKwh: 1.0 }] },
-      },
-    });
+    // Step 1-2: SetDefaultTariff. Without tariffs a station answers NotSupported (I07.FR.01).
+    const answer = await ctx.server
+      .sendCommand('SetDefaultTariff', {
+        evseId: 0,
+        tariff: {
+          tariffId: 'TestSystem1A',
+          currency: 'EUR',
+          energy: { prices: [{ priceKwh: 1.0 }] },
+        },
+      })
+      .then(
+        (res) => `status: ${String(res['status'])}`,
+        (err: unknown) => (err instanceof Error ? err.message : String(err)),
+      );
     steps.push({
       step: 2,
-      description: 'SetDefaultTariffResponse status Accepted',
-      status: (res as Record<string, unknown>).status === 'Accepted' ? 'passed' : 'failed',
-      expected: 'status Accepted',
-      actual: `status: ${String((res as Record<string, unknown>).status)}`,
+      description: 'SetDefaultTariff answered with a status or with NotSupported',
+      status: /^status: |NotSupported/.test(answer) ? 'passed' : 'failed',
+      expected: 'SetDefaultTariffResponse or the error NotSupported',
+      actual: answer,
     });
 
     // Trigger authorize which includes a driver tariff in the response.

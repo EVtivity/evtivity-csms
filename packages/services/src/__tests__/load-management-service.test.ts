@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -1022,7 +1022,7 @@ describe('runLoadManagementCycle', () => {
     const b = stored.find((e) => e.stationDbId === 'sta_2');
     expect(mightEnforceKw(a, { nowMs: Date.now() })).toBe(11);
     expect(b).toMatchObject({ limit: { state: 'lost', mightKw: 30 } });
-    // The unanswered cut keeps the station at what it held (owner decision 2026-12-07):
+    // The unanswered cut keeps the station at what it held:
     // reserved at that bound, never at its 100 kW maximum.
     const stations = [
       makeStation({ id: 'sta_2', stationId: 'CS-002', maxPowerKw: 100, isOnline: true }),
@@ -1530,7 +1530,7 @@ describe('runLoadManagementCycle', () => {
     ]);
     setResult('connectors', [
       { stationId: 'sta_1', evseDbId: 'evse_1', maxPowerKw: '100' },
-      // A typed AC connector: a station reporting no unit takes A only with one (review M1).
+      // A typed AC connector: a station reporting no unit takes A only with one.
       {
         stationId: 'sta_2',
         evseDbId: 'evse_2',
@@ -1560,7 +1560,7 @@ describe('runLoadManagementCycle', () => {
     expect(byStation.get('CS-001')?.chargingSchedule[0]?.chargingSchedulePeriod[0]?.limit).toBe(
       29000,
     );
-    // CS-002 rejected W: its retry goes out in A, at 0 A (owner decision 2026-12-01).
+    // CS-002 rejected W: its retry goes out in A, at 0 A.
     const retry = byStation.get('CS-002')?.chargingSchedule[0];
     expect(retry?.chargingRateUnit).toBe('A');
     expect(retry?.chargingSchedulePeriod[0]?.limit).toBe(0);
@@ -1768,7 +1768,7 @@ describe('reservedStationLimitsKw', () => {
       sessions: [],
     });
 
-  // Owner decision 2026-12-01: no start allowance, a station with no session holds nothing.
+  // No start allowance, a station with no session holds nothing.
   it('retries a reserved station with no session at 0, whatever the room', () => {
     const none = makeStation({
       id: 's1',
@@ -2133,7 +2133,7 @@ describe('reservedStationLimitsKw', () => {
         });
       // Cycle 1: none limited yet, each reserved at its 50 kW maximum and charging. A DC
       // session has no 6 A floor and the others leave no room, so each is sent 0 W, a
-      // safe pause for DC (owner decision 2026-12-01), never held unbound.
+      // safe pause for DC, never held unbound.
       const first = await allocate(null);
       expect([...first.heldStations]).toEqual([]);
       expect([...first.reservedKw.keys()].sort()).toEqual(['d1', 'd2', 'd3', 'd4']);
@@ -2182,7 +2182,7 @@ describe('reservedStationLimitsKw', () => {
         energyAssets: 'read',
         nowMs: Date.now(),
       });
-      // Bounded at the 11 kW it held before the cut (owner decision 2026-12-07), not its maximum.
+      // Bounded at the 11 kW it held before the cut, not its maximum.
       expect(result.reservedKw.get('s1')).toBe(11);
       expect(result.unboundBreaches).toEqual([]);
       // A cut from no known limit that was never answered stays unbound.

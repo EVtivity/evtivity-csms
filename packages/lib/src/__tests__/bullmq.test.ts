@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -31,7 +31,12 @@ describe('createBullMQConnection', () => {
     const conn = createBullMQConnection('redis://provided-host:6380');
     expect(conn).toBeDefined();
     expect(ctorCalls[0]?.[0]).toBe('redis://provided-host:6380');
-    expect(ctorCalls[0]?.[1]).toEqual({ maxRetriesPerRequest: null, enableReadyCheck: false });
+    expect(ctorCalls[0]?.[1]).toEqual({
+      protocol: 2,
+      replyMapping: 'legacy',
+      maxRetriesPerRequest: null,
+      enableReadyCheck: false,
+    });
   });
 
   it('falls back to REDIS_URL env var', async () => {

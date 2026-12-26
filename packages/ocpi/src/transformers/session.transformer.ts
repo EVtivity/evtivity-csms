@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { TaxLine } from '@evtivity/lib/price-display';
@@ -76,7 +76,7 @@ export function transformSession(input: SessionTransformInput, version: OcpiVers
     id: input.ocpiSessionId,
     start_date_time: (session.startedAt ?? session.updatedAt).toISOString(),
     kwh,
-    cdr_token: cdrToken(input.token),
+    cdr_token: cdrToken(input.token, version),
     auth_method: ocpiAuthMethod(input.authMethod),
     ...(input.authorizationReference != null
       ? { authorization_reference: input.authorizationReference }

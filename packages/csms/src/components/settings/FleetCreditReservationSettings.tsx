@@ -1,11 +1,11 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { SaveButton } from '@/components/save-button';
-import { Input } from '@/components/ui/input';
+import { DecimalInput } from '@/components/ui/decimal-input';
 import { useLoadedValues } from '@/hooks/use-loaded-values';
 import { api } from '@/lib/api';
 import { useCompanyCurrency } from '@/hooks/use-company-currency';
@@ -109,16 +109,11 @@ export function FleetCreditReservationSettings({ settings }: Props): React.JSX.E
           error={error != null ? error : undefined}
           className="sm:max-w-sm"
         >
-          <Input
+          <DecimalInput
             id="fleet-credit-reservation"
-            type="number"
-            min={0.01}
-            max={MAX_RESERVATION_CENTS / 100}
-            step="0.01"
+            decimalScale={2}
             value={amount}
-            onChange={(e) => {
-              setAmount(e.target.value);
-            }}
+            onChange={setAmount}
           />
         </FormField>
 

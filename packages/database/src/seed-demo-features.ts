@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { createHash } from 'node:crypto';
@@ -35,6 +35,7 @@ import { seedLayoutDemo } from './seed-demo-layout.js';
 import { seedEm4DemoTariffs } from './seed-demo-em4-tariffs.js';
 import { seedDemoTariffTaxRates } from './seed-demo-tariff-tax.js';
 import { seedSitePower } from './seed-site-power.js';
+import { seedDemoStatusHistory } from './seed-demo-status-history.js';
 import { seedDemoOfflineStationsOffCircuits } from './seed-demo-offline-circuits.js';
 import { seedDemoAcRatings } from './seed-demo-ac-ratings.js';
 import { seedDemoCssSupply } from './seed-demo-css-supply.js';
@@ -1364,6 +1365,8 @@ export interface DemoFeatureCounts {
   tariffTaxRates: number;
   /** Demo simulator EVSEs moved from an earlier seeded supply (seed-demo-css-supply.ts). */
   cssSupply: number;
+  /** Connectors of demo stations given their status history (seed-demo-status-history.ts). */
+  statusHistory: number;
   /** Demo drivers given a generated avatar (seed-demo-avatars.ts). */
   driverAvatars: number;
   /** Demo vehicles given a color and body type (seed-demo-vehicles.ts). */
@@ -1429,6 +1432,8 @@ export async function seedDemoFeatures(
   const offlineOffCircuits = await seedDemoOfflineStationsOffCircuits(sql, ctx);
   // After the power equipment: members move onto a delegated zone of their panel.
   const localControllers = await seedDemoLocalControllers(sql, ctx);
+  // After every demo station exists, so the uptime does not start at the first demo fault.
+  const statusHistory = await seedDemoStatusHistory(sql, ctx);
   const vehicleLooks = await seedDemoVehicleLooks(sql, ctx.actorUserId);
   // After the looks, so a vehicle's body type decides whether it is a DC depot vehicle.
   const vehicleAcPhases = await seedDemoVehicleAcPhases(sql, ctx.actorUserId);
@@ -1449,13 +1454,14 @@ export async function seedDemoFeatures(
     stationUnits: layout.units,
     unitBudgets: layout.unitBudgets,
     limitMethods: layout.limitMethods,
-    powerSites: power.filter((p) => p.treeWritten || p.layoutWritten).length,
+    powerSites: power.filter((p) => p.treeWritten).length,
     offlineOffCircuits,
     acRatings: acRatingsCorrected,
     europeStations,
     em4Tariffs,
     tariffTaxRates,
     cssSupply,
+    statusHistory,
     driverAvatars,
     vehicleLooks: vehicleLooks.vehicles,
     vehicleAcPhases: vehicleAcPhases.vehicles,

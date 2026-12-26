@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { certificateAuditLog, client, writeAudit } from '@evtivity/database';
@@ -106,7 +106,10 @@ export async function certificateExpirationCheckHandler(log: Logger): Promise<vo
   // stations. One trigger per station and type: none when a newer certificate
   // of the type already replaced it (A02.FR.28 keeps the old one active) or a
   // renewal CSR is still open, so an unsigned manual CSR is not repeated every
-  // hour.
+  // hour. A newer certificate counts once the station has it (it accepted it or
+  // signed in with it): the CSMS stores a certificate before it sends it, and
+  // that message may be lost. A day after the last send without an answer or
+  // after a refusal, the station is asked again.
   const criticalThreshold = new Date(Date.now() + criticalDays * 24 * 60 * 60 * 1000);
   const criticalCerts = await sql`
     SELECT DISTINCT ON (sc.station_id, sc.certificate_type)
@@ -131,14 +134,20 @@ export async function certificateExpirationCheckHandler(log: Logger): Promise<vo
         WHERE n.station_id = sc.station_id
           AND n.certificate_type = sc.certificate_type
           AND n.status = 'active'
+          AND n.confirmed_at IS NOT NULL
           AND n.valid_to > ${criticalThreshold}
       )
       AND NOT EXISTS (
         SELECT 1 FROM pki_csr_requests r
         WHERE r.station_id = sc.station_id
           AND r.certificate_type = sc.certificate_type
-          AND r.status IN ('pending', 'submitted')
-          AND r.created_at > NOW() - INTERVAL '1 day'
+          AND (
+            -- updated_at: a station that repeats its open request keeps its row.
+            (r.status IN ('pending', 'submitted') AND r.updated_at > NOW() - INTERVAL '1 day')
+            -- completed_at: the last send of the signed certificate.
+            OR (r.status = 'signed' AND r.station_status IS DISTINCT FROM 'installed'
+              AND r.completed_at > NOW() - INTERVAL '1 day')
+          )
       )
     ORDER BY sc.station_id, sc.certificate_type, sc.valid_to
   `;
@@ -207,8 +216,8 @@ async function auditExpired(
       actor: 'system',
       actorLabel: 'certificate-expiration-check',
       before: { status: 'active' },
-      after: {
-        status: 'expired',
+      after: { status: 'expired' },
+      facts: {
         table,
         certificateType: row['certificate_type'] ?? null,
         serialNumber: row['serial_number'] ?? null,

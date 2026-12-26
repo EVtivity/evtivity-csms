@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { ServiceLogger } from '@evtivity/lib';
@@ -730,8 +730,6 @@ async function cancelOverlappingReservations(
       stationId: reservations.stationId,
       stationOcppId: chargingStations.stationId,
       driverId: reservations.driverId,
-      startsAt: reservations.startsAt,
-      createdAt: reservations.createdAt,
     })
     .from(reservations)
     .innerJoin(chargingStations, eq(reservations.stationId, chargingStations.id))
@@ -751,8 +749,6 @@ async function cancelOverlappingReservations(
           reservationDbId: row.id,
           siteId: event.siteId,
           driverId: row.driverId ?? null,
-          startsAt: row.startsAt ?? row.createdAt,
-          createdAt: row.createdAt,
           actor: 'system',
           reason: 'system_cleanup',
           note: `Cancelled by maintenance event ${event.id}`,
@@ -778,6 +774,7 @@ async function cancelOverlappingReservations(
               row.driverId,
               {
                 maintenanceEventId: event.id,
+                stationId: row.stationOcppId,
                 plannedStartAt: event.plannedStartAt.toISOString(),
                 plannedEndAt: event.plannedEndAt.toISOString(),
                 reason: event.reason ?? '',
@@ -848,6 +845,7 @@ async function stopActiveSessionsForStations(
               sess.driverId,
               {
                 maintenanceEventId: event.id,
+                stationId: stationInfo.stationId,
                 sessionId: sess.id,
                 plannedEndAt: event.plannedEndAt.toISOString(),
                 reason: event.reason ?? '',
@@ -1609,7 +1607,8 @@ export async function cancelEvent(
   // CTE captures the status BEFORE the UPDATE in the same round-trip so
   // there is no TOCTOU window. A row that transitioned scheduled -> active
   // between the initial loadEventById and the UPDATE still produces
-  // status_before = 'active' here, so the cleanup branch fires.
+  // status_before = 'active' here, so the cleanup branch fires. The row lock makes a
+  // second cancel check the status again after it waited, so only one wins.
   const updated = await db.execute<{ id: string; status_before: string }>(
     sql`
       WITH old AS (
@@ -1617,6 +1616,7 @@ export async function cancelEvent(
         FROM ${maintenanceEvents}
         WHERE id = ${eventId}
           AND status IN ('scheduled', 'active')
+        FOR UPDATE
       )
       UPDATE ${maintenanceEvents}
       SET status = 'cancelled',
@@ -1624,6 +1624,7 @@ export async function cancelEvent(
           updated_at = now()
       FROM old
       WHERE ${maintenanceEvents}.id = old.id
+        AND ${maintenanceEvents}.status IN ('scheduled', 'active')
       RETURNING ${maintenanceEvents}.id, old.status_before
     `,
   );

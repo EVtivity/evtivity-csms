@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it } from 'vitest';
@@ -138,7 +138,10 @@ describe('AI locale keys (TC-AI-UI-10)', () => {
 
   it('no removed sampling keys remain', () => {
     for (const [lang, locale] of Object.entries(LOCALES)) {
-      const leftover = flatten(locale).filter((k) => /(Temperature|TopP|TopK)(Hint)?$/.test(k));
+      const leftover = flatten(locale).filter(
+        (k) =>
+          k !== 'stations.faultCodes.HighTemperature' && /(Temperature|TopP|TopK)(Hint)?$/.test(k),
+      );
       expect(leftover, lang).toEqual([]);
     }
   });

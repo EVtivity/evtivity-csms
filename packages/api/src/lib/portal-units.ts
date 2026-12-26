@@ -1,8 +1,9 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { chargingStations, db, evses, evseAvailableSql, stationUnits } from '@evtivity/database';
+import { evseChargingKind, type ChargingKind } from '@evtivity/lib';
 import { haversineKm } from '@evtivity/lib/geo-position';
 import { publicStationListed } from './public-station.js';
 
@@ -181,11 +182,21 @@ function connectorSummary(c: ConnectorSummaryRow): ConnectorSummary {
   };
 }
 
+/** The kind of each EVSE with a connector, as the charger page prices it. */
+function evseKindsOf(
+  connectors: readonly ConnectorSummaryRow[],
+): Array<ChargingKind | 'mixed' | null> {
+  const byEvse = new Map<number, ConnectorSummaryRow[]>();
+  for (const c of connectors) byEvse.set(c.evseId, [...(byEvse.get(c.evseId) ?? []), c]);
+  return [...byEvse.values()].map(evseChargingKind);
+}
+
 /** One row of the charger search or nearby list: the base fields and the charger's own. */
 export type DriverChargerRow<B> = B & {
   evseCount: number;
   availableCount: number;
   connectors: ConnectorSummary[];
+  evseKinds: Array<ChargingKind | 'mixed' | null>;
   unitId: string | null;
   unitName: string | null;
   latitude: string | null;
@@ -222,6 +233,7 @@ export function expandToDriverChargers<R extends StationListRow, B extends objec
           evseCount: row.evseCount,
           availableCount: row.availableCount,
           connectors: row.connectors.map(connectorSummary),
+          evseKinds: evseKindsOf(row.connectors),
           unitId: null,
           unitName: null,
           latitude: row.latitude ?? null,
@@ -231,6 +243,7 @@ export function expandToDriverChargers<R extends StationListRow, B extends objec
     }
     return chargers.map((c): DriverChargerRow<B> => {
       const own = c.latitude != null && c.longitude != null;
+      const connectors = row.connectors.filter((con) => c.evseIds.includes(con.evseId));
       const distance =
         own && distanceFrom != null
           ? {
@@ -250,9 +263,8 @@ export function expandToDriverChargers<R extends StationListRow, B extends objec
         ...distance,
         evseCount: c.evseCount,
         availableCount: c.availableCount,
-        connectors: row.connectors
-          .filter((con) => c.evseIds.includes(con.evseId))
-          .map(connectorSummary),
+        connectors: connectors.map(connectorSummary),
+        evseKinds: evseKindsOf(connectors),
         unitId: c.unitId,
         unitName: c.unitName,
         latitude: own ? c.latitude : (row.latitude ?? null),
@@ -309,6 +321,8 @@ interface LocationChargerRow {
   stationId: string;
   evseId: number;
   available: boolean;
+  /** Free for a driver now (evseAvailableSql); `available` also counts a port with a car plugged in. */
+  free: boolean;
 }
 
 /**
@@ -339,7 +353,7 @@ export async function locationChargers(
     const stationId = stationRows[0]?.stationId ?? '';
     const listedIds: number[] = [];
     for (const r of stationRows) if (!listedIds.includes(r.evseId)) listedIds.push(r.evseId);
-    const startable = new Set(stationRows.filter((r) => r.available).map((r) => r.evseId));
+    const free = new Set(stationRows.filter((r) => r.free).map((r) => r.evseId));
     const data = unitData.get(uuid);
     const chargers = data == null ? null : driverChargers(data.evses, data.units);
     const groups =
@@ -355,7 +369,7 @@ export async function locationChargers(
         unitName: c.unitName,
         evseIds,
         evseCount: evseIds.length,
-        availableCount: evseIds.filter((id) => startable.has(id)).length,
+        availableCount: evseIds.filter((id) => free.has(id)).length,
       });
     }
   }

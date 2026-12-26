@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
@@ -87,6 +87,8 @@ vi.mock('drizzle-orm', () => ({
   isNull: vi.fn((col: unknown) => {
     isNullCalls.push(col);
   }),
+  lte: vi.fn(),
+  or: vi.fn(),
 }));
 
 const mockApplyCancel = vi.fn();
@@ -94,7 +96,8 @@ vi.mock('@evtivity/services/reservation-cancel', () => ({
   applyReservationCancellation: (...args: unknown[]) => mockApplyCancel(...args),
 }));
 const mockNotify = vi.fn().mockResolvedValue(undefined);
-vi.mock('@evtivity/services/reservation-notify', () => ({
+vi.mock('@evtivity/services/reservation-notify', async (original) => ({
+  ...(await original<typeof import('@evtivity/services/reservation-notify')>()),
   notifyReservationDriver: (...args: unknown[]) => mockNotify(...args),
 }));
 const mockReserveNowPayload = vi.fn();
@@ -116,7 +119,6 @@ function reserveNowCalls(): Array<[string, string]> {
   return mockPublish.mock.calls.filter(([ch]) => ch === 'ocpp_commands') as Array<[string, string]>;
 }
 
-const createdAt = new Date('2026-10-11T08:00:00Z');
 const startsAt = new Date('2026-10-11T10:00:00Z');
 
 function row(overrides: Record<string, unknown> = {}) {
@@ -125,7 +127,6 @@ function row(overrides: Record<string, unknown> = {}) {
     reservationId: 42,
     status: 'scheduled',
     startsAt,
-    createdAt,
     expiresAt: new Date(Date.now() + 60 * 60 * 1000),
     driverId: 'drv_1',
     tokenId: 'tok_1',
@@ -185,8 +186,6 @@ describe('handleReservationActivate', () => {
           reservationDbId: 'rsv_1',
           siteId: 'site_1',
           driverId: 'drv_1',
-          startsAt,
-          createdAt,
           actor: 'system',
           reason: 'station_offline_at_activation',
           auditAction: 'station_rejected',
@@ -202,7 +201,7 @@ describe('handleReservationActivate', () => {
           stationOcppId: 'CS-001',
           driverId: 'drv_1',
         }),
-        { cancellationFeeFormatted: '' },
+        { cancellationFeeFormatted: '', stationUnavailable: true },
         expect.objectContaining({ pubsub }),
       );
       expect(reserveNowCalls()).toHaveLength(0);
@@ -217,16 +216,6 @@ describe('handleReservationActivate', () => {
       await handleReservationActivate(makeJob('rsv_1'), pubsub);
 
       expect(mockNotify).not.toHaveBeenCalled();
-    });
-
-    it('uses created_at as the start of a reservation without starts_at', async () => {
-      setupDbResults([row({ isOnline: false, startsAt: null })]);
-
-      await handleReservationActivate(makeJob('rsv_1'), pubsub);
-
-      expect(mockApplyCancel).toHaveBeenCalledWith(
-        expect.objectContaining({ startsAt: createdAt }),
-      );
     });
 
     it('cancels with evse_in_use_at_activation when the connector is occupied', async () => {
@@ -248,7 +237,7 @@ describe('handleReservationActivate', () => {
       expect(mockNotify).toHaveBeenCalledWith(
         'reservation.Cancelled',
         expect.anything(),
-        expect.anything(),
+        expect.objectContaining({ portInUse: true }),
         expect.anything(),
       );
       expect(reserveNowCalls()).toHaveLength(0);
@@ -305,6 +294,34 @@ describe('handleReservationActivate', () => {
 
       await handleReservationActivate(makeJob('rsv_1'), pubsub);
 
+      expect(mockWriteAudit).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('a start that moved later', () => {
+    const later = new Date(Date.now() + 30 * 60 * 1000);
+
+    it('waits for the stored start and sends nothing', async () => {
+      setupDbResults([row({ startsAt: later })]);
+      await expect(handleReservationActivate(makeJob('rsv_1'), pubsub)).resolves.toEqual({
+        waitUntil: later,
+      });
+      expect(mockPublish).not.toHaveBeenCalled();
+      expect(mockApplyCancel).not.toHaveBeenCalled();
+      expect(setCalls).toEqual([]);
+    });
+
+    it('waits when the edit commits between the read and the guarded update', async () => {
+      setupDbResults(
+        [row()],
+        [{ status: 'available' }],
+        [],
+        [{ status: 'scheduled', startsAt: later }],
+      );
+      await expect(handleReservationActivate(makeJob('rsv_1'), pubsub)).resolves.toEqual({
+        waitUntil: later,
+      });
+      expect(reserveNowCalls()).toEqual([]);
       expect(mockWriteAudit).not.toHaveBeenCalled();
     });
   });

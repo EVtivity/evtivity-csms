@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it } from 'vitest';
@@ -25,7 +25,7 @@ import {
 import { chargerPadRects, stationGround } from '../site-layout-ground';
 import { carNoseAtStop, carTailAtStop, lotOf } from '../site-layout-grid';
 import { DEFAULT_LAYOUT_GRID } from '@evtivity/lib/site-layout';
-import { CABLE_MIN_BEND_RATIO } from '../site-layout-model-cable-gland';
+import { CABLE_MIN_BEND_RATIO } from '../regions/generic/site-layout-model-cable-gland';
 import { DC_BOLLARD, DC_CAR_FRONT_M, DC_CAR_TAIL_M } from '../site-layout-dc-bollards';
 import { EQUIPMENT_BOLLARD } from '../site-layout-links';
 import type { Vec3 } from '../site-layout-model-kit';

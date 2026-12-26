@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi, beforeEach } from 'vitest';
@@ -63,6 +63,14 @@ vi.mock('../lib/portal-units.js', async (importOriginal) => ({
   extraUnitChargerCount: vi.fn(() => Promise.resolve(0)),
 }));
 
+// The prices of the lists: integration 275-portal-list-prices.
+vi.mock('../lib/charger-list-prices.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/charger-list-prices.js')>()),
+  withListPrices: vi.fn((chargers: object[]) =>
+    Promise.resolve(chargers.map((charger) => ({ ...charger, pricing: null }))),
+  ),
+}));
+
 vi.mock('@evtivity/database', async () => ({
   // AC and DC tariffs: the charging kind readers (tested in the database package).
   loadStationEvseKinds: vi.fn(() => Promise.resolve(new Map())),
@@ -103,15 +111,10 @@ vi.mock('@evtivity/database', async () => ({
     update: vi.fn(() => makeChain()),
     delete: vi.fn(() => makeChain()),
     execute: vi.fn(() => Promise.resolve([{ nextval: '42', next_val: '6' }])),
-    transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => {
-      const tx = {
-        select: vi.fn(() => makeChain()),
-        insert: vi.fn(() => makeChain()),
-        update: vi.fn(() => makeChain()),
-        delete: vi.fn(() => makeChain()),
-      };
-      return fn(tx);
-    }),
+    // The writes of a transaction are recorded like the others.
+    transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) =>
+      fn((await import('@evtivity/database')).db),
+    ),
   },
   client: {},
   chargingStations: {},
@@ -119,6 +122,7 @@ vi.mock('@evtivity/database', async () => ({
   stationUnits: {},
   connectors: {},
   sites: {},
+  sessionTariffSegments: {},
   chargingSessions: {},
   driverPaymentMethods: {},
   paymentRecords: {},
@@ -147,6 +151,7 @@ vi.mock('@evtivity/database', async () => ({
   }),
   writeReservationAudit: vi.fn().mockResolvedValue(undefined),
   reservationDiffChanged: vi.fn().mockReturnValue(false),
+  getIdlingGracePeriodMinutes: vi.fn(() => Promise.resolve(0)),
   resolveStationTariff: vi.fn().mockResolvedValue(null),
   isStationChargingFree: vi.fn().mockResolvedValue(true),
   resolveAccountBilling: vi.fn().mockResolvedValue(null),
@@ -193,8 +198,14 @@ const {
 }));
 
 vi.mock('@evtivity/payments', () => ({
+  driverHasDefaultPaymentMethod: vi.fn(() => Promise.resolve(true)),
   authorizeSessionHold: mockAuthorizeSessionHold,
   cancelOpenSessionHold: mockCancelOpenSessionHold,
+  closeExpiredRemoteStart: vi.fn(() => Promise.resolve(false)),
+  endGuestStartsAfterReservation: vi.fn(() => Promise.resolve()),
+  EvseTakenError: class EvseTakenError extends Error {},
+  otherGuestStartOpen: vi.fn(() => Promise.resolve(false)),
+  takeEvse: vi.fn(() => Promise.resolve()),
   chargeReservationFee: vi.fn(),
 }));
 
@@ -283,6 +294,14 @@ const { mockIsStationCheckRateLimited, mockGetCachedConnectorStatus } = vi.hoist
   mockGetCachedConnectorStatus: vi.fn(),
 }));
 
+// The payment records of a reservation run against the database in 237-reservation-charges.
+vi.mock('../lib/reservation-charges.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/reservation-charges.js')>()),
+  reservationChargesOf: vi.fn(() => Promise.resolve([])),
+}));
+
+vi.mock('../lib/driver-hold.js', () => ({ driverHoldCents: vi.fn(() => Promise.resolve(5000)) }));
+
 vi.mock('../lib/rate-limiters.js', () => ({
   isStationCheckRateLimited: mockIsStationCheckRateLimited,
   getCachedConnectorStatus: mockGetCachedConnectorStatus,
@@ -328,6 +347,8 @@ const START_STATION = {
 async function buildApp(): Promise<FastifyInstance> {
   const app = Fastify();
   await registerAuth(app);
+  // The limits run against Redis in 234-public-charger-limits.
+  app.decorate('createRateLimit', () => () => Promise.resolve({ isAllowed: true, key: '' }));
   await app.register(portalChargerRoutes);
   await app.ready();
   return app;
@@ -396,6 +417,8 @@ describe('Portal charger routes - remaining branches', () => {
       siteAddress: '1 Main',
       siteCity: 'Austin',
       siteState: 'TX',
+      hoursOfOperation: null,
+      timezone: null,
     };
 
     it('reports the active reservation and the maintenance window', async () => {
@@ -662,6 +685,8 @@ describe('Portal charger routes - remaining branches', () => {
       siteAddress: '1 Main',
       siteCity: 'Austin',
       siteState: 'TX',
+      hoursOfOperation: null,
+      timezone: null,
       siteContactName: 'Ann',
       siteContactEmail: 'ann@example.com',
       siteContactPhone: '+15125550100',
@@ -947,6 +972,8 @@ describe('Portal charger routes - remaining branches', () => {
         'CS-001',
         'RequestStartTransaction',
         expect.objectContaining({ idToken: { idToken: 'RFID-0042', type: 'ISO14443' } }),
+        undefined,
+        { noQueue: true },
       );
       // A read only: the start never writes the reservation.
       expect(updateSets()).toEqual([]);
@@ -969,6 +996,8 @@ describe('Portal charger routes - remaining branches', () => {
         'CS-001',
         'RequestStartTransaction',
         expect.objectContaining({ idToken: { idToken: DRIVER_ID, type: 'Central' } }),
+        undefined,
+        { noQueue: true },
       );
     });
 
@@ -981,6 +1010,8 @@ describe('Portal charger routes - remaining branches', () => {
         'CS-001',
         'RequestStartTransaction',
         expect.objectContaining({ idToken: { idToken: DRIVER_ID, type: 'Central' } }),
+        undefined,
+        { noQueue: true },
       );
     });
 
@@ -997,6 +1028,8 @@ describe('Portal charger routes - remaining branches', () => {
         'CS-001',
         'RequestStartTransaction',
         expect.objectContaining({ evseId: 3 }),
+        undefined,
+        { noQueue: true },
       );
     });
 
@@ -1249,6 +1282,7 @@ describe('Portal charger routes - remaining branches', () => {
           id: SESSION_ID,
           transactionId: 'tx-9',
           stationOcppId: 'CS-001',
+          siteTimezone: null,
           ocppProtocol: 'ocpp2.1',
         },
       ]);
@@ -1277,10 +1311,13 @@ describe('Portal charger routes - remaining branches', () => {
       id: RESERVATION_ID,
       reservationId: 12,
       stationOcppId: 'CS-001',
+      siteTimezone: null,
       siteName: 'Site A',
       siteAddress: '1 Main',
       siteCity: 'Austin',
       siteState: 'TX',
+      hoursOfOperation: null,
+      timezone: null,
       evseDbId: 'evs_000000000001',
       status: 'active',
       startsAt: null,

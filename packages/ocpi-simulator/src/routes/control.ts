@@ -1,9 +1,19 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance } from 'fastify';
 import { state, findPartnerEndpoint } from '../state.js';
 import { ocpiGet, ocpiPost, ocpiPut } from '../client.js';
+import {
+  simCdr,
+  simLocation,
+  simLocationId,
+  simSession,
+  testToken,
+  type SimDriverToken,
+} from '../cpo-objects.js';
+
+const TOKEN_PAGE = 50;
 
 /** An OCPI id (CiString(36)) that is a safe URL path segment. */
 const OCPI_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,35}$/;
@@ -170,6 +180,28 @@ function registerEmspControls(app: FastifyInstance): void {
   });
 }
 
+/**
+ * The token a session or CDR names: our test token, or with `token_uid` that
+ * token of the partner's own drivers, read from the partner (null when it has
+ * none). It makes a driver of the partner charge at the simulated operator.
+ */
+async function driverToken(uid: string | undefined): Promise<SimDriverToken | null> {
+  if (uid == null) return testToken();
+  const url = findPartnerEndpoint('tokens', 'SENDER');
+  if (url == null) return null;
+  for (let offset = 0; ; offset += TOKEN_PAGE) {
+    const page = await ocpiGet<SimDriverToken[]>(
+      `${url}?offset=${String(offset)}&limit=${String(TOKEN_PAGE)}`,
+    );
+    const found = page.find((token) => token.uid === uid);
+    if (found != null) {
+      const { type, contract_id, country_code, party_id } = found;
+      return { uid, type, contract_id, country_code, party_id };
+    }
+    if (page.length === 0) return null;
+  }
+}
+
 function registerCpoControls(app: FastifyInstance): void {
   // POST /sim/push-location - push a simulated location to the eMSP receiver
   app.post('/sim/push-location', async (_request, reply) => {
@@ -184,41 +216,8 @@ function registerCpoControls(app: FastifyInstance): void {
       return;
     }
 
-    const locationId = `${state.countryCode}-${state.partyId}-LOC001`;
-    const location = {
-      country_code: state.countryCode,
-      party_id: state.partyId,
-      id: locationId,
-      publish: true,
-      name: `${state.name} Test Location`,
-      address: '1 Simulator Street',
-      city: 'Simville',
-      country: state.countryCode,
-      coordinates: { latitude: '52.3676', longitude: '4.9041' },
-      time_zone: 'Europe/Amsterdam',
-      evses: [
-        {
-          uid: `${locationId}-EVSE1`,
-          evse_id: `${state.countryCode}*${state.partyId}*E001`,
-          status: 'AVAILABLE',
-          connectors: [
-            {
-              id: '1',
-              standard: 'IEC_62196_T2_COMBO',
-              format: 'CABLE',
-              power_type: 'DC',
-              max_voltage: 400,
-              max_amperage: 125,
-              last_updated: new Date().toISOString(),
-            },
-          ],
-          last_updated: new Date().toISOString(),
-        },
-      ],
-      last_updated: new Date().toISOString(),
-    };
-
-    const locationUrl = `${url}/${state.countryCode}/${state.partyId}/${locationId}`;
+    const location = simLocation();
+    const locationUrl = `${url}/${state.countryCode}/${state.partyId}/${simLocationId()}`;
     await ocpiPut(locationUrl, location);
     app.log.info({ locationUrl }, 'Pushed location to eMSP');
     return { pushed: location };
@@ -237,7 +236,12 @@ function registerCpoControls(app: FastifyInstance): void {
       return;
     }
 
-    const body = request.body as { session_id?: string; kwh?: number } | null;
+    const body = request.body as {
+      session_id?: string;
+      kwh?: number;
+      status?: string;
+      token_uid?: string;
+    } | null;
     const sessionId = body?.session_id ?? `SIM-SESSION-${Date.now().toString()}`;
     // The id is a path segment of the push URL: an OCPI id (CiString(36)) in
     // URL-safe characters, never `..` or a `/`.
@@ -245,27 +249,24 @@ function registerCpoControls(app: FastifyInstance): void {
       await reply.status(400).send({ error: 'session_id must be 1-36 letters, digits, ., _ or -' });
       return;
     }
-    const kwh = body?.kwh ?? 0;
+    const status = body?.status ?? 'ACTIVE';
+    if (status !== 'ACTIVE' && status !== 'COMPLETED') {
+      await reply.status(400).send({ error: 'status must be ACTIVE or COMPLETED' });
+      return;
+    }
+    const token = await driverToken(body?.token_uid);
+    if (token == null) {
+      await reply.status(404).send({ error: 'The partner has no token with this token_uid' });
+      return;
+    }
 
-    const session = {
-      country_code: state.countryCode,
-      party_id: state.partyId,
+    const session = simSession({
       id: sessionId,
-      start_date_time: new Date().toISOString(),
-      kwh,
-      cdr_token: {
-        uid: state.testTokenUid,
-        type: 'RFID',
-        contract_id: `${state.countryCode}-SIM-${state.testTokenUid}`,
-      },
-      auth_method: 'WHITELIST',
-      location_id: `${state.countryCode}-${state.partyId}-LOC001`,
-      evse_uid: `${state.countryCode}-${state.partyId}-LOC001-EVSE1`,
-      connector_id: '1',
-      currency: 'USD',
-      status: 'ACTIVE',
-      last_updated: new Date().toISOString(),
-    };
+      token,
+      kwh: body?.kwh ?? 0,
+      status,
+      start: new Date(),
+    });
 
     const sessionUrl = `${url}/${state.countryCode}/${state.partyId}/${sessionId}`;
     await ocpiPut(sessionUrl, session);
@@ -286,41 +287,26 @@ function registerCpoControls(app: FastifyInstance): void {
       return;
     }
 
-    const body = request.body as { session_id?: string; total_energy?: number } | null;
+    const body = request.body as {
+      session_id?: string;
+      total_energy?: number;
+      token_uid?: string;
+    } | null;
     const cdrId = `SIM-CDR-${Date.now().toString()}`;
-    const totalEnergy = body?.total_energy ?? 10;
+    const token = await driverToken(body?.token_uid);
+    if (token == null) {
+      await reply.status(404).send({ error: 'The partner has no token with this token_uid' });
+      return;
+    }
 
-    const cdr = {
-      country_code: state.countryCode,
-      party_id: state.partyId,
+    const cdr = simCdr({
       id: cdrId,
-      start_date_time: new Date(Date.now() - 3_600_000).toISOString(),
-      end_date_time: new Date().toISOString(),
-      cdr_token: {
-        uid: state.testTokenUid,
-        type: 'RFID',
-        contract_id: `${state.countryCode}-SIM-${state.testTokenUid}`,
-      },
-      auth_method: 'WHITELIST',
-      cdr_location: {
-        id: `${state.countryCode}-${state.partyId}-LOC001`,
-        address: '1 Simulator Street',
-        city: 'Simville',
-        country: state.countryCode,
-        coordinates: { latitude: '52.3676', longitude: '4.9041' },
-        evse_uid: `${state.countryCode}-${state.partyId}-LOC001-EVSE1`,
-        evse_id: `${state.countryCode}*${state.partyId}*E001`,
-        connector_id: '1',
-        connector_standard: 'IEC_62196_T2_COMBO',
-        connector_format: 'CABLE',
-        connector_power_type: 'DC',
-      },
-      currency: 'USD',
-      total_energy: totalEnergy,
-      total_time: 1.0,
-      total_cost: { excl_vat: '5.00' },
-      last_updated: new Date().toISOString(),
-    };
+      token,
+      kwh: body?.total_energy ?? 10,
+      start: new Date(Date.now() - 3_600_000),
+      end: new Date(),
+      sessionId: body?.session_id,
+    });
 
     await ocpiPost(url, cdr);
     app.log.info({ cdrId }, 'Pushed CDR to eMSP');

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The OCPP side of pki_csr_requests: every SignCertificateRequest a station
@@ -39,16 +39,41 @@ export async function isValidCsr(pem: string): Promise<boolean> {
   }
 }
 
-/** Records a station's CSR as pending and returns its id. */
+/**
+ * Records a station's CSR as pending and returns its id. A station repeats
+ * its request until a certificate arrives (A02.FR.17): the same CSR keeps its
+ * open row, and a new one ends the older open rows of its type (their key is
+ * replaced), so the operator's list holds one open request per station and type.
+ */
 export async function recordCsrRequest(input: CsrRequestInput): Promise<number> {
-  const [row] = await client<Array<{ id: number }>>`
-    INSERT INTO pki_csr_requests (csr, certificate_type, status, station_id, request_id)
-    VALUES (${input.csr}, ${input.certificateType}, 'pending', ${input.stationDbId},
-            ${input.requestId})
-    RETURNING id
-  `;
-  if (row == null) throw new Error('CSR insert returned no row');
-  return row.id;
+  return client.begin(async (tx) => {
+    if (input.stationDbId != null) {
+      const [same] = await tx<Array<{ id: number }>>`
+        UPDATE pki_csr_requests SET request_id = ${input.requestId}, updated_at = now()
+        WHERE id = (
+          SELECT id FROM pki_csr_requests
+          WHERE station_id = ${input.stationDbId} AND certificate_type = ${input.certificateType}
+            AND status = 'pending' AND csr = ${input.csr}
+          ORDER BY id DESC LIMIT 1
+        )
+        RETURNING id
+      `;
+      if (same != null) return same.id;
+      await tx`
+        UPDATE pki_csr_requests SET status = 'expired', completed_at = now(), updated_at = now()
+        WHERE station_id = ${input.stationDbId} AND certificate_type = ${input.certificateType}
+          AND status = 'pending'
+      `;
+    }
+    const [row] = await tx<Array<{ id: number }>>`
+      INSERT INTO pki_csr_requests (csr, certificate_type, status, station_id, request_id)
+      VALUES (${input.csr}, ${input.certificateType}, 'pending', ${input.stationDbId},
+              ${input.requestId})
+      RETURNING id
+    `;
+    if (row == null) throw new Error('CSR insert returned no row');
+    return row.id;
+  });
 }
 
 /**

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -78,6 +78,16 @@ describe('EInvoiceCard', () => {
     expect(screen.queryByRole('button')).toBeNull();
     expect(screen.queryByRole('combobox')).toBeNull();
     expect(screen.queryByText('invoices.einvoice.downloadAs')).toBeNull();
+  });
+
+  it('says why the default format did not apply (browser test 2026-12-24, E6)', () => {
+    const { rerender } = render(
+      <EInvoiceCard invoice={invoice} einvoice={null} notApplicable="buyer_country" />,
+    );
+    expect(screen.getByText('invoices.einvoice.notApplicable.buyer_country')).toBeTruthy();
+    expect(screen.queryByText('invoices.einvoice.none')).toBeNull();
+    rerender(<EInvoiceCard invoice={invoice} einvoice={null} creditedInvoiceNumber="INV-1" />);
+    expect(screen.getByText('invoices.einvoice.noneCreditNote')).toBeTruthy();
   });
 
   it('shows a refused download', async () => {

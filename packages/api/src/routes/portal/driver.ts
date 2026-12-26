@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance } from 'fastify';
@@ -25,9 +25,9 @@ import {
   matchTotpStep,
   isMfaChallengeLimited,
   verifyMfaChallenge,
-  isValidTimezone,
 } from '@evtivity/lib';
 import QRCode from 'qrcode';
+import { takeCurrentTimezone } from '../../lib/saved-timezone.js';
 import { zodSchema } from '../../lib/zod-schema.js';
 import {
   newPasswordSchema,
@@ -105,6 +105,7 @@ import { factorFlags, sendSecurityNotice } from '../../lib/security-notice.js';
 import { changedFields } from '../../lib/audit-diff.js';
 import {
   hasMfaContact,
+  maskedMfaContact,
   mfaCodeDestination,
   mfaCodeRecipient,
   removesSmsMfaPhone,
@@ -177,8 +178,9 @@ const portalDriverProfile = z
   .loose();
 
 const updateProfileBody = z.object({
-  firstName: z.string().min(1).max(100).optional(),
-  lastName: z.string().min(1).max(100).optional(),
+  // Not only spaces, as at registration.
+  firstName: z.string().min(1).max(100).regex(/\S/).optional(),
+  lastName: z.string().min(1).max(100).regex(/\S/).optional(),
   phone: z
     .string()
     .max(50)
@@ -233,6 +235,7 @@ export function portalDriverRoutes(app: FastifyInstance): void {
             'Validation error, or a phone change lacks its proof or verification',
             [
               ERROR_CODES.VALIDATION_ERROR,
+              ERROR_CODES.PHONE_REQUIRED_FOR_SMS_CODES,
               ERROR_CODES.MFA_CODE_INVALID,
               ERROR_CODES.MFA_CHALLENGE_EXHAUSTED,
               ERROR_CODES.WEBAUTHN_CHALLENGE_EXPIRED,
@@ -263,7 +266,7 @@ export function portalDriverRoutes(app: FastifyInstance): void {
 
       // An unknown zone would break every date the portal and the
       // notifications format for the driver (Intl throws a RangeError).
-      if (body.timezone !== undefined && !isValidTimezone(body.timezone)) {
+      if (!takeCurrentTimezone(body)) {
         await reply.status(400).send({ error: 'Invalid IANA timezone', code: 'VALIDATION_ERROR' });
         return;
       }
@@ -288,7 +291,7 @@ export function portalDriverRoutes(app: FastifyInstance): void {
       if (before != null && removesSmsMfaPhone(phone, before)) {
         await reply.status(400).send({
           error: 'Turn off SMS sign-in codes before you remove the phone number',
-          code: 'VALIDATION_ERROR',
+          code: 'PHONE_REQUIRED_FOR_SMS_CODES',
         });
         return;
       }
@@ -313,8 +316,8 @@ export function portalDriverRoutes(app: FastifyInstance): void {
       }
 
       const fields: Record<string, unknown> = { updatedAt: new Date() };
-      if (body.firstName !== undefined) fields['firstName'] = body.firstName;
-      if (body.lastName !== undefined) fields['lastName'] = body.lastName;
+      if (body.firstName !== undefined) fields['firstName'] = body.firstName.trim();
+      if (body.lastName !== undefined) fields['lastName'] = body.lastName.trim();
       if (phone !== undefined) fields['phone'] = phone;
       if (body.language !== undefined) fields['language'] = body.language;
       if (body.timezone !== undefined) fields['timezone'] = body.timezone;
@@ -492,6 +495,7 @@ export function portalDriverRoutes(app: FastifyInstance): void {
           phone,
           language: driver.language,
           firstName: driver.firstName,
+          driverId,
         },
         { code: challenge.code },
         ALL_TEMPLATES_DIRS,
@@ -551,7 +555,11 @@ export function portalDriverRoutes(app: FastifyInstance): void {
           200: successResponse,
           400: errorWith(
             'Weak or wrong password',
-            [ERROR_CODES.WEAK_PASSWORD, ERROR_CODES.INVALID_PASSWORD],
+            [
+              ERROR_CODES.WEAK_PASSWORD,
+              ERROR_CODES.INVALID_PASSWORD,
+              ERROR_CODES.PASSWORD_UNCHANGED,
+            ],
             weakPasswordFields,
           ),
           404: errorWith('Driver not found', [ERROR_CODES.DRIVER_NOT_FOUND]),
@@ -580,6 +588,14 @@ export function portalDriverRoutes(app: FastifyInstance): void {
         await reply
           .status(400)
           .send({ error: 'Current password is incorrect', code: 'INVALID_PASSWORD' });
+        return;
+      }
+
+      if (body.newPassword === body.currentPassword) {
+        await reply.status(400).send({
+          error: 'The new password must differ from the current one',
+          code: 'PASSWORD_UNCHANGED',
+        });
         return;
       }
 
@@ -652,12 +668,14 @@ export function portalDriverRoutes(app: FastifyInstance): void {
       requiredByPolicy: z
         .boolean()
         .describe(
-          'Required MFA covers drivers (Settings > Security > MFA), so MFA cannot be turned off; also true while the MFA settings cannot be read',
+          'Required MFA covers drivers (Settings > Security > Two-Factor Authentication), so MFA cannot be turned off; also true while the MFA settings cannot be read',
         ),
       passkeyCount: z.number().int().describe('Passkeys and security keys of the driver'),
       webauthnEnabled: z
         .boolean()
-        .describe('Passkeys and security keys are allowed (Settings > Security > MFA)'),
+        .describe(
+          'Passkeys and security keys are allowed (Settings > Security > Two-Factor Authentication)',
+        ),
       passkeyLoginEnabled: z
         .boolean()
         .describe('Passwordless sign-in with a passkey is allowed (needs webauthnEnabled)'),
@@ -738,6 +756,11 @@ export function portalDriverRoutes(app: FastifyInstance): void {
 
   const mfaSetupBody = z.object({
     method: z.enum(['email', 'totp', 'sms']),
+    proof: factorProof
+      .optional()
+      .describe(
+        'Checked here only when its kind is password, so a wrong password shows before the setup starts. The confirm route needs the proof again',
+      ),
   });
 
   const mfaSetupResponse = z
@@ -754,6 +777,10 @@ export function portalDriverRoutes(app: FastifyInstance): void {
         .number()
         .optional()
         .describe('Email/SMS challenge ID used by the confirm step (email/sms setup only)'),
+      sentTo: z
+        .string()
+        .optional()
+        .describe('Where the code went, shortened (email/sms setup only)'),
     })
     .loose();
 
@@ -774,6 +801,8 @@ export function portalDriverRoutes(app: FastifyInstance): void {
           200: itemResponse(mfaSetupResponse),
           400: errorWith('Driver not found or no contact for the method', [
             ERROR_CODES.DRIVER_NOT_FOUND,
+            ERROR_CODES.MFA_EMAIL_REQUIRED,
+            ERROR_CODES.MFA_PHONE_REQUIRED,
             ERROR_CODES.VALIDATION_ERROR,
           ]),
           401: errorWith('Unauthorized', [
@@ -788,7 +817,7 @@ export function portalDriverRoutes(app: FastifyInstance): void {
     },
     async (request, reply) => {
       const { driverId } = request.user as DriverJwtPayload;
-      const { method } = request.body as z.infer<typeof mfaSetupBody>;
+      const { method, proof } = request.body as z.infer<typeof mfaSetupBody>;
       const enrolling = isDriverMfaEnrollmentRequest(request);
 
       const mfaConfig = await getMfaConfig();
@@ -829,6 +858,13 @@ export function portalDriverRoutes(app: FastifyInstance): void {
           .send({ error: 'MFA is already enabled', code: 'MFA_ALREADY_ENABLED' });
         return;
       }
+      if (!enrolling && proof?.kind === 'password') {
+        const refused = await checkFactorProof(request, { driverId }, proof);
+        if (refused != null) {
+          await sendFactorProofRefusal(reply, refused);
+          return;
+        }
+      }
 
       // A code sent to nothing would leave the driver unable to confirm.
       if (!hasMfaContact(method, driver)) {
@@ -837,7 +873,7 @@ export function portalDriverRoutes(app: FastifyInstance): void {
             method === 'sms'
               ? 'Add a phone number before you turn on SMS codes'
               : 'Add an email address before you turn on email codes',
-          code: 'VALIDATION_ERROR',
+          code: method === 'sms' ? 'MFA_PHONE_REQUIRED' : 'MFA_EMAIL_REQUIRED',
         });
         return;
       }
@@ -871,12 +907,12 @@ export function portalDriverRoutes(app: FastifyInstance): void {
       await dispatchSystemNotification(
         client,
         'mfa.VerificationCode',
-        mfaCodeRecipient(method, driver),
+        { ...mfaCodeRecipient(method, driver), driverId },
         { code: challenge.code },
         ALL_TEMPLATES_DIRS,
       );
 
-      return { challengeId: challenge.challengeId };
+      return { challengeId: challenge.challengeId, sentTo: maskedMfaContact(method, driver) };
     },
   );
 
@@ -1441,7 +1477,7 @@ export function portalDriverRoutes(app: FastifyInstance): void {
         await dispatchSystemNotification(
           client,
           'mfa.VerificationCode',
-          mfaCodeRecipient(driver.mfaMethod, driver),
+          { ...mfaCodeRecipient(driver.mfaMethod, driver), driverId },
           { code: challenge.code },
           ALL_TEMPLATES_DIRS,
         );

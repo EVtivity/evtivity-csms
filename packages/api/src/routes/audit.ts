@@ -1,13 +1,14 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { sql, inArray } from 'drizzle-orm';
+import { and, sql, inArray } from 'drizzle-orm';
 import type { SQL } from 'drizzle-orm';
 import {
   db,
   AUDIT_TABLES,
+  chargingStations,
   users,
   drivers,
   refreshTokens,
@@ -16,8 +17,9 @@ import {
 } from '@evtivity/database';
 import type { AuditEntityType } from '@evtivity/database';
 import { AI_VIA_CHANNELS, readAiAuditVia } from '@evtivity/lib/ai-proposals';
-import { authorize } from '../middleware/rbac.js';
-import { hideSiteRowDrivers, readableAuditTypes } from '../lib/audit-read-permissions.js';
+import { authorize, requestHasPermission } from '../middleware/rbac.js';
+import { auditSearchCondition, readAuditSearch } from '../lib/audit-search.js';
+import { hideSiteRowFields, readableAuditTypes } from '../lib/audit-read-permissions.js';
 import { zodSchema } from '../lib/zod-schema.js';
 import { paginationQuery } from '../lib/pagination.js';
 import type { PaginatedResponse } from '../lib/pagination.js';
@@ -67,6 +69,13 @@ const auditQuerystring = paginationQuery.extend({
     .describe('Filter by actor type'),
   actorUserId: z.string().optional().describe('Filter by acting operator user id'),
   actorDriverId: z.string().optional().describe('Filter by acting driver id'),
+  search: z
+    .string()
+    .max(200)
+    .optional()
+    .describe(
+      'Name of a person or record: entries made by a matching user, driver or API key, or about a matching user, driver, station, site or fleet',
+    ),
   from: z.iso.datetime().optional().describe('ISO datetime, inclusive lower bound'),
   to: z.iso.datetime().optional().describe('ISO datetime, inclusive upper bound'),
   ...auditListSort.query,
@@ -254,27 +263,44 @@ function viaAiConfirmedBy(viaAi: unknown): string | null {
   return typeof confirmedBy === 'string' ? confirmedBy : null;
 }
 
-/** The person a station snapshot names as having entered its ICCID, if any. */
-function iccidEnteredBy(snapshot: unknown): string | null {
-  if (snapshot == null || typeof snapshot !== 'object') return null;
-  const by = (snapshot as { iccidEnteredBy?: unknown }).iccidEnteredBy;
-  return typeof by === 'string' ? by : null;
+/**
+ * The fields of a snapshot that name a user (`createdBy`, `lastActorUserId`): who made,
+ * changed or entered something. Who handles a support case (`assignedTo`) is shown with
+ * the case.
+ */
+const USER_FIELD = /(By|ById|ByUserId|ActorUserId)$/;
+
+function isUserId(value: unknown): value is string {
+  return typeof value === 'string' && value.startsWith('usr_');
 }
 
-/** The snapshot without the person who entered the station's ICCID. */
-function withoutIccidEntry(snapshot: unknown): unknown {
-  return {
-    ...(snapshot as Record<string, unknown>),
-    iccidEnteredBy: null,
-    iccidEnteredWithAllSites: null,
-  };
+/** The users a snapshot names in its `USER_FIELD` fields. */
+function snapshotUsers(snapshot: unknown): string[] {
+  if (snapshot == null || typeof snapshot !== 'object') return [];
+  return Object.entries(snapshot).flatMap(([key, value]) =>
+    USER_FIELD.test(key) && isUserId(value) ? [value] : [],
+  );
+}
+
+/**
+ * The snapshot without the users the viewer cannot see, and without what it says about
+ * the one who entered a station's ICCID.
+ */
+function withoutInvisibleUsers(snapshot: unknown, visible: ReadonlySet<string>): unknown {
+  if (snapshotUsers(snapshot).every((id) => visible.has(id))) return snapshot;
+  const out = { ...(snapshot as Record<string, unknown>) };
+  for (const [key, value] of Object.entries(out)) {
+    if (!USER_FIELD.test(key) || !isUserId(value) || visible.has(value)) continue;
+    out[key] = null;
+    if (key === 'iccidEnteredBy') out['iccidEnteredWithAllSites'] = null;
+  }
+  return out;
 }
 
 /**
  * Removes from audit rows the identity of every operator a site-restricted
  * viewer cannot see (the acting user and its API key, the user who confirmed
- * an AI action, the user a station snapshot names as having entered its
- * ICCID, with whether that user had access to every site). The row and its
+ * an AI action, the users a snapshot names). The row and its
  * actor type stay: a change to an entity of the viewer's sites is shown,
  * without naming an all-site user or a user of other sites. Runs before the
  * actor names are resolved, so no name is resolved.
@@ -296,12 +322,7 @@ async function hideInvisibleActors(
     if (row.actorUserId != null) referenced.push(row.actorUserId);
     const confirmedBy = viaAiConfirmedBy(row.viaAi);
     if (confirmedBy != null) referenced.push(confirmedBy);
-    if (row.entityType === 'station') {
-      for (const snapshot of [row.before, row.after]) {
-        const by = iccidEnteredBy(snapshot);
-        if (by != null) referenced.push(by);
-      }
-    }
+    referenced.push(...snapshotUsers(row.before), ...snapshotUsers(row.after));
   }
   const visible = await visibleUserIds(referenced, viewerId, siteIds);
   if (visible == null) return;
@@ -316,12 +337,49 @@ async function hideInvisibleActors(
       delete rest['confirmedBy'];
       row.viaAi = rest;
     }
-    if (row.entityType === 'station') {
-      const before = iccidEnteredBy(row.before);
-      if (before != null && !visible.has(before)) row.before = withoutIccidEntry(row.before);
-      const after = iccidEnteredBy(row.after);
-      if (after != null && !visible.has(after)) row.after = withoutIccidEntry(row.after);
-    }
+    row.before = withoutInvisibleUsers(row.before, visible);
+    row.after = withoutInvisibleUsers(row.after, visible);
+  }
+}
+
+/** The stations a maintenance event snapshot names. */
+function snapshotStations(snapshot: unknown): string[] {
+  const ids = (snapshot as { affectedStationIds?: unknown } | null)?.affectedStationIds;
+  return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : [];
+}
+
+/**
+ * Cuts the stations of a maintenance event's snapshots to the ones at the sites of a
+ * site-restricted viewer now, as the maintenance routes do (`withSiteStations`): a station
+ * that moved to another site after the event stays in the stored list.
+ */
+async function hideForeignStations(
+  rows: Array<{ entityType: string; before: unknown; after: unknown }>,
+  siteIds: string[] | null,
+): Promise<void> {
+  if (siteIds == null) return;
+  const events = rows.filter((row) => row.entityType === 'maintenance_event');
+  const named = [
+    ...new Set(
+      events.flatMap((r) => [...snapshotStations(r.before), ...snapshotStations(r.after)]),
+    ),
+  ];
+  if (named.length === 0) return;
+  const found = await db
+    .select({ id: chargingStations.id })
+    .from(chargingStations)
+    .where(and(inArray(chargingStations.id, named), inArray(chargingStations.siteId, siteIds)));
+  const own = new Set(found.map((r) => r.id));
+  const cut = (snapshot: unknown): unknown =>
+    snapshotStations(snapshot).length === 0
+      ? snapshot
+      : {
+          ...(snapshot as Record<string, unknown>),
+          affectedStationIds: snapshotStations(snapshot).filter((id) => own.has(id)),
+        };
+  for (const row of events) {
+    row.before = cut(row.before);
+    row.after = cut(row.after);
   }
 }
 
@@ -720,11 +778,12 @@ export function auditRoutes(app: FastifyInstance): void {
         // pages.
         .sort((a, b) => compareEntityAuditRows(a, b, query))
         .slice(offset, offset + limit);
-      const rows = await hideSiteRowDrivers(
+      const rows = await hideSiteRowFields(
         request,
         await redactSupportCaseAuditRows(merged, entitySiteIds),
       );
       await hideInvisibleActors(rows, userId, entitySiteIds);
+      await hideForeignStations(rows, entitySiteIds);
       const total = parts.reduce((sum, p) => sum + p.total, 0);
 
       const resolver = await resolveActorNames(rows);
@@ -779,6 +838,16 @@ export function auditRoutes(app: FastifyInstance): void {
         }
       }
 
+      const search =
+        q.search != null && q.search.trim() !== ''
+          ? await readAuditSearch(q.search.trim(), {
+              userId,
+              siteIds,
+              readsUsers: await requestHasPermission(request, 'users:read'),
+              readsDrivers: await requestHasPermission(request, 'drivers:read'),
+            })
+          : null;
+
       // Build per-table SELECT branches with shared filters. We project a
       // common shape: id, entity_type literal, idCol AS entity_id, snapshot
       // AS entity_id_snapshot, action::text, actor::text, actor_*, before,
@@ -800,6 +869,7 @@ export function auditRoutes(app: FastifyInstance): void {
           if (q.actor != null) conds.push(sql`actor::text = ${q.actor}`);
           if (q.actorUserId != null) conds.push(sql`actor_user_id = ${q.actorUserId}`);
           if (q.actorDriverId != null) conds.push(sql`actor_driver_id = ${q.actorDriverId}`);
+          if (search != null) conds.push(auditSearchCondition(t, idCol, search));
           if (q.from != null) conds.push(sql`created_at >= ${q.from}::timestamptz`);
           if (q.to != null) conds.push(sql`created_at <= ${q.to}::timestamptz`);
           if (q.entityId != null) {
@@ -859,11 +929,12 @@ export function auditRoutes(app: FastifyInstance): void {
         viaAi: readAiAuditVia(r['via_ai']),
         createdAt: toIsoOrNull(r['created_at'] as Date | string | null) ?? '',
       }));
-      const out = await hideSiteRowDrivers(
+      const out = await hideSiteRowFields(
         request,
         await redactSupportCaseAuditRows(mapped, siteIds),
       );
       await hideInvisibleActors(out, userId, siteIds);
+      await hideForeignStations(out, siteIds);
       const resolver = await resolveActorNames(out);
       for (const row of out) row.actorName = actorNameFor(row, resolver);
       await resolveAuditEntityNames(out, siteIds, request.log);

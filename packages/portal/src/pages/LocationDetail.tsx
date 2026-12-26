@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { PageHeader } from '@/components/PageHeader';
@@ -7,6 +7,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Clock, Mail, MapPin, Phone, User } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { PublicLoadError } from '@/components/PublicLoadError';
 import { AuthBranding, AuthFooter, useAuthBranding } from '@/components/AuthBranding';
 import { ImageCarousel } from '@/components/ImageCarousel';
 import { LocationMap } from '@/components/LocationMap';
@@ -21,7 +22,6 @@ import {
   type LocationConnectorRow,
 } from '@/components/LocationChargerRow';
 import { chargerRowKey } from '@/lib/station-units';
-import { FieldError } from '@/components/ui/field-error';
 
 interface LocationInfo {
   siteId: string;
@@ -57,6 +57,7 @@ export function LocationDetail(): React.JSX.Element {
     data: location,
     isLoading,
     error,
+    refetch,
   } = useQuery({
     queryKey: ['location-detail', siteId],
     queryFn: () => api.get<LocationInfo>(`/v1/portal/chargers/location/${siteId ?? ''}`),
@@ -88,18 +89,9 @@ export function LocationDetail(): React.JSX.Element {
     );
   }
 
-  if (error != null || location == null) {
-    return (
-      <div className="flex min-h-screen flex-col items-center justify-center p-4">
-        <AuthBranding companyName={companyName} companyLogo={companyLogo} />
-        <Card className="w-full max-w-sm text-center">
-          <CardContent className="p-6">
-            <FieldError>{t('charger.notFound')}</FieldError>
-          </CardContent>
-        </Card>
-        <AuthFooter companyName={companyName} branding={branding} />
-      </div>
-    );
+  // A failed refresh keeps the data already shown.
+  if (location == null) {
+    return <PublicLoadError error={error} onRetry={() => void refetch()} />;
   }
 
   const hasCoordinates =

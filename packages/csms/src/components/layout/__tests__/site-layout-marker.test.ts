@@ -1,14 +1,14 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { FACADE_LAYOUT } from '../site-layout-facade-openings';
 import { MARKER_GAP_M, WALL_BOX_BOTTOM_M, chargerModelTopM, markerY } from '../site-layout-marker';
-import { createAcPedestalKit } from '../site-layout-model-ac-pedestal';
-import { createDcDispenserKit } from '../site-layout-model-dc-dispenser';
+import { createAcPedestalKit } from '../regions/generic/site-layout-model-ac-pedestal';
+import { createDcDispenserKit } from '../regions/generic/site-layout-model-dc-dispenser';
 import type { ModelKit } from '../site-layout-model-kit';
-import { createAcWallBoxKit } from '../site-layout-model-wall-box';
+import { createAcWallBoxKit } from '../regions/generic/site-layout-model-wall-box';
 
 function top(kit: ModelKit<string>): number {
   const m = new THREE.MeshBasicMaterial();

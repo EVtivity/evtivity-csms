@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
@@ -93,8 +93,8 @@ export interface DashboardLayout {
 export const DASHBOARD_WIDGETS: readonly DashboardWidget[] = [
   { id: 'chart.aiInsights', defaultHidden: false, span: 'full' },
   { id: 'chart.stationStatus', defaultHidden: false, span: 'half' },
-  // Station security events (v0.1.51): hidden by default (owner decision
-  // 2026-11-10), shown from Customize; enters a saved layout before the
+  // Station security events (v0.1.51): hidden by default,
+  // shown from Customize; enters a saved layout before the
   // utilization chart, which follows the station status chart by default.
   {
     id: 'chart.securityEvents',

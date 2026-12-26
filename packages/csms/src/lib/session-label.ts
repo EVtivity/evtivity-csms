@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { TFunction } from 'i18next';
@@ -24,4 +24,16 @@ export function sessionLabel(t: TFunction, parts: SessionLabelParts, timezone: s
     pieces.push(`#${parts.transactionId}`);
   }
   return pieces.length > 0 ? pieces.join(', ') : t('common.sessionFallback');
+}
+
+/**
+ * The query of a session picker of a support case: the text, and only the
+ * sessions of the case's driver, since a case links no other ones.
+ */
+export function sessionSearchQuery(search: string, driverId: string | null | undefined): string {
+  return new URLSearchParams({
+    search,
+    limit: '5',
+    ...(driverId != null ? { driverId } : {}),
+  }).toString();
 }

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import crypto from 'node:crypto';
@@ -41,10 +41,17 @@ export interface CommandResult {
    */
   code?: typeof OCPP_VERSION_MISMATCH;
   /**
-   * True when the command was sent with `noQueue` and the station was not
-   * connected: the OCPP server neither sent nor queued it.
+   * True when the station was not connected and the OCPP server neither sent
+   * nor queued the command: it was sent with `noQueue`, or it holds a station
+   * credential, which is never queued.
    */
   offline?: boolean;
+  /**
+   * True when the command went out and its reply was lost (the connection closed
+   * first, or the reply failed the schema): the station may have acted on it.
+   * Unlike `timedOut` the wait did not run out.
+   */
+  replyLost?: boolean;
 }
 
 /**

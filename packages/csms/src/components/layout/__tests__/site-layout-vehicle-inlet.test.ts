@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it } from 'vitest';
@@ -8,8 +8,8 @@ import { CAR_PORTS, carPortLocal, type CarPort } from '../site-layout-cable';
 import { CAR_BODY_TYPES, CAR_PROFILES, isLargeBodyType, sceneCar } from '../site-layout-car';
 import { inletMiddleSide, type CarMaterials } from '../site-layout-car-geometry';
 import { faceOutline, CONNECTOR_SPECS, type ConnectorKind } from '../site-layout-connectors';
-import { bodyTopAt } from '../site-layout-model-car-doors';
-import { createVehicleInletKit } from '../site-layout-model-vehicle-inlet';
+import { bodyTopAt } from '../regions/generic/site-layout-model-car-doors';
+import { createVehicleInletKit } from '../regions/generic/site-layout-model-vehicle-inlet';
 import { withVehicleInlet } from '../site-layout-scene-station-slots';
 import {
   INLET,
@@ -41,6 +41,7 @@ function materials(): CarMaterials {
   return {
     paint: m('paint'),
     glass: m('glass'),
+    window: m('window'),
     tire: m('tire'),
     rim: m('rim'),
     trim: m('trim'),

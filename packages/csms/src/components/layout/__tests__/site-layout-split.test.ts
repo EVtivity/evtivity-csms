@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi } from 'vitest';
@@ -21,7 +21,7 @@ import {
   stationBackPoint,
   STATION_BACK_OFFSET,
 } from '../site-layout-grid';
-import { stationStalls } from '../site-layout-stalls';
+import { stationStalls } from '@evtivity/lib/site-layout-generate';
 import { customSplitDispenserXs } from '../site-layout-free';
 
 const LOT = lotOf({ ...DEFAULT_LAYOUT_GRID, spotsPerRow: 8, rows: 2 });

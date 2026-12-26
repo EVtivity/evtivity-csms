@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { AiAlertsBanner } from '@/components/ai/alerts/AiAlertsBanner';
@@ -448,7 +448,7 @@ function AiSurfaceCard({
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const prefix = surface === 'chatbot' ? 'chatbotAi' : 'supportAi';
-  const { loaded, values, set } = useFormValues(settings);
+  const { loaded, taken, values, set } = useFormValues(settings);
   const enabledStored = settings?.[`${prefix}.enabled`] === true;
   const [enabled, setEnabled] = useState(enabledStored);
   useEffect(() => {
@@ -460,7 +460,7 @@ function AiSurfaceCard({
     key === `${prefix}.systemPrompt` && isDefaultPrompt(v, aiDefaults?.[surface]) ? '' : v;
   const save = useSaveKeys(
     surface === 'chatbot' ? CHATBOT_KEYS : SUPPORT_KEYS,
-    loaded,
+    taken,
     surfaceValue,
   );
   const resetPrompt = useMutation({
@@ -599,8 +599,8 @@ function AiSurfaceCard({
 /** Rate limits and token budgets (`ai.*`). */
 function AiLimitsCard({ settings, canWrite }: CardProps): React.JSX.Element {
   const { t } = useTranslation();
-  const { loaded, values, set } = useFormValues(settings);
-  const save = useSaveKeys(LIMIT_KEYS, loaded, (k, v) =>
+  const { taken, values, set } = useFormValues(settings);
+  const save = useSaveKeys(LIMIT_KEYS, taken, (k, v) =>
     parseAiLimitValue(k as AiLimitSettingKey, v),
   );
   const invalidLimits = LIMIT_KEYS.filter((k) => parseAiLimitValue(k, values[k]) == null);

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyRequest } from 'fastify';
@@ -10,7 +10,7 @@ import { getEffectivePermissions } from '../middleware/rbac.js';
 import { getUserSiteIds } from './site-access.js';
 
 /**
- * User management scope (owner decision 2026-10-09). An operator with access
+ * User management scope. An operator with access
  * to every site manages every user. A site-restricted operator manages only
  * users with at least one site whose sites are all within the operator's own
  * sites: users with all-site access and users without any site are invisible
@@ -125,7 +125,7 @@ export async function canGrantPermissions(
 /**
  * Whether the request may change the target's account: reset its password,
  * resend its invite, deactivate or delete it, or change its role, permissions,
- * site access or MFA phone (owner decision 2026-10-09). On top of the site
+ * site access or MFA phone. On top of the site
  * scope (`canManageUser`), the target's permissions must all be held by the
  * request (API key scope included), for every actor: no one takes over or
  * locks out a user with more permissions than itself. False answers the
@@ -150,4 +150,27 @@ export async function canAdministerUser(
 /** The permissions a user gets when assigned this role. */
 export function roleDefaultPermissions(roleName: string | null | undefined): string[] {
   return permissionCatalog.defaultsFor(roleName ?? undefined);
+}
+
+/**
+ * The rows with every user the caller may not see (`visibleUserIds`) left out, as null,
+ * of the `fields` that name one: who made, changed or confirmed something at the
+ * caller's own site can be a user of all sites. Every reply with such a field goes
+ * through here.
+ */
+export async function hideInvisibleUsers<K extends string, T extends { [P in K]: string | null }>(
+  request: FastifyRequest,
+  rows: T[],
+  fields: readonly K[],
+): Promise<T[]> {
+  const { userId, siteIds } = await getUserManagementActor(request);
+  if (siteIds == null) return rows;
+  const named = rows.flatMap((row) => fields.map((f) => row[f])).filter((id) => id != null);
+  const visible = await visibleUserIds(named, userId, siteIds);
+  if (visible == null) return rows;
+  const hidden = (id: string | null): boolean => id != null && !visible.has(id);
+  return rows.map((row) => {
+    const gone = fields.filter((f) => hidden(row[f]));
+    return gone.length === 0 ? row : { ...row, ...Object.fromEntries(gone.map((f) => [f, null])) };
+  });
 }

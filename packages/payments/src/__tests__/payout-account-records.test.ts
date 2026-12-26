@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -194,7 +194,8 @@ describe('payout account records (P4: payout_account_id plus its stripe_* copy)'
       actor: 'system',
       actorLabel: 'payout-account-sync',
       before: { payoutAccountStatus: 'pending' },
-      after: { payoutAccountStatus: 'active', payoutAccountId: 'acct_1' },
+      after: { payoutAccountStatus: 'active' },
+      facts: { payoutAccountId: 'acct_1' },
     });
   });
 

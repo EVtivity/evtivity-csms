@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it } from 'vitest';
@@ -12,10 +12,14 @@ import {
   dcEvsePlate,
   drawEvseDigit,
   type DigitContext,
-} from '../site-layout-model-evse-plate';
-import { DC_HOLSTER, DC_SIDE_OUTLET, DC_SIDE_X } from '../site-layout-model-dc-dispenser';
-import { AC_PEDESTAL } from '../site-layout-model-ac-pedestal';
-import { BUS_DISPENSER_HOLSTERS } from '../site-layout-model-bus-dispenser';
+} from '../regions/generic/site-layout-model-evse-plate';
+import {
+  DC_HOLSTER,
+  DC_SIDE_OUTLET,
+  DC_SIDE_X,
+} from '../regions/generic/site-layout-model-dc-dispenser';
+import { AC_PEDESTAL } from '../regions/generic/site-layout-model-ac-pedestal';
+import { BUS_DISPENSER_HOLSTERS } from '../regions/generic/site-layout-model-bus-dispenser';
 import { evsePlateHoverKey, parseEvsePlateHoverKey } from '../site-layout-scene-evse-plates';
 import { evseLampState, evsePlateLabel } from '../site-layout-evse-lamp';
 import en from '@/i18n/locales/en.json';

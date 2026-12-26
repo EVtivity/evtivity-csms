@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState, useMemo } from 'react';
@@ -405,6 +405,7 @@ export function PaymentSettings({ settings }: PaymentSettingsProps = {}): React.
   }
 
   const sitePaymentToggleMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: (vals: { siteId: string; isEnabled: boolean }) =>
       api.put(`/v1/sites/${vals.siteId}/payment-config`, { isEnabled: vals.isEnabled }),
     onSuccess: () => {
@@ -614,7 +615,7 @@ export function PaymentSettings({ settings }: PaymentSettingsProps = {}): React.
         </TabsContent>
       )}
       <TabsContent value="siteConfigs" className="mt-4">
-        <div className="grid gap-6 lg:grid-cols-[300px_1fr]">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[300px_1fr]">
           <Card>
             <CardHeader>
               <CardTitle className="text-base">{t('settings.paymentSubTabSiteConfigs')}</CardTitle>
@@ -707,15 +708,13 @@ export function PaymentSettings({ settings }: PaymentSettingsProps = {}): React.
                           help={t('settings.stripePreAuthHint')}
                           error={siteHasSubmitted && siteErrors.preAuthAmountCents}
                         >
-                          <Input
+                          <DecimalInput
                             id="site-pre-auth"
                             disabled={!canWrite}
-                            type="number"
-                            min={0}
-                            step="0.01"
+                            decimalScale={2}
                             value={sitePreAuthAmount}
-                            onChange={(e) => {
-                              setSitePreAuthAmount(e.target.value);
+                            onChange={(value) => {
+                              setSitePreAuthAmount(value);
                               markSiteChanged();
                             }}
                           />

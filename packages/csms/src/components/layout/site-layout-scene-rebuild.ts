@@ -1,7 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-// Builds the whole 3D site scene from the layout and applies the selection.
+// Builds the 3D site scene from the layout and applies the selection. The stations
+// that did not change stay (site-layout-scene-stations.ts); the rest is built each time.
 
 import {
   FREE_LAYOUT,
@@ -11,6 +12,7 @@ import {
 } from '@evtivity/lib/site-layout';
 import * as THREE from 'three';
 import { SCENE_COLORS } from './site-layout-colors';
+import { SUN_DIRECTION } from './site-layout-daylight';
 import {
   CURB_M,
   bayToWorld as bayToLot,
@@ -22,18 +24,22 @@ import {
   pointsBox,
   rotateBox,
   sceneBox,
-  spotRect,
   type Box,
   type Point,
 } from './site-layout-grid';
 import { lotRaisedRects } from './site-layout-ground';
 import { linkPolyline } from './site-layout-link-curve';
-import { dryTransformerPad, dryTransformerSize } from './site-layout-model-dry-transformer';
+import {
+  dryTransformerPad,
+  dryTransformerSize,
+} from './regions/us/site-layout-model-dry-transformer';
 import { equipmentBollards, equipmentPadBox, type EquipmentGround } from './site-layout-links';
 import { carportFrame, carportTopY } from './site-layout-solar';
 
 import type { SceneSlice } from './site-layout-scene-context';
+import { drawBehindModels } from './site-layout-surface';
 import { mergesStations } from './site-layout-scene-merge';
+import { designedFramePoints } from './designer/frame-points';
 import { LINK_Y, PANELBOARD, PANEL_LABEL_Y } from './site-layout-scene-types';
 
 /** The charge flow along a battery or solar run sits around its 0.05 m feeder tube. */
@@ -42,28 +48,26 @@ const SUPPLY_FLOW_RADIUS_M = 0.05;
 type RebuildCtx = SceneSlice<
   | 'M'
   | 'addAccessibleSpace'
+  | 'addStallMarkings'
   | 'batteryObjects'
-  | 'box'
+  | 'beginBuild'
   | 'buildBuilding'
+  | 'buildControllers'
   | 'buildDepotYard'
+  | 'buildDesigned'
   | 'buildFreeSolarCanopy'
   | 'buildLink'
-  | 'buildModel'
   | 'buildParkingRows'
   | 'buildSolarCanopy'
   | 'chargeFlowPath'
   | 'buildStreet'
   | 'chargeFlowTextures'
-  | 'editGrid'
-  | 'editing'
+  | 'curbPiece'
+  | 'daylight'
   | 'energyLabels'
   | 'flowTextures'
   | 'fog'
-  | 'grassTexture'
   | 'ground'
-  | 'guideGroup'
-  | 'guideMaterial'
-  | 'handleTemplates'
   | 'layout'
   | 'linkLabels'
   | 'linkMeshes'
@@ -71,54 +75,39 @@ type RebuildCtx = SceneSlice<
   | 'mergeStations'
   | 'objects'
   | 'pipeBollard'
+  | 'placeStations'
   | 'poseOf'
   | 'rowCenterZ'
   | 'scene'
   | 'screenScrolls'
   | 'selected'
-  | 'selectedSolar'
-  | 'showGuides'
-  | 'signPosts'
   | 'site'
   | 'solarObjects'
+  | 'solarPierCircles'
   | 'solarRowCarport'
   | 'spotTexture'
   | 'sun'
-  | 'templates'
   | 'theme'
   | 'track'
   | 'transformerObjects'
   | 'virtualSprites',
   | 'applySelection'
-  | 'bollardMaterials'
-  | 'built'
-  | 'chargerShared'
-  | 'connectorMaterialSet'
   | 'frameBox'
-  | 'haloTexture'
   | 'lotBox'
+  | 'owner'
   | 'pan'
   | 'rebuild'
   | 'siteBox'
   | 'siteRaisedRects'
-  | 'solarTextureCache'
+  | 'solarPiers'
 >;
 
 export function installRebuild(scn: RebuildCtx): void {
   function rebuild(): void {
-    for (const item of scn.built) item.dispose();
-    scn.built = [];
-    scn.haloTexture = null;
-    scn.solarTextureCache = null;
     scn.flowTextures.length = 0;
     scn.chargeFlowTextures.length = 0;
-    scn.handleTemplates.clear();
-    scn.connectorMaterialSet = null;
-    scn.chargerShared = null;
-    scn.bollardMaterials = null;
     scn.linkMeshes.clear();
     scn.screenScrolls.length = 0;
-    scn.objects.clear();
     scn.transformerObjects.clear();
     scn.batteryObjects.clear();
     scn.solarObjects.clear();
@@ -127,19 +116,14 @@ export function installRebuild(scn: RebuildCtx): void {
     scn.virtualSprites.clear();
     scn.ground.clear();
     scn.site.clear();
-    scn.editGrid.clear();
     const { lot } = scn.layout;
     scn.site.rotation.y = lot.facing;
-    scn.site.add(scn.editGrid);
-    scn.showGuides([]);
-    scn.guideMaterial.color.set(scn.theme.primary);
-    scn.site.add(scn.guideGroup);
     const palette = scn.theme.dark ? SCENE_COLORS.dark : SCENE_COLORS.light;
+    const t = scn.beginBuild(palette);
     // The fog and the background are the grass haze: the ground fades into
     // itself toward the horizon and fills the whole stage at any zoom and angle.
     scn.scene.background = new THREE.Color(palette.haze);
-    // The room light reads as daylight on a light theme, as a dim glow at night.
-    scn.scene.environmentIntensity = scn.theme.dark ? 0.25 : 0.6;
+    scn.daylight.setTheme(scn.theme.dark, palette.haze);
     scn.fog.color.set(palette.haze);
 
     const office = lot.siteType === 'office_retail';
@@ -154,6 +138,8 @@ export function installRebuild(scn: RebuildCtx): void {
       ...scn.layout.stations.map((s) => scn.poseOf(s).point),
       ...scn.layout.panels.map((p) => ({ x: p.x, z: p.z })),
       ...(office ? buildingFramePoints(lot) : []),
+      // A designed floor frames its drawing too (a floor without stations included).
+      ...designedFramePoints(scn.layout.designed?.elements ?? []),
     ];
     if (custom) {
       // No lot: the ground is the spots of every station and what stands beside them.
@@ -174,28 +160,23 @@ export function installRebuild(scn: RebuildCtx): void {
 
     // Grass under everything, far past the fog.
     const gb = groundBox(scn.frameBox, scn.pan);
-    const grass = scn.grassTexture(palette);
-    grass.repeat.set((gb.maxX - gb.minX) / 6, (gb.maxZ - gb.minZ) / 6);
     const grassGeometry = scn.track(new THREE.PlaneGeometry(gb.maxX - gb.minX, gb.maxZ - gb.minZ));
     grassGeometry.rotateX(-Math.PI / 2);
-    const grassMesh = new THREE.Mesh(
-      grassGeometry,
-      scn.M('#ffffff', {
-        map: grass,
-        roughness: 1,
-        metalness: 0,
-        // The bottom layer: drawn first and without depth, so the lot, its paint
-        // and every model always draw over it at any distance.
-        depthWrite: false,
-      }),
-    );
+    // The bottom layer, behind the lot, its paint and every model at any distance.
+    const grass = scn.M(palette.grass, { roughness: 1, metalness: 0, surface: 'grass' });
+    drawBehindModels(grass);
+    const grassMesh = new THREE.Mesh(grassGeometry, grass);
     grassMesh.position.set((gb.minX + gb.maxX) / 2, 0, (gb.minZ + gb.maxZ) / 2);
     grassMesh.receiveShadow = true;
-    grassMesh.renderOrder = -1;
+    grassMesh.renderOrder = 1;
     scn.ground.add(grassMesh);
 
-    if (street) {
+    if (scn.layout.designed != null) {
+      // A designed floor draws its own ground in place of the generated one.
+      scn.buildDesigned(palette);
+    } else if (street) {
       scn.buildStreet(palette, gb);
+      scn.addStallMarkings(palette);
     } else if (custom) {
       // Grass only: each station brings its own apron and spots (addFreeSpots).
     } else if (lot.depot != null) {
@@ -205,6 +186,7 @@ export function installRebuild(scn: RebuildCtx): void {
         // Its rows, aisles and islands cover the whole lot.
         scn.buildParkingRows(palette);
         scn.addAccessibleSpace(palette);
+        scn.addStallMarkings(palette);
       } else {
         // The paved row of an office or retail site with its aisle: one plane,
         // its spot tile repeated once per spot.
@@ -218,16 +200,17 @@ export function installRebuild(scn: RebuildCtx): void {
         lotGeometry.rotateX(-Math.PI / 2);
         const lotMesh = new THREE.Mesh(
           lotGeometry,
-          scn.M('#ffffff', { map: paving, roughness: 0.95, metalness: 0 }),
+          scn.M('#ffffff', { map: paving, roughness: 0.95, metalness: 0, surface: 'asphalt' }),
         );
         lotMesh.position.set(lot.width / 2, 0.012, lot.depth / 2);
         lotMesh.receiveShadow = true;
         lotMesh.frustumCulled = false;
         scn.site.add(lotMesh);
         scn.addAccessibleSpace(palette);
+        scn.addStallMarkings(palette);
       }
       // The curb around the lot.
-      const curb = scn.M(palette.curb, { roughness: 0.9 });
+      const curb = scn.M(palette.curb, { roughness: 0.9, surface: 'concrete' });
       const c = CURB_M;
       for (const [w, d, x, z] of [
         [lot.width + 2 * c, c, lot.width / 2, -c / 2],
@@ -235,39 +218,18 @@ export function installRebuild(scn: RebuildCtx): void {
         [c, lot.depth, -c / 2, lot.depth / 2],
         [c, lot.depth, lot.width + c / 2, lot.depth / 2],
       ] as const) {
-        const strip = scn.box(w, 0.14, d, curb);
+        const strip = scn.curbPiece(w, 0.14, d, curb);
         strip.position.set(x, 0.07, z);
         scn.site.add(strip);
       }
     }
 
-    // The edit grid: one outline per spot, in one geometry (a custom site
-    // shows each station's own spots instead).
-    const outline: number[] = [];
-    for (let r = 0; r < (custom ? 0 : lot.rows); r++) {
-      for (let col = 0; col < (lot.rowLengths[r] ?? 0); col++) {
-        const rect = spotRect({ col, row: r }, lot);
-        const x0 = rect.minX + 0.08;
-        const z0 = rect.minZ + 0.08;
-        const x1 = rect.maxX - 0.08;
-        const z1 = rect.maxZ - 0.08;
-        outline.push(x0, 0.03, z0, x1, 0.03, z0, x1, 0.03, z0, x1, 0.03, z1);
-        outline.push(x1, 0.03, z1, x0, 0.03, z1, x0, 0.03, z1, x0, 0.03, z0);
-      }
-    }
-    const outlineGeometry = scn.track(new THREE.BufferGeometry());
-    outlineGeometry.setAttribute('position', new THREE.Float32BufferAttribute(outline, 3));
-    const gridMaterial = scn.track(
-      new THREE.LineBasicMaterial({ color: scn.theme.primary, transparent: true, opacity: 0.55 }),
-    );
-    scn.editGrid.add(new THREE.LineSegments(outlineGeometry, gridMaterial));
-    scn.editGrid.visible = scn.editing;
-
     // Shadows cover the site.
     const cx = (scn.frameBox.minX + scn.frameBox.maxX) / 2;
     const cz = (scn.frameBox.minZ + scn.frameBox.maxZ) / 2;
     scn.sun.target.position.set(cx, 0, cz);
-    scn.sun.position.set(cx - 14, 26, cz + 18);
+    const [sx, sy, sz] = SUN_DIRECTION;
+    scn.sun.position.set(cx + sx, sy, cz + sz);
     const extent =
       Math.max(scn.frameBox.maxX - scn.frameBox.minX, scn.frameBox.maxZ - scn.frameBox.minZ) / 2 +
       6;
@@ -281,21 +243,22 @@ export function installRebuild(scn: RebuildCtx): void {
     });
     scn.sun.shadow.camera.updateProjectionMatrix();
 
-    const t = scn.templates(palette);
     scn.siteRaisedRects = lotRaisedRects(scn.layout.lot);
-    if (office) scn.buildBuilding(palette);
-    scn.signPosts.length = 0;
-    for (const s of scn.layout.stations) {
-      const obj = scn.buildModel(s, palette, t);
-      scn.site.add(obj.group);
-      scn.objects.set(s.id, obj);
-    }
+    if (office && scn.layout.designed == null) scn.buildBuilding(palette);
+    // The carport piers first: a sign post moves off a pier (clearSignPostX).
+    scn.solarPiers = scn.solarPierCircles();
+    scn.placeStations(palette, t);
+    // The Local Controllers beside the power equipment or in their host charger.
+    scn.buildControllers(palette);
     // A large site draws its stations' fixed parts as a few merged meshes
-    // (one per look), outside Edit Layout, where stations move one by one.
-    if (!scn.editing && mergesStations(scn.layout.stations.length)) scn.mergeStations();
+    // (one per look).
+    if (mergesStations(scn.layout.stations.length)) scn.mergeStations();
     for (const tr of scn.layout.transformers) {
       const g = t.transformer();
       g.position.set(tr.x, 0, tr.z);
+      // A designed floor may turn a transformer (the site layout designer).
+      const turn = scn.layout.designed?.turns?.[tr.id];
+      if (turn != null) g.rotation.y = (-turn * Math.PI) / 180;
       g.traverse((o) => {
         o.userData['transformerId'] = tr.id;
       });
@@ -433,7 +396,6 @@ export function installRebuild(scn: RebuildCtx): void {
       g.rotation.y = p.turn;
       g.traverse((o) => {
         o.userData['panelId'] = p.id;
-        if (p.atTransformerId != null) o.userData['dragTransformerId'] = p.atTransformerId;
       });
       scn.site.add(g);
     }
@@ -456,6 +418,7 @@ export function installRebuild(scn: RebuildCtx): void {
         label.kind === 'station' ? 1.6 : label.kind === 'panel' ? PANEL_LABEL_Y : nodeY + 0.5;
       scn.linkLabels.set(label.id, scn.lotPoint(label.point, y));
     }
+    scn.owner = null;
     applySelection();
   }
   scn.rebuild = rebuild;
@@ -465,43 +428,7 @@ export function installRebuild(scn: RebuildCtx): void {
       obj.ring.material.color.set(scn.theme.primary);
       obj.ring.material.opacity = id === scn.selected ? 0.9 : 0;
       // An unselected ring costs a draw call for nothing.
-      obj.ring.visible = id === scn.selected || scn.editing;
-      if (obj.handle != null) obj.handle.visible = scn.editing && id === scn.selected;
-    }
-    for (const [id, g] of scn.solarObjects) {
-      // A selected canopy (Edit Layout) shows in the edit color.
-      g.traverse((o) => {
-        if (o instanceof THREE.Mesh && o.userData['solarOutline'] === true) {
-          o.visible = scn.editing && id === scn.selectedSolar;
-        }
-      });
-      if (
-        scn.editing &&
-        id === scn.selectedSolar &&
-        !g.children.some((c) => c.userData['solarOutline'])
-      ) {
-        const box3 = new THREE.Box3().setFromObject(g);
-        const size = box3.getSize(new THREE.Vector3());
-        const outline = new THREE.Mesh(
-          scn.track(new THREE.RingGeometry(0.98, 1, 4, 1)),
-          scn.track(
-            new THREE.MeshBasicMaterial({
-              color: scn.theme.primary,
-              transparent: true,
-              opacity: 0.9,
-              side: THREE.DoubleSide,
-            }),
-          ),
-        );
-        outline.rotation.x = -Math.PI / 2;
-        outline.rotation.z = Math.PI / 4;
-        const local = Math.max(size.x, size.z);
-        outline.scale.set(local * 0.75, local * 0.75, 1);
-        outline.position.y = 0.05;
-        outline.userData['solarOutline'] = true;
-        outline.raycast = () => undefined;
-        g.add(outline);
-      }
+      obj.ring.visible = id === scn.selected;
     }
   }
   scn.applySelection = applySelection;

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -111,6 +111,7 @@ function route(text: string, values: unknown[]): unknown[] {
       },
     ];
   }
+  if (text.includes('SELECT billing_mode FROM')) return [{ billing_mode: 'account' }];
   if (db.prepaidClaim != null && text.trim().startsWith('SELECT id FROM charging_sessions')) {
     return [{ id: 'session-1' }];
   }
@@ -345,9 +346,10 @@ vi.mock('../../authorization/station-token-match.js', () => ({
 }));
 
 vi.mock('@evtivity/database', async () => ({
+  CEILING_TOLERANCE_CENTS: 10,
   // A token without a monthly limit (card-monthly-limit.test.ts covers it).
-  checkCardMonthlyLimit: vi.fn().mockResolvedValue(null),
-  cardLimitBindsSession: vi.fn().mockResolvedValue(false),
+  startUnderLimits: vi.fn().mockResolvedValue(null),
+  raiseUnderLimits: vi.fn().mockResolvedValue({ raised: false, stopFor: 'fleet_credit' }),
   // The session audit of a CSMS stop or fault (tested in payment-stop.test.ts).
   writeCsmsSessionAudit: vi.fn().mockResolvedValue(undefined),
   markSitePlanStale: (...args: unknown[]) => mockMarkSitePlanStale(...args) as unknown,
@@ -374,10 +376,7 @@ vi.mock('@evtivity/database', async () => ({
   ...(await vi.importActual<Record<string, unknown>>(
     '../../../../database/src/lib/session-pricing.js',
   )),
-  // The real register energy rule (session-energy), on the mocked client.
-  ...(await vi.importActual<Record<string, unknown>>(
-    '../../../../database/src/lib/session-energy.js',
-  )),
+  ...(await import('../helpers/session-measurement-fake.js')).sessionMeasurementFake(),
   ...(await vi.importActual<Record<string, unknown>>('../../../../database/src/lib/pg-errors.js')),
   resolveStationTariff: vi.fn(() => Promise.resolve(TARIFF)),
   sessionGroupHasPaidTariff: vi.fn(() => Promise.resolve(false)),
@@ -395,6 +394,9 @@ vi.mock('@evtivity/database', async () => ({
   ),
   getElectricityRatePeriodsForSite: (...args: unknown[]) =>
     mockElectricityPeriods(...args) as unknown,
+  sessionElectricityCost: (
+    await vi.importActual<typeof import('@evtivity/database')>('@evtivity/database')
+  ).sessionElectricityCost,
   getCompanyTaxBasis: vi.fn().mockResolvedValue('net'),
   isRoamingEnabled: vi.fn().mockResolvedValue(false),
   getIdlingGracePeriodMinutes: vi.fn().mockResolvedValue(0),
@@ -424,7 +426,7 @@ vi.mock('@evtivity/payments', async (importOriginal) => ({
 vi.mock('../../lib/payments.js', () => ({
   paymentRegistry: {},
   paymentContext: () => ({ registry: {}, logger: {} }),
-  activePaymentProvider: () => Promise.resolve({ id: 'stripe' }),
+  driverPayment: () => Promise.resolve({ kind: 'ready' }),
 }));
 
 // The real gate, observed: its input and its decision.
@@ -479,11 +481,20 @@ function createDeps() {
 function createProjector(): InstanceType<typeof TransactionProjector> {
   const state = {
     txBuffer: { drain, add: vi.fn() },
-    projectionQueue: { signal: vi.fn(), settled: vi.fn().mockResolvedValue(undefined) },
+    projectionQueue: {
+      signal: vi.fn(),
+      settled: vi.fn().mockResolvedValue(undefined),
+      enqueue: vi.fn().mockResolvedValue(undefined),
+    },
     costUpdated: { forget: vi.fn() },
     energyLimit: { forget: vi.fn() },
+    reusedIdStops: new Map<string, number>(),
   };
-  return new TransactionProjector(createDeps(), state as never);
+  return new TransactionProjector(
+    createDeps(),
+    state as never,
+    vi.fn().mockResolvedValue(undefined),
+  );
 }
 
 function startedEvent(extra: Record<string, unknown> = {}): DomainEvent {
@@ -969,7 +980,7 @@ describe('TransactionEvent Updated run again after a lost connection', () => {
       expect(driverNotifications('prepaid.CreditExhausted')).toHaveLength(0);
       expect(logger.warn).toHaveBeenCalledWith(
         expect.objectContaining({ sessionId: 'session-1' }),
-        'Prepaid cost limit notice failed; continuing',
+        'Cost limit report not followed; continuing',
       );
       expect(countCalls('INSERT INTO transaction_events')).toBe(1);
     });
@@ -993,12 +1004,12 @@ describe('TransactionEvent Updated run again after a lost connection', () => {
       db.prepaidClaim = 'claimed';
     });
 
-    it('tries the prepaid and the account claim when the ceiling was not raised', async () => {
+    it('claims the session for its limit when the ceiling was not raised', async () => {
       await projectWithRetry(transactionEvent('Updated', { triggerReason: 'CostLimitReached' }));
       expect(countCalls('SET stopped_reason =')).toBe(2);
     });
 
-    it('skips the account claim when the handler raised the ceiling at the report', async () => {
+    it('leaves the session alone when the handler raised the ceiling at the report', async () => {
       await projectWithRetry(
         transactionEvent('Updated', {
           triggerReason: 'CostLimitReached',

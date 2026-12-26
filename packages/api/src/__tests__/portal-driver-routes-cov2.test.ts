@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
@@ -383,7 +383,7 @@ describe('Portal driver routes, uncovered paths', () => {
         payload: { phone: '' },
       });
       expect(res.statusCode).toBe(400);
-      expect(res.json().code).toBe('VALIDATION_ERROR');
+      expect(res.json().code).toBe('PHONE_REQUIRED_FOR_SMS_CODES');
       expect(updates).toHaveLength(0);
     });
   });
@@ -551,6 +551,24 @@ describe('Portal driver routes, uncovered paths', () => {
       expect(updates).toHaveLength(0);
     });
 
+    it('refuses a wrong password before the QR code is made', async () => {
+      setupDbResults([driver]);
+      vi.mocked(checkFactorProof).mockResolvedValueOnce({
+        status: 400,
+        body: { error: 'Invalid password', code: 'INVALID_PASSWORD' },
+      } as never);
+      const proof = { kind: 'password', password: 'wrong' };
+      const res = await app.inject({
+        method: 'POST',
+        url: '/portal/driver/mfa/setup',
+        headers: auth,
+        payload: { method: 'totp', proof },
+      });
+      expect(checkFactorProof).toHaveBeenCalledWith(expect.anything(), expect.anything(), proof);
+      expect(res.json().code).toBe('INVALID_PASSWORD');
+      expect(updates).toHaveLength(0);
+    });
+
     it('stores the encrypted TOTP secret and returns the QR code', async () => {
       setupDbResults([driver]);
       const res = await app.inject({
@@ -594,7 +612,7 @@ describe('Portal driver routes, uncovered paths', () => {
         payload: { method: 'sms' },
       });
       expect(res.statusCode).toBe(200);
-      expect(res.json()).toEqual({ challengeId: 17 });
+      expect(res.json()).toEqual({ challengeId: 17, sentTo: '***111' });
       // A setup code to a number the driver has not proven: bound to it, every account counted.
       expect(createMfaChallenge).toHaveBeenCalledWith(expect.anything(), {
         driverId: DRIVER_ID,
@@ -611,7 +629,7 @@ describe('Portal driver routes, uncovered paths', () => {
       expect(dispatchSystemNotification).toHaveBeenCalledWith(
         expect.anything(),
         'mfa.VerificationCode',
-        { phone: '+12015550111', firstName: 'Jane', language: 'de' },
+        { phone: '+12015550111', firstName: 'Jane', language: 'de', driverId: DRIVER_ID },
         { code: '654321' },
         ['/mock/templates'],
       );
@@ -629,16 +647,16 @@ describe('Portal driver routes, uncovered paths', () => {
       expect(dispatchSystemNotification).toHaveBeenCalledWith(
         expect.anything(),
         'mfa.VerificationCode',
-        { email: 'jane@example.com', firstName: 'Jane', language: 'de' },
+        { email: 'jane@example.com', firstName: 'Jane', language: 'de', driverId: DRIVER_ID },
         { code: '654321' },
         ['/mock/templates'],
       );
     });
 
     it.each([
-      ['sms', { phone: null }],
-      ['email', { email: null }],
-    ] as const)('refuses %s codes without the contact to send them to', async (method, contact) => {
+      ['sms', { phone: null }, 'MFA_PHONE_REQUIRED'],
+      ['email', { email: null }, 'MFA_EMAIL_REQUIRED'],
+    ] as const)('refuses %s codes without the contact', async (method, contact, code) => {
       setupDbResults([{ ...driver, ...contact }]);
       const res = await app.inject({
         method: 'POST',
@@ -647,7 +665,7 @@ describe('Portal driver routes, uncovered paths', () => {
         payload: { method },
       });
       expect(res.statusCode).toBe(400);
-      expect(res.json().code).toBe('VALIDATION_ERROR');
+      expect(res.json().code).toBe(code);
       expect(createMfaChallenge).not.toHaveBeenCalled();
       expect(dispatchSystemNotification).not.toHaveBeenCalled();
     });

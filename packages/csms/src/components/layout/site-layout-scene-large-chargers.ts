@@ -1,9 +1,14 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Depot chargers of the 3D site scene: pantographs, bus and MCS dispensers and their vehicles.
 
-import { plateUnderScreen } from './site-layout-model-unit-plate';
+import {
+  busDispenserEichrechtAt,
+  mcsDispenserEichrechtAt,
+  pantographEichrechtAt,
+} from './regions/de/site-layout-model-eichrecht-display';
+import { plateUnderScreen } from './regions/generic/site-layout-model-unit-plate';
 import { freeSpotRects, freeSpotTypeOf, type FreeSpotRect } from '@evtivity/lib/site-layout';
 import type { VehicleBodyType } from '@evtivity/lib/vehicle-appearance';
 import * as THREE from 'three';
@@ -35,22 +40,25 @@ import {
   cableArmOutlet,
   createBusDispenserKit,
   type CableArmTip,
-} from './site-layout-model-bus-dispenser';
+} from './regions/generic/site-layout-model-bus-dispenser';
 import type { Vec3 } from './site-layout-model-kit';
-import { createMcsArmBoomKit, createMcsArmPoleKit } from './site-layout-model-mcs-cable-arm';
+import {
+  createMcsArmBoomKit,
+  createMcsArmPoleKit,
+} from './regions/generic/site-layout-model-mcs-cable-arm';
 import {
   MCS_DISPENSER,
   MCS_DISPENSER_HOLSTER,
   MCS_DISPENSER_RFID,
   MCS_DISPENSER_SCREEN,
   createMcsDispenserKit,
-} from './site-layout-model-mcs-dispenser';
+} from './regions/generic/site-layout-model-mcs-dispenser';
 import {
   PANTOGRAPH_HOOD,
   PANTOGRAPH_HOOD_RAIL_Y,
   createPantographHoodKit,
   pantographUpBoomY,
-} from './site-layout-model-pantograph-hood';
+} from './regions/generic/site-layout-model-pantograph-hood';
 import {
   PANTOGRAPH_DROP,
   PANTOGRAPH_HOUSING_BOTTOM_Y,
@@ -62,10 +70,13 @@ import {
   createPantographLinkageKit,
   createPantographPoleKit,
   pantographDropFor,
-} from './site-layout-model-pantograph-pole';
-import { ROOF_PANTOGRAPH, createRoofPantographKit } from './site-layout-model-roof-pantograph';
-import { busDispenserEvsePlate } from './site-layout-model-evse-plate';
-import type { DepotMaterials } from './site-layout-model-scissor';
+} from './regions/generic/site-layout-model-pantograph-pole';
+import {
+  ROOF_PANTOGRAPH,
+  createRoofPantographKit,
+} from './regions/generic/site-layout-model-roof-pantograph';
+import { busDispenserEvsePlate } from './regions/generic/site-layout-model-evse-plate';
+import type { DepotMaterials } from './regions/generic/site-layout-model-scissor';
 
 import type { SceneSlice } from './site-layout-scene-context';
 import { slotKind } from './site-layout-scene-station-slots';
@@ -84,6 +95,7 @@ type LargeChargersCtx = SceneSlice<
   | 'addUnitPlate'
   | 'addRfidPad'
   | 'addEvsePlate'
+  | 'addEichrechtDisplays'
   | 'cabinetGlow'
   | 'cable'
   | 'carKit'
@@ -141,6 +153,8 @@ export function installLargeChargers(scn: LargeChargersCtx): void {
         unit.position.set(r.chargerX, 0, r.chargerZ);
         g.add(unit);
         scn.addRfidPad(unit, MCS_DISPENSER_RFID);
+        // Its EVSE's Eichrecht display and public key label (DE).
+        scn.addEichrechtDisplays(unit, mcsDispenserEichrechtAt());
         const sc = MCS_DISPENSER_SCREEN;
         const screen: [number, number, number] = [r.chargerX + sc[0], sc[1], r.chargerZ + sc[2]];
         if (i === 0) {
@@ -202,6 +216,8 @@ export function installLargeChargers(scn: LargeChargersCtx): void {
       );
       g.add(unit);
       scn.addRfidPad(g, BUS_DISPENSER_RFID);
+      // Each outlet's Eichrecht display and public key label (DE).
+      scn.addEichrechtDisplays(g, busDispenserEichrechtAt(rects.length));
       const sc = BUS_DISPENSER_SCREEN;
       const screen: [number, number, number] = [sc[0], sc[1], sc[2]];
       scn.addScreenMessage(g, s, 'dc', [screen[0], screen[1], screen[2] + 0.002]);
@@ -276,6 +292,8 @@ export function installLargeChargers(scn: LargeChargersCtx): void {
       g.add(pole);
       const pad = PANTOGRAPH_POLE_RFID;
       scn.addRfidPad(g, [pad.x, pad.y, columnZ + pad.z]);
+      // Each bay's Eichrecht display and public key label on the module front (DE).
+      scn.addEichrechtDisplays(g, pantographEichrechtAt(points.length, columnZ));
       const sc = PANTOGRAPH_POLE_SCREEN;
       const screen: [number, number, number] = [sc.x, sc.y, columnZ + sc.z];
       scn.addScreenMessage(g, s, 'dc', [screen[0], screen[1], screen[2] + 0.002]);
@@ -346,7 +364,7 @@ export function installLargeChargers(scn: LargeChargersCtx): void {
       copper: scn.M(SCENE_COLORS.copper, { roughness: 0.35, metalness: 0.85 }),
       rubber,
       stop: scn.M(SCENE_COLORS.emergencyStop, { roughness: 0.35 }),
-      concrete: scn.M(palette.concrete, { roughness: 0.95 }),
+      concrete: scn.M(palette.concrete, { roughness: 0.95, surface: 'concrete' }),
     };
   }
 

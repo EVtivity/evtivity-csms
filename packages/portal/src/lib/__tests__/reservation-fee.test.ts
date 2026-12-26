@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -6,10 +6,9 @@ import i18next from 'i18next';
 import en from '../../i18n/locales/en.json';
 import de from '../../i18n/locales/de.json';
 import {
-  cancellationFeeApplies,
   reservationFeeLabel,
   cancellationFeeWarning,
-  noShowFeeEstimate,
+  formatWindow,
   noShowFeeNote,
 } from '../reservation-fee';
 
@@ -46,97 +45,24 @@ describe('cancellationFeeWarning', () => {
   });
 });
 
-describe('cancellationFeeApplies', () => {
-  const now = Date.parse('2026-10-09T12:00:00Z');
-  const fee = { grossCents: 357, taxRate: 0.19 };
-
-  it('applies inside the window', () => {
-    expect(
-      cancellationFeeApplies(
-        {
-          startsAt: '2026-10-09T12:20:00Z',
-          createdAt: '2026-10-09T11:00:00Z',
-          cancellationFee: fee,
-        },
-        30,
-        now,
-      ),
-    ).toBe(true);
-  });
-
-  it('does not apply outside the window, without a fee, or without a window', () => {
-    const inside = { startsAt: '2026-10-09T12:20:00Z', createdAt: '2026-10-09T11:00:00Z' };
-    expect(
-      cancellationFeeApplies(
-        { startsAt: '2026-10-09T13:00:00Z', createdAt: inside.createdAt, cancellationFee: fee },
-        30,
-        now,
-      ),
-    ).toBe(false);
-    expect(cancellationFeeApplies({ ...inside, cancellationFee: null }, 30, now)).toBe(false);
-    expect(cancellationFeeApplies({ ...inside, cancellationFee: fee }, 0, now)).toBe(false);
-  });
-
-  it('uses the creation time of an instant reservation', () => {
-    expect(
-      cancellationFeeApplies(
-        { startsAt: null, createdAt: '2026-10-09T11:50:00Z', cancellationFee: fee },
-        30,
-        now,
-      ),
-    ).toBe(true);
+describe('noShowFeeNote', () => {
+  it('names what an unused reservation costs, tax included', async () => {
+    await i18next.changeLanguage('en');
+    expect(noShowFeeNote(i18next.t, { grossCents: 357, taxRate: 0.19 }, 'EUR')).toBe(
+      'The reservation fee runs from the start of the reservation until you start charging. If you do not come before it expires, you pay €3.57 incl. 19% tax.',
+    );
   });
 });
 
-describe('noShowFeeEstimate', () => {
-  const window = {
-    startsAt: new Date('2026-10-09T10:00:00Z'),
-    expiresAt: new Date('2026-10-09T10:30:00Z'),
-  };
-
-  it('prices the held minutes tax included on the net basis (TC-T3-20)', () => {
-    expect(
-      noShowFeeEstimate(
-        { reservationFeePerMinute: '0.10', taxRate: '0.19', taxBasis: 'net' },
-        window,
-      ),
-    ).toEqual({ grossCents: 357, taxRate: 0.19 });
-  });
-
-  it('charges a gross price once on the gross basis (TC-T3-21)', () => {
-    expect(
-      noShowFeeEstimate(
-        { reservationFeePerMinute: '0.10', taxRate: '0.19', taxBasis: 'gross' },
-        window,
-      ),
-    ).toEqual({ grossCents: 300, taxRate: 0.19 });
-  });
-
-  it('counts an instant reservation from now and is null without a fee or window', () => {
-    const now = new Date('2026-10-09T10:20:00Z');
-    expect(
-      noShowFeeEstimate(
-        { reservationFeePerMinute: '0.10', taxRate: null },
-        { startsAt: null, expiresAt: window.expiresAt },
-        now,
-      ),
-    ).toEqual({ grossCents: 100, taxRate: 0 });
-    expect(
-      noShowFeeEstimate({ reservationFeePerMinute: null, taxRate: '0.19' }, window),
-    ).toBeNull();
-    expect(noShowFeeEstimate({ reservationFeePerMinute: '0', taxRate: '0.19' }, window)).toBeNull();
-    expect(
-      noShowFeeEstimate(
-        { reservationFeePerMinute: '0.10', taxRate: '0.19' },
-        { startsAt: window.expiresAt, expiresAt: window.startsAt },
-      ),
-    ).toBeNull();
-  });
-
-  it('shows the gross fee with its tax label', async () => {
+describe('formatWindow', () => {
+  it.each([
+    [1440, '24 hours'],
+    [60, '1 hour'],
+    [90, '1.5 hours'],
+    [45, '45 minutes'],
+    [1, '1 minute'],
+  ])('%d minutes: %s', async (minutes, text) => {
     await i18next.changeLanguage('en');
-    expect(noShowFeeNote(i18next.t, { grossCents: 357, taxRate: 0.19 }, 'EUR')).toBe(
-      'If you do not start charging before the reservation expires, a no-show fee of €3.57 incl. 19% tax is charged to your default payment method.',
-    );
+    expect(formatWindow(i18next.t, minutes)).toBe(text);
   });
 });

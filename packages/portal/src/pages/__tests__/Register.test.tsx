@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -39,7 +39,10 @@ vi.mock('@/lib/auth', () => ({
     selector({ register: registerMock }),
 }));
 
-vi.mock('@/lib/recaptcha', () => ({ executeRecaptcha: recaptchaMock }));
+vi.mock('@/lib/recaptcha', () => ({
+  executeRecaptcha: recaptchaMock,
+  RecaptchaError: class RecaptchaError extends Error {},
+}));
 
 vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: () => undefined },
@@ -604,5 +607,36 @@ describe('Register', () => {
       });
       expect(screen.queryByText('validation.phone')).toBeNull();
     });
+  });
+
+  it('moves to the first field that is missing', async () => {
+    mockFeatures({ recaptchaEnabled: false, recaptchaSiteKey: '' });
+    await renderPage();
+    fill('Long-enough-pass-1');
+    fireEvent.change(screen.getByLabelText('auth.lastName'), { target: { value: '' } });
+    await submitWhenReady();
+    await waitFor(() => {
+      expect(document.activeElement).toBe(screen.getByLabelText('auth.lastName'));
+    });
+  });
+
+  it('sends again after the API refused a field, whichever field it was', async () => {
+    mockFeatures({ recaptchaEnabled: false, recaptchaSiteKey: '' });
+    registerMock.mockRejectedValueOnce(
+      new ApiError(400, {
+        code: 'VALIDATION_ERROR',
+        details: { language: 'Invalid option', email: 'Invalid email' },
+      }),
+    );
+    await renderPage();
+    fill('Long-enough-pass-1');
+    await submitWhenReady();
+    await waitFor(() => {
+      expect(registerMock).toHaveBeenCalledTimes(1);
+    });
+    registerMock.mockResolvedValueOnce(undefined);
+    await submitWhenReady();
+    expect(await screen.findByText('auth.registerCheckEmail')).toBeTruthy();
+    expect(registerMock).toHaveBeenCalledTimes(2);
   });
 });

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -77,7 +77,7 @@ describe('PrepaidSettings', () => {
     renderSettings({ 'prepaid.lowCreditThresholdCents': 500 });
     fireEvent.change(thresholdInput(), { target: { value: '-1' } });
     fireEvent.click(screen.getByRole('button', { name: /save/i }));
-    expect(screen.getByText('settings.prepaidLowCreditThresholdInvalid')).toBeTruthy();
+    expect(screen.getByText('validation.numberNegative')).toBeTruthy();
     expect(putMock).not.toHaveBeenCalled();
   });
 

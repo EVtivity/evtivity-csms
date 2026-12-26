@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
@@ -85,6 +85,7 @@ vi.mock('@evtivity/database', () => ({
   getCompanyCurrency: vi.fn(() => Promise.resolve('EUR')),
   getCompanyPriceDisplay: vi.fn(() => Promise.resolve('gross')),
   getCompanyTaxBasis: vi.fn(() => Promise.resolve('gross')),
+  getSystemTimezone: () => Promise.resolve('Europe/Berlin'),
   clearSystemSettingsCache: vi.fn(),
   clearMobileAppConfigCache: vi.fn(),
   clearStationMessageSettingsCache: vi.fn(),

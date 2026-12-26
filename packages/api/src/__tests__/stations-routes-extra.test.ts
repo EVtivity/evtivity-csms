@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
@@ -152,8 +152,6 @@ vi.mock('@evtivity/lib/pubsub-instance', () => ({
   setPubSub: vi.fn(),
 }));
 
-const mockPlaceStationOnLayout = vi.hoisted(() => vi.fn(() => Promise.resolve({ x: 20, y: 20 })));
-
 vi.mock('@evtivity/database', async () => {
   const pgErrors = await import('../../../database/src/lib/pg-errors.js');
   const suppression = await import('../../../database/src/lib/ai-insight-suppression.js');
@@ -229,8 +227,7 @@ vi.mock('@evtivity/database', async () => {
     effectiveDataPlanSql: 'effective_data_plan',
     dataPlanSourceSql: 'data_plan_source',
     readStationDataPlans: vi.fn(() => Promise.resolve(new Map())),
-    placeStationOnLayout: mockPlaceStationOnLayout,
-    moveStationLayout: vi.fn(() => Promise.resolve()),
+    markStationMoved: vi.fn(() => Promise.resolve()),
     client: {},
     ...tables,
     writeAudit: mocks.writeAudit,
@@ -511,7 +508,20 @@ describe('Station routes - extra coverage', () => {
             op: 'or',
             conds: [
               { op: 'ilike', col: 'chargingStations.id', val: '%abc%' },
-              { op: 'ilike', col: 'chargingStations.stationId', val: '%abc%' },
+              // The ID also matches as a person types it (station-id-search.test.ts).
+              {
+                op: 'or',
+                conds: [
+                  { op: 'ilike', col: 'chargingStations.stationId', val: '%abc%' },
+                  expect.objectContaining({
+                    op: 'sql',
+                    values: [
+                      expect.objectContaining({ col: 'chargingStations.stationId' }),
+                      'a[^[:alnum:]]*b[^[:alnum:]]*c',
+                    ],
+                  }),
+                ],
+              },
               { op: 'ilike', col: 'chargingStations.model', val: '%abc%' },
               { op: 'ilike', col: 'chargingStations.serialNumber', val: '%abc%' },
               { op: 'ilike', col: 'sites.name', val: '%abc%' },
@@ -833,6 +843,7 @@ describe('Station routes - extra coverage', () => {
       expect(res.json()).toEqual({
         error: 'EVSE ID 2 already exists on this station',
         code: 'DUPLICATE_EVSE_ID',
+        details: { evseId: 2 },
       });
     });
 
@@ -939,9 +950,7 @@ describe('Station routes - extra coverage', () => {
         { date: '2026-09-30', uptimePercent: 99.46 },
         { date: '2026-10-01', uptimePercent: 100 },
       ]);
-      const uptimeSql = mocks.sqlCalls.find((args) =>
-        String((args[0] as string[] | undefined)?.join('')).includes('daily_uptime'),
-      );
+      const uptimeSql = mocks.sqlCalls.find((args) => String(args[0]).includes('daily_uptime'));
       expect(uptimeSql?.slice(1)).toContain('Europe/Berlin');
       expect(uptimeSql?.slice(1)).toContain(STATION);
     });
@@ -951,9 +960,7 @@ describe('Station routes - extra coverage', () => {
       const res = await inject('GET', `/stations/${STATION}/uptime-history`);
       expect(res.statusCode).toBe(200);
       expect(res.json()).toEqual([]);
-      const uptimeSql = mocks.sqlCalls.find((args) =>
-        String((args[0] as string[] | undefined)?.join('')).includes('daily_uptime'),
-      );
+      const uptimeSql = mocks.sqlCalls.find((args) => String(args[0]).includes('daily_uptime'));
       expect(uptimeSql?.slice(1)).toContain('America/New_York');
     });
 

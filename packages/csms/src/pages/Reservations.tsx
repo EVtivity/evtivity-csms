@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -41,6 +41,8 @@ interface Reservation {
   stationId: string;
   stationOcppId: string;
   siteName: string | null;
+  /** IANA time zone of the site. */
+  siteTimezone?: string | null;
   evseOcppId: number | null;
   driverId: string | null;
   driverFirstName: string | null;
@@ -276,7 +278,7 @@ export function Reservations(): React.JSX.Element {
                         {r.driverFirstName} {r.driverLastName}
                       </EntityLink>
                     ) : (
-                      'n/a'
+                      '-'
                     )}
                   </TableCell>
                   <TableCell data-testid="row-click-target">
@@ -296,22 +298,22 @@ export function Reservations(): React.JSX.Element {
                         {sessionLabel(
                           t,
                           { stationOcppId: r.stationOcppId, startedAt: r.sessionStartedAt },
-                          timezone,
+                          r.siteTimezone ?? timezone,
                         )}
                       </EntityLink>
                     ) : (
-                      <span className="text-muted-foreground">n/a</span>
+                      <span className="text-muted-foreground">-</span>
                     )}
                   </TableCell>
                   <TableCell>
                     {r.startsAt != null ? (
-                      formatDateTime(r.startsAt, timezone)
+                      formatDateTime(r.startsAt, r.siteTimezone ?? timezone)
                     ) : (
-                      <span className="text-muted-foreground">n/a</span>
+                      <span className="text-muted-foreground">-</span>
                     )}
                   </TableCell>
-                  <TableCell>{formatDateTime(r.expiresAt, timezone)}</TableCell>
-                  <TableCell>{formatDateTime(r.createdAt, timezone)}</TableCell>
+                  <TableCell>{formatDateTime(r.expiresAt, r.siteTimezone ?? timezone)}</TableCell>
+                  <TableCell>{formatDateTime(r.createdAt, r.siteTimezone ?? timezone)}</TableCell>
                 </TableRow>
               ))}
               {reservations?.length === 0 && (

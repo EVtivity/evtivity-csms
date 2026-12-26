@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Published OCPI tariffs. An `ocpi_tariff_mappings` row names the OCPI tariff
@@ -103,7 +103,7 @@ export interface PublishedTariffId {
 }
 
 /**
- * The OCPI tariff ids a mapping publishes (owner decision D-C, 2026-11-13):
+ * The OCPI tariff ids a mapping publishes:
  * a pricing group whose active tariffs differ by charging type is published
  * as `<id>-AC` (its AC and Both tariffs) and `<id>-DC` (its DC and Both
  * tariffs); every other mapping as its own id.
@@ -355,7 +355,7 @@ export async function renderTariffMapping(
   );
 }
 
-/** Every tariff a partner sees, rendered in a version, newest first. */
+/** Every tariff a partner sees, rendered in a version, by OCPI id (an order a change does not move). */
 export async function renderPartnerTariffs(
   partnerId: string,
   version: OcpiVersion,
@@ -373,7 +373,7 @@ export async function renderPartnerTariffs(
   ).flat();
   return rendered
     .filter((t): t is PublishedTariff => t != null)
-    .sort((a, b) => b.last_updated.localeCompare(a.last_updated) || a.id.localeCompare(b.id));
+    .sort((a, b) => a.id.localeCompare(b.id));
 }
 
 /**

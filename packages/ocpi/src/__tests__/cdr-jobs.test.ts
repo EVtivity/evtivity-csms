@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -28,6 +28,7 @@ function makeUpdateChain(): Record<string, unknown> {
 const mocks = vi.hoisted(() => ({
   issueSessionCdr: vi.fn(),
   pushCdr: vi.fn(),
+  readyCdrsOfSession: vi.fn(async (): Promise<string[]> => []),
   pushLegacyEvseRemoval: vi.fn(),
   pushFleetCardInvalidation: vi.fn(),
   isRoamingEnabled: vi.fn(),
@@ -45,11 +46,25 @@ vi.mock('@evtivity/database', async () => {
     },
     chargingSessions: { id: {}, status: {}, endedAt: {}, stationId: { name: 'station_id' } },
     ocpiCdrBackfill: { id: {}, completedAt: {} },
-    ocpiCdrs: { ocpiCdrId: {}, isCredit: {}, chargingSessionId: {}, pushStatus: {}, createdAt: {} },
+    ocpiCdrs: {
+      id: {},
+      heldAt: {},
+      ocpiCdrId: {},
+      isCredit: {},
+      chargingSessionId: {},
+      pushStatus: {},
+      createdAt: {},
+      updatedAt: {},
+      pushAttempts: {},
+      supersededAt: {},
+    },
     ocpiPartnerEndpoints: { partnerId: {}, module: {}, interfaceRole: {} },
     ocpiPartners: { id: {}, status: {}, legacyEvseUidsRemovedAt: {}, fleetCardsInvalidatedAt: {} },
     ocpiRoamingSessions: { chargingSessionId: {} },
     isRoamingEnabled: mocks.isRoamingEnabled,
+    loadCdrChains: vi.fn(async () => new Map()),
+    nextCdrStep: (_chain: unknown, id: string) =>
+      id === 'cdr-waiting' ? 'waiting_for_original' : 'send',
     pruneRemovedOcpiEvses: vi.fn(async () => undefined),
     inOperatorStation: mocks.inOperatorStation,
   };
@@ -57,8 +72,10 @@ vi.mock('@evtivity/database', async () => {
 vi.mock('../services/cdr.service.js', () => ({
   issueSessionCdr: mocks.issueSessionCdr,
   pushCdr: mocks.pushCdr,
+  readyCdrsOfSession: mocks.readyCdrsOfSession,
 }));
 vi.mock('../services/push.service.js', () => ({
+  repeatPartnerObjects: vi.fn(async () => 0),
   pushLegacyEvseRemoval: mocks.pushLegacyEvseRemoval,
   pushFleetCardInvalidation: mocks.pushFleetCardInvalidation,
   isPushJobName: (name: string) => name.startsWith('push-'),
@@ -73,6 +90,7 @@ vi.mock('../services/push.service.js', () => ({
 const {
   runCdrJob,
   runCdrPushJob,
+  scheduleCdrPush,
   runCdrBackfillStep,
   runCdrSweep,
   runLegacyEvseRemovalJob,
@@ -81,7 +99,10 @@ const {
   processOcpiCdrJob,
 } = await import('../services/cdr-jobs.js');
 
-const queue = { add: vi.fn(async () => undefined) };
+const queue = {
+  add: vi.fn(async (_name: string, _data: unknown, _opts: object) => undefined),
+  getJob: vi.fn<() => Promise<object | undefined>>(async () => undefined),
+};
 
 beforeEach(() => {
   selectResults = [];
@@ -101,37 +122,54 @@ describe('scheduleSessionCdr', () => {
   });
 });
 
+describe('scheduleCdrPush', () => {
+  const add = expect.objectContaining({
+    deduplication: { id: 'cdr-push-cdr-1', keepLastIfActive: true },
+  });
+
+  it('adds one job per CDR, kept when the push of the CDR runs already', async () => {
+    await scheduleCdrPush(queue as never, 'cdr-1');
+    expect(queue.add).toHaveBeenCalledWith('cdr-push', { cdrId: 'cdr-1' }, add);
+    expect(queue.add.mock.calls[0]?.[2]).not.toHaveProperty('jobId');
+  });
+
+  // A job of an earlier version, under the CDR's id as the job id.
+  it.each([
+    ['still sends it', false, 0],
+    ['failed for good', true, 1],
+  ])('beside a job of an earlier version that %s', async (_name, isFailed, adds) => {
+    queue.getJob.mockResolvedValueOnce({
+      isFailed: async () => isFailed,
+      isCompleted: async () => false,
+    });
+    await scheduleCdrPush(queue as never, 'cdr-1');
+    expect(queue.add).toHaveBeenCalledTimes(adds);
+  });
+
+  it('takes the place of a waiting job of an earlier version for an operator', async () => {
+    const remove = vi.fn(async () => undefined);
+    queue.getJob.mockResolvedValueOnce({
+      isFailed: async () => false,
+      isCompleted: async () => false,
+      isDelayed: async () => true,
+      remove,
+    });
+    await scheduleCdrPush(queue as never, 'cdr-1', { ask: 'retry' });
+    expect(remove).toHaveBeenCalled();
+    expect(queue.add).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('runCdrJob', () => {
-  it('issues the CDR and pushes it', async () => {
-    mocks.issueSessionCdr.mockResolvedValue({ status: 'created', cdrId: 'cdr-1' });
-    mocks.pushCdr.mockResolvedValue('sent');
-    await runCdrJob('ses_1');
-    expect(mocks.pushCdr).toHaveBeenCalledWith('cdr-1');
-  });
-
-  it('pushes a CDR stored by an earlier run again', async () => {
-    mocks.issueSessionCdr.mockResolvedValue({ status: 'existing', cdrId: 'cdr-1' });
-    mocks.pushCdr.mockResolvedValue('already_sent');
-    await runCdrJob('ses_1');
-    expect(mocks.pushCdr).toHaveBeenCalledWith('cdr-1');
-  });
-
-  it('throws when the push fails, so BullMQ retries', async () => {
-    mocks.issueSessionCdr.mockResolvedValue({ status: 'created', cdrId: 'cdr-1' });
-    mocks.pushCdr.mockResolvedValue('failed');
-    await expect(runCdrJob('ses_1')).rejects.toThrow('push failed');
-  });
-
-  it('does not throw for a partner without a CDRs receiver', async () => {
-    mocks.issueSessionCdr.mockResolvedValue({ status: 'created', cdrId: 'cdr-1' });
-    mocks.pushCdr.mockResolvedValue('no_receiver');
-    await expect(runCdrJob('ses_1')).resolves.toBeUndefined();
-  });
-
-  it('pushes nothing when the session is not billable', async () => {
-    mocks.issueSessionCdr.mockResolvedValue({ status: 'not_billable' });
-    await runCdrJob('ses_1');
+  it.each(['created', 'existing'])('returns a CDR that is %s for its push', async (status) => {
+    mocks.issueSessionCdr.mockResolvedValue({ status, cdrId: 'cdr-1' });
+    await expect(runCdrJob('ses_1')).resolves.toBe('cdr-1');
     expect(mocks.pushCdr).not.toHaveBeenCalled();
+  });
+
+  it('returns nothing when the session is not billable', async () => {
+    mocks.issueSessionCdr.mockResolvedValue({ status: 'not_billable' });
+    await expect(runCdrJob('ses_1')).resolves.toBeNull();
   });
 });
 
@@ -139,8 +177,15 @@ describe('runCdrPushJob', () => {
   it('throws when the push fails, so BullMQ retries', async () => {
     mocks.pushCdr.mockResolvedValue('failed');
     await expect(runCdrPushJob('cdr-c1')).rejects.toThrow('push failed');
+    mocks.pushCdr.mockResolvedValue('running');
+    await expect(runCdrPushJob('cdr-c1')).rejects.toThrow('has not ended');
     mocks.pushCdr.mockResolvedValue('sent');
-    await expect(runCdrPushJob('cdr-c1')).resolves.toBeUndefined();
+    await expect(runCdrPushJob('cdr-c1')).resolves.toBe('cdr-c1');
+  });
+
+  it('does not throw for a partner without a CDRs receiver', async () => {
+    mocks.pushCdr.mockResolvedValue('no_receiver');
+    await expect(runCdrPushJob('cdr-1')).resolves.toBeNull();
   });
 });
 
@@ -237,6 +282,8 @@ describe('runCdrBackfillStep', () => {
   });
 });
 
+const APPROVED = { status: 'connected', approvedRoles: ['EMSP'] };
+
 describe('runCdrSweep', () => {
   it('schedules missing CDRs, unsent credit CDRs, and legacy removals', async () => {
     selectResults = [
@@ -246,11 +293,20 @@ describe('runCdrSweep', () => {
         // Reissued once: the new CDR job gets a new jobId.
         { sessionId: 'ses_2', generation: 1 },
       ],
-      [{ ocpiCdrId: 'cdr-c1' }],
+      [
+        { id: 1, ocpiCdrId: 'cdr-c1', sessionId: 'ses_3', pushAttempts: 3, ...APPROVED },
+        // Its partner has no role for CDRs: not scheduled.
+        { id: 3, ocpiCdrId: 'cdr-norole', sessionId: 'ses_4', ...APPROVED, approvedRoles: [] },
+        // Waits for a decision of the operator: not scheduled.
+        { id: 2, ocpiCdrId: 'cdr-waiting', sessionId: 'ses_3', ...APPROVED },
+      ],
       [{ id: 'opr_1' }],
       [{ id: 'opr_2' }],
     ];
     await runCdrSweep(queue as never);
+    for (const cdrId of ['cdr-waiting', 'cdr-norole']) {
+      expect(queue.add).not.toHaveBeenCalledWith('cdr-push', { cdrId }, expect.anything());
+    }
     // Once per partner with a Tokens receiver and no marker; a final failure
     // frees the job id, so the next sweep adds it again.
     expect(queue.add).toHaveBeenCalledWith(
@@ -275,7 +331,12 @@ describe('runCdrSweep', () => {
     expect(queue.add).toHaveBeenCalledWith(
       'cdr-push',
       { cdrId: 'cdr-c1' },
-      expect.objectContaining({ jobId: 'cdr-push-cdr-c1', removeOnComplete: true }),
+      expect.objectContaining({
+        // Dropped while a push of it runs, and only the attempts it has left.
+        deduplication: { id: 'cdr-push-cdr-c1' },
+        attempts: 5,
+        removeOnComplete: true,
+      }),
     );
     expect(queue.add).toHaveBeenCalledWith(
       'legacy-evse-removal',
@@ -294,10 +355,59 @@ describe('runCdrSweep', () => {
 });
 
 describe('processOcpiCdrJob', () => {
+  it('schedules the CDRs of the session that can go on, and none without a receiver', async () => {
+    mocks.readyCdrsOfSession.mockResolvedValue(['cdr-new']);
+    mocks.pushCdr.mockResolvedValueOnce('no_receiver');
+    await processOcpiCdrJob(
+      { name: 'cdr-push', data: { cdrId: 'cdr-new' }, attemptsMade: 0 } as never,
+      queue as never,
+    );
+    expect(queue.add).not.toHaveBeenCalled();
+
+    mocks.pushCdr.mockResolvedValueOnce('sent');
+    await processOcpiCdrJob(
+      { name: 'cdr-push', data: { cdrId: 'credit' }, attemptsMade: 0 } as never,
+      queue as never,
+    );
+    expect(mocks.readyCdrsOfSession).toHaveBeenCalledWith('credit');
+    expect(queue.add).toHaveBeenCalledWith(
+      'cdr-push',
+      { cdrId: 'cdr-new' },
+      expect.objectContaining({
+        deduplication: { id: 'cdr-push-cdr-new', keepLastIfActive: true },
+        removeOnFail: true,
+      }),
+    );
+  });
+
+  it('gives an issued CDR its own push job', async () => {
+    mocks.issueSessionCdr.mockResolvedValue({ status: 'created', cdrId: 'cdr-1' });
+    await processOcpiCdrJob(
+      { name: 'cdr', data: { sessionId: 'ses_1' }, attemptsMade: 0 } as never,
+      queue as never,
+    );
+    expect(mocks.pushCdr).not.toHaveBeenCalled();
+    expect(queue.add).toHaveBeenCalledWith('cdr-push', { cdrId: 'cdr-1' }, expect.anything());
+  });
+
+  it('looks for what can go on without a push of its own', async () => {
+    mocks.readyCdrsOfSession.mockResolvedValue(['cdr-new']);
+    await processOcpiCdrJob(
+      { name: 'cdr-next', data: { cdrId: 'credit' }, attemptsMade: 0 } as never,
+      queue as never,
+    );
+    expect(mocks.pushCdr).not.toHaveBeenCalled();
+    expect(mocks.readyCdrsOfSession).toHaveBeenCalledWith('credit');
+    expect(queue.add).toHaveBeenCalledWith('cdr-push', { cdrId: 'cdr-new' }, expect.anything());
+  });
+
   it('routes jobs by name', async () => {
     mocks.issueSessionCdr.mockResolvedValue({ status: 'not_roaming' });
     mocks.pushLegacyEvseRemoval.mockResolvedValue(null);
-    await processOcpiCdrJob({ name: 'cdr', data: { sessionId: 'ses_1' } } as never, queue as never);
+    await processOcpiCdrJob(
+      { name: 'cdr', data: { sessionId: 'ses_1' }, attemptsMade: 0 } as never,
+      queue as never,
+    );
     await processOcpiCdrJob(
       { name: 'legacy-evse-removal', data: { partnerId: 'opr_1' } } as never,
       queue as never,

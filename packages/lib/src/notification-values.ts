@@ -1,8 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { formatCurrencyAmount, formatUnitPrice } from './currency.js';
-import { resolveLocale } from './number.js';
+import { formatNumber, resolveLocale } from './number.js';
 import { formatTaxRatePercent } from './price-display.js';
 
 /**
@@ -93,6 +93,30 @@ export class TaxLinesValue extends LocalizedValue {
   }
 }
 
+const ACTORS = {
+  driver: { en: 'you', de: 'dir', es: 'usted', zh: '您', 'zh-TW': '您' },
+  operator: {
+    en: 'the operator',
+    de: 'dem Betreiber',
+    es: 'el operador',
+    zh: '运营商',
+    'zh-TW': '營運商',
+  },
+  system: { en: 'the system', de: 'dem System', es: 'el sistema', zh: '系统', 'zh-TW': '系統' },
+} as const;
+
+/** Who changed something, as in "added by you" ("hinzugefügt von dir" in de). */
+export class ActorValue extends LocalizedValue {
+  constructor(readonly actor: keyof typeof ACTORS) {
+    super();
+  }
+
+  format(locale: string): string {
+    const names: Record<string, string> = ACTORS[this.actor];
+    return names[locale] ?? names[locale.split('-')[0] ?? 'en'] ?? ACTORS[this.actor].en;
+  }
+}
+
 /** An amount in cents of a currency, formatted in the recipient's language. */
 export function notificationMoney(cents: number, currency: string): MoneyValue {
   return new MoneyValue(cents, currency);
@@ -108,12 +132,20 @@ export function notificationTaxRate(taxRate: number): TaxRateValue {
   return new TaxRateValue(taxRate);
 }
 
-/** Every LocalizedValue replaced by its text in `language`. Other variables are unchanged. */
+/**
+ * Every LocalizedValue replaced by its text in `language`, and `energyFormatted` ("12.50 kWh")
+ * beside an `energyDeliveredWh`. Other variables are unchanged.
+ */
 export function formatLocalizedVariables(
   variables: Record<string, unknown>,
   language: string,
 ): Record<string, unknown> {
   const result: Record<string, unknown> = {};
+  // Drivers count in kWh: every notice that carries the energy in Wh can name it so.
+  const wh = Number(variables['energyDeliveredWh'] ?? Number.NaN);
+  if (Number.isFinite(wh) && variables['energyFormatted'] == null) {
+    result['energyFormatted'] = `${formatNumber(wh / 1000, language, 2)} kWh`;
+  }
   for (const [key, value] of Object.entries(variables)) {
     result[key] = value instanceof LocalizedValue ? value.format(language) : value;
   }

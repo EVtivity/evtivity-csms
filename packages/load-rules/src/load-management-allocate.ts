@@ -1,8 +1,9 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import {
   unboundEvseDefaults,
+  heldByForeignProfile,
   heldForLimitCheck,
   limitReservations,
   stationLimitsInForce,
@@ -10,6 +11,7 @@ import {
 import {
   mightEnforceInWatts,
   baseMightKw,
+  stationMaximumKw,
   mightEnforceKw,
   evseReadingsChanged,
   withEvseReadings,
@@ -17,6 +19,13 @@ import {
 } from './load-limit-might.js';
 import { retryStationIds, stationRetryInBackoff } from './load-limit-backoff.js';
 import { type AppliedAllocation, type AppliedPause } from './load-limit-records.js';
+import {
+  isZone,
+  ownSessionDecisions,
+  reserveAtLeast,
+  zoneAboveBudget,
+  zonesBelowLeast,
+} from './load-management-zone.js';
 import type { LoadAllocationStrategy } from './load-allocation.js';
 import { circuitConductorPhases } from './load-allocation.js';
 import {
@@ -223,11 +232,31 @@ export interface ZoneAllocation {
 }
 
 export async function allocateZone(input: ZoneAllocationInput): Promise<ZoneAllocation> {
+  // Z4: a budget below the power no budget lowers is not what the zone will draw. The site is
+  // allocated again with that zone counted at it, so the others make room in this cycle, until
+  // no other zone comes below: each round adds one, whatever the numbers say.
+  const atLeast = new Set<string>();
+  for (;;) {
+    const result = await runAllocation(input, atLeast);
+    const below = zonesBelowLeast(result.managed, result.allocations).filter(
+      (id) => !atLeast.has(id),
+    );
+    if (below.length === 0) return result;
+    for (const id of below) atLeast.add(id);
+  }
+}
+
+async function runAllocation(
+  input: ZoneAllocationInput,
+  atLeast: ReadonlySet<string>,
+): Promise<ZoneAllocation> {
   const { strategy, hierarchy, storedLimits, nowMs } = input;
   const managed: StationPowerInfo[] = [];
   zoneStations(hierarchy, managed);
   // Every EVSE counts at least at its latest reading, read once here for the whole cycle.
-  const previous = input.previous == null ? null : withEvseReadings(input.previous, managed, nowMs);
+  // Only the decisions about sessions that are a station's own to follow are read (Z1).
+  const stored = input.previous == null ? null : ownSessionDecisions(input.previous, managed);
+  const previous = stored == null ? null : withEvseReadings(stored, managed, nowMs);
   withSendRateUnits(managed, previous);
   const previousEntries = new Map((previous ?? []).map((a) => [a.stationDbId, a]));
   for (const station of managed) {
@@ -240,6 +269,7 @@ export async function allocateZone(input: ZoneAllocationInput): Promise<ZoneAllo
     const unbound = unboundEvseDefaults(previousEntries.get(station.id), nowMs, storedLimit);
     if (unbound.length > 0) station.unboundEvseNumbers = unbound.map((d) => d.evseNumber);
     else delete station.unboundEvseNumbers;
+    delete station.reservedPhaseShare;
     // Sessions of different tariff priorities under the Priority strategy get a limit each.
     if (tariffRanked(station, strategy)) station.tariffRanked = true;
     else delete station.tariffRanked;
@@ -250,6 +280,30 @@ export async function allocateZone(input: ZoneAllocationInput): Promise<ZoneAllo
   for (const [id, kw] of stopReservationsKw(managed, previousEntries)) {
     stopsUnanswered.add(id);
     reservedKw.set(id, Math.max(reservedKw.get(id) ?? 0, kw));
+  }
+  // Z2, Z4: a zone counts at the highest of its budget, what its status counts and its draw above
+  // the budget. Above its budget it is unbound, whichever of its cars it is.
+  const zonesAboveBudget = new Set<string>();
+  const zonesInBreach = new Set<string>();
+  for (const station of managed) {
+    if (!isZone(station)) continue;
+    // Reserved at the capacity of its panel already, and no lower than what it counted last.
+    if (station.zone?.status === null && station.zone.last != null) {
+      reserveAtLeast(station, reservedKw, station.zone.last);
+    }
+    const entry = previousEntries.get(station.id);
+    if (entry == null) continue;
+    const above = zoneAboveBudget(station, entry, nowMs, storedLimits.get(station.id) ?? null);
+    const least = atLeast.has(station.id) ? station.zone?.status?.least : undefined;
+    if (above == null && least == null) continue;
+    zonesAboveBudget.add(station.id);
+    if (above?.settled === true) zonesInBreach.add(station.id);
+    reserveAtLeast(
+      station,
+      reservedKw,
+      ...(above == null ? [] : [above.load]),
+      ...(least == null ? [] : [least]),
+    );
   }
   // LM-L2: the same reservations without live draws, for the depot plan's capacity return.
   const reservationBounds = reservationBoundsKw(managed, previous, previousEntries, {
@@ -286,13 +340,17 @@ export async function allocateZone(input: ZoneAllocationInput): Promise<ZoneAllo
     const entry = previousEntries.get(station.id);
     const storedLimit = storedLimits.get(station.id) ?? null;
     if (reservedKw.has(station.id)) {
-      // Its retry is a station limit: never above the stack level 1 limit it may hold.
-      const base = baseMightKw(entry, storedLimit);
+      // Its retry is a station limit: never above the stack level 1 limit it may hold. A limit may
+      // go up where the count does not rest on it: a zone counts at its reservation whatever its
+      // budget is (Z3), a station held by a foreign profile at its rating whatever its limit is.
+      const base =
+        isZone(station) || heldByForeignProfile(station) ? null : baseMightKw(entry, storedLimit);
       if (base != null) reservedMightKw.set(station.id, base);
       continue;
     }
+    // What it draws counts too while its car does not follow a lowered limit; no bound: its rating.
     const kw = mightEnforceKw(entry, { nowMs, storedLimit });
-    if (kw != null) committedKw.set(station.id, kw);
+    committedKw.set(station.id, kw ?? stationMaximumKw(station));
   }
   // One allocation with the `paused` sessions taken out, and the stations whose floors do not fit.
   interface Fitted {
@@ -413,8 +471,16 @@ export async function allocateZone(input: ZoneAllocationInput): Promise<ZoneAllo
   const treeManaged = fitted.stations;
   const treeById = new Map(treeManaged.map((s) => [s.id, s]));
   // LM-L1: a plan-zero session is judged by R4 like a pause.
+  // Z1: the sessions of a zone left out of its budget are no pauses, nothing is kept for them.
   const pauses = withPauseVerdicts(
-    withPlanZeroRecords(decision.records, managed, planZero, heldPauses, nowMs),
+    new Map(
+      [...withPlanZeroRecords(decision.records, managed, planZero, heldPauses, nowMs)].filter(
+        ([id]) => {
+          const station = byStation.get(id);
+          return station != null && !isZone(station);
+        },
+      ),
+    ),
     previousEntries,
     byStation,
     // The share each station's limit carries this cycle, its paused sessions left out.
@@ -429,9 +495,13 @@ export async function allocateZone(input: ZoneAllocationInput): Promise<ZoneAllo
   // A reserved online station is sent a retry limit that fits whatever the
   // other stations still enforce, whether or not this cycle's cuts land.
   // A retry held only by a credit profile's wait is fitted too: it goes out when it is a cut.
-  const retryIds = retryStationIds(managed, previous, nowMs, storedLimits, {
-    includeCreditHeld: true,
-  }).filter((id) => !stopsUnanswered.has(id));
+  const retryIds = [
+    ...new Set([
+      ...retryStationIds(managed, previous, nowMs, storedLimits, { includeCreditHeld: true }),
+      // Its budget is in force and not followed: lowered as far as the others need, sent again.
+      ...[...zonesAboveBudget].filter((id) => byStation.get(id)?.isOnline === true),
+    ]),
+  ].filter((id) => !stopsUnanswered.has(id));
   const retryLimits = reservedStationLimitsKw(
     tree,
     strategy,
@@ -441,10 +511,13 @@ export async function allocateZone(input: ZoneAllocationInput): Promise<ZoneAllo
     committedKw,
     reservedMightKw,
   );
-  const breach = breachInputs(managed, previousEntries, reservedKw, stopsUnanswered, {
-    nowMs,
-    storedLimits,
-  });
+  const breach = breachInputs(
+    managed,
+    previousEntries,
+    reservedKw,
+    new Set([...stopsUnanswered, ...zonesInBreach]),
+    { nowMs, storedLimits },
+  );
   const retries: AllocationResult[] = retryIds
     .filter((id) => retryLimits.has(id))
     .filter(
@@ -454,6 +527,7 @@ export async function allocateZone(input: ZoneAllocationInput): Promise<ZoneAllo
           nowMs,
           storedLimits.get(id) ?? null,
           retryLimits.get(id) ?? null,
+          byStation.get(id),
         ),
     )
     .map((id) => ({
@@ -588,7 +662,7 @@ export async function allocateZone(input: ZoneAllocationInput): Promise<ZoneAllo
       : {}),
     pauses,
     sessionEnds,
-    ...(input.previous != null && previous != null && evseReadingsChanged(input.previous, previous)
+    ...(stored != null && previous != null && evseReadingsChanged(stored, previous)
       ? { readingsChanged: true as const }
       : {}),
     unboundBreaches: withBreachReasons(

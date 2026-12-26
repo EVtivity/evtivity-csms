@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it } from 'vitest';
@@ -148,8 +148,8 @@ describe('unit spans', () => {
     expect(unitChargerSpotCount({ charging: 'dc', ports: 2 }, office)).toBe(1);
     const street = { ...settings, siteType: 'curbside' as const };
     // A two-EVSE unit at a street is a two-port curb post over two spots, at a
-    // depot a plug-in bus unit a dual-outlet charger over two bays (owner
-    // decision 2026-11-13); a pantograph or truck unit keeps one bay or lane.
+    // depot a plug-in bus unit a dual-outlet charger over two bays;
+    // a pantograph or truck unit keeps one bay or lane.
     expect(unitChargerSpotCount({ charging: 'ac', ports: 2 }, street)).toBe(2);
     expect(unitChargerSpotCount({ charging: 'ac', ports: 1 }, street)).toBe(1);
     const depotShape = { ...settings, siteType: 'depot' as const, busBays: 6, truckLanes: 2 };
@@ -339,7 +339,7 @@ describe('units at a depot and on a street (owner decision 2026-11-12)', () => {
     // The depot defaults count a bay per unit.
     expect(layoutStationCountsOfKinds([busUnits]).bus).toBe(3);
     // A plug-in bus station of two or more EVSEs is a dual-outlet charger over two bays;
-    // a pantograph station keeps one (owner decision 2026-11-12).
+    // a pantograph station keeps one.
     expect(layoutStationCountsOfKinds([{ charging: 'dc', depot: 'bus', ports: 3 }]).bus).toBe(2);
     expect(
       layoutStationCountsOfKinds([{ charging: 'dc', depot: 'bus', ports: 2, overhead: true }]).bus,
@@ -371,7 +371,7 @@ describe('units at a depot and on a street (owner decision 2026-11-12)', () => {
       ports: 16,
       units: Array.from({ length: 8 }, () => ({ charging: 'ac' as const, ports: 2 })),
     };
-    // Each two-EVSE box is a two-port curb post over two spots (owner decision 2026-11-13).
+    // Each two-EVSE box is a two-port curb post over two spots.
     const counts = layoutStationCountsOfKinds([kind]);
     expect(counts.curbSpots).toBe(16);
     const street = effectiveLayoutSettings(

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { api } from '@/lib/api';
@@ -6,7 +6,7 @@ import { executeRecaptcha } from '@/lib/recaptcha';
 
 /**
  * What every guest start sends besides the payment: the dynamic QR scan token
- * (required at a station with dynamic QR codes), a reCAPTCHA token when
+ * when there is one (it starts while the scan holds the EVSE), a reCAPTCHA token when
  * reCAPTCHA is on, and the guest's UI language for its notices.
  */
 export interface GuestStartExtras {

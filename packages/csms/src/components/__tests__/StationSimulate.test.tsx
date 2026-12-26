@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The Simulate tab: the High Temperature fault and the Security Event dialog
@@ -33,8 +33,8 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
   api: { post: postMock, get: getMock },
 }));
-vi.mock('@/components/SimulateTokenPicker', () => ({
-  SimulateTokenPicker: ({ onPick }: { onPick: (v: string) => void }) => (
+vi.mock('@/components/DriverTokenPicker', () => ({
+  DriverTokenPicker: ({ onPick }: { onPick: (v: string) => void }) => (
     <button
       type="button"
       onClick={() => {

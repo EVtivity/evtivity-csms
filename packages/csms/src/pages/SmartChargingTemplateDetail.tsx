@@ -1,10 +1,12 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { stateText } from '@/lib/state-text';
 import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import { AlertTriangle } from 'lucide-react';
 import { useListSort } from '@/hooks/use-list-sort';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { EntityNavButtons } from '@/components/entity-nav-buttons';
@@ -12,6 +14,7 @@ import { EditButton } from '@/components/edit-button';
 import { RemoveButton } from '@/components/remove-button';
 import { SaveButton } from '@/components/save-button';
 import { CancelButton } from '@/components/cancel-button';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { DuplicateButton } from '@/components/duplicate-button';
 import { PushButton } from '@/components/push-button';
@@ -37,12 +40,19 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { TimeSlotEditor, type SchedulePeriod } from '@/components/smart-charging/TimeSlotEditor';
+import {
+  stopsCharging,
+  TimeSlotEditor,
+  timeSlotsError,
+  type SchedulePeriod,
+} from '@/components/smart-charging/TimeSlotEditor';
+import { LoadManagedStationsNote } from '@/components/smart-charging/LoadManagedStationsNote';
+import { StopChargingConfirm } from '@/components/smart-charging/StopChargingConfirm';
 import { api, getApiErrorCode } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
 import { formatDateTime } from '@/lib/timezone';
+import { toZonedInput, zonedInputToIso } from '@evtivity/lib/timezone';
 import { useUserTimezone } from '@/lib/timezone';
-import { fromDatetimeLocalInTimezone, toDatetimeLocalInTimezone } from '@/lib/schedule-anchor';
 import { LoadingLogo } from '@/components/loading-logo';
 import { uiLocale } from '@/lib/formatting';
 import { useSavedToast } from '@/components/saved-message';
@@ -180,7 +190,7 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
   const [editPurpose, setEditPurpose] = useState('');
   const [editKind, setEditKind] = useState('');
   const [editRecurrency, setEditRecurrency] = useState('');
-  const [editProfileId, setEditProfileId] = useState(100);
+  const [editProfileId, setEditProfileId] = useState('');
   const [editStackLevel, setEditStackLevel] = useState(0);
   const [editEvseId, setEditEvseId] = useState(0);
   const [editRateUnit, setEditRateUnit] = useState<'W' | 'A'>('W');
@@ -193,6 +203,7 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
   const [editFilterVendorId, setEditFilterVendorId] = useState('');
   const [editFilterModel, setEditFilterModel] = useState('');
   const [hasSubmitted, setHasSubmitted] = useState(false);
+  const [confirmStop, setConfirmStop] = useState(false);
 
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [duplicateOpen, setDuplicateOpen] = useState(false);
@@ -252,6 +263,7 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
   });
 
   const deleteMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: () => api.delete(`/v1/smart-charging/templates/${id ?? ''}`),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['smart-charging-templates'] });
@@ -260,6 +272,7 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
   });
 
   const duplicateMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: () =>
       api.post<TemplateDetail>(`/v1/smart-charging/templates/${id ?? ''}/duplicate`, {}),
     onSuccess: (data) => {
@@ -269,6 +282,7 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
   });
 
   const pushMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: () =>
       api.post<{ success: boolean; pushId: string }>(
         `/v1/smart-charging/templates/${id ?? ''}/push`,
@@ -286,6 +300,7 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
   });
 
   const clearMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: () =>
       api.post<{ success: boolean; pushId: string }>(
         `/v1/smart-charging/templates/${id ?? ''}/clear`,
@@ -307,22 +322,50 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
     if (!editName.trim()) errors.editName = t('validation.required');
     // Absolute and Recurring profiles both need a start (OCPP 2.1 K01.FR.40).
     if (!editStartSchedule) errors.editStartSchedule = t('validation.required');
-    if (endNotAfterStart(editValidFrom, editValidTo)) {
+    if (endNotAfterStart(editValidFrom, editValidTo, timezone)) {
       errors.editValidTo = t('validation.endAfterStart');
     }
+    if (!/^[1-9]\d*$/.test(editProfileId)) errors.editProfileId = t('validation.required');
+    const slotError = timeSlotsError(editPeriods);
+    if (slotError != null) errors.editPeriods = t(slotError);
     return errors;
   }
 
   const validationErrors = getValidationErrors();
 
-  // The form shows and reads dates in the user's timezone, like the create page.
-  function formatDatetimeLocal(iso: string | null): string {
-    if (iso == null) return '';
-    return toDatetimeLocalInTimezone(new Date(iso), timezone);
-  }
-
-  function datetimeLocalToIso(value: string): string {
-    return fromDatetimeLocalInTimezone(value, timezone).toISOString();
+  function save(): void {
+    if (template == null) return;
+    const current = template;
+    const body: Record<string, unknown> = {
+      name: editName,
+      ocppVersion: editOcppVersion,
+      profilePurpose: editPurpose,
+      profileKind: editKind,
+      profileId: Number(editProfileId),
+      stackLevel: editStackLevel,
+      evseId: editEvseId,
+      chargingRateUnit: editRateUnit,
+      schedulePeriods: editPeriods,
+    };
+    if (editDescription !== '') body.description = editDescription;
+    else body.description = null;
+    if (editKind === 'Recurring') body.recurrencyKind = editRecurrency;
+    else body.recurrencyKind = null;
+    if (editStartSchedule)
+      body.startSchedule = zonedInputToIso(editStartSchedule, timezone, current.startSchedule);
+    else body.startSchedule = null;
+    if (editDuration) body.duration = parseInt(editDuration, 10);
+    else body.duration = null;
+    if (editValidFrom) body.validFrom = zonedInputToIso(editValidFrom, timezone, current.validFrom);
+    else body.validFrom = null;
+    if (editValidTo) body.validTo = zonedInputToIso(editValidTo, timezone, current.validTo);
+    else body.validTo = null;
+    const filter: Record<string, string> = {};
+    if (editFilterSiteId) filter.siteId = editFilterSiteId;
+    if (editFilterVendorId) filter.vendorId = editFilterVendorId;
+    if (editFilterModel) filter.model = editFilterModel;
+    body.targetFilter = Object.keys(filter).length > 0 ? filter : null;
+    updateMutation.mutate(body);
   }
 
   function startEdit(): void {
@@ -333,15 +376,15 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
     setEditPurpose(template.profilePurpose);
     setEditKind(template.profileKind);
     setEditRecurrency(template.recurrencyKind ?? 'Daily');
-    setEditProfileId(template.profileId);
+    setEditProfileId(String(template.profileId));
     setEditStackLevel(template.stackLevel);
     setEditEvseId(template.evseId);
     setEditRateUnit(template.chargingRateUnit as 'W' | 'A');
     setEditPeriods([...template.schedulePeriods]);
-    setEditStartSchedule(formatDatetimeLocal(template.startSchedule));
+    setEditStartSchedule(toZonedInput(template.startSchedule, timezone));
     setEditDuration(template.duration != null ? String(template.duration) : '');
-    setEditValidFrom(formatDatetimeLocal(template.validFrom));
-    setEditValidTo(formatDatetimeLocal(template.validTo));
+    setEditValidFrom(toZonedInput(template.validFrom, timezone));
+    setEditValidTo(toZonedInput(template.validTo, timezone));
     setEditFilterSiteId(template.targetFilter?.siteId ?? '');
     setEditFilterVendorId(template.targetFilter?.vendorId ?? '');
     setEditFilterModel(template.targetFilter?.model ?? '');
@@ -449,35 +492,8 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
                 e.preventDefault();
                 setHasSubmitted(true);
                 if (Object.keys(validationErrors).length > 0) return;
-                const body: Record<string, unknown> = {
-                  name: editName,
-                  ocppVersion: editOcppVersion,
-                  profilePurpose: editPurpose,
-                  profileKind: editKind,
-                  profileId: editProfileId,
-                  stackLevel: editStackLevel,
-                  evseId: editEvseId,
-                  chargingRateUnit: editRateUnit,
-                  schedulePeriods: editPeriods,
-                };
-                if (editDescription !== '') body.description = editDescription;
-                else body.description = null;
-                if (editKind === 'Recurring') body.recurrencyKind = editRecurrency;
-                else body.recurrencyKind = null;
-                if (editStartSchedule) body.startSchedule = datetimeLocalToIso(editStartSchedule);
-                else body.startSchedule = null;
-                if (editDuration) body.duration = parseInt(editDuration, 10);
-                else body.duration = null;
-                if (editValidFrom) body.validFrom = datetimeLocalToIso(editValidFrom);
-                else body.validFrom = null;
-                if (editValidTo) body.validTo = datetimeLocalToIso(editValidTo);
-                else body.validTo = null;
-                const filter: Record<string, string> = {};
-                if (editFilterSiteId) filter.siteId = editFilterSiteId;
-                if (editFilterVendorId) filter.vendorId = editFilterVendorId;
-                if (editFilterModel) filter.model = editFilterModel;
-                body.targetFilter = Object.keys(filter).length > 0 ? filter : null;
-                updateMutation.mutate(body);
+                if (stopsCharging(editPeriods)) setConfirmStop(true);
+                else save();
               }}
             >
               <FormField
@@ -539,10 +555,7 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
                   >
                     {editPurposes.map((p) => (
                       <option key={p} value={p}>
-                        {(t as (key: string, opts?: Record<string, unknown>) => string)(
-                          `smartCharging.purposes.${p}`,
-                          { defaultValue: p },
-                        )}
+                        {t(`smartCharging.purposes.${p}`, { defaultValue: p })}
                       </option>
                     ))}
                   </Select>
@@ -596,10 +609,14 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
                     type="number"
                     min={1}
                     value={editProfileId}
+                    invalid={hasSubmitted && validationErrors.editProfileId != null}
                     onChange={(e) => {
-                      setEditProfileId(parseInt(e.target.value, 10) || 100);
+                      setEditProfileId(e.target.value);
                     }}
                   />
+                  {hasSubmitted && validationErrors.editProfileId != null && (
+                    <FieldError>{validationErrors.editProfileId}</FieldError>
+                  )}
                 </div>
                 <div className="grid gap-2">
                   <div className="flex items-center gap-1.5">
@@ -686,8 +703,13 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
               <TimeSlotEditor
                 periods={editPeriods}
                 onChange={setEditPeriods}
+                showErrors={hasSubmitted}
                 rateUnit={editRateUnit}
-                startSchedule={editStartSchedule ? datetimeLocalToIso(editStartSchedule) : null}
+                startSchedule={
+                  editStartSchedule
+                    ? zonedInputToIso(editStartSchedule, timezone, template.startSchedule)
+                    : null
+                }
                 timezone={timezone}
               />
 
@@ -768,30 +790,27 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
             <div className="space-y-4">
               <DescriptionList layout="grid">
                 <DescriptionItem label={t('common.description')}>
-                  {template.description ?? 'n/a'}
+                  {template.description ?? '-'}
                 </DescriptionItem>
                 <DescriptionItem label={t('smartCharging.ocppVersion')}>
                   OCPP {template.ocppVersion}
                 </DescriptionItem>
                 <DescriptionItem label={t('smartCharging.profilePurpose')}>
-                  {(t as (key: string, opts?: Record<string, unknown>) => string)(
-                    `smartCharging.purposes.${template.profilePurpose}`,
-                    { defaultValue: template.profilePurpose },
-                  )}
+                  {t(`smartCharging.purposes.${template.profilePurpose}`, {
+                    defaultValue: template.profilePurpose,
+                  })}
                 </DescriptionItem>
                 <DescriptionItem label={t('smartCharging.profileKind')}>
-                  {(t as (key: string, opts?: Record<string, unknown>) => string)(
-                    `smartCharging.kinds.${template.profileKind}`,
-                    { defaultValue: template.profileKind },
-                  )}
+                  {t(`smartCharging.kinds.${template.profileKind}`, {
+                    defaultValue: template.profileKind,
+                  })}
                   {template.recurrencyKind != null && (
                     <span className="text-muted-foreground">
                       {' '}
                       (
-                      {(t as (key: string, opts?: Record<string, unknown>) => string)(
-                        `smartCharging.recurrence.${template.recurrencyKind}`,
-                        { defaultValue: template.recurrencyKind },
-                      )}
+                      {t(`smartCharging.recurrence.${template.recurrencyKind}`, {
+                        defaultValue: template.recurrencyKind,
+                      })}
                       )
                     </span>
                   )}
@@ -886,9 +905,7 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
                               )}
                             </TableCell>
                             <TableCell className="text-xs">{period.limit}</TableCell>
-                            <TableCell className="text-xs">
-                              {period.numberPhases ?? 'n/a'}
-                            </TableCell>
+                            <TableCell className="text-xs">{period.numberPhases ?? '-'}</TableCell>
                           </TableRow>
                         ))}
                       </TableBody>
@@ -971,7 +988,7 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
                         </TableCell>
                         <TableCell>
                           <Badge variant={PUSH_STATUS_VARIANT[push.status] ?? 'outline'}>
-                            {push.status}
+                            {stateText(t, push.status)}
                           </Badge>
                         </TableCell>
                         <TableCell>{push.stationCount}</TableCell>
@@ -1049,7 +1066,16 @@ export function SmartChargingTemplateDetail(): React.JSX.Element {
         onConfirm={() => {
           pushMutation.mutate();
         }}
-      />
+      >
+        <LoadManagedStationsNote templateId={id ?? ''} />
+        {stopsCharging(template.schedulePeriods) && (
+          <Alert variant="warning">
+            <AlertTriangle className="h-4 w-4" aria-hidden="true" />
+            <AlertDescription>{t('smartCharging.stopChargingDescription')}</AlertDescription>
+          </Alert>
+        )}
+      </ConfirmDialog>
+      <StopChargingConfirm open={confirmStop} onOpenChange={setConfirmStop} onConfirm={save} />
       <ConfirmDialog
         open={duplicateOpen}
         onOpenChange={setDuplicateOpen}

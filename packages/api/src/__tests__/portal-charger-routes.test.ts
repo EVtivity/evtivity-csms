@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi, beforeEach } from 'vitest';
@@ -70,6 +70,14 @@ vi.mock('../lib/portal-units.js', async (importOriginal) => ({
   extraUnitChargerCount: vi.fn(() => Promise.resolve(0)),
 }));
 
+// The prices of the lists: integration 275-portal-list-prices.
+vi.mock('../lib/charger-list-prices.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/charger-list-prices.js')>()),
+  withListPrices: vi.fn((chargers: object[]) =>
+    Promise.resolve(chargers.map((charger) => ({ ...charger, pricing: null }))),
+  ),
+}));
+
 vi.mock('@evtivity/database', async () => ({
   // AC and DC tariffs: the charging kind readers (tested in the database package).
   loadStationEvseKinds: vi.fn(() => Promise.resolve(new Map())),
@@ -109,15 +117,10 @@ vi.mock('@evtivity/database', async () => ({
     update: vi.fn(() => makeChain()),
     delete: vi.fn(() => makeChain()),
     execute: vi.fn(() => Promise.resolve([{ nextval: '42', next_val: '6' }])),
-    transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => {
-      const tx = {
-        select: vi.fn(() => makeChain()),
-        insert: vi.fn(() => makeChain()),
-        update: vi.fn(() => makeChain()),
-        delete: vi.fn(() => makeChain()),
-      };
-      return fn(tx);
-    }),
+    // The writes of a transaction are recorded like the others.
+    transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) =>
+      fn((await import('@evtivity/database')).db),
+    ),
   },
   client: {},
   chargingStations: {},
@@ -125,6 +128,7 @@ vi.mock('@evtivity/database', async () => ({
   stationUnits: {},
   connectors: {},
   sites: {},
+  sessionTariffSegments: {},
   chargingSessions: {},
   driverPaymentMethods: {},
   paymentRecords: {},
@@ -153,6 +157,10 @@ vi.mock('@evtivity/database', async () => ({
   }),
   writeReservationAudit: vi.fn().mockResolvedValue(undefined),
   reservationDiffChanged: vi.fn().mockReturnValue(false),
+  getIdlingGracePeriodMinutes: vi.fn(() => Promise.resolve(0)),
+  // The next price is tested in charge-prices.test.ts.
+  getPricingHolidays: vi.fn(() => Promise.resolve([])),
+  pickTariff: vi.fn(() => null),
   resolveStationTariff: vi.fn().mockResolvedValue(null),
   resolveStationPricing: vi.fn().mockResolvedValue(null),
   isSplitBillingEnabled: vi.fn().mockResolvedValue(false),
@@ -161,6 +169,8 @@ vi.mock('@evtivity/database', async () => ({
   isStationChargingFree: vi.fn().mockResolvedValue(true),
   resolveAccountBilling: vi.fn().mockResolvedValue(null),
   checkFleetCreditLimit: vi.fn().mockResolvedValue(null),
+  stationStartWorthCents: vi.fn(() => Promise.resolve(191)),
+  readStartRefusal: vi.fn(() => Promise.resolve(null)),
   readUsageLimits: vi.fn().mockResolvedValue(null),
   loadMemberChargePlace: vi.fn().mockResolvedValue(null),
   sessionBillingColumns: (billing: { fleetId: string } | null) =>
@@ -215,18 +225,33 @@ const {
   mockCancelOpenSessionHold,
   mockDispatchFleetCreditLimitNotices,
   mockScheduleRemoteStartTimeout,
+  mockOtherGuestStartOpen,
+  mockTakeEvse,
+  mockCloseExpiredRemoteStart,
+  mockEndGuestStarts,
 } = vi.hoisted(() => ({
   mockActivePaymentProvider: vi.fn(),
   mockAuthorizeSessionHold: vi.fn(),
   mockCancelOpenSessionHold: vi.fn(),
   mockDispatchFleetCreditLimitNotices: vi.fn(),
   mockScheduleRemoteStartTimeout: vi.fn(),
+  mockOtherGuestStartOpen: vi.fn(() => Promise.resolve(false)),
+  mockTakeEvse: vi.fn((_tx: unknown, _place: unknown) => Promise.resolve()),
+  mockCloseExpiredRemoteStart: vi.fn(() => Promise.resolve(false)),
+  mockEndGuestStarts: vi.fn(() => Promise.resolve()),
 }));
 
 vi.mock('@evtivity/payments', () => ({
+  driverHasDefaultPaymentMethod: vi.fn(() => Promise.resolve(true)),
   authorizeSessionHold: mockAuthorizeSessionHold,
   cancelOpenSessionHold: mockCancelOpenSessionHold,
+  closeExpiredRemoteStart: mockCloseExpiredRemoteStart,
+  endGuestStartsAfterReservation: mockEndGuestStarts,
+  EvseTakenError: class EvseTakenError extends Error {},
+  otherGuestStartOpen: mockOtherGuestStartOpen,
+  takeEvse: mockTakeEvse,
   dispatchFleetCreditLimitNotices: mockDispatchFleetCreditLimitNotices,
+  dispatchTooLittleLeftNotice: vi.fn(() => Promise.resolve()),
   chargeReservationFee: vi.fn(),
 }));
 
@@ -301,7 +326,16 @@ vi.mock('../lib/charging-profile-id.js', () => ({
   loadManagedStationIds: mockLoadManagedStationIds,
 }));
 
+import { EvseTakenError } from '@evtivity/payments';
 import { registerAuth } from '../plugins/auth.js';
+vi.mock('../lib/driver-hold.js', () => ({ driverHoldCents: vi.fn(() => Promise.resolve(5000)) }));
+
+// The payment records of a reservation run against the database in 237-reservation-charges.
+vi.mock('../lib/reservation-charges.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/reservation-charges.js')>()),
+  reservationChargesOf: vi.fn(() => Promise.resolve([])),
+}));
+
 import { portalChargerRoutes } from '../routes/portal/charger.js';
 import {
   db,
@@ -312,6 +346,7 @@ import {
   isStationChargingFree,
   resolveAccountBilling,
   checkFleetCreditLimit,
+  readStartRefusal,
   readUsageLimits,
   loadMemberChargePlace,
 } from '@evtivity/database';
@@ -336,6 +371,8 @@ const STRIPE_PROVIDER = { id: 'stripe' };
 async function buildApp(): Promise<FastifyInstance> {
   const app = Fastify();
   await registerAuth(app);
+  // The limits run against Redis in 234-public-charger-limits.
+  app.decorate('createRateLimit', () => () => Promise.resolve({ isAllowed: true, key: '' }));
   await app.register(portalChargerRoutes);
   await app.ready();
   return app;
@@ -399,6 +436,8 @@ describe('Portal charger routes - handler logic', () => {
             siteAddress: null,
             siteCity: null,
             siteState: null,
+            hoursOfOperation: null,
+            timezone: null,
           },
         ],
         [],
@@ -424,6 +463,8 @@ describe('Portal charger routes - handler logic', () => {
             siteAddress: '123 Main',
             siteCity: 'City',
             siteState: 'CA',
+            hoursOfOperation: null,
+            timezone: null,
           },
         ],
         [{ id: 'evs_000000000001', evseId: 1, status: 'available' }],
@@ -464,6 +505,8 @@ describe('Portal charger routes - handler logic', () => {
             siteAddress: '123 Main',
             siteCity: 'City',
             siteState: 'CA',
+            hoursOfOperation: null,
+            timezone: null,
           },
         ],
         [{ id: 'evs_000000000001', evseId: 1, status: 'available' }],
@@ -492,6 +535,8 @@ describe('Portal charger routes - handler logic', () => {
       siteAddress: '123 Main',
       siteCity: 'City',
       siteState: 'CA',
+      hoursOfOperation: null,
+      timezone: null,
       siteContactIsPublic: false,
     };
 
@@ -1478,13 +1523,18 @@ describe('Portal charger routes - handler logic', () => {
       });
     });
 
-    it('refuses an account start when running sessions reserve the rest of the limit', async () => {
+    it('refuses an account start when the credit leaves less than a start is worth', async () => {
       vi.mocked(resolveAccountBilling).mockResolvedValue({
         fleetId: 'flt_1',
         fleetName: 'Acme',
         recipient: 'fleet',
       });
-      vi.mocked(checkFleetCreditLimit).mockResolvedValue(creditCheck('ok', 2000, 0));
+      vi.mocked(checkFleetCreditLimit).mockResolvedValue(creditCheck('ok', 9000));
+      vi.mocked(readStartRefusal).mockResolvedValueOnce({
+        kind: 'fleet_credit',
+        limitCents: 10_000,
+        usedCents: 9900,
+      });
       vi.mocked(db.insert).mockClear();
       setupStartRows([{ id: VALID_SESSION_ID }]);
 
@@ -1497,6 +1547,10 @@ describe('Portal charger routes - handler logic', () => {
 
       expect(response.statusCode).toBe(402);
       expect(response.json().code).toBe('FLEET_CREDIT_LIMIT_REACHED');
+      expect(readStartRefusal).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ fleetId: 'flt_1', driverId: DRIVER_ID, worthCents: 191 }),
+      );
       expect(sessionInsertValues()).toHaveLength(0);
     });
 
@@ -1603,6 +1657,8 @@ describe('Portal charger routes - handler logic', () => {
         'CS-001',
         'RequestStartTransaction',
         expect.objectContaining({ evseId: 1 }),
+        undefined,
+        { noQueue: true },
       );
       // The accepted start is closed by the worker if no transaction follows.
       expect(mockScheduleRemoteStartTimeout).toHaveBeenCalledWith(
@@ -1817,6 +1873,8 @@ describe('Portal charger routes - handler logic', () => {
           'CS-001',
           'RequestStartTransaction',
           expect.objectContaining({ remoteStartId: takeover['remoteStartId'] }),
+          undefined,
+          { noQueue: true },
         );
         expect(stopCommands()).toHaveLength(0);
       });
@@ -1988,6 +2046,8 @@ describe('Portal charger routes - handler logic', () => {
           energyDeliveredWh: 1000,
           currentCostCents: 500,
           currency: 'USD',
+          currentPrice: null,
+          pausedBy: null,
         },
       ]);
       const response = await app.inject({
@@ -2031,6 +2091,7 @@ describe('Portal charger routes - handler logic', () => {
           transactionId: 'tx-123',
           stationDbId: VALID_STATION_ID,
           stationOcppId: 'CS-001',
+          siteTimezone: null,
         },
       ]);
       const response = await app.inject({
@@ -2088,7 +2149,7 @@ describe('Portal charger routes - handler logic', () => {
       },
     );
 
-    it('answers 409 STATION_OFFLINE when the stop is queued for an offline station', async () => {
+    it('answers 409 SESSION_STOP_QUEUED when the stop is queued for an offline station', async () => {
       vi.mocked(sendOcppCommandAndWait).mockResolvedValueOnce({
         commandId: 'm',
         error: 'Station offline, command queued',
@@ -2100,6 +2161,7 @@ describe('Portal charger routes - handler logic', () => {
           transactionId: 'tx-123',
           stationDbId: VALID_STATION_ID,
           stationOcppId: 'CS-001',
+          siteTimezone: null,
         },
       ]);
 
@@ -2110,7 +2172,7 @@ describe('Portal charger routes - handler logic', () => {
       });
 
       expect(response.statusCode).toBe(409);
-      expect(response.json().code).toBe('STATION_OFFLINE');
+      expect(response.json().code).toBe('SESSION_STOP_QUEUED');
     });
 
     it('answers 504 STATION_TIMEOUT when the station does not answer the stop', async () => {
@@ -2125,6 +2187,7 @@ describe('Portal charger routes - handler logic', () => {
           transactionId: 'tx-123',
           stationDbId: VALID_STATION_ID,
           stationOcppId: 'CS-001',
+          siteTimezone: null,
         },
       ]);
 
@@ -2147,6 +2210,7 @@ describe('Portal charger routes - handler logic', () => {
           id: VALID_SESSION_ID,
           transactionId: '4',
           stationOcppId: 'CS-016',
+          siteTimezone: null,
           ocppProtocol: 'ocpp1.6',
         },
       ]);
@@ -2242,6 +2306,7 @@ describe('Portal charger routes - handler logic', () => {
           id: 'r1',
           reservationId: 1,
           stationOcppId: 'CS-001',
+          siteTimezone: null,
           status: 'active',
           startsAt: null,
           expiresAt: '2025-01-01',
@@ -2305,6 +2370,7 @@ describe('Portal charger routes - handler logic', () => {
           id: 'r1',
           reservationId: 1,
           stationOcppId: 'CS-001',
+          siteTimezone: null,
           status: 'active',
           startsAt: null,
           expiresAt: '2025-01-01',
@@ -2319,6 +2385,7 @@ describe('Portal charger routes - handler logic', () => {
           id: 'r2',
           reservationId: 2,
           stationOcppId: 'CS-001',
+          siteTimezone: null,
           status: 'cancelled',
           startsAt: null,
           expiresAt: '2025-01-01',
@@ -2363,6 +2430,7 @@ describe('Portal charger routes - handler logic', () => {
           id: 'r1',
           reservationId: 1,
           stationOcppId: 'CS-001',
+          siteTimezone: null,
           status: 'scheduled',
           startsAt: null,
           expiresAt: '2025-01-01',
@@ -2391,6 +2459,7 @@ describe('Portal charger routes - handler logic', () => {
           id: 'r1',
           reservationId: 1,
           stationOcppId: 'CS-001',
+          siteTimezone: null,
           status: 'active',
           startsAt: '2026-10-09T10:00:00Z',
           expiresAt: '2026-10-09T10:30:00Z',
@@ -2405,6 +2474,7 @@ describe('Portal charger routes - handler logic', () => {
           id: 'r2',
           reservationId: 2,
           stationOcppId: 'CS-001',
+          siteTimezone: null,
           status: 'expired',
           startsAt: null,
           expiresAt: '2026-10-09T10:30:00Z',
@@ -2537,6 +2607,7 @@ describe('Portal charger routes - handler logic', () => {
             reservationId: 1,
             status: 'active',
             stationOcppId: 'CS-001',
+            siteTimezone: null,
             siteId: null,
             startsAt,
             createdAt: new Date('2024-01-01T00:00:00Z'),
@@ -2660,6 +2731,117 @@ describe('Portal charger routes - handler logic', () => {
     });
   });
 
+  describe('one start per EVSE', () => {
+    const station = {
+      id: VALID_STATION_ID,
+      stationId: 'CS-001',
+      siteId: 'site-1',
+      isOnline: true,
+      ocppProtocol: 'ocpp2.1',
+      onboardingStatus: 'accepted',
+    };
+    const evse = { id: 'evs_000000000001' };
+    const rows = (reservation: unknown[], active: unknown[], ...rest: unknown[][]) => {
+      setupDbResults([station], [evse], [{ status: 'available' }], reservation, active, ...rest);
+    };
+    const start = () =>
+      app.inject({
+        method: 'POST',
+        url: '/portal/chargers/CS-001/evse/1/start',
+        headers: { authorization: `Bearer ${driverToken}` },
+        payload: {},
+      });
+    const nothingSent = () => {
+      expect(mockAuthorizeSessionHold).not.toHaveBeenCalled();
+      expect(sendOcppCommandAndWait).not.toHaveBeenCalled();
+    };
+
+    it('is refused while a guest start is open', async () => {
+      rows([], []);
+      mockOtherGuestStartOpen.mockResolvedValueOnce(true);
+      const res = await start();
+      expect(res.statusCode).toBe(409);
+      expect(res.json()).toMatchObject({
+        code: 'EVSE_IN_USE',
+        error: expect.stringContaining('No money was taken.') as string,
+      });
+      nothingSent();
+    });
+
+    it('is refused when another start was recorded first', async () => {
+      rows([], [], [], [{ id: 'ses_other', driverId: 'drv_other', remoteStartId: 5 }]);
+      mockTakeEvse.mockRejectedValueOnce(new EvseTakenError());
+      const res = await start();
+      expect(res.statusCode).toBe(409);
+      expect(res.json().code).toBe('EVSE_IN_USE');
+      nothingSent();
+    });
+
+    it('answers the own open start of a retry, before and under the lock', async () => {
+      const own = { id: VALID_SESSION_ID, driverId: DRIVER_ID, remoteStartId: 5 };
+      // The session is not ending.
+      vi.mocked(db.execute)
+        .mockResolvedValueOnce([] as never)
+        .mockResolvedValueOnce([] as never);
+      rows([], [own]);
+      const retry = await start();
+      expect(retry.statusCode).toBe(200);
+      expect(retry.json()).toEqual({ chargingSessionId: VALID_SESSION_ID });
+
+      rows([], [], [], [own]);
+      mockTakeEvse.mockRejectedValueOnce(new EvseTakenError());
+      const secondTap = await start();
+      expect(secondTap.json()).toEqual({ chargingSessionId: VALID_SESSION_ID });
+      nothingSent();
+    });
+
+    it('refuses a start on the own session that is ending', async () => {
+      const own = { id: VALID_SESSION_ID, driverId: DRIVER_ID, remoteStartId: 5 };
+      vi.mocked(db.execute).mockResolvedValueOnce([{}] as never);
+      rows([], [own]);
+      const res = await start();
+      expect(res.statusCode).toBe(409);
+      expect(res.json().code).toBe('EVSE_IN_USE');
+      nothingSent();
+    });
+
+    it('keeps a replaced guest start until the station accepts the holder', async () => {
+      const held = { id: 'rsv_1', driverId: DRIVER_ID, tokenId: null, status: 'scheduled' };
+      vi.mocked(sendOcppCommandAndWait).mockResolvedValueOnce({
+        commandId: 'c',
+        response: { status: 'Rejected' },
+      });
+      rows([held], [], [], [{ id: VALID_SESSION_ID, transactionId: 'tx' }]);
+      expect((await start()).statusCode).toBe(502);
+      expect(mockEndGuestStarts).not.toHaveBeenCalled();
+    });
+
+    it('starts after it closed an expired start', async () => {
+      const expired = { id: 'ses_old', driverId: 'drv_other', remoteStartId: 5 };
+      rows([], [expired], [], [{ id: VALID_SESSION_ID, transactionId: 'tx' }]);
+      mockCloseExpiredRemoteStart.mockResolvedValueOnce(true);
+      expect((await start()).statusCode).toBe(200);
+      expect(mockCloseExpiredRemoteStart).toHaveBeenCalledWith(
+        'ses_old',
+        expect.anything(),
+        expect.anything(),
+      );
+    });
+
+    it('ends later guest starts only for the holder of a reservation', async () => {
+      rows([], [], [], [{ id: VALID_SESSION_ID, transactionId: 'tx' }]);
+      expect((await start()).statusCode).toBe(200);
+      expect(mockEndGuestStarts).not.toHaveBeenCalled();
+
+      const held = { id: 'rsv_1', driverId: DRIVER_ID, tokenId: null, status: 'scheduled' };
+      rows([held], [], [], [{ id: VALID_SESSION_ID, transactionId: 'tx' }]);
+      expect((await start()).statusCode).toBe(200);
+      const place = { stationOcppId: 'CS-001', evseId: 1, reservationId: 'rsv_1' };
+      expect(mockTakeEvse).toHaveBeenLastCalledWith(expect.anything(), place);
+      expect(mockEndGuestStarts).toHaveBeenCalledWith(place, expect.anything());
+    });
+  });
+
   // A station taken out of the portal listings (portal_listed false) is left
   // out of the search, the map and the location pages, while its pages by OCPP
   // id (QR code, link, favorites) and the start keep serving it.
@@ -2676,6 +2858,8 @@ describe('Portal charger routes - handler logic', () => {
       siteAddress: '123 Main',
       siteCity: 'City',
       siteState: 'CA',
+      hoursOfOperation: null,
+      timezone: null,
       siteContactIsPublic: false,
       siteListed: true,
     };
@@ -2718,6 +2902,7 @@ describe('Portal charger routes - handler logic', () => {
             latitude: null,
             longitude: null,
             hoursOfOperation: null,
+            timezone: null,
             contactName: null,
             contactEmail: null,
             contactPhone: null,
@@ -2786,6 +2971,8 @@ describe('Portal charger routes - handler logic', () => {
         siteAddress: null,
         siteCity: null,
         siteState: null,
+        hoursOfOperation: null,
+        timezone: null,
         siteContactName: null,
         siteContactEmail: null,
         siteContactPhone: null,

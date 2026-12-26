@@ -1,7 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-// Guard: money math only in the pricing engine (owner decision 2026-10-09).
+// Guard: money math only in the pricing engine.
 // Every amount the system charges or shows comes from
 // packages/lib/src/pricing-engine.ts and the two modules it is built on. This
 // test scans the source of every package and fails when it finds tax-rate
@@ -34,6 +34,8 @@ const ALLOWED: Record<string, string> = {
   'packages/lib/src/currency.ts': 'display formatting of cents and unit prices',
   'packages/css/src/station-simulator.ts':
     'the station simulator computes the station-side local cost (OCPP 2.1 I02), not CSMS billing',
+  'packages/ocpi-simulator/src/cpo-objects.ts':
+    'the simulated network operator names a price of its own, as a real partner does',
 };
 
 /**

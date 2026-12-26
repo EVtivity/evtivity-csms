@@ -1,9 +1,9 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { cn } from '@/lib/utils';
 
-/** One style per meaning (owner decision 2026-12-12). */
+/** One style per meaning. */
 const TONE = {
   /** A plain count (active filters, watched chargers). */
   count: 'bg-primary text-primary-foreground',

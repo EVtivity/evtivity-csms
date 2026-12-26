@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import {
@@ -10,12 +10,12 @@ import {
   real,
   boolean,
   timestamp,
-  jsonb,
   index,
   unique,
   check,
   uniqueIndex,
 } from 'drizzle-orm/pg-core';
+import { jsonb } from './jsonb.js';
 import { sql } from 'drizzle-orm';
 import { SIMULATOR_DEVICE_PROFILE_IDS } from '@evtivity/lib/simulator-device-profiles';
 import { createId } from '../lib/id.js';
@@ -354,7 +354,7 @@ export const cssReservations = pgTable(
 );
 
 /**
- * One automatic simulation run of a site (owner decisions 2026-12-02): the
+ * One automatic simulation run of a site: the
  * simulator keeps `cars` simulated cars charging on the site's simulator
  * stations until `ends_at`. Written only by `lib/site-simulation-runs.ts`, read
  * by the simulator. At most one run per site is running.
@@ -370,7 +370,7 @@ export const siteSimulationRuns = pgTable(
       .references(() => sites.id, { onDelete: 'cascade' }),
     status: varchar('status', { length: 16 }).notNull().default('running'),
     cars: integer('cars').notNull(),
-    // The driver whose RFID cards the run's cars use (owner decision 2026-12-02).
+    // The driver whose RFID cards the run's cars use.
     driverId: text('driver_id').references(() => drivers.id, { onDelete: 'set null' }),
     startsAt: timestamp('starts_at', { withTimezone: true }).notNull().defaultNow(),
     endsAt: timestamp('ends_at', { withTimezone: true }).notNull(),

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The RFID reader pads and wall box ring readers of the 3D site scene: where
@@ -7,11 +7,11 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
-import { RFID_PAD, rfidLabelZ } from '../site-layout-model-rfid-pad';
-import { wallBoxRingReaders } from '../site-layout-model-wall-box';
+import { RFID_PAD, rfidLabelZ } from '../regions/generic/site-layout-model-rfid-pad';
+import { wallBoxRingReaders } from '../regions/generic/site-layout-model-wall-box';
 import { installKit } from '../site-layout-scene-kit';
 import { installRfidPads } from '../site-layout-scene-rfid';
-import { ENGLISH_SIGN_TEXTS } from '../site-layout-signs';
+import { ENGLISH_SIGN_TEXTS } from '../regions/us/site-layout-sign-faces';
 
 type Ctx = Parameters<typeof installRfidPads>[0] & Parameters<typeof installKit>[0];
 

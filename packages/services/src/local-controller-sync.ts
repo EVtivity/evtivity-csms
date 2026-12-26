@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { client, stationAuditLog, writeAudit } from '@evtivity/database';
@@ -16,6 +16,11 @@ import {
   normalizeStationCertificateOrganization,
   stationCertificateOrganizationOf,
 } from '@evtivity/lib/local-controller-cso-name';
+import {
+  isControllerReleaseVersion,
+  type ControllerInstallKind,
+} from '@evtivity/lib/local-controller-update';
+import { ZONE_SCHEMA_VERSION } from '@evtivity/load-rules/load-management-zone';
 import type { CommandResult } from './ocpp-command.js';
 
 /**
@@ -56,7 +61,7 @@ export async function sendMemberList(
     WHERE cs.id = ${localControllerDbId} AND cs.kind = 'local_controller'
   `;
   if (controller == null) return 'rejected';
-  // A standard controller keeps its own admission list (owner decision D3);
+  // A standard controller keeps its own admission list;
   // an unknown state still gets the list.
   if (storedExtension(controller.extension) === 'standard') return 'not_applicable';
   const members = (
@@ -97,8 +102,6 @@ export async function sendMemberList(
 
 const EXTENSION_COMPONENT = 'EVtivityLocalController';
 const EXTENSION_VARIABLE = 'ZoneConfigSchemaVersions';
-/** The zone configuration schema versions this CSMS sends (ZoneConfig, MemberList: 1). */
-const SUPPORTED_EXTENSION_SCHEMA_VERSIONS = ['1'];
 
 /**
  * Whether a controller runs the EVtivity extension (DataTransfer
@@ -110,7 +113,7 @@ export type LocalControllerExtension = 'evtivity' | 'standard';
  * The single decider of the extension state (plan
  * 2026-12-19-lc-standard-members, safety spec), from the controller's own
  * GetVariables reply. evtivity: `EVtivityLocalController.ZoneConfigSchemaVersions`
- * Accepted and listing a supported version. standard: the controller reports
+ * Accepted and listing `ZONE_SCHEMA_VERSION`. standard: the controller reports
  * the component or variable unknown (an OCA controller without the
  * extension). Anything else, no reply included, is unknown (null), which
  * never relaxes a check: the member list is still required.
@@ -136,7 +139,7 @@ export function localControllerExtension(
   }
   if (match.attributeStatus !== 'Accepted' || typeof match.attributeValue !== 'string') return null;
   const versions = match.attributeValue.split(',').map((v) => v.trim());
-  return versions.some((v) => SUPPORTED_EXTENSION_SCHEMA_VERSIONS.includes(v)) ? 'evtivity' : null;
+  return versions.includes(String(ZONE_SCHEMA_VERSION)) ? 'evtivity' : null;
 }
 
 /** Reads a stored `local_controllers.extension` value; anything unexpected is unknown. */
@@ -172,7 +175,15 @@ export function joinSkipsMemberList(freshReport: LocalControllerReport | null): 
   return freshReport?.extension === 'standard';
 }
 
-/** Whether the controller may hold a delegated panel (owner decision D1): the extension only. */
+/**
+ * Whether a newer version may give the controller the extension: not when it says it has none. An
+ * older EVtivity controller is unknown.
+ */
+export function mayUpdateForExtension(extension: LocalControllerExtension | null): boolean {
+  return extension !== 'standard';
+}
+
+/** Whether the controller may hold a delegated panel: the extension only. */
 export function mayDelegateToController(extension: LocalControllerExtension | null): boolean {
   return extension === 'evtivity';
 }
@@ -195,6 +206,11 @@ export const LOCAL_CONTROLLER_VARIABLES = [
     component: STATION_CERTIFICATE_ORGANIZATION_COMPONENT,
     variable: STATION_CERTIFICATE_ORGANIZATION_VARIABLE,
   },
+  // How it is installed; a build from before the packages answers unknown.
+  { component: EXTENSION_COMPONENT, variable: 'InstallKind' },
+  { component: EXTENSION_COMPONENT, variable: 'Platform' },
+  { component: EXTENSION_COMPONENT, variable: 'ReleaseBaseUrl' },
+  { component: EXTENSION_COMPONENT, variable: 'PackageVersion' },
 ] as const;
 
 export interface LocalControllerReport {
@@ -213,6 +229,14 @@ export interface LocalControllerReport {
    * variable cannot hold.
    */
   csoName: string | null;
+  /** 'image' or 'native'; null when the controller does not report it. */
+  installKind: ControllerInstallKind | null;
+  /** `<os>-<arch>`, such as linux-x64. */
+  platform: string | null;
+  /** Where a native controller takes its releases from; https only. */
+  releaseBaseUrl: string | null;
+  /** The version of the installed package; null for a container. */
+  packageVersion: string | null;
 }
 
 function portValue(value: string | undefined): number | null {
@@ -245,6 +269,10 @@ export function parseLocalControllerReport(
   const reported = value('LocalController', 'Functions');
   const functions =
     reported == null || reported.trim() === '' ? ASSUMED_LOCAL_CONTROLLER_FUNCTIONS : reported;
+  const kind = value(EXTENSION_COMPONENT, 'InstallKind');
+  const platform = value(EXTENSION_COMPONENT, 'Platform');
+  const base = value(EXTENSION_COMPONENT, 'ReleaseBaseUrl');
+  const packageVersion = value(EXTENSION_COMPONENT, 'PackageVersion');
   return {
     lcUrl: url != null && url.length <= 512 ? url : null,
     lcPort: portValue(value('LocalController', 'OcppLcPort')),
@@ -256,6 +284,12 @@ export function parseLocalControllerReport(
     csoName: reportedCsoName(
       value(STATION_CERTIFICATE_ORGANIZATION_COMPONENT, STATION_CERTIFICATE_ORGANIZATION_VARIABLE),
     ),
+    installKind: kind === 'image' || kind === 'native' ? kind : null,
+    platform: platform != null && /^[a-z0-9-]{1,32}$/.test(platform) ? platform : null,
+    releaseBaseUrl:
+      base != null && base.length <= 512 && URL.parse(base)?.protocol === 'https:' ? base : null,
+    packageVersion:
+      packageVersion != null && isControllerReleaseVersion(packageVersion) ? packageVersion : null,
   };
 }
 
@@ -296,6 +330,8 @@ export async function refreshLocalControllerReport(
         functions = ${report.functions},
         other_certificate_enabled = ${report.otherCertificateEnabled},
         extension = ${report.extension}, cso_name = ${report.csoName},
+        install_kind = ${report.installKind}, platform = ${report.platform},
+        release_base_url = ${report.releaseBaseUrl}, package_version = ${report.packageVersion},
         reported_at = now(), updated_at = now()
     FROM (
       SELECT station_id, extension FROM local_controllers

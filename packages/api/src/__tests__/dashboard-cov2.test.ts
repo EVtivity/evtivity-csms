@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
@@ -235,7 +235,7 @@ describe('dashboard routes - site scoping and date ranges', () => {
       ['/dashboard/peak-usage', []],
       ['/dashboard/revenue-history', []],
       ['/dashboard/payment-breakdown', []],
-      ['/dashboard/uptime', { uptimePercent: 100, totalPorts: 0, stationsBelowThreshold: 0 }],
+      ['/dashboard/uptime', { uptimePercent: null, totalPorts: 0, stationsBelowThreshold: 0 }],
       [
         '/dashboard/ocpp-health',
         {

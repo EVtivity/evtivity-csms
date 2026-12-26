@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -15,6 +15,9 @@ vi.mock('@/lib/auth', async () => {
   const mocked = { useHasPermission: () => permission.granted };
   return { ...mocked, useAuth: mockUseAuth(mocked) };
 });
+vi.mock('@/hooks/use-company-currency', () => ({
+  useCompanyCurrency: () => ({ currency: 'USD' }),
+}));
 vi.mock('@/lib/timezone', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/timezone')>();
   return { ...actual, useUserTimezone: () => 'UTC' };
@@ -91,6 +94,33 @@ describe('AuditEntryDialog', () => {
     expect(screen.getByTestId('audit-field-city')).toBeTruthy();
     expect(screen.getByTestId('audit-field-secret').textContent).toContain('audit.redacted');
     expect(screen.getByText('audit.hideUnchanged')).toBeTruthy();
+  });
+
+  it('shows a stored point in time as a date and time, and a plain date as it is', () => {
+    renderDialog(
+      entry({
+        before: { expiresAt: '2026-12-25T15:15:00.000Z', day: '2026-12-25' },
+        after: { expiresAt: '2026-12-25T16:15:00.000Z', day: '2026-12-26' },
+      }),
+    );
+    const row = screen.getByTestId('audit-field-expiresAt').textContent;
+    expect(row).toContain('Dec 25, 2026, 3:15:00');
+    expect(row).toContain('Dec 25, 2026, 4:15:00');
+    expect(row).not.toContain('T15:15');
+    expect(screen.getByTestId('audit-field-day').textContent).toContain('2026-12-26');
+  });
+
+  it('shows an amount in cents as money, in the currency of the entry', () => {
+    renderDialog(
+      entry({
+        before: { prepaidBalanceCents: 500, currency: 'EUR' },
+        after: { prepaidBalanceCents: 1500, currency: 'EUR', requestId: 'r-1' },
+      }),
+    );
+    const row = screen.getByTestId('audit-field-prepaidBalanceCents').textContent;
+    expect(row).toContain('€5.00');
+    expect(row).toContain('€15.00');
+    expect(screen.queryByTestId('audit-field-requestId')).toBeNull();
   });
 
   it('shows a created row with After only', () => {

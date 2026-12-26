@@ -1,11 +1,13 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it } from 'vitest';
 import {
+  exportLimits,
   FLEET_SESSION_EXPORT_MAX_DAYS,
   fleetSessionExportRange,
   fleetSessionsCsv,
+  limitExportRows,
   type FleetSessionExportRow,
 } from '../lib/fleet-session-export.js';
 
@@ -40,7 +42,9 @@ function lines(csv: string): string[] {
 
 describe('fleetSessionsCsv', () => {
   it('writes the session fields and leaves the cost and the card value out by default', () => {
-    const [header, row] = lines(fleetSessionsCsv([ROW], { cost: false, operator: false }));
+    const [header, row] = lines(
+      fleetSessionsCsv([ROW], { cost: false, cardLabel: true, operator: false }),
+    );
     expect(header).toBe(
       'sessionId,startedAt,endedAt,status,site,station,unit,evse,connector,connectorType,driver,cardLabel,energyKwh',
     );
@@ -52,15 +56,33 @@ describe('fleetSessionsCsv', () => {
   });
 
   it('adds the final cost with payments:read and the card value for operators', () => {
-    const [header, row] = lines(fleetSessionsCsv([ROW], { cost: true, operator: true }));
+    const [header, row] = lines(
+      fleetSessionsCsv([ROW], { cost: true, cardLabel: true, operator: true }),
+    );
     expect(header?.endsWith('energyKwh,cost,currency,rfidCard,transactionId')).toBe(true);
     expect(row?.endsWith('12.34,EUR,AB12CD,TX-9')).toBe(true);
+  });
+
+  it('leaves the card label out for a reader without it', () => {
+    const [header, row] = lines(
+      fleetSessionsCsv([ROW], { cost: false, cardLabel: false, operator: false }),
+    );
+    expect(header).not.toContain('cardLabel');
+    expect(row).not.toContain('HYPERLINK');
+  });
+
+  it('names the limits that cut an export', () => {
+    expect(limitExportRows([1, 2, 3], 3)).toEqual({ rows: [1, 2, 3], cut: false });
+    expect(limitExportRows([1, 2, 3, 4], 3)).toEqual({ rows: [1, 2, 3], cut: true });
+    expect(exportLimits({ days: false, rows: false })).toBeNull();
+    expect(exportLimits({ days: true, rows: true })).toBe('days,rows');
   });
 
   it('shows an erased driver as Erased driver and never a name', () => {
     const [, row] = lines(
       fleetSessionsCsv([{ ...ROW, driverName: 'Ana Lopez', driverErased: true }], {
         cost: false,
+        cardLabel: true,
         operator: false,
       }),
     );
@@ -80,6 +102,7 @@ describe('fleetSessionsCsv', () => {
     const [, row] = lines(
       fleetSessionsCsv([{ ...ROW, driverName: 'Ana Lopez', driverErased: true }], {
         cost: false,
+        cardLabel: true,
         operator: false,
         language,
       }),
@@ -89,7 +112,9 @@ describe('fleetSessionsCsv', () => {
   });
 
   it('neutralizes a formula in a text cell', () => {
-    const [, row] = lines(fleetSessionsCsv([ROW], { cost: false, operator: false }));
+    const [, row] = lines(
+      fleetSessionsCsv([ROW], { cost: false, cardLabel: true, operator: false }),
+    );
     expect(row).not.toMatch(/,=HYPERLINK/);
     expect(row).toContain("'=HYPERLINK");
   });
@@ -115,6 +140,11 @@ describe('fleetSessionExportRange', () => {
 
   it('keeps a range within the cap', () => {
     const from = new Date('2026-11-01T00:00:00Z');
-    expect(fleetSessionExportRange({ from, to: now }, now)).toEqual({ from, to: now });
+    expect(fleetSessionExportRange({ from, to: now }, now)).toEqual({
+      from,
+      to: now,
+      defaultFrom: false,
+      undated: false,
+    });
   });
 });

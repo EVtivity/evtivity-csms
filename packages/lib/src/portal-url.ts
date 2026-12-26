@@ -1,5 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
+
+import { trimTrailingSlashes } from './trailing-slashes.js';
 
 /** The settings key of the Company Portal URL (Settings > Company). */
 export const COMPANY_PORTAL_URL_KEY = 'company.portalUrl';
@@ -8,7 +10,7 @@ export const COMPANY_PORTAL_URL_KEY = 'company.portalUrl';
 export const PORTAL_URL_MAX_LENGTH = 2048;
 
 export interface PortalUrlRules {
-  /** Production: only https, or http on a loopback host (owner decision 2026-12-17). */
+  /** Production: only https, or http on a loopback host. */
   httpsOnly?: boolean;
 }
 
@@ -29,7 +31,7 @@ export function normalizePortalUrl(value: unknown, rules: PortalUrlRules = {}): 
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
   if (url.hostname === '' || url.username !== '' || url.password !== '') return null;
   if (url.search !== '' || url.hash !== '' || raw.includes('?') || raw.includes('#')) return null;
-  const normalized = `${url.origin}${url.pathname.replace(/\/+$/, '')}`;
+  const normalized = `${url.origin}${trimTrailingSlashes(url.pathname)}`;
   return portalUrlAllowed(normalized, rules) ? normalized : null;
 }
 

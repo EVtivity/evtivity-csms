@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
@@ -168,8 +168,8 @@ describe('certificateExpirationCheckHandler', () => {
         actor: 'system',
         actorLabel: 'certificate-expiration-check',
         before: { status: 'active' },
-        after: {
-          status: 'expired',
+        after: { status: 'expired' },
+        facts: {
           table: 'station_certificates',
           certificateType: 'V2GCertificate',
           serialNumber: 'AB01',
@@ -183,7 +183,7 @@ describe('certificateExpirationCheckHandler', () => {
     expect(mockWriteAudit.mock.calls[1]?.[1]).toMatchObject({
       entityId: '3',
       action: 'expired',
-      after: { table: 'pki_ca_certificates', certificateType: 'CSMSRootCertificate' },
+      facts: { table: 'pki_ca_certificates', certificateType: 'CSMSRootCertificate' },
     });
     expect(mockWriteAudit.mock.calls[1]?.[1]).not.toHaveProperty('after.stationId');
   });

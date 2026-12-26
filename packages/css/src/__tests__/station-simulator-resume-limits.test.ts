@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
@@ -920,6 +920,59 @@ describe('transaction limits in the meter loop (2.1)', () => {
     (priv(h, 'evseTotalCost') as Map<number, number>).set(1, 1.5);
     await vi.advanceTimersByTimeAsync(10_000);
     expect(txEvents(h, 'CostLimitReached')).toHaveLength(1);
+  });
+
+  describe('a new limit in the answer to a TransactionEvent (E16)', () => {
+    const states = (h: Harness): unknown[] =>
+      txEvents(h, 'ChargingStateChanged').map(
+        (e) => (e['transactionInfo'] as Record<string, unknown>)['chargingState'],
+      );
+    const answer = (h: Harness, txId: string, response: Record<string, unknown>): Promise<void> =>
+      call(h, 'processTransactionEventResponse', 1, txId, response) as Promise<void>;
+
+    async function heldAtLimit(): Promise<{ h: Harness; txId: string }> {
+      const { h, txId } = await chargingHarness();
+      await answer(h, txId, { transactionLimit: { maxCost: 1 } });
+      await answer(h, txId, { totalCost: 1 });
+      expect(txEvents(h, 'CostLimitReached')).toHaveLength(1);
+      h.sendCall.mockClear();
+      return { h, txId };
+    }
+
+    it('charges again once the limit is above its cost, and meters again', async () => {
+      const { h, txId } = await heldAtLimit();
+      await answer(h, txId, { totalCost: 1, transactionLimit: { maxCost: 6 } });
+      expect(txEvents(h, 'LimitSet')).toHaveLength(1);
+      expect(states(h)).toEqual(['Charging']);
+      expect(txEvents(h, 'CostLimitReached')).toHaveLength(0);
+      expect((priv(h, 'meterTimers') as Map<number, unknown>).has(1)).toBe(true);
+    });
+
+    it('stays suspended, and reports the limit once only, while the new one is reached too', async () => {
+      const { h, txId } = await heldAtLimit();
+      await answer(h, txId, { totalCost: 1.2, transactionLimit: { maxCost: 1.1 } });
+      expect(states(h)).toEqual([]);
+      expect(txEvents(h, 'CostLimitReached')).toHaveLength(0);
+      await answer(h, txId, { totalCost: 1.2 });
+      expect(txEvents(h, 'CostLimitReached')).toHaveLength(0);
+    });
+
+    it('uses the new limit of an answer for the cost of the same answer', async () => {
+      const { h, txId } = await chargingHarness();
+      await answer(h, txId, { transactionLimit: { maxCost: 1 } });
+      await answer(h, txId, { totalCost: 1.5, transactionLimit: { maxCost: 6 } });
+      expect(txEvents(h, 'CostLimitReached')).toHaveLength(0);
+    });
+
+    it('delivers no energy while it is held, also when the CSMS asks for a reading', async () => {
+      const { h } = await heldAtLimit();
+      const gen = (priv(h, 'meterGens') as Map<number, { energyWh: number }>).get(1);
+      const before = gen?.energyWh;
+      await h.invoke('TriggerMessage', { requestedMessage: 'TransactionEvent', evse: { id: 1 } });
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(txEvents(h, 'Trigger')).toHaveLength(1);
+      expect(gen?.energyWh).toBe(before);
+    });
   });
 
   it('energy delivered after a rejected idToken suspends the EVSE at the allowance', async () => {

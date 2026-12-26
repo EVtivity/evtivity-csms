@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -80,6 +80,32 @@ vi.mock('../services/location-render.js', () => ({
   loadSiteLocation: mocks.loadSiteLocation,
   withTariffIds: (input: unknown) => input,
 }));
+vi.mock('../services/partner-objects.js', () => ({
+  publishedLocationSite: vi.fn(async () => null),
+  rememberPartnerObject: vi.fn(async () => undefined),
+  partnerHasObject: vi.fn(async () => undefined),
+  partnerMissesObject: vi.fn(async () => undefined),
+  startPartnerObjectRemoval: vi.fn(async (_object: unknown, site: unknown) => ({
+    deletedSite: site ?? null,
+  })),
+  forgetPartnerObject: vi.fn(async () => undefined),
+  heldTariffs: vi.fn(async () => []),
+  claimDueObjects: vi.fn(async () => []),
+}));
+vi.mock('../services/refused-tokens.js', () => ({
+  BLOCKED_TOKENS_REFUSED: 'PARTNER_REFUSED_BLOCKED_TOKENS',
+  claimDueRefusals: vi.fn(async () => []),
+  dropUnknownRefusals: vi.fn(async () => undefined),
+  recordTokenOutcomes: vi.fn(async () => undefined),
+  refusedTokenIds: vi.fn(async () => []),
+}));
+vi.mock('../services/missed-tokens.js', () => ({
+  claimDueTokens: vi.fn(async () => []),
+  partnerHasTokens: vi.fn(async () => undefined),
+  partnerMissesTokens: vi.fn(async () => undefined),
+  partnersWaitingForTokens: vi.fn(async () => []),
+}));
+vi.mock('../services/missing-roles.js', () => ({ noteMissingRoles: vi.fn(async () => undefined) }));
 vi.mock('../services/connector-tariffs.js', () => ({
   connectorTariffIds: mocks.connectorTariffIds,
 }));
@@ -101,7 +127,13 @@ const pubsub = {
   publish: vi.fn(),
 };
 
-const PARTNER = { countryCode: 'NL', partyId: 'MSP', version: '2.3.0' };
+const PARTNER = {
+  countryCode: 'NL',
+  partyId: 'MSP',
+  version: '2.3.0',
+  status: 'connected',
+  approvedRoles: ['CPO', 'EMSP'],
+};
 const URL = 'https://partner.example/ocpi/2.3.0/tariffs';
 
 beforeEach(async () => {
@@ -154,7 +186,10 @@ describe('tariff push', () => {
     ]);
     mocks.renderTariffMapping.mockResolvedValue({ id: 'T-1', elements: [] });
     selectResults = [
-      [{ id: 'opr_1' }, { id: 'opr_2' }], // connected partners
+      [
+        { id: 'opr_1', ...PARTNER },
+        { id: 'opr_2', ...PARTNER },
+      ], // connected partners
       [{ url: URL }],
       [PARTNER],
       [{ url: URL }],

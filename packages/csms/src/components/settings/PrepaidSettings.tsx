@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useMemo, useState } from 'react';
@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { SaveButton } from '@/components/save-button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
+import { DecimalInput } from '@/components/ui/decimal-input';
 import { useLoadedValues } from '@/hooks/use-loaded-values';
 import { api } from '@/lib/api';
 import { useCompanyCurrency } from '@/hooks/use-company-currency';
@@ -114,17 +114,12 @@ export function PrepaidSettings({ settings, readOnly = false }: Props): React.JS
             error={error != null ? error : undefined}
             className="sm:max-w-sm"
           >
-            <Input
+            <DecimalInput
               id="prepaid-low-credit-threshold"
-              type="number"
-              min={0}
-              max={MAX_THRESHOLD_CENTS / 100}
-              step="0.01"
+              decimalScale={2}
               value={threshold}
               disabled={readOnly}
-              onChange={(e) => {
-                setThreshold(e.target.value);
-              }}
+              onChange={setThreshold}
             />
           </FormField>
 

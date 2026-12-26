@@ -25,3 +25,7 @@
     root.setAttribute('data-theme', theme);
   }
 })();
+
+// The security header allows no code from text. Zod would try it once on every page and fall
+// back, which the browser reports as an attack: tell it before the bundle runs.
+globalThis.__zod_globalConfig = { jitless: true };

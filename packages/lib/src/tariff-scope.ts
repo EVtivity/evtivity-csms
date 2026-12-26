@@ -1,9 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Where a tariff applies: its charging type (AC, DC or both) and its site
-// availability (every site, or selected sites). Owner decisions 2026-11-13
-// (GitHub discussion 64): a tariff is AC, DC or Both (Both, the default,
+// availability (every site, or selected sites). A tariff is AC, DC or Both (Both, the default,
 // keeps the behavior of tariffs written before), and a tariff of a driver or
 // fleet pricing group may apply at selected sites only. Pure, browser-safe.
 
@@ -58,7 +57,7 @@ export function isUnscopedTariff(scope: TariffScope): boolean {
 /**
  * Whether the tariff applies in the context. A Both tariff applies to every
  * kind; an AC or DC tariff only when the kind is known and equal (an unknown
- * kind gets the Both tariffs only, owner decision D-E). An All Sites tariff
+ * kind gets the Both tariffs only). An All Sites tariff
  * applies everywhere; a Selected Sites tariff only at a known site it lists.
  */
 export function tariffAppliesTo(scope: TariffScope, ctx: TariffContext | undefined): boolean {
@@ -71,7 +70,7 @@ export function tariffAppliesTo(scope: TariffScope, ctx: TariffContext | undefin
 }
 
 /**
- * How specific a tariff is (owner decision D-A): one point for an AC or DC
+ * How specific a tariff is: one point for an AC or DC
  * type, one for Selected Sites. At one priority a more specific match is
  * tried first.
  */
@@ -80,7 +79,7 @@ export function tariffSpecificity(scope: TariffScope): number {
 }
 
 /**
- * True when `a` wins over `b` (owner decision D-A): at least as specific on
+ * True when `a` wins over `b`: at least as specific on
  * both axes (type and site mode) and more specific on one.
  */
 export function tariffScopeDominates(a: TariffScope, b: TariffScope): boolean {
@@ -108,7 +107,7 @@ export function tariffScopesOverlap(a: TariffScope, b: TariffScope): boolean {
 
 /**
  * True when two tariffs of one priority with overlapping restrictions would
- * be ambiguous (owner decision D-A): their scopes overlap and neither wins.
+ * be ambiguous: their scopes overlap and neither wins.
  * Examples: AC with AC at All Sites, Selected {A, B} with Selected {B, C},
  * AC at All Sites with Both at Selected Sites. AC never overlaps DC.
  */
@@ -132,8 +131,8 @@ export function chargingKindsOf(kinds: readonly (ChargingKind | 'mixed' | null)[
 }
 
 /**
- * OCPI publishing of a group whose tariffs differ by charging type (owner
- * decision D-C): one tariff per kind under `<mapped id>-AC` and
+ * OCPI publishing of a group whose tariffs differ by charging type:
+ * one tariff per kind under `<mapped id>-AC` and
  * `<mapped id>-DC`. OCPI Tariff `id` is string(36), so the mapped id of such
  * a group holds at most 33 characters.
  */

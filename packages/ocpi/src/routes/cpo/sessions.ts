@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance } from 'fastify';
@@ -8,7 +8,8 @@ import { listPartnerCpoSessions } from '../../services/cpo-sessions.js';
 import { ocpiSuccess, ocpiError, OcpiStatusCode } from '../../lib/ocpi-response.js';
 import { parsePaginationParams, setPaginationHeaders } from '../../lib/ocpi-pagination.js';
 import { ocpiAuthenticate } from '../../middleware/ocpi-auth.js';
-import type { OcpiVersion } from '../../types/ocpi.js';
+import { cdrInVersion } from '../../lib/cdr-version.js';
+import type { OcpiCdr, OcpiVersion } from '../../types/ocpi.js';
 
 function registerCpoSessionRoutes(app: FastifyInstance, version: OcpiVersion): void {
   // GET /ocpi/{version}/cpo/sessions - our sessions as CPO for this partner:
@@ -87,7 +88,7 @@ function registerCpoCdrRoutes(app: FastifyInstance, version: OcpiVersion): void 
       const total = countRows[0]?.count ?? 0;
       setPaginationHeaders(reply, request, total, limit, offset);
 
-      const cdrs = rows.map((row) => row.cdrData);
+      const cdrs = rows.map((row) => cdrInVersion(row.cdrData as OcpiCdr, version));
       return ocpiSuccess(cdrs);
     },
   );

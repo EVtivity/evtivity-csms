@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { TFunction } from 'i18next';
@@ -56,6 +56,7 @@ export const AUDIT_ACTORS = ['operator', 'driver', 'api_key', 'system', 'ocpp'] 
 // audit-labels.test.ts fails when an enum value is missing here or has no en label.
 export const AUDIT_ACTIONS = [
   'account_locked',
+  'account_unlocked',
   'action_confirmed',
   'action_rejected',
   'activated',
@@ -78,6 +79,7 @@ export const AUDIT_ACTIONS = [
   'autocharge_unblocked',
   'availability_changed',
   'billing_address_updated',
+  'billing_checked',
   'billing_reassigned',
   'billing_updated',
   'ca_certificate_added',
@@ -89,8 +91,10 @@ export const AUDIT_ACTIONS = [
   'cdr_credited',
   'cdr_push_retried',
   'cdr_reissued',
+  'cdr_settled_outside',
   'certificate_deleted',
   'certificate_installed',
+  'certificate_refused',
   'command_dispatched',
   'completed',
   'configuration_pushed',
@@ -225,6 +229,8 @@ export const AUDIT_ACTIONS = [
   'schedule_deleted',
   'schedule_updated',
   'session_failed',
+  'session_renewal_repeated',
+  'session_token_reused',
   'sessions_linked',
   'sessions_stopped',
   'sessions_unlinked',

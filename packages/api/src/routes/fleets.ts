@@ -1,9 +1,12 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { EXPORT_LIMITED_HEADER } from '@evtivity/lib/session-export';
 import { z } from 'zod';
-import { sessionChargingPointShape } from '../lib/session-charging-point.js';
+import { sessionCostField } from '../lib/session-cost-detail.js';
+import { sessionPricesField } from '../lib/session-prices.js';
+import { sessionChargingPointShape, sessionListStateShape } from '../lib/session-charging-point.js';
 import * as fleetService from '../services/fleet.service.js';
 import {
   db,
@@ -28,6 +31,7 @@ import { ID_PARAMS } from '../lib/id-validation.js';
 import { logTimeRangeQuery, parseLogTimeRange } from '../lib/date-range.js';
 import {
   FLEET_SESSION_EXPORT_MAX_DAYS,
+  SESSION_EXPORT_MAX_ROWS,
   fleetSessionExportRange,
   fleetSessionsCsv,
 } from '../lib/fleet-session-export.js';
@@ -291,8 +295,11 @@ const fleetStationItem = z
       .string()
       .max(50)
       .describe(
-        'Station status: a disable, firmware, or station-reported state first, else the connector summary (charging, reserved, faulted, available, unavailable, unknown)',
+        'Station status: a disable, firmware, or station-reported state first, else the connector summary (charging, ev_connected, reserved, faulted, available, unavailable, unknown)',
       ),
+    onboardingStatus: z
+      .enum(['pending', 'accepted', 'blocked'])
+      .describe('Onboarding status: a blocked or pending station cannot charge'),
     statusReason: z
       .string()
       .nullable()
@@ -349,7 +356,13 @@ const fleetSessionItem = z
     stationId: z.string().describe('Station identifier where the session occurred'),
     stationName: z.string().max(255).nullable().describe('Station OCPP id (display label)'),
     siteName: z.string().max(255).nullable().describe('Site name where the station is located'),
+    siteTimezone: z
+      .string()
+      .nullable()
+      .optional()
+      .describe('IANA time zone of the site; the times of this row are shown in it'),
     ...sessionChargingPointShape,
+    co2AvoidedKg: sessionListStateShape.co2AvoidedKg,
     transactionId: z
       .string()
       .nullable()
@@ -368,6 +381,27 @@ const fleetSessionItem = z
       .date()
       .nullable()
       .describe('Timestamp when the connector went idle during the session'),
+    stoppedReason: z
+      .string()
+      .nullable()
+      .optional()
+      .describe('Why the session was stopped, null while it was not (fleet users only)'),
+    driverId: z
+      .string()
+      .nullable()
+      .optional()
+      .describe('Driver identifier (left out for a fleet user)'),
+    driverName: z
+      .string()
+      .nullable()
+      .optional()
+      .describe('Name of the driver, null for a fleet RFID card without one'),
+    driverErased: z.boolean().optional().describe('The driver was erased and has no name'),
+    cardLabel: z
+      .string()
+      .nullable()
+      .optional()
+      .describe('Label of the fleet RFID card the session used (fleet users only)'),
     energyDeliveredWh: z.number().min(0).describe('Total energy delivered in watt-hours'),
     currentCostCents: z
       .number()
@@ -396,6 +430,28 @@ const fleetSessionItem = z
   })
   .loose();
 
+/** The page of sessions; a fleet user also gets the sums over every row of the filters. */
+const fleetSessionsResponse = zodSchema(
+  z
+    .object({
+      data: z.array(fleetSessionItem),
+      total: z.number(),
+      sums: z
+        .object({
+          energyWh: z.number().describe('Energy of every session the filters match, in Wh'),
+          costCents: z
+            .number()
+            .int()
+            .optional()
+            .describe('Their cost in the company currency (only with payments:read)'),
+          currency: z.string().length(3).optional().describe('Company currency of the cost'),
+        })
+        .optional()
+        .describe('Totals over every page (fleet users only)'),
+    })
+    .loose(),
+);
+
 const fleetMetricsItem = z
   .object({
     totalSessions: z
@@ -413,11 +469,18 @@ const fleetMetricsItem = z
       .int()
       .min(0)
       .describe('Number of sessions that ended in a fault state'),
+    endedSessions: z
+      .number()
+      .int()
+      .min(0)
+      .describe(
+        'Number of sessions that ended, the base of the success rate; the others still run',
+      ),
     sessionSuccessPercent: z
       .number()
       .min(0)
       .max(100)
-      .describe('Percentage of sessions that completed successfully (0-100)'),
+      .describe('Completed sessions in percent of the ended ones (0-100), 100 while none ended'),
     totalEnergyWh: z.number().min(0).describe('Total energy delivered in watt-hours'),
     avgSessionDurationMinutes: z.number().min(0).describe('Average session duration in minutes'),
     activeDrivers: z
@@ -471,6 +534,11 @@ const fleetSessionDetailItem = z
     endedAt: z.coerce.date().nullable().describe('Timestamp when the session ended'),
     energyDeliveredWh: z.number().min(0).describe('Total energy delivered in watt-hours'),
     siteName: z.string().max(255).nullable().describe('Site the session happened at'),
+    siteTimezone: z
+      .string()
+      .nullable()
+      .optional()
+      .describe('IANA time zone of the site; the times of this row are shown in it'),
     stationName: z.string().max(255).nullable().describe('Station OCPP id (display label)'),
     ...sessionChargingPointShape,
     driverName: z
@@ -502,6 +570,16 @@ const fleetSessionDetailItem = z
       .length(3)
       .optional()
       .describe('ISO 4217 currency of the cost (only with payments:read)'),
+    stoppedReason: z
+      .string()
+      .nullable()
+      .optional()
+      .describe('Why the session was stopped, null while it was not'),
+    cost: sessionCostField
+      .omit({ tariffs: true })
+      .optional()
+      .describe('The parts and the tax of the cost (only with payments:read)'),
+    prices: sessionPricesField.optional().describe('Its unit prices (only with payments:read)'),
   })
   .loose();
 
@@ -1836,13 +1914,13 @@ export function fleetRoutes(app: FastifyInstance): void {
         tags: ['Fleets'],
         summary: 'List charging sessions for a fleet',
         description:
-          "The charging sessions of the fleet's drivers and of the fleet's RFID cards, filtered by start time (from, to), member (driverId) and fleet RFID card (tokenId). A user restricted to some sites sees only the sessions at those sites. A fleet user reaches only its assigned fleets (else 404 FLEET_NOT_FOUND) and sees the sessions billed to the fleet on account and not passed on to a member, at every site.",
+          "The charging sessions of the fleet's drivers since they joined, of the fleet's RFID cards, and those billed to the fleet, filtered by start time (from, to), member (driverId) and fleet RFID card (tokenId). A user restricted to some sites sees only the sessions at those sites. A fleet user reaches only its assigned fleets (else 404 FLEET_NOT_FOUND) and sees the sessions billed to the fleet on account and not passed on to a member, at every site.",
         operationId: 'listFleetSessions',
         security: [{ bearerAuth: [] }],
         params: zodSchema(fleetParams),
         querystring: zodSchema(fleetSessionsQuery),
         response: {
-          200: paginatedResponse(fleetSessionItem),
+          200: fleetSessionsResponse,
           400: errorWith('Invalid filter', [ERROR_CODES.VALIDATION_ERROR]),
           404: errorWith('Fleet not found', [ERROR_CODES.FLEET_NOT_FOUND]),
         },
@@ -1888,7 +1966,7 @@ export function fleetRoutes(app: FastifyInstance): void {
       schema: {
         tags: ['Fleets'],
         summary: 'Export the charging sessions of a fleet as CSV',
-        description: `The fleet session list with its filters (from, to, driverId, tokenId), newest first, at most ${String(fleetService.FLEET_SESSION_EXPORT_MAX_ROWS)} rows. The start time range covers at most ${String(FLEET_SESSION_EXPORT_MAX_DAYS)} days: to defaults to now and from to ${String(FLEET_SESSION_EXPORT_MAX_DAYS)} days before it; a longer range answers 400 VALIDATION_ERROR. Columns: sessionId, startedAt, endedAt, status, site, station, unit, evse, connector, connectorType, driver (name; an erased member reads Erased driver in the exporting user's language), cardLabel (the label of a fleet RFID card), energyKwh; cost and currency only with payments:read; rfidCard and transactionId for operators only, never for a fleet user. Every text cell is formula safe. 10 exports a minute per user. A fleet user reaches only its assigned fleets (else 404 FLEET_NOT_FOUND).`,
+        description: `The fleet session list with its filters (from, to, driverId, tokenId), newest first, at most ${String(SESSION_EXPORT_MAX_ROWS)} rows. The start time range covers at most ${String(FLEET_SESSION_EXPORT_MAX_DAYS)} days: to defaults to now and from to ${String(FLEET_SESSION_EXPORT_MAX_DAYS)} days before it; a longer range answers 400 VALIDATION_ERROR. Without a range, sessions without a start time are included. The response header ${EXPORT_LIMITED_HEADER} says when a limit cut the file: days, rows or both, separated by a comma. Columns: sessionId, startedAt, endedAt, status, site, station, unit, evse, connector, connectorType, driver (name; an erased member reads Erased driver in the exporting user's language), energyKwh; cost and currency only with payments:read; cardLabel (the label of a fleet RFID card) for fleet users and for operators with tokens:read; rfidCard and transactionId for operators with tokens:read only, never for a fleet user. Every text cell is formula safe. 10 exports a minute per user. A fleet user reaches only its assigned fleets (else 404 FLEET_NOT_FOUND).`,
         operationId: 'exportFleetSessions',
         security: [{ bearerAuth: [] }],
         params: zodSchema(fleetParams),
@@ -1906,15 +1984,20 @@ export function fleetRoutes(app: FastifyInstance): void {
         z.ZodObject<typeof fleetSessionFilterQuery>
       >;
       const reader = await fleetReaderOf(request);
-      const rows = await fleetService.listFleetSessionsForExport(id, reader, {
-        ...fleetSessionExportRange(parseLogTimeRange(range)),
-        driverId,
-        tokenId,
-      });
+      const { rows, limited } = await fleetService.listFleetSessionsForExport(
+        id,
+        reader,
+        fleetSessionExportRange(parseLogTimeRange(range)),
+        { driverId, tokenId },
+      );
+      if (limited != null) reply.header(EXPORT_LIMITED_HEADER, limited);
+      const operator =
+        reader.kind === 'sites' && (await requestHasPermission(request, 'tokens:read'));
       const { userId } = request.user as { userId: string };
       const csv = fleetSessionsCsv(rows, {
         cost: await requestHasPermission(request, 'payments:read'),
-        operator: reader.kind === 'sites',
+        cardLabel: reader.kind === 'fleets' || operator,
+        operator,
         language: await userLanguage(userId, request.log),
       });
       await reply

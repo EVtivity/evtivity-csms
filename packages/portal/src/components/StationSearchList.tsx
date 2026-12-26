@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { PageHeader } from '@/components/PageHeader';
@@ -12,7 +12,12 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { api } from '@/lib/api';
-import { formatConnectorCurrentAmps, formatConnectorPowerKw } from '@/lib/utils';
+import { useAuth } from '@/lib/auth';
+import {
+  formatConnectorCurrentAmps,
+  formatConnectorPowerKw,
+  formatStationDistance,
+} from '@/lib/utils';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-state';
 import { chargerRowKey } from '@/lib/station-units';
 import { activatableProps, ACTIVATABLE_FOCUS_CLASS } from '@/lib/activatable';
@@ -215,6 +220,8 @@ export function StationSearchList({
   searchPlaceholder,
 }: StationSearchListProps): React.JSX.Element {
   const { t } = useTranslation();
+  // Kilometers without a signed-in driver, who has no unit setting.
+  const distanceUnit = useAuth((state) => state.driver?.distanceUnit ?? 'km');
   const [pickedTab, setTab] = useState<SearchTab>('local');
   const [query, setQuery] = useState('');
   // Debounced copy of `query` so the input feels responsive locally but we
@@ -411,7 +418,8 @@ export function StationSearchList({
                     </div>
                     <div className="flex items-center gap-2">
                       <span className="text-xs text-muted-foreground">
-                        {String(station.distanceKm)} {t('chargerSearch.km')}
+                        {formatStationDistance(station.distanceKm, distanceUnit)}{' '}
+                        {t(distanceUnit === 'km' ? 'chargerSearch.km' : 'chargerSearch.mi')}
                       </span>
                       <StatusDot
                         tone={station.isOnline ? 'success' : 'muted'}
@@ -532,10 +540,16 @@ export function StationSearchList({
             </Card>
           ))}
 
+        {tab === 'roaming' && debouncedQuery.length < 2 && (
+          <EmptyState>{t('chargerSearch.roamingHint')}</EmptyState>
+        )}
+
         {tab === 'roaming' &&
+          debouncedQuery.length >= 2 &&
           roamingResults != null &&
-          roamingResults.length === 0 &&
-          query.length >= 2 && <EmptyState>{t('chargerSearch.noRoamingResults')}</EmptyState>}
+          roamingResults.length === 0 && (
+            <EmptyState>{t('chargerSearch.noRoamingResults')}</EmptyState>
+          )}
       </div>
     </div>
   );

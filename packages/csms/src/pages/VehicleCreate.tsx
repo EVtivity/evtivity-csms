@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useMemo, useState } from 'react';
@@ -11,8 +11,9 @@ import { CreateButton } from '@/components/create-button';
 import { Input } from '@/components/ui/input';
 import { Combobox } from '@/components/ui/combobox';
 import { Card, CardContent } from '@/components/ui/card';
-import { api, getApiErrorFieldDetails } from '@/lib/api';
-import { normalizeEvccid } from '@evtivity/lib/vehicle-id';
+import { useFormErrors } from '@/hooks/use-form-errors';
+import { api } from '@/lib/api';
+import { isTypedEvccid } from '@evtivity/lib/vehicle-id';
 import {
   VehicleAppearanceFields,
   type VehicleAppearance,
@@ -129,7 +130,7 @@ export function VehicleCreate(): React.JSX.Element {
     if (vin.trim() !== '' && !/^[A-HJ-NPR-Z0-9]{17}$/i.test(vin.trim())) {
       errors.vin = t('vehicles.vinFormat');
     }
-    if (evccid.trim() !== '' && normalizeEvccid(evccid) == null) {
+    if (evccid.trim() !== '' && !isTypedEvccid(evccid)) {
       errors.evccid = t('vehicles.evccidFormat');
     }
     Object.assign(errors, vehicleBatteryErrors(battery, t));
@@ -137,12 +138,24 @@ export function VehicleCreate(): React.JSX.Element {
     return errors;
   }
 
-  const errors = { ...getValidationErrors(), ...getApiErrorFieldDetails(createMutation.error) };
+  const clientErrors = getValidationErrors();
+  const { errors, saveError } = useFormErrors(createMutation, clientErrors, {
+    make,
+    model,
+    year,
+    vin,
+    licensePlate,
+    evccid,
+    ...appearance,
+    ...battery,
+    acPhases,
+    ...preconditioning,
+  });
 
   function handleSubmit(e: React.SyntheticEvent): void {
     e.preventDefault();
     setHasSubmitted(true);
-    if (Object.keys(errors).length > 0) return;
+    if (Object.keys(clientErrors).length > 0) return;
     const body: {
       make: string;
       model: string;
@@ -235,7 +248,11 @@ export function VehicleCreate(): React.JSX.Element {
                   maxLength={17}
                 />
               </FormField>
-              <FormField id="vehicle-plate" label={t('vehicles.licensePlate')}>
+              <FormField
+                id="vehicle-plate"
+                label={t('vehicles.licensePlate')}
+                error={hasSubmitted && errors.licensePlate}
+              >
                 <Input
                   id="vehicle-plate"
                   value={licensePlate}
@@ -280,9 +297,7 @@ export function VehicleCreate(): React.JSX.Element {
                 />
               </FormField>
             </div>
-            {createMutation.isError && Object.keys(errors).length === 0 && (
-              <SaveError error={createMutation.error} />
-            )}
+            {createMutation.isError && <SaveError error={saveError} />}
             <div className="flex justify-end gap-2">
               <CancelButton
                 onClick={() => {

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Departure-aware allocation of a depot site: builds the planner input from the
@@ -101,7 +101,7 @@ export function circuitNodeId(circuitId: string): string {
 export interface PlanNodes {
   /**
    * Headroom per planner node after the fixed loads, in kW, from the grid
-   * only: the later slots (owner decision D10, no supply forecast). The fixed
+   * only: the later slots (no supply forecast). The fixed
    * loads hold the battery loads (`supplyLoadKw`).
    */
   headroomKw: Map<string, number>;
@@ -127,7 +127,7 @@ function stationsUnder(node: HierarchyNode): StationPowerInfo[] {
  * cycle counts phase load: a circuit by its share of its own panel's phases, a
  * single-phase sub-panel that names its feeding phases by its share, a
  * three-phase step-down transformer by the delta-wye mapping of its secondary
- * phases (`stepDownPrimaryPhases`, owner decision D16), anything else 1:1.
+ * phases (`stepDownPrimaryPhases`), anything else 1:1.
  */
 function phaseWeightsUnder(node: HierarchyNode): Map<string, PhaseLoad> {
   const weights = new Map<string, PhaseLoad>();
@@ -168,7 +168,7 @@ function phaseWeightsUnder(node: HierarchyNode): Map<string, PhaseLoad> {
  * circuit at 1, each panel or transformer above it at the leg weight, each
  * phase at its phase share, through a step-down transformer by D16). Slot 0
  * also gets the live battery and solar credit (`liveHeadroomKw`), the later
- * slots the grid only (owner decision D10).
+ * slots the grid only.
  */
 export function buildPlanNodes(
   roots: readonly HierarchyNode[],

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import {
@@ -39,8 +39,6 @@ export interface LimitSendCommand {
   profileId?: number;
   /** The limit goes out in W. */
   watts?: boolean;
-  /** A reserved station's retry: fitted jointly, so the claim does not check it as a cut. */
-  retry?: true;
 }
 
 /** The claim found a cut that the stored state now makes a raise: nothing was written. */
@@ -95,7 +93,7 @@ function sendOne(
       : {}),
   };
   if (command.target === 'station') {
-    if (options.checkCut && command.retry !== true) {
+    if (options.checkCut) {
       // The same bound the send classified the cut against: a credit that may
       // still hold counts above the base.
       const might = mightEnforceKw(entry, { nowMs: options.nowMs });
@@ -106,7 +104,7 @@ function sendOne(
     return { ...entry, limit: limitTransition(entry.limit, event) };
   }
   if (command.target === 'credit') {
-    if (options.checkCut && command.retry !== true) {
+    if (options.checkCut) {
       const might = mightEnforceKw(entry, { nowMs: options.nowMs });
       if (might != null && command.kw > might + EPSILON_KW) {
         throw new SendClassificationChanged(entry.stationDbId);

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { createServer as createHttpsServer } from 'node:https';
@@ -86,6 +86,7 @@ import {
   MESSAGE_TYPE_CALL,
   MESSAGE_TYPE_CALLRESULT,
   MESSAGE_TYPE_CALLERROR,
+  MESSAGE_TYPE_SEND,
 } from '@evtivity/ocpp-protocol/protocol/message-types';
 import type { CallError, CallResult } from '@evtivity/ocpp-protocol/protocol/message-types';
 import { OcppErrorCode, errorCodeForProtocol } from '@evtivity/ocpp-protocol/protocol/error-codes';
@@ -311,6 +312,9 @@ export class OcppServer {
 
   async start(options: OcppServerOptions): Promise<void> {
     ensureIpMessageCleanup();
+    // Read before the port opens: nothing waits between the first connection
+    // and a started server.
+    if (this.sql != null) await this.refreshPlanValues();
     this.wss = new WebSocketServer({
       port: options.port,
       host: options.host,
@@ -411,7 +415,6 @@ export class OcppServer {
     this.linkWatch.start();
 
     if (this.sql != null) {
-      await this.refreshPlanValues();
       this.planValuesRefreshTimer = setInterval(() => {
         void this.refreshPlanValues();
       }, PLAN_VALUES_REFRESH_MS);
@@ -747,6 +750,7 @@ export class OcppServer {
     // but BootNotification until a BootNotification is Accepted, even when it
     // never sends one (boot-guard.ts).
     if (auth.awaitingApproval === true) session.bootStatus = 'Pending';
+    if (auth.queue != null) session.queue = auth.queue;
     if (auth.localController === true) session.localController = true;
     if (auth.localController === true || auth.localControllerMember === true) {
       session.linkWatch = true;
@@ -927,10 +931,13 @@ export class OcppServer {
     }
 
     const { messageId, action, payload } = frame;
+    // An OCPP 2.1 SEND runs like a CALL and is never answered.
+    const answered = frame.kind === 'call';
 
     if (!rate.allowed) {
       // Answered but not logged, so a flooding station cannot fill the log.
       this.frameStats.record(session.stationId, 'rate_limited');
+      if (!answered) return;
       this.sendCallError(ws, session, {
         messageId,
         action,
@@ -957,7 +964,7 @@ export class OcppServer {
       stationId: session.stationId,
       stationDbId: session.stationDbId,
       direction: 'inbound',
-      messageType: MESSAGE_TYPE_CALL,
+      messageType: answered ? MESSAGE_TYPE_CALL : MESSAGE_TYPE_SEND,
       messageId,
       action,
       payload,
@@ -982,6 +989,15 @@ export class OcppServer {
       this.lifecycle.processing(messageId);
       await this.pipeline.execute(ctx);
     } catch (err: unknown) {
+      if (!answered) {
+        this.frameStats.record(session.stationId, 'send_failed');
+        this.lifecycle.errored(messageId, OcppErrorCode.InternalError);
+        this.logger.warn(
+          { stationId: session.stationId, action, err },
+          'Station SEND message not processed; it is never answered',
+        );
+        return;
+      }
       if (err instanceof OcppError) {
         this.sendCallError(ws, session, {
           messageId,
@@ -1006,6 +1022,11 @@ export class OcppServer {
           log: true,
         });
       }
+      return;
+    }
+
+    if (!answered) {
+      this.lifecycle.responded(messageId);
       return;
     }
 
@@ -1041,7 +1062,8 @@ export class OcppServer {
     // are actively responding to CSMS-initiated commands.
     session.lastHeartbeat = new Date();
     const messageId = message[1];
-    if (!session.pendingMessages.has(messageId)) {
+    const pending = session.pendingMessages.get(messageId);
+    if (pending == null) {
       this.frameStats.record(session.stationId, 'unknown_response');
       return;
     }
@@ -1049,17 +1071,15 @@ export class OcppServer {
       // Still delivered to the waiting command, only not logged.
       this.frameStats.record(session.stationId, 'rate_limited');
     } else if (isCallResult(message)) {
-      // Log the inbound CALLRESULT so operators can see what the station
-      // returned for CSMS-initiated commands. Without this the OCPP log
-      // tab only carries the outbound CALL row (logged by
-      // command-listener.ts) and the response is invisible.
+      // The one log row of the reply, under the action of its CALL (a
+      // CALLRESULT names none).
       const logged = publishMessageLog(this.eventBus, {
         stationId: session.stationId,
         stationDbId: session.stationDbId,
         direction: 'inbound',
         messageType: MESSAGE_TYPE_CALLRESULT,
         messageId,
-        action: null,
+        action: pending.action,
         payload: message[2],
       });
       if (!logged) this.frameStats.record(session.stationId, 'log_dropped');
@@ -1070,7 +1090,7 @@ export class OcppServer {
         direction: 'inbound',
         messageType: MESSAGE_TYPE_CALLERROR,
         messageId,
-        action: null,
+        action: pending.action,
         errorCode: message[2],
         errorDescription: message[3],
       });

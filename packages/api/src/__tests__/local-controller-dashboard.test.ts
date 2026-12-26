@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // GET /v1/local-controllers/dashboard against a mocked database: permission,
@@ -9,6 +9,7 @@
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
 import Fastify from 'fastify';
 import type { FastifyInstance } from 'fastify';
+import { evenLoad } from '@evtivity/load-rules/load-management-zone';
 
 const state = vi.hoisted(() => ({
   permissions: new Set<string>(['stations:read']),
@@ -98,11 +99,10 @@ import { localControllerSwitchHook } from '../routes/local-controllers.js';
 const NOW = Date.parse('2026-12-16T12:00:00.000Z');
 
 const zone = (over: Record<string, unknown> = {}) => ({
-  schemaVersion: 1,
+  schemaVersion: 2,
   configHash: 'h1',
   budgetKw: 27.7,
-  bounded: true,
-  countedKw: 22,
+  counted: { most: evenLoad(22), least: evenLoad(0) },
   members: [],
   ...over,
 });
@@ -141,7 +141,11 @@ describe('dashboardController', () => {
       budgetConfirmed: false,
     });
     expect(
-      dashboardController(row({ zoneStatus: zone({ bounded: false }) }), NOW).budgetConfirmed,
+      dashboardController(row({ zoneStatus: zone({ counted: null }) }), NOW).budgetConfirmed,
+    ).toBe(false);
+    const above = { most: evenLoad(30), least: evenLoad(0) };
+    expect(
+      dashboardController(row({ zoneStatus: zone({ counted: above }) }), NOW).budgetConfirmed,
     ).toBe(false);
     expect(dashboardController(row({ zoneConfigHash: 'h2' }), NOW).budgetConfirmed).toBe(false);
     expect(dashboardController(row({ zoneConfigHash: null }), NOW).budgetConfirmed).toBe(false);

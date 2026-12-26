@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -39,6 +39,7 @@ vi.mock('../services/ai/attachments/upload-flow.js', async (importOriginal) => (
 import {
   confirmSupportAttachment,
   requestSupportAttachmentUpload,
+  storeSupportFiles,
   supportAttachmentDownloadUrl,
 } from '../services/ai/attachments/support-attachments.js';
 
@@ -183,5 +184,58 @@ describe('supportAttachmentDownloadUrl', () => {
       ['b', 'k', { fileName: 'f', contentType: 'image/png' }],
       ['b', 'k', { fileName: 'f', contentType: 'application/octet-stream' }],
     ]);
+  });
+});
+
+describe('storeSupportFiles', () => {
+  const SEND_ID = '11111111-1111-4111-8111-111111111111';
+  const key = (name: string, sendId = SEND_ID): string =>
+    `ai-uploads/quarantine/support-cases/cas_1/${sendId}/${FILE_ID}/${name}`;
+  const deleteObject = vi.fn(async () => undefined);
+
+  beforeEach(() => {
+    h.finalize.mockReset();
+    deleteObject.mockClear();
+    h.storage = { bucket: 'b', deleteObject };
+  });
+
+  it('stores every file for the message to come', async () => {
+    h.finalize.mockResolvedValue({ bytes: Buffer.from('abc'), contentType: 'text/plain' });
+    const files = await storeSupportFiles('cas_1', SEND_ID, [key('a.txt')], log);
+    expect(files).toEqual([
+      {
+        fileName: 'a.txt',
+        fileSize: 3,
+        contentType: 'text/plain',
+        s3Key: expect.stringMatching(
+          new RegExp(`^support-cases/cas_1/${SEND_ID}/[0-9a-f-]{36}-a\\.txt$`),
+        ),
+        s3Bucket: 'b',
+      },
+    ]);
+    const again = await storeSupportFiles('cas_1', SEND_ID, [key('a.txt')], log);
+    expect(again[0]?.s3Key).not.toBe(files[0]?.s3Key);
+  });
+
+  it('keeps none when one is refused, and names it', async () => {
+    h.finalize
+      .mockResolvedValueOnce({ bytes: Buffer.from('abc'), contentType: 'text/plain' })
+      .mockRejectedValueOnce(new AppError('refused', 400, 'AI_ATTACHMENT_REJECTED'));
+    await expect(
+      storeSupportFiles('cas_1', SEND_ID, [key('a.txt'), key('fake.png')], log),
+    ).rejects.toMatchObject({ code: 'AI_ATTACHMENT_REJECTED', fileName: 'fake.png' });
+    expect(deleteObject).toHaveBeenCalledTimes(1);
+    expect(deleteObject).toHaveBeenCalledWith(
+      'b',
+      expect.stringMatching(/^support-cases\/cas_1\/.*-a\.txt$/),
+    );
+  });
+
+  it('refuses a file uploaded for another message before it reads any', async () => {
+    const other = key('a.txt', '22222222-2222-4222-8222-222222222222');
+    expect(await code(storeSupportFiles('cas_1', SEND_ID, [key('a.txt'), other], log))).toBe(
+      'VALIDATION_ERROR',
+    );
+    expect(h.finalize).not.toHaveBeenCalled();
   });
 });

@@ -1,7 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { and, desc, eq, gte, inArray, lte, notExists, notInArray, or, sql } from 'drizzle-orm';
+import { and, eq, gte, inArray, lte, notExists, notInArray, or, sql } from 'drizzle-orm';
 import { db, driverTokens, driverTokenTombstones } from '@evtivity/database';
 import { OCPI_TOKEN_TYPE_BY_DRIVER_TYPE } from '@evtivity/lib';
 import type { SQL } from 'drizzle-orm';
@@ -53,24 +53,28 @@ function replacedByLiveToken(): SQL | undefined {
  * Our driver tokens as the eMSP Tokens sender serves them (OCPI 12.2.2): the
  * live tokens plus the tombstones of deleted or renamed token values (OCPI
  * cannot delete a Token, so they are served as valid = false) that no live
- * token replaced, newest last_updated first.
+ * token replaced, ordered by token value.
  */
 export async function listEmspTokens(params: {
   offset: number;
   limit: number;
   dateFrom: Date | null;
   dateTo: Date | null;
+  /** Only these token values. */
+  idTokens?: readonly string[];
 }): Promise<{ rows: EmspTokenRow[]; total: number }> {
-  const { offset, limit, dateFrom, dateTo } = params;
+  const { offset, limit, dateFrom, dateTo, idTokens } = params;
   const liveWhere = and(
     notInArray(driverTokens.tokenType, INTERNAL_TOKEN_TYPES),
     dateFrom != null ? gte(driverTokens.updatedAt, dateFrom) : undefined,
     dateTo != null ? lte(driverTokens.updatedAt, dateTo) : undefined,
+    idTokens != null ? inArray(driverTokens.idToken, [...idTokens]) : undefined,
   );
   const deadWhere = and(
     notInArray(driverTokenTombstones.tokenType, INTERNAL_TOKEN_TYPES),
     dateFrom != null ? gte(driverTokenTombstones.invalidatedAt, dateFrom) : undefined,
     dateTo != null ? lte(driverTokenTombstones.invalidatedAt, dateTo) : undefined,
+    idTokens != null ? inArray(driverTokenTombstones.idToken, [...idTokens]) : undefined,
     notExists(
       db
         .select({ one: sql`1` })
@@ -108,7 +112,9 @@ export async function listEmspTokens(params: {
   const [rows, liveCount, deadCount] = await Promise.all([
     live
       .unionAll(dead)
-      .orderBy(desc(sql`updated_at`), sql`id_token`)
+      // By value, which a change does not move: sorted by time, a token changed
+      // while a partner pages moved and pushed another one off the pages.
+      .orderBy(sql`id_token`, sql`token_type`, sql`tombstone`)
       .limit(limit)
       .offset(offset),
     db

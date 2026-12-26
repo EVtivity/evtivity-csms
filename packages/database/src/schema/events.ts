@@ -1,7 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { pgTable, serial, varchar, jsonb, timestamp, index } from 'drizzle-orm/pg-core';
+import { pgTable, serial, varchar, timestamp, index } from 'drizzle-orm/pg-core';
+import { jsonb } from './jsonb.js';
 
 export const domainEvents = pgTable(
   'domain_events',

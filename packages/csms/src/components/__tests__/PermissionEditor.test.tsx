@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -50,6 +50,26 @@ describe('PermissionEditor', () => {
     cleanup();
     getMock.mockReset();
     fleet.user = false;
+  });
+
+  it('selects all, reads only or nothing among the presets', () => {
+    getMock.mockResolvedValue(GROUPS);
+    const onChange = vi.fn();
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <PermissionEditor
+          value={[]}
+          onChange={onChange}
+          presets={['stations:write', 'sites:read']}
+        />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 't:users.selectAllRights' }));
+    expect(onChange).toHaveBeenLastCalledWith(['stations:write', 'sites:read']);
+    fireEvent.click(screen.getByRole('button', { name: 't:users.readOnlyRights' }));
+    expect(onChange).toHaveBeenLastCalledWith(['stations:read', 'sites:read']);
+    fireEvent.click(screen.getByRole('button', { name: 't:users.clearAllRights' }));
+    expect(onChange).toHaveBeenLastCalledWith([]);
   });
 
   it('offers a fleet user the fleet user permissions from the built-in catalog', async () => {

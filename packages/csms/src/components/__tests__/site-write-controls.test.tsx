@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
@@ -48,6 +48,15 @@ vi.mock('@/hooks/use-company-currency', () => ({
 // Covered by electricity-cost-notices.test.tsx.
 vi.mock('@/components/ElectricityCostNotices', () => ({
   RecalculateElectricityCostAction: () => null,
+}));
+
+vi.mock('@/lib/webgl', () => ({ webglAvailable: () => true }));
+
+// The designer has its own tests; the Layout tab decides who may edit.
+vi.mock('@/components/layout/designer/DesignerEditor', () => ({
+  DesignerEditor: (props: { canEdit?: boolean }) => (
+    <div data-testid="designer" data-can-edit={String(props.canEdit === true)} />
+  ),
 }));
 
 import { Tabs } from '@/components/ui/tabs';
@@ -212,6 +221,29 @@ describe('SiteElectricityRatesTab', () => {
     expect(screen.getByText('sites.addElectricityRate')).toBeDefined();
     expect(screen.getByLabelText('sites.deleteElectricityRate')).toBeDefined();
   });
+
+  it('refuses an empty rate and saves a typed 0', async () => {
+    permissions.add('sites:write');
+    getMock.mockResolvedValue({ data: [], total: 0, hasDefault: false });
+    postMock.mockResolvedValue({});
+    wrap(<SiteElectricityRatesTab siteId="sit_1" siteName="Main" />);
+    fireEvent.click(await screen.findByText('sites.addElectricityRate'));
+    fireEvent.change(await screen.findByLabelText('sites.electricityRateName'), {
+      target: { value: 'Night' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+    expect(await screen.findByText('validation.required')).toBeDefined();
+    expect(postMock).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText('sites.ratePerKwh'), { target: { value: '0' } });
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+    await vi.waitFor(() => {
+      expect(postMock).toHaveBeenCalledWith('/v1/sites/sit_1/electricity-rates', {
+        name: 'Night',
+        ratePerKwh: 0,
+        restrictions: null,
+      });
+    });
+  });
 });
 
 describe('SiteLayout', () => {
@@ -251,18 +283,17 @@ describe('SiteLayout', () => {
     );
   });
 
-  it('labels the layout in the user language and hides saving without sites:write', async () => {
+  it('labels the layout in the user language and opens the designer view only without sites:write', async () => {
     wrap(<SiteLayout siteId="sit_1" />);
     expect(await screen.findByText('sites.layout')).toBeDefined();
-    // The one shared state legend (the 2D board has no legend of its own).
     expect(await screen.findByTestId('site-layout-state-legend')).toBeDefined();
+    expect((await screen.findByTestId('designer')).getAttribute('data-can-edit')).toBe('false');
     expect(screen.queryByText('common.save')).toBeNull();
   });
 
-  it('shows saving with sites:write', async () => {
+  it('lets the designer edit and save with sites:write', async () => {
     permissions.add('sites:write');
     wrap(<SiteLayout siteId="sit_1" />);
-    expect(await screen.findByText('sites.layout')).toBeDefined();
-    expect(await screen.findByRole('button', { name: /save/i })).toBeDefined();
+    expect((await screen.findByTestId('designer')).getAttribute('data-can-edit')).toBe('true');
   });
 });

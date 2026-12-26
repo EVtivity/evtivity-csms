@@ -1,9 +1,10 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { SessionPaymentTab, type PaymentRecord } from '@/components/session/SessionPaymentTab';
+import type { PaymentAttentionReason } from '@/components/session/SessionPaymentAttention';
 import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import { formatCents } from '@/lib/formatting';
@@ -11,7 +12,21 @@ import { formatCents } from '@/lib/formatting';
 /** A cancellation or no-show fee payment record of a reservation. */
 export interface FeePaymentRecord extends PaymentRecord {
   chargeType: 'reservation_cancellation' | 'reservation_no_show';
+  /** Why an operator has to look at the payment, null when nothing is to do. */
+  attentionReason?: PaymentAttentionReason | null;
+  /** The amount of a fee only an operator can answer for. */
+  settleCents?: number | null;
+  settleRequestedAt?: string | null;
 }
+
+/** A fee has no hold and no rest to charge: Refund, or the answer to a request nobody can answer. */
+const NO_ACTIONS = {
+  detail: null,
+  captureCents: null,
+  releaseCents: null,
+  topUpCents: null,
+  settleCents: null,
+};
 
 const FEE_TITLE_I18N = {
   reservation_cancellation: 'reservations.feePayment.cancellation',
@@ -64,7 +79,18 @@ export function ReservationFeePayments({
         <SessionPaymentTab
           key={payment.id}
           sessionId=""
-          payment={payment}
+          payment={{
+            ...payment,
+            attention:
+              payment.attentionReason == null
+                ? null
+                : {
+                    ...NO_ACTIONS,
+                    reason: payment.attentionReason,
+                    settleCents: payment.settleCents ?? null,
+                    settleRequestedAt: payment.settleRequestedAt ?? null,
+                  },
+          }}
           // A capture the provider has not confirmed cannot be refunded yet (409 PAYMENT_OPERATION_PENDING).
           canRefund={
             canWrite &&

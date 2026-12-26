@@ -1,6 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { supportSystemMessageText } from '@evtivity/lib/support-system-message';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { eq, and, sql, count, ilike, or, inArray, isNull, desc } from 'drizzle-orm';
@@ -19,6 +20,7 @@ import {
   users,
   chargingSessions,
   chargingStations,
+  sites,
 } from '@evtivity/database';
 import { getAuditActor } from '../lib/audit-actor.js';
 import { dispatchDriverNotification, formatCurrencyAmount, notificationMoney } from '@evtivity/lib';
@@ -34,12 +36,14 @@ import {
   streamTurn,
   surfaceConfigOrReply,
 } from '../services/ai/engine/route-support.js';
+import { sendRefundFailure } from '../lib/provider-failure.js';
 import { zodSchema } from '../lib/zod-schema.js';
 import { ID_PARAMS } from '../lib/id-validation.js';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
 import { ALL_TEMPLATES_DIRS } from '@evtivity/services/template-dirs';
 import {
   addOperatorMessage,
+  findMessageBySendId,
   createSupportCase,
   deleteSupportCaseAttachment,
   markSupportCaseRead,
@@ -165,6 +169,7 @@ const sessionRef = z
     id: z.string().describe('Charging session ID'),
     transactionId: z.string().nullable().describe('OCPP transaction ID for the session'),
     startedAt: z.coerce.date().nullable().optional().describe('Session start time'),
+    siteTimezone: z.string().nullable().describe('IANA time zone of the site of the session'),
   })
   .loose();
 
@@ -251,7 +256,12 @@ const supportRefundItem = paymentRecordItem
 import { getObjectStorage } from '../services/storage.service.js';
 import {
   confirmSupportAttachment,
+  discardSupportFiles,
+  removeSupportUploads,
   requestSupportAttachmentUpload,
+  storeSupportFiles,
+  SupportFileRefusedError,
+  type StoredSupportFile,
   supportAttachmentDownloadUrl,
 } from '../services/ai/attachments/support-attachments.js';
 import { refundPaymentRecord } from '@evtivity/payments';
@@ -363,9 +373,25 @@ const updateCaseBody = z.object({
     .describe('Session IDs to unlink from this case'),
 });
 
+/** The most files one message takes. */
+const MAX_MESSAGE_ATTACHMENTS = 20;
+
 const createMessageBody = z.object({
   body: z.string().min(1).max(10000),
   isInternal: z.boolean().default(false).describe('If true, message is only visible to operators'),
+  sendId: z
+    .uuid()
+    .optional()
+    .describe(
+      'A UUID the client makes for this message. Sending the same key again returns the message it already added, so a repeated request never sends twice. Required with attachments',
+    ),
+  attachments: z
+    .array(z.string().min(1).max(1024))
+    .max(MAX_MESSAGE_ATTACHMENTS)
+    .optional()
+    .describe(
+      's3Key of each file uploaded through POST /v1/support-cases/{id}/attachments/upload-url with the same sendId. When one file is refused, no message is added',
+    ),
 });
 
 const requestUploadUrlBody = z.object({
@@ -381,6 +407,10 @@ const requestUploadUrlBody = z.object({
     .int()
     .min(1)
     .describe('File size in bytes, at most the ai.attachments.maxBytes setting (default 10 MB)'),
+});
+
+const requestDraftUploadUrlBody = requestUploadUrlBody.extend({
+  sendId: z.uuid().describe('The sendId of the message the file will be sent with'),
 });
 
 const confirmAttachmentBody = z.object({
@@ -401,6 +431,12 @@ const refundBody = z.object({
     .min(1)
     .optional()
     .describe('Partial refund amount in cents. Omit for full refund.'),
+  acceptUnusableCard: z
+    .boolean()
+    .optional()
+    .describe(
+      'Refund a prepaid session to its RFID card although that card is inactive or expired (409 PREPAID_CARD_UNUSABLE without it)',
+    ),
 });
 
 // "Is this case unread for `userId`?" -- no read row at all, OR a driver
@@ -826,6 +862,7 @@ export function supportCaseRoutes(app: FastifyInstance): void {
             id: supportCaseSessions.sessionId,
             transactionId: chargingSessions.transactionId,
             startedAt: chargingSessions.startedAt,
+            siteTimezone: sites.timezone,
             stationName: chargingStations.stationId,
             driverName: sql<
               string | null
@@ -835,6 +872,7 @@ export function supportCaseRoutes(app: FastifyInstance): void {
           .from(supportCaseSessions)
           .innerJoin(chargingSessions, eq(supportCaseSessions.sessionId, chargingSessions.id))
           .leftJoin(chargingStations, eq(chargingSessions.stationId, chargingStations.id))
+          .leftJoin(sites, eq(chargingStations.siteId, sites.id))
           .leftJoin(drivers, eq(chargingSessions.driverId, drivers.id))
           .where(
             and(
@@ -847,7 +885,7 @@ export function supportCaseRoutes(app: FastifyInstance): void {
         foreignCaseSessionRefs(id, siteIds),
       ]);
       // A site-restricted operator does not see the messages that name a
-      // session of another site (refund messages, owner decision 2026-10-09),
+      // session of another site (refund messages),
       // left out in SQL so the pages and the total count only visible ones.
       const messageWhere = and(
         eq(supportCaseMessages.caseId, id),
@@ -1220,6 +1258,12 @@ export function supportCaseRoutes(app: FastifyInstance): void {
         body: zodSchema(createMessageBody),
         response: {
           200: itemResponse(supportCaseMessageItem),
+          400: errorWith('A file was refused: no message was added', [
+            ERROR_CODES.VALIDATION_ERROR,
+            ERROR_CODES.AI_ATTACHMENT_REJECTED,
+            ERROR_CODES.AI_ATTACHMENT_TOO_LARGE,
+            ERROR_CODES.STORAGE_NOT_CONFIGURED,
+          ]),
           404: errorWith('Support case not found', [ERROR_CODES.SUPPORT_CASE_NOT_FOUND]),
         },
       },
@@ -1246,14 +1290,95 @@ export function supportCaseRoutes(app: FastifyInstance): void {
         return;
       }
 
-      return addOperatorMessage({
-        supportCase,
-        userId,
-        body: body.body,
-        isInternal: body.isInternal,
-        actor: getAuditActor(request),
-        log: request.log,
-      });
+      const { sendId, attachments = [] } = body;
+      if (sendId == null && attachments.length > 0) {
+        await reply.status(400).send({
+          error: 'attachments need the sendId of the message',
+          code: 'VALIDATION_ERROR',
+        });
+        return;
+      }
+      if (sendId != null) {
+        const sent = await findMessageBySendId(id, sendId);
+        if (sent != null) return sent;
+      }
+      // Every file is checked before the message exists: a refused one sends nothing.
+      let files: StoredSupportFile[] = [];
+      try {
+        if (sendId != null) files = await storeSupportFiles(id, sendId, attachments, request.log);
+      } catch (err) {
+        if (!(err instanceof SupportFileRefusedError)) throw err;
+        // The same request at the same moment may have sent it and removed the uploads.
+        const sent = sendId != null ? await findMessageBySendId(id, sendId) : null;
+        if (sent != null) return sent;
+        await reply.status(400).send({
+          error: err.message,
+          code: err.code,
+          details: { fileName: err.fileName },
+        });
+        return;
+      }
+      try {
+        const { message, added } = await addOperatorMessage({
+          supportCase,
+          userId,
+          body: body.body,
+          isInternal: body.isInternal,
+          sendId,
+          files,
+          actor: getAuditActor(request),
+          log: request.log,
+        });
+        if (added) await removeSupportUploads(attachments, request.log);
+        else await discardSupportFiles(files, request.log);
+        return message;
+      } catch (err) {
+        await discardSupportFiles(files, request.log);
+        throw err;
+      }
+    },
+  );
+
+  // Upload URL for a file of a message that is not sent yet
+  app.post(
+    '/support-cases/:id/attachments/upload-url',
+    {
+      onRequest: [authorize('support:write')],
+      schema: {
+        tags: ['Support Cases'],
+        summary: 'Get a presigned upload URL for a file of a message to send',
+        operationId: 'getSupportCaseDraftUploadUrl',
+        description:
+          'Returns a presigned upload (a form POST, or a PUT on Cloudflare R2) into quarantine for a file of a message that is not sent yet. Upload every file first, then send the message with the same sendId and the s3Key of each file: the message is added only when every file passes its check.',
+        security: [{ bearerAuth: [] }],
+        params: zodSchema(caseIdParams),
+        body: zodSchema(requestDraftUploadUrlBody),
+        response: {
+          200: itemResponse(uploadUrlResponse),
+          400: errorWith('Storage not configured, or the file type or size is not allowed', [
+            ERROR_CODES.STORAGE_NOT_CONFIGURED,
+            ERROR_CODES.AI_ATTACHMENT_TYPE_NOT_ALLOWED,
+            ERROR_CODES.AI_ATTACHMENT_TOO_LARGE,
+          ]),
+          404: errorWith('Support case not found', [ERROR_CODES.SUPPORT_CASE_NOT_FOUND]),
+        },
+      },
+    },
+    async (request, reply) => {
+      const { id } = request.params as z.infer<typeof caseIdParams>;
+      const { userId } = request.user as JwtPayload;
+      const { sendId, ...file } = request.body as z.infer<typeof requestDraftUploadUrlBody>;
+      const [row] = await db
+        .select({ id: supportCases.id })
+        .from(supportCases)
+        .where(eq(supportCases.id, id));
+      if (row == null || !(await isCaseAccessible(id, await getUserSiteIds(userId)))) {
+        await reply
+          .status(404)
+          .send({ error: 'Support case not found', code: 'SUPPORT_CASE_NOT_FOUND' });
+        return;
+      }
+      return requestSupportAttachmentUpload(id, sendId, file);
     },
   );
 
@@ -1632,8 +1757,20 @@ export function supportCaseRoutes(app: FastifyInstance): void {
           404: errorWith('Support case not found', [ERROR_CODES.SUPPORT_CASE_NOT_FOUND]),
           409: errorWith(
             'Refund reaches an unrecorded top-up, or the capture is not confirmed yet',
-            [ERROR_CODES.REFUND_TOP_UP_UNKNOWN, ERROR_CODES.PAYMENT_OPERATION_PENDING],
+            [
+              ERROR_CODES.REFUND_TOP_UP_UNKNOWN,
+              ERROR_CODES.PAYMENT_OPERATION_PENDING,
+              ERROR_CODES.PREPAID_BALANCE_GONE,
+              ERROR_CODES.PREPAID_CARD_MOVED,
+              ERROR_CODES.PREPAID_CARD_UNUSABLE,
+              ERROR_CODES.REFUND_REFUSED,
+              ERROR_CODES.REFUND_PARTLY_REFUSED,
+            ],
           ),
+          503: errorWith('The payment provider did not answer', [
+            ERROR_CODES.REFUND_NOT_CONFIRMED,
+            ERROR_CODES.REFUND_PARTLY_NOT_CONFIRMED,
+          ]),
         },
       },
     },
@@ -1711,6 +1848,7 @@ export function supportCaseRoutes(app: FastifyInstance): void {
         {
           sessionId: body.sessionId,
           ...(body.amountCents != null ? { amountCents: body.amountCents } : {}),
+          ...(body.acceptUnusableCard === true ? { acceptUnusableCard: true } : {}),
           actorUserId: userId,
         },
         paymentContext(request.log, getAuditActor(request)),
@@ -1728,6 +1866,25 @@ export function supportCaseRoutes(app: FastifyInstance): void {
           await reply.status(400).send({
             error: 'Payment intent missing',
             code: 'MISSING_PAYMENT_INTENT',
+          });
+          return;
+        case 'prepaid_card_moved':
+          await reply.status(409).send({
+            error: 'The RFID card of this session belongs to another driver now',
+            code: 'PREPAID_CARD_MOVED',
+          });
+          return;
+        case 'prepaid_card_unusable':
+          await reply.status(409).send({
+            error: 'The RFID card of this session cannot be used now',
+            code: 'PREPAID_CARD_UNUSABLE',
+            details: outcome.card,
+          });
+          return;
+        case 'prepaid_balance_gone':
+          await reply.status(409).send({
+            error: 'The RFID card of this session has no prepaid balance any more',
+            code: 'PREPAID_BALANCE_GONE',
           });
           return;
         case 'not_configured':
@@ -1764,6 +1921,10 @@ export function supportCaseRoutes(app: FastifyInstance): void {
             code: 'PAYMENT_OPERATION_PENDING',
           });
           return;
+        case 'provider_refused':
+        case 'provider_unavailable':
+          await sendRefundFailure(reply, outcome);
+          return;
         case 'refunded':
           break;
       }
@@ -1797,9 +1958,11 @@ export function supportCaseRoutes(app: FastifyInstance): void {
       await recordSupportCaseRefund({
         supportCase,
         userId,
-        message: pending
-          ? `Refund of ${amountDisplay} requested for session ${txLabel}; awaiting the payment provider's confirmation`
-          : `Refund of ${amountDisplay} issued for session ${txLabel}`,
+        message: supportSystemMessageText({
+          kind: pending ? 'refundRequested' : 'refundIssued',
+          amount: amountDisplay,
+          session: txLabel,
+        }),
         audit: { sessionId: body.sessionId, amountCents: refundAmount, currency: record.currency },
         actor: getAuditActor(request),
         log: request.log,

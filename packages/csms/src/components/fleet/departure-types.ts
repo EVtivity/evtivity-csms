@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Shapes of the departure and schedule routes, the readiness badge colors and
@@ -136,6 +136,8 @@ export interface Departure extends DepartureTargetFields {
   predictedMaxReadyAt?: string | null;
   overridden: boolean;
   status: DepartureStatus;
+  /** Set when it completed: whether the vehicle left with its target. */
+  outcome?: 'met' | 'short' | 'no_vehicle' | 'unknown_soc' | null;
   readiness: DepartureReadiness | null;
   readinessReason: DepartureReadinessReason | null;
   /** The session charging for it; the API leaves it out without sessions:read. */
@@ -144,6 +146,8 @@ export interface Departure extends DepartureTargetFields {
   deliveredKwh: number | null;
   shortfallKwh: number | null;
   predictedReadyAt: string | null;
+  /** When the plan last measured it: the delivered energy is of then. */
+  plannedAt?: string | null;
   /** The station and EVSE of the bound session (charging plan view only). */
   station?: { id: string; stationId: string; evseId: number | null } | null;
 }
@@ -187,6 +191,36 @@ export function readinessVariant(state: DepartureReadiness | null): BadgeProps['
     default:
       return 'outline';
   }
+}
+
+/**
+ * It left without its target, or never plugged in. An ad hoc request has no departure
+ * to miss, as the notice has it (`notifyDepartureMissed`).
+ */
+export function isMissed(d: Pick<Departure, 'status' | 'outcome' | 'departureAt'>): boolean {
+  return (
+    d.status === 'completed' &&
+    d.departureAt != null &&
+    (d.outcome === 'short' || d.outcome === 'no_vehicle')
+  );
+}
+
+/** It left with a state of charge target and never reported one: met or not is not known. */
+export function isSocUnknown(d: Pick<Departure, 'status' | 'outcome'>): boolean {
+  return d.status === 'completed' && d.outcome === 'unknown_soc';
+}
+
+/** Why a departure is in its state, '-' when nothing explains it. */
+export function departureReasonLabel(t: TFunction, d: Departure, planning: boolean): string {
+  if (d.status === 'cancelled') return cancelReasonLabel(t, d.cancelReason ?? null);
+  if (isMissed(d)) {
+    return d.outcome === 'no_vehicle'
+      ? t('fleets.departures.missedNoVehicle')
+      : t('fleets.departures.missedShort');
+  }
+  if (isSocUnknown(d)) return t('fleets.departures.socNeverReported');
+  if (!planning || d.status !== 'scheduled' || d.readinessReason == null) return '-';
+  return t(`fleets.departures.reasons.${d.readinessReason}`);
 }
 
 /** "Bus 12 (AB-123)", or the plate, or make and model, or the id. */

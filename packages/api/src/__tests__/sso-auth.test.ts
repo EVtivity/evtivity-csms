@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -269,7 +269,7 @@ describe('SSO auth routes', () => {
   });
 
   describe('GET /auth/sso/login', () => {
-    it('returns 400 when SSO is disabled', async () => {
+    it('leads back to the sign-in page when SSO is off', async () => {
       mockGetSsoConfig.mockResolvedValue(null);
 
       const res = await app.inject({
@@ -277,9 +277,16 @@ describe('SSO auth routes', () => {
         url: '/auth/sso/login',
       });
 
-      expect(res.statusCode).toBe(400);
-      const body = res.json();
-      expect(body['code']).toBe('SSO_DISABLED');
+      expect(res.statusCode).toBe(302);
+      expect(res.headers.location).toBe('/login?error=sso_config_error');
+    });
+
+    it('leads back to the sign-in page when stored settings cannot start it', async () => {
+      mockGetSsoConfig.mockResolvedValue({ ...SSO_CONFIG, entryPoint: '' });
+      mockGetAuthorizeUrlAsync.mockRejectedValueOnce(new Error('entryPoint is required'));
+      const res = await app.inject({ method: 'GET', url: '/auth/sso/login' });
+      expect(res.statusCode).toBe(302);
+      expect(res.headers.location).toBe('/login?error=sso_config_error');
     });
 
     it('returns redirect when SSO is enabled', async () => {
@@ -619,7 +626,12 @@ describe('SSO auth routes', () => {
     });
 
     it.each([
-      ['email', 7, 'ssoMfaToken=', '&ssoMfaMethod=email&ssoMfaChallengeId=7&ssoMfaFactors=email'],
+      [
+        'email',
+        7,
+        'ssoMfaToken=',
+        '&ssoMfaMethod=email&ssoMfaChallengeId=7&ssoMfaSentTo=a***%40example.com&ssoMfaFactors=email',
+      ],
       ['totp', undefined, 'ssoMfaToken=', '&ssoMfaMethod=totp&ssoMfaFactors=totp'],
     ])(
       'hands a user with %s MFA to the MFA challenge instead of a session',

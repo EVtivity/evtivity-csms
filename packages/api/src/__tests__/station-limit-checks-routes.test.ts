@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
@@ -28,6 +28,9 @@ const { service, siteAccess, authorized, loadManagementRead, aiTool } = vi.hoist
 vi.mock('@evtivity/database', () => ({ client: {} }));
 vi.mock('@evtivity/services/station-limit-check.service', () => service);
 vi.mock('../lib/site-access.js', () => ({ checkStationSiteAccess: siteAccess }));
+vi.mock('../lib/user-management-scope.js', () => ({
+  hideInvisibleUsers: (_request: unknown, rows: unknown[]) => Promise.resolve(rows),
+}));
 vi.mock('../services/ai/tools/execute.js', () => ({ isAiToolRequest: () => aiTool.active }));
 vi.mock('../middleware/rbac.js', () => ({
   requestHasPermission: async () => Promise.resolve(loadManagementRead.allowed),

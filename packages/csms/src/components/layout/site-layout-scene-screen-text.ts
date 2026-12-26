@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The text a charger screen shows in the 3D site scene, and which screen is
@@ -6,7 +6,7 @@
 
 import * as THREE from 'three';
 import { SCREEN_MESSAGE } from './site-layout-grid';
-import { screenReaderScreenCenter } from './site-layout-model-reader-screen';
+import { screenReaderScreenCenter } from './regions/generic/site-layout-model-reader-screen';
 import {
   canvasScreenTextMeasure,
   screenHoverKey,

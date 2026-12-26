@@ -1,19 +1,13 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
+import type { AvatarData } from '@evtivity/lib/site-layout-generate';
 
 /** An avatar as the driver, fleet and user replies carry it. */
-export type AvatarData =
-  | {
-      kind: 'generated';
-      style: 'avataaars';
-      seed: string;
-      options: Record<string, string | number>;
-    }
-  | { kind: 'image'; url: string | null };
+export type { AvatarData };
 
 const SIZES = {
   sm: 'h-7 w-7 text-xs',

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { type StoredProfileRow } from './harness.js';
@@ -111,7 +111,7 @@ export function modelOf(spec: StationSpec, index: number, site: SiteSpec): Model
     cars: new Map(),
     online: true,
     connection: 0,
-    // A minimum power applies to DC EVSEs only (owner decision 2026-12-01).
+    // A minimum power applies to DC EVSEs only.
     minPowerKw: spec.evses.some((e) => e.dc) ? spec.minPowerKw : 0,
     refusesStationMax: spec.refusesStationMax,
     ...(spec.refusesCredit === true ? { refusesCredit: true } : {}),

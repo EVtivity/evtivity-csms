@@ -1,6 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { plainArrival } from '../../server/station-queue.js';
 import type { HandlerContext } from '../../server/middleware/pipeline.js';
 
 const CONNECTOR_STATUSES = new Set(['Available', 'Occupied', 'Reserved', 'Unavailable', 'Faulted']);
@@ -41,7 +42,7 @@ export async function handleNotifyEvent(ctx: HandlerContext): Promise<Record<str
 
   // A Local Controller reports its own events, but it has no connectors: an
   // AvailabilityState from its own connection must not create EVSEs or drive
-  // its availability (security review OO-L1).
+  // its availability.
   if (ctx.session.localController === true) return {};
 
   // OCPP 2.1 Edition 2 stations report status as AvailabilityState events
@@ -75,6 +76,7 @@ export async function handleNotifyEvent(ctx: HandlerContext): Promise<Record<str
       payload: {
         stationId: ctx.stationId,
         stationDbId: ctx.stationDbId,
+        ...plainArrival(ctx),
         evseId: target.evseId,
         connectorId: target.connectorId,
         connectorStatus: item.actualValue,

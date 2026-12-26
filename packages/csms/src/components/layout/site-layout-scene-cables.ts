@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Cable tubes of the 3D site scene: idle cables, charging cables with their charge flow, cable hooks.
@@ -13,7 +13,10 @@ import {
 } from './site-layout-cable';
 import { liftOntoSurface } from './site-layout-cable-surface';
 import { SCENE_COLORS } from './site-layout-colors';
-import { createCableHookKit, type CableHookSpec } from './site-layout-model-cable-hook';
+import {
+  createCableHookKit,
+  type CableHookSpec,
+} from './regions/generic/site-layout-model-cable-hook';
 
 import type { SceneSlice } from './site-layout-scene-context';
 import { tubeSegments } from './site-layout-scene-station-slots';
@@ -35,7 +38,7 @@ export function installCables(scn: CablesCtx): void {
     const g = scn.modelOf(kit, 'cable-hook', {
       // Powder coated steel, the dark gray of the charger trim.
       body: scn.M(SCENE_COLORS.dark1, { roughness: 0.5, metalness: 0.3 }),
-      metal: scn.M(SCENE_COLORS.chargerMetal, { roughness: 0.4, metalness: 0.7 }),
+      metal: scn.M(SCENE_COLORS.chargerMetal, { roughness: 0.4, metalness: 0.45 }),
     });
     g.position.set(...at);
     g.rotation.y = turnY;

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type Stripe from 'stripe';
@@ -31,6 +31,8 @@ export const STRIPE_WEBHOOK_API_VERSION = '2026-09-30.endive' satisfies NonNulla
 export const STRIPE_PLATFORM_EVENTS = [
   'payment_intent.payment_failed',
   'charge.refunded',
+  'refund.updated',
+  'refund.failed',
   'charge.dispute.created',
 ] as const satisfies readonly Stripe.WebhookEndpointCreateParams.EnabledEvent[];
 

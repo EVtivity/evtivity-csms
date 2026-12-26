@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -140,6 +140,39 @@ describe('Payments page', () => {
     expect(refund.textContent).toContain('-');
     expect(refund.textContent).toContain('3.00');
     expect(lastListUrl().pathname).toBe('/v1/finance/payments');
+  });
+
+  it('says what is still owed beside a payment captured below the cost', async () => {
+    h.get.mockResolvedValue({ data: [{ ...PROVIDER, owedCents: 190 }, LEDGER], total: 2 });
+    renderPage();
+    const provider = await screen.findByTestId('payment-row-provider:7');
+    expect(within(provider).getByText('sessions.stillOwed')).toBeTruthy();
+    const ledger = screen.getByTestId('payment-row-ledger:rpy_1');
+    expect(within(ledger).queryByText('sessions.stillOwed')).toBeNull();
+  });
+
+  it('shows what waits for the payment provider apart from what is owed', async () => {
+    h.get.mockResolvedValue({ data: [{ ...PROVIDER, owedCents: 0, waitingCents: 190 }], total: 1 });
+    renderPage();
+    const provider = await screen.findByTestId('payment-row-provider:7');
+    expect(within(provider).getByText('finance.payments.waiting')).toBeTruthy();
+    expect(within(provider).queryByText('sessions.stillOwed')).toBeNull();
+  });
+
+  it('lists the payments that need attention, each with its reason and the page to act on', async () => {
+    h.permissions.add('sessions:read');
+    h.get.mockResolvedValue({
+      data: [{ ...PROVIDER, status: 'pre_authorized', attentionReason: 'hold_open' }],
+      total: 1,
+    });
+    renderPage('/payments?needsAttention=true');
+    const provider = await screen.findByTestId('payment-row-provider:7');
+    expect(lastListUrl().searchParams.get('needsAttention')).toBe('true');
+    expect(within(provider).getByText('finance.payments.attention.hold_open')).toBeTruthy();
+    fireEvent.click(within(provider).getByTestId('row-click-target'));
+    await waitFor(() => {
+      expect(screen.getByTestId('location').textContent).toBe('/sessions/ses_1?tab=payment');
+    });
   });
 
   it('opens a recorded payment on its page', async () => {

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The depot charging plan of a site as the readiness view reads it (route-aware
@@ -7,7 +7,7 @@
 // plan is written by the load management cycle.
 
 import { z } from 'zod';
-import { and, asc, eq, gte, isNull, lt, or, sql } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, isNull, lt, or, sql } from 'drizzle-orm';
 import {
   db,
   chargingSessions,
@@ -32,7 +32,7 @@ import {
 } from './departure-views.js';
 
 const HOUR_MS = 3_600_000;
-/** Departures that left this long ago still show until the close job completes them. */
+/** Departures that left this long ago still show, completed ones with their outcome. */
 const RECENT_DEPARTURE_MS = 2 * HOUR_MS;
 
 export const PLAN_NOT_PLANNING_REASONS = ['fleet_charging_disabled', 'strategy'] as const;
@@ -107,7 +107,7 @@ export const sitePlanItem = z
       .array(planDepartureItem)
       .optional()
       .describe(
-        'Scheduled departures of the site from 2 hours ago to 48 hours ahead, in departure order, ad hoc requests of a bus depot system first. Only with fleets:read while the Fleet feature is on; the vehicle driverId only with drivers:read',
+        'Departures of the site from 2 hours ago to 48 hours ahead, in departure order, ad hoc requests of a bus depot system first: the scheduled ones and those that left in the last 2 hours (status completed, their outcome says whether they had their target). Only with fleets:read while the Fleet feature is on; the vehicle driverId only with drivers:read',
       ),
     unidentifiedSessions: z
       .array(
@@ -208,11 +208,13 @@ export async function siteChargingPlanView(
       .where(
         and(
           eq(vehicleDepartures.siteId, siteId),
-          eq(vehicleDepartures.status, departureStatus),
+          departureStatus === 'scheduled'
+            ? inArray(vehicleDepartures.status, ['scheduled', 'completed'])
+            : eq(vehicleDepartures.status, departureStatus),
           departureStatus === 'scheduled'
             ? or(
                 // An ad hoc request (no time) shows until it completes.
-                eq(vehicleDepartures.adHoc, true),
+                and(eq(vehicleDepartures.adHoc, true), eq(vehicleDepartures.status, 'scheduled')),
                 and(
                   gte(vehicleDepartures.departureAt, new Date(windowFromMs)),
                   lt(
@@ -285,7 +287,7 @@ export async function siteChargingPlanView(
           departureStatus,
           departures: departureRows.map((r) => ({
             ...withDepotSystem(
-              planning && departureStatus === 'scheduled'
+              planning && r.departure.status === 'scheduled'
                 ? departureView(r.departure, access)
                 : withoutPlanReadiness(departureView(r.departure, access)),
               r,

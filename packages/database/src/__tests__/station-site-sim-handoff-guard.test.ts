@@ -1,10 +1,10 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
  * A station that moves to another site keeps its SIM attachment open, so the
  * SIM's history at the old site would count for the new site's users (the SIM
- * Dashboard, the SIM page windows, the station tab; release review AZ-M2).
+ * Dashboard, the SIM page windows, the station tab).
  * Every server source file that moves a station to another site hands the
  * SIM attachment over in the same transaction
  * (`handOffStationSimOnSiteMove`, `services/src/sim-inventory.service.ts`).

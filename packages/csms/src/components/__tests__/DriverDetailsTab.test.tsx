@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -30,7 +30,16 @@ vi.mock('../driver/DriverPortalAccessCard', () => ({ DriverPortalAccessCard: () 
 
 import { DriverDetailsTab } from '../driver/DriverDetailsTab';
 
-function renderTab(language = 'de', distanceUnit = 'miles'): void {
+const REVOKED = [
+  { id: 'dtk_1', idToken: 'RFID-1', tokenType: 'ISO14443', label: 'Blue RFID card' },
+  { id: 'dtk_2', idToken: 'RFID-2', tokenType: 'ISO14443', label: null },
+];
+
+function renderTab(
+  language = 'de',
+  distanceUnit = 'miles',
+  over: { isActive?: boolean; tokensRevokedWithDriver?: typeof REVOKED } = {},
+): void {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
@@ -45,6 +54,7 @@ function renderTab(language = 'de', distanceUnit = 'miles'): void {
           distanceUnit,
           timezone: 'Europe/Berlin',
           isActive: true,
+          ...over,
           createdAt: '2026-10-01T00:00:00Z',
           updatedAt: '2026-10-01T00:00:00Z',
         }}
@@ -121,5 +131,38 @@ describe('DriverDetailsTab', () => {
         expect.objectContaining({ timezone: 'Asia/Seoul' }),
       );
     });
+  });
+
+  it('offers each token revoked with the driver by name when making the driver active again', async () => {
+    patchMock.mockResolvedValue({});
+    renderTab('en', 'km', { isActive: false, tokensRevokedWithDriver: REVOKED });
+    fireEvent.click(screen.getByRole('button', { name: /common\.edit/ }));
+    expect(screen.queryByText('drivers.reactivateTokens')).toBeNull();
+    const active = screen.getByLabelText<HTMLInputElement>('common.active');
+    fireEvent.click(active);
+    const blue = screen.getByLabelText<HTMLInputElement>('Blue RFID card, RFID-1 (ISO14443)');
+    const plain = screen.getByLabelText<HTMLInputElement>('RFID-2 (ISO14443)');
+    expect([blue.checked, plain.checked]).toEqual([true, true]);
+    fireEvent.click(plain);
+    fireEvent.submit(active.closest('form') as HTMLFormElement);
+    await waitFor(() => {
+      expect(patchMock).toHaveBeenCalledWith(
+        '/v1/drivers/drv_1',
+        expect.objectContaining({ isActive: true, reactivateTokenIds: ['dtk_1'] }),
+      );
+    });
+  });
+
+  it('never brings tokens back by an edit of an active driver', async () => {
+    patchMock.mockResolvedValue({});
+    renderTab('en', 'km', { tokensRevokedWithDriver: REVOKED });
+    fireEvent.click(screen.getByRole('button', { name: /common\.edit/ }));
+    const offer = screen.getByLabelText<HTMLInputElement>('RFID-2 (ISO14443)');
+    expect(offer.checked).toBe(false);
+    fireEvent.submit(offer.closest('form') as HTMLFormElement);
+    await waitFor(() => {
+      expect(patchMock).toHaveBeenCalled();
+    });
+    expect(patchMock.mock.calls[0]?.[1]).not.toHaveProperty('reactivateTokenIds');
   });
 });

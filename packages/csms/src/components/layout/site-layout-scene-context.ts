@@ -1,11 +1,12 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The shared state and helpers of the 3D site scene, passed to each scene module.
 
-import type { EvsePlateMount } from './site-layout-model-evse-plate';
+import type { EvsePlateMount } from './regions/generic/site-layout-model-evse-plate';
 import { type DepotLayout, type FreePlacement, type FreeSpotRect } from '@evtivity/lib/site-layout';
 import type { VehicleBodyType } from '@evtivity/lib/vehicle-appearance';
+import type { StageInsets } from './site-layout-scene-camera';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { type CarPort, type Point3 } from './site-layout-cable';
@@ -17,25 +18,32 @@ import type { FreeChargerModel } from './site-layout-free';
 import type { VehicleInletKind } from './site-layout-vehicle-inlet';
 import {
   SCREEN_MESSAGE,
-  type AlignmentGuide,
   type Box,
   type ChargerLogoModel,
+  type LogoPanelSpec,
   type Point,
   type VirtualSign,
 } from './site-layout-grid';
 import { type RaisedRect } from './site-layout-ground';
 import type { LinkKind } from './site-layout-links';
-import { type CableHookSpec } from './site-layout-model-cable-hook';
-import type { WallBoxRingReader } from './site-layout-model-wall-box';
-import type { ChargerKit, ChargerSlot } from './site-layout-model-charger-parts';
+import { type CableHookSpec } from './regions/generic/site-layout-model-cable-hook';
+import type { WallBoxRingReader } from './regions/generic/site-layout-model-wall-box';
+import type { ChargerKit, ChargerSlot } from './regions/generic/site-layout-model-charger-parts';
 import type { ModelKit } from './site-layout-model-kit';
-import { type RowCarport } from './site-layout-solar';
+import type { BowGuardSlot } from './regions/de/site-layout-model-bow-guard';
+import type { En17186Role } from './regions/eu/site-layout-model-en17186-label';
+import type { EichrechtMount } from './regions/de/site-layout-model-eichrecht-display';
+import type { PriceDisplayTexts } from './regions/eu/site-layout-model-price-display';
+import { type PierCircle, type RowCarport } from './site-layout-solar';
+import type { Daylight } from './site-layout-daylight';
+import type { SurfaceLook } from './site-layout-surface';
+import type { StallMarking, StallMarkingStyle } from './site-layout-stall-marking';
 
 import {
   type Disposable,
   type LinkMeshes,
+  type MaterialOptions,
   type Palette,
-  type PickKind,
   type Point3Tuple,
   type SceneCallbacks,
   type SceneCameraView,
@@ -55,14 +63,28 @@ export interface SceneCtx {
     palette: Palette,
     m: StationMaterials,
   ) => { top: number; labelZ: number; glow: StationObject['glow'] };
+  /** Adds the site's Local Controllers (after the stations, before their merge). */
+  buildControllers: (palette: Palette) => void;
+  /** The charger of a designer style with a body of its own; null for the standard chargers. */
+  styledChargerBody: (
+    g: THREE.Group,
+    s: SceneStation,
+    palette: Palette,
+    m: StationMaterials,
+  ) => { top: number; labelZ: number; glow: StationObject['glow'] } | null;
   container: HTMLElement;
   options: { reducedMotion: boolean; view?: SceneCameraView };
   callbacks: SceneCallbacks;
   renderer: THREE.WebGLRenderer;
   scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
+  /** The straight-down orthographic camera of the designer's 2D plan view. */
+  planCamera: THREE.OrthographicCamera;
+  /** True while the frame draws and picks through `planCamera`. */
+  planView: boolean;
   controls: OrbitControls<THREE.PerspectiveCamera>;
   fog: THREE.Fog;
+  daylight: Daylight;
   sun: THREE.DirectionalLight;
   carKits: Map<string, CarKit>;
   carKit: (
@@ -71,9 +93,18 @@ export interface SceneCtx {
     inlet?: VehicleInletKind,
     plug?: ConnectorKind | null,
   ) => CarKit;
+  /** What the scene's parts share; a new list means a scene built anew. */
   built: Disposable[];
+  /** The list of the part being built (one station, or all but the stations); null: shared. */
+  owner: Disposable[] | null;
+  /** Runs `make` for something several parts use: it stays until the scene is built anew. */
+  shared: <T>(make: () => T) => T;
   track: <T extends Disposable>(item: T) => T;
-  M: (color: string, extra?: THREE.MeshStandardMaterialParameters) => THREE.MeshStandardMaterial;
+  M: (color: string, extra?: MaterialOptions) => THREE.MeshStandardMaterial;
+  /** Lays a surface on a material made without `M` (site-layout-surface.ts). */
+  addSurface: (material: THREE.MeshStandardMaterial, look: SurfaceLook) => void;
+  /** The surface textures in use (site-layout-surface.ts), for the scene's life. */
+  surfaceTextures: Map<SurfaceLook, THREE.Texture>;
   shadowed: <T extends THREE.Mesh>(mesh: T) => T;
   box: (
     w: number,
@@ -120,6 +151,26 @@ export interface SceneCtx {
   addUnitPlate: (g: THREE.Object3D, s: SceneStation, mount: EvsePlateMount) => THREE.Group | null;
   /** A wall box port's ring reader: the tap pictogram in its status ring and the tap line under it. */
   addRingReader: (g: THREE.Object3D, reader: WallBoxRingReader, dz?: number) => THREE.Group;
+  /**
+   * The EN 17186 label of a connector (site-layout-scene-connector-labels.ts):
+   * only in a region that labels connectors and for a kind with a letter.
+   */
+  addConnectorLabel: (
+    g: THREE.Object3D,
+    kind: ConnectorKind,
+    role: En17186Role,
+    at: readonly [number, number, number],
+    turnY?: number,
+    tiltX?: number,
+  ) => THREE.Group | null;
+  /** The AFIR price display of a DC charger (site-layout-scene-billing-displays.ts). */
+  addPriceDisplay: (
+    g: THREE.Object3D,
+    at: readonly [number, number, number],
+    texts?: PriceDisplayTexts,
+  ) => THREE.Group;
+  /** Each EVSE's Eichrecht meter display and public key label, in a region that asks for them. */
+  addEichrechtDisplays: (g: THREE.Object3D, mounts: readonly EichrechtMount[]) => THREE.Group[];
   /** An RFID reader pad with its tap label (site-layout-scene-rfid.ts). */
   addRfidPad: (
     g: THREE.Object3D,
@@ -173,9 +224,7 @@ export interface SceneCtx {
   siteBox: Box;
   lotBox: Box;
   pan: Box;
-  editing: boolean;
   selected: string | null;
-  selectedSolar: string | null;
   lastFitDense: boolean;
   logo: { texture: THREE.CanvasTexture; width: number; height: number } | null;
   objects: Map<string, StationObject>;
@@ -183,7 +232,6 @@ export interface SceneCtx {
   batteryObjects: Map<string, THREE.Group>;
   solarObjects: Map<string, THREE.Group>;
   screenScrolls: { texture: THREE.Texture; speed: number }[];
-  guideGroup: THREE.Group;
   energyLabels: Map<string, THREE.Vector3>;
   virtualSprites: Map<string, THREE.Sprite>;
   linkLabels: Map<string, THREE.Vector3>;
@@ -193,7 +241,6 @@ export interface SceneCtx {
   linkFlow: ReadonlyMap<string, number>;
   site: THREE.Group;
   ground: THREE.Group;
-  editGrid: THREE.Group;
   lotPoint: (p: Point, y?: number) => THREE.Vector3;
   poseOf: (s: SceneStation) => { point: Point; turn: number };
   addScreenMessage: (
@@ -204,23 +251,32 @@ export interface SceneCtx {
   ) => void;
   addFreeSpots: (g: THREE.Group, s: SceneStation, palette: Palette) => void;
   arrowGeometry: () => THREE.BufferGeometry;
-  freeHandle: (stationId: string, handleZ: number, spotsBack: number) => THREE.Group;
-  guideDash: THREE.BoxGeometry;
-  guideMaterial: THREE.MeshBasicMaterial;
-  showGuides: (guides: readonly AlignmentGuide[]) => void;
   spotTexture: (asphalt: string, paint: string, withLane?: boolean) => THREE.CanvasTexture;
+  /** A drive aisle tile: asphalt with a dashed center line (`lot.spotW` by `lot.lane`). */
+  aisleTexture: (asphalt: string, paint: string) => THREE.CanvasTexture;
+  /** The elements of a designed floor (`layout.designed`) on the site, built by `designer/builders.ts`. */
+  buildDesigned: (palette: Palette) => void;
   buildParkingRows: (palette: Palette) => void;
   addAccessibleSpace: (palette: Palette) => void;
-  grassTexture: (palette: Palette) => THREE.CanvasTexture;
+  addStallMarkings: (palette: Palette) => void;
+  stallMarkingMesh: (
+    mark: StallMarking,
+    style: StallMarkingStyle,
+    paint: string,
+    y: number,
+    textures: Map<string, THREE.CanvasTexture>,
+  ) => THREE.Mesh;
   flowTexture: () => THREE.CanvasTexture;
   haloTexture: THREE.CanvasTexture | null;
   glowTexture: () => THREE.CanvasTexture;
   templates: (palette: Palette) => Templates;
   evSignTexture: (kind: 'chargingOnly' | 'towAway', arrows?: 'both') => THREE.CanvasTexture;
+  /** A European parking sign face: the blue P, the German plate 1050-32 or the EU text panel. */
+  parkingSignTexture: (face: 'sign' | 'de-plate' | 'eu-plate') => THREE.CanvasTexture;
   virtualSignSprite: (kind: VirtualSign, stationId: string) => THREE.Sprite;
   warningTexture: () => THREE.CanvasTexture;
   logoPanel: (
-    model: ChargerLogoModel,
+    model: ChargerLogoModel | LogoPanelSpec,
     palette: Palette,
     at?: { x: number; z: number },
   ) => THREE.Group;
@@ -252,6 +308,8 @@ export interface SceneCtx {
     palette: Palette,
   ) => THREE.Vector3 | null;
   signPosts: Point[];
+  /** The sign posts of other stations that the station being built uses as its own. */
+  sharedSignPosts: Point[];
   chargerShared: Pick<
     Record<
       'light' | 'shell' | 'trim' | 'accent' | 'glass' | 'metal' | 'rubber' | 'stop' | 'warn',
@@ -268,6 +326,9 @@ export interface SceneCtx {
   ) => Record<ChargerSlot, THREE.Material>;
   bollardMaterials: Record<'paint' | 'band' | 'concrete' | 'sleeve', THREE.Material> | null;
   pipeBollard: (x: number, z: number, heightM?: number, baseY?: number) => THREE.Group;
+  bowGuardMaterials: Record<BowGuardSlot, THREE.Material> | null;
+  /** A U-bow guard standing on y = 0 at (x, z), its plane turned `turnY` about y. */
+  bowGuard: (x: number, z: number, turnY: number) => THREE.Group;
   modelOf: <S extends string>(
     kit: ModelKit<S>,
     model: string,
@@ -283,10 +344,13 @@ export interface SceneCtx {
   ) => THREE.Group;
   rowCenterZ: (row: number) => number;
   solarRowCarport: (row: number) => RowCarport;
+  /** The solar carport piers of the site in lot meters (`solarPierCircles`), set before the stations build. */
+  solarPiers: PierCircle[];
+  solarPierCircles: () => PierCircle[];
   buildSolarCanopy: (carport: RowCarport, palette: Palette) => THREE.Group;
-  solarTextureCache: THREE.CanvasTexture | null;
   buildBuilding: (palette: Palette) => void;
   buildDepotYard: (palette: Palette, depot: DepotLayout) => void;
+  curbPiece: (w: number, h: number, d: number, material: THREE.Material) => THREE.Mesh;
   buildStreet: (palette: Palette, along: Box) => void;
   buildLink: (
     points: readonly THREE.Vector3[],
@@ -296,18 +360,49 @@ export interface SceneCtx {
   ) => THREE.Group;
   styleLink: (entry: LinkMeshes, flow: number | null) => void;
   rebuild: () => void;
+  /**
+   * Starts a build: keeps what did not change since the last one (`placeStations`)
+   * or, when all of it did (theme, logo, lot, region), frees everything.
+   */
+  beginBuild: (palette: Palette) => Templates;
+  /** Puts every station on the site: the unchanged ones as they stand, the others built. */
+  placeStations: (palette: Palette, t: Templates) => void;
+  /** Frees everything the scene built. */
+  disposeBuild: () => void;
+  /** The scene changed outside a rebuild: draw the next frame and its shadows (render on demand). */
+  invalidate: () => void;
+  /**
+   * The stage size in CSS px, kept by `resize`: per-frame code reads it instead of the
+   * container's layout, which a style write earlier in the frame would force again.
+   */
+  viewSize: { width: number; height: number };
   applySelection: () => void;
   mergeStations: () => void;
+  /** Takes a station's parts out of the merged meshes before it is built again. */
+  unmergeStation: (stationId: string) => void;
+  /** Frees every merged mesh. */
+  disposeMerge: () => void;
   fit: (toggle?: boolean) => void;
   applyZoomLimit: () => void;
   updateFog: () => void;
   resize: () => void;
+  /** The camera the frame draws and picks with: the plan camera in the 2D plan view. */
+  viewCamera: () => THREE.Camera;
+  /** Puts the plan camera over the orbit target, framing the ground as the orbit camera does. */
+  syncPlanCamera: () => void;
+  /** Turns the 2D plan view on or off. */
+  setPlanView: (on: boolean) => void;
+  /** What a left drag does outside the plan view: orbit (default) or pan. */
+  setLeftDrag: (mode: 'orbit' | 'pan') => void;
   labelPoint: (stationId: string) => ScreenPoint | null;
   avatarPoint: (stationId: string, stall?: number) => ScreenPoint | null;
   virtualSignPoint: (stationId: string) => ScreenPoint | null;
   evsePlatePoint: (stationId: string, index: number) => ScreenPoint | null;
   unitPlatePoint: (stationId: string) => ScreenPoint | null;
-  focusStation: (stationId: string) => void;
+  parkingSignPoint: (stationId: string) => ScreenPoint | null;
+  focusStation: (stationId: string, sizeM?: number | null) => void;
+  /** What panels cover of the stage: Fit to View and a focus use the rest. */
+  setFreeArea: (insets: StageInsets) => void;
   /** Makes a point the orbit center, easing in to frame `heightM` when given (`site-layout-camera-nav.ts`). */
   focusAt: (point: THREE.Vector3, heightM: number | null) => void;
   /** One frame of a camera move in progress; true while it runs. */
@@ -319,14 +414,6 @@ export interface SceneCtx {
   transformerLabelPoint: (id: string) => ScreenPoint | null;
   energyLabelPoint: (id: string) => ScreenPoint | null;
   linkLabelPoint: (id: string) => ScreenPoint | null;
-  drag: {
-    kind: PickKind;
-    id: string;
-    pointerId: number;
-    grab: Point;
-    start: { x: number; y: number };
-    moved: boolean;
-  } | null;
   canvas: HTMLCanvasElement;
   onDoubleClick: (e: MouseEvent) => void;
   onPointerDown: (e: PointerEvent) => void;

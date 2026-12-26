@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -261,6 +261,26 @@ describe('FleetCardsTab', () => {
     expect(await within(dialog).findByText('Not a member')).toBeTruthy();
   });
 
+  it('says at the RFID Card field that a value cannot be added (E4)', async () => {
+    mockGets([]);
+    h.post.mockRejectedValue(
+      new ApiError(400, {
+        error: 'This RFID card value cannot be added',
+        code: 'VALIDATION_ERROR',
+        details: { field: 'idToken' },
+      }),
+    );
+    renderTab();
+    fireEvent.click(await screen.findByRole('button', { name: 'fleets.cards.addCard' }));
+    const dialog = await screen.findByRole('dialog');
+    const field = within(dialog).getByLabelText('fleets.cards.value');
+    fireEvent.change(field, { target: { value: 'CARD-1' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'fleets.cards.addCard' }));
+    expect(await within(dialog).findByText('fleets.cards.valueRefused')).toBeTruthy();
+    expect(field.getAttribute('aria-invalid')).toBe('true');
+    expect(within(dialog).queryByText(/checkFields/)).toBeNull();
+  });
+
   it('sends only the changed fields of an edit', async () => {
     mockGets([card({})]);
     h.patch.mockResolvedValue(card({}));
@@ -326,7 +346,7 @@ describe('FleetCardsTab', () => {
     mockGets([card({}), card({ id: 'dtk_2', idToken: 'CARD-0002', tokenType: 'KeyCode' })]);
     renderTab();
     const plain = await screen.findByTestId('fleet-card-row-dtk_1');
-    expect(within(plain).getByText('fleets.cards.types.ISO14443')).toBeTruthy();
+    expect(within(plain).getByText('fleets.cards.typesShort.ISO14443')).toBeTruthy();
     const other = screen.getByTestId('fleet-card-row-dtk_2');
     expect(within(other).getByText('KeyCode')).toBeTruthy();
     fireEvent.click(within(other).getByRole('button', { name: 'fleets.cards.editCard' }));

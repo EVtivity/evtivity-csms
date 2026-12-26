@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The finance figures of the Dashboard (GitHub discussion 80, D11, D14, D15): invoiced,
@@ -10,12 +10,17 @@
 // `invoicePaymentStateSql`), never from a second rule. A reversed payment counts nowhere:
 // a reversal records that the money never arrived.
 
+import { standingPaymentSql } from '@evtivity/database';
 import { and, count, eq, gt, gte, inArray, isNotNull, lt, sql, type SQL } from 'drizzle-orm';
 import {
   db,
+  drivers,
+  fleets,
   invoiceOutstandingCentsSql,
   invoicePaymentStateSql,
+  invoiceRecipientNameSql,
   invoices,
+  operatorStationIdSql,
 } from '@evtivity/database';
 import { inCompanyCurrency } from './company-currency.js';
 
@@ -41,16 +46,23 @@ export interface FinanceSummary {
   /** Credit notes issued in the range; `grossCents` is positive. */
   creditNotes: { count: number; grossCents: number };
   /**
-   * Money received in the range (payment date), not reversed, each payment counted once:
-   * the active allocations, the unallocated credit of recorded payments and the provider
-   * money a credit note released and its re-bill has not taken yet (`heldCents`, never
-   * assignable). Recorded refunds of unallocated money are not received money.
+   * Money on the payment ledger. `totalCents` is what arrived in the range (payment date,
+   * `arrivedCents`) less the recorded refunds made in the range (`refundedCents`), so a
+   * refund never changes the period of its payment; it can be negative. A reversed payment
+   * and its refunds count nowhere. The rest says where the money that arrived in the range
+   * is now: the active allocations, the unallocated credit of recorded payments and the
+   * provider money a credit note released and its re-bill has not taken yet (`heldCents`,
+   * never assignable).
    */
   received: {
+    arrivedCents: number;
+    refundedCents: number;
     totalCents: number;
     allocatedCents: number;
     unallocatedCents: number;
     heldCents: number;
+    /** Payments of the range in another currency: in no amount here. */
+    otherCurrencyCount: number;
   };
   /** Position now over every period: what open invoices still owe. */
   outstandingCents: number;
@@ -65,6 +77,11 @@ export interface FinanceSummary {
   partiallyPaid: { count: number; cents: number };
   /** Refunds made in the range; null without payments:read. */
   refunds: FinanceRefundTotals | null;
+  /**
+   * Position now: ended sessions billed on account to a fleet that no invoice holds yet,
+   * tax included, before a fleet discount; null without payments:read.
+   */
+  notInvoiced: { cents: number; count: number } | null;
 }
 
 export interface FinanceRefundTotals {
@@ -177,68 +194,109 @@ async function positionNow(now: Date, currency: string) {
 export const RP_ALLOCATED = sql`COALESCE((SELECT SUM(rpa.amount_cents) FROM received_payment_allocations rpa
   WHERE rpa.payment_id = rp.id AND rpa.released_at IS NULL), 0)`;
 
-async function receivedIn(range: FinanceRange, currency: string) {
-  const rows = await db.execute<{ total: unknown; allocated: unknown; held: unknown }>(sql`
-    SELECT COALESCE(SUM(rp.amount_cents - rp.refunded_cents), 0)::bigint AS total,
-      COALESCE(SUM(${RP_ALLOCATED}), 0)::bigint AS allocated,
-      COALESCE(SUM(${RP_REMAINDER}) FILTER (WHERE rp.method = 'provider'), 0)::bigint AS held
+/** The recorded refunds that count: each one a row, those of a reversed payment left out. */
+const RECORDED_REFUNDS = sql`received_payment_refunds rpr
+    JOIN received_payments rp ON rp.id = rpr.payment_id AND rp.reversed_at IS NULL`;
+
+async function recordedRefundsIn(range: FinanceRange, currency: string) {
+  const rows = await db.execute<{ cents: unknown; n: unknown }>(sql`
+    SELECT COALESCE(SUM(rpr.amount_cents), 0)::bigint AS cents, COUNT(*) AS n
+    FROM ${RECORDED_REFUNDS}
+    WHERE ${inCompanyCurrency(sql`rp.currency`, currency)}
+      AND ${instantRangeSql(sql`rpr.refunded_at`, range)}`);
+  return { cents: toCents(rows[0]?.cents), count: toCents(rows[0]?.n) };
+}
+
+async function receivedIn(range: FinanceRange, currency: string, refundedCents: number) {
+  const own = inCompanyCurrency(sql`rp.currency`, currency);
+  const rows = await db.execute<{
+    arrived: unknown;
+    allocated: unknown;
+    held: unknown;
+    unallocated: unknown;
+    other_currency: unknown;
+  }>(sql`
+    SELECT COALESCE(SUM(rp.amount_cents) FILTER (WHERE ${own}), 0)::bigint AS arrived,
+      COALESCE(SUM(${RP_ALLOCATED}) FILTER (WHERE ${own}), 0)::bigint AS allocated,
+      COALESCE(SUM(${RP_REMAINDER}) FILTER (WHERE ${own} AND rp.method = 'provider'), 0)::bigint AS held,
+      COALESCE(SUM(${RP_REMAINDER}) FILTER (WHERE ${own} AND rp.method <> 'provider'), 0)::bigint AS unallocated,
+      COUNT(*) FILTER (WHERE NOT ${own}) AS other_currency
     FROM received_payments rp
     WHERE rp.reversed_at IS NULL
-      AND ${inCompanyCurrency(sql`rp.currency`, currency)}
       AND ${instantRangeSql(sql`rp.received_at`, range)}`);
-  const total = toCents(rows[0]?.total);
-  const allocated = toCents(rows[0]?.allocated);
-  const held = toCents(rows[0]?.held);
+  const arrivedCents = toCents(rows[0]?.arrived);
   return {
-    totalCents: total,
-    allocatedCents: allocated,
-    unallocatedCents: total - allocated - held,
-    heldCents: held,
+    arrivedCents,
+    refundedCents,
+    totalCents: arrivedCents - refundedCents,
+    allocatedCents: toCents(rows[0]?.allocated),
+    unallocatedCents: toCents(rows[0]?.unallocated),
+    heldCents: toCents(rows[0]?.held),
+    otherCurrencyCount: toCents(rows[0]?.other_currency),
   };
 }
 
 /** A provider refund's date: when it settled, else when it was requested. */
 const PROVIDER_REFUND_AT = sql`COALESCE(r.entry->>'settledAt', r.entry->>'requestedAt')::timestamptz`;
 
-async function refundTotalsIn(range: FinanceRange, currency: string): Promise<FinanceRefundTotals> {
+/**
+ * Few payments have refunds. Without this filter PostgreSQL expects 100 of each payment and
+ * spends more than a second on compiling the query (JIT), most of the Payments page's wait.
+ */
+const HAS_PROVIDER_REFUNDS = sql`pr.provider_refunds <> '[]'::jsonb`;
+
+async function providerRefundsIn(range: FinanceRange, currency: string) {
   const provider = await db.execute<{ cents: unknown; n: unknown }>(sql`
     SELECT COALESCE(SUM((r.entry->>'amountCents')::bigint), 0)::bigint AS cents, COUNT(*) AS n
     FROM payment_records pr
     CROSS JOIN LATERAL jsonb_array_elements(pr.provider_refunds) AS r(entry)
-    WHERE r.entry->>'state' = 'succeeded'
+    WHERE ${HAS_PROVIDER_REFUNDS} AND r.entry->>'state' = 'succeeded'
       AND ${inCompanyCurrency(sql`pr.currency`, currency)}
       AND ${instantRangeSql(PROVIDER_REFUND_AT, range)}`);
-  const recorded = await db.execute<{ cents: unknown; n: unknown }>(sql`
-    SELECT COALESCE(SUM(rp.refunded_cents), 0)::bigint AS cents, COUNT(*) AS n
-    FROM received_payments rp
-    WHERE rp.refunded_cents > 0 AND rp.reversed_at IS NULL
-      AND ${inCompanyCurrency(sql`rp.currency`, currency)}
-      AND ${instantRangeSql(sql`rp.refunded_at`, range)}`);
-  return {
-    providerCents: toCents(provider[0]?.cents),
-    providerCount: toCents(provider[0]?.n),
-    recordedCents: toCents(recorded[0]?.cents),
-    recordedCount: toCents(recorded[0]?.n),
-  };
+  return { cents: toCents(provider[0]?.cents), count: toCents(provider[0]?.n) };
+}
+
+/** Ended account sessions with a cost that no invoice holds yet (as the fleet's own open amount). */
+async function notInvoicedNow(currency: string): Promise<{ cents: number; count: number }> {
+  const rows = await db.execute<{ cents: unknown; n: unknown }>(sql`
+    SELECT COALESCE(SUM(cs.final_cost_cents), 0)::bigint AS cents, COUNT(*) AS n
+    FROM charging_sessions cs
+    WHERE cs.billing_mode = 'account' AND cs.status <> 'active' AND cs.invoice_id IS NULL
+      AND cs.final_cost_cents > 0
+      AND ${inCompanyCurrency(sql`cs.currency`, currency)}
+      AND ${sql.raw(operatorStationIdSql('cs.station_id'))}
+      AND NOT EXISTS (SELECT 1 FROM payment_records pr WHERE pr.session_id = cs.id AND ${sql.raw(standingPaymentSql('pr'))})`);
+  return { cents: toCents(rows[0]?.cents), count: toCents(rows[0]?.n) };
 }
 
 export interface FinanceSummaryInput {
   range: FinanceRange;
   now: Date;
   currency: string;
-  /** The caller holds payments:read: refunds are included, else null. */
+  /** The caller holds payments:read: refunds and the sessions not invoiced yet, else null. */
   includeRefunds: boolean;
 }
 
 export async function financeSummary(input: FinanceSummaryInput): Promise<FinanceSummary> {
   const { range, now, currency } = input;
-  const [issued, position, received, refunds] = await Promise.all([
+  const recorded = await recordedRefundsIn(range, currency);
+  const [issued, position, received, provider, notInvoiced] = await Promise.all([
     invoicedIn(range, currency),
     positionNow(now, currency),
-    receivedIn(range, currency),
-    input.includeRefunds ? refundTotalsIn(range, currency) : Promise.resolve(null),
+    receivedIn(range, currency, recorded.cents),
+    input.includeRefunds ? providerRefundsIn(range, currency) : Promise.resolve(null),
+    input.includeRefunds ? notInvoicedNow(currency) : Promise.resolve(null),
   ]);
-  return { currency, ...issued, received, ...position, refunds };
+  const refunds: FinanceRefundTotals | null =
+    provider == null
+      ? null
+      : {
+          providerCents: provider.cents,
+          providerCount: provider.count,
+          recordedCents: recorded.cents,
+          recordedCount: recorded.count,
+        };
+  return { currency, ...issued, received, ...position, refunds, notInvoiced };
 }
 
 // --- Revenue per month or billing period ---
@@ -345,8 +403,8 @@ export interface RevenueInput {
 }
 
 /**
- * Revenue per month (by issue date in the system timezone; received by payment date, the
- * active allocations plus unallocated credit) or per billing period (fleet and member
+ * Revenue per month (by issue date in the system timezone; received by payment date, less
+ * the recorded refunds made in the month) or per billing period (fleet and member
  * invoices whose period overlaps the dates; received is the money allocated to that
  * period's invoices). Net, tax and gross are invoices minus credit notes.
  */
@@ -368,12 +426,17 @@ async function revenueByMonth(input: RevenueInput): Promise<RevenueRow[]> {
       AND ${instantRangeSql(sql`i.issued_at`, range)}
     GROUP BY 1, 2`);
   const received = await db.execute<{ key: string; cents: unknown }>(sql`
-    SELECT ${monthOf(sql`rp.received_at`)} AS key,
-      SUM(rp.amount_cents - rp.refunded_cents)::bigint AS cents
+    SELECT ${monthOf(sql`rp.received_at`)} AS key, SUM(rp.amount_cents)::bigint AS cents
     FROM received_payments rp
     WHERE rp.reversed_at IS NULL
       AND ${inCompanyCurrency(sql`rp.currency`, currency)}
       AND ${instantRangeSql(sql`rp.received_at`, range)}
+    GROUP BY 1
+    UNION ALL
+    SELECT ${monthOf(sql`rpr.refunded_at`)} AS key, -SUM(rpr.amount_cents)::bigint AS cents
+    FROM ${RECORDED_REFUNDS}
+    WHERE ${inCompanyCurrency(sql`rp.currency`, currency)}
+      AND ${instantRangeSql(sql`rpr.refunded_at`, range)}
     GROUP BY 1`);
   return foldRevenue(monthKeys(input.fromDate, input.toDate), [...issued], [...received], () => ({
     periodStart: null,
@@ -436,7 +499,21 @@ export interface OutstandingByAge {
   buckets: Array<{ bucket: AgeBucket; cents: number; count: number }>;
   totalCents: number;
   totalCount: number;
+  /** Who owes the most now, every open invoice of a customer added up. */
+  customers: OutstandingCustomer[];
 }
+
+export interface OutstandingCustomer {
+  /** The fleet of a fleet invoice, else the driver (member invoices included). */
+  driverId: string | null;
+  fleetId: string | null;
+  name: string | null;
+  cents: number;
+  count: number;
+}
+
+/** How many customers `outstandingByAge` names. */
+const OUTSTANDING_CUSTOMERS = 5;
 
 /** The SQL form of `ageBucketOf` for invoices whose state is overdue. */
 function ageBucketSql(now: Date): SQL<AgeBucket> {
@@ -473,18 +550,36 @@ export async function outstandingByAge(input: {
 }): Promise<OutstandingByAge> {
   const outstanding = invoiceOutstandingCentsSql();
   const bucket = ageBucketSql(input.now);
+  const open = and(
+    eq(invoices.status, 'issued'),
+    inCompanyCurrency(invoices.currency, input.currency),
+    gt(outstanding, 0),
+  );
   const rows = await db
     .select({ bucket, cents: sumOf(outstanding), count: count() })
     .from(invoices)
-    .where(
-      and(
-        eq(invoices.status, 'issued'),
-        inCompanyCurrency(invoices.currency, input.currency),
-        gt(outstanding, 0),
-      ),
-    )
+    .where(open)
     .groupBy(sql`1`);
-  return { currency: input.currency, ...foldAgeBuckets(rows) };
+  // A fleet invoice is owed by the fleet; a member or driver invoice by its driver.
+  const customers = await db
+    .select({
+      driverId: sql<string | null>`CASE WHEN ${invoices.fleetId} IS NULL OR ${invoices.memberBilled}
+        THEN ${invoices.driverId} END`,
+      fleetId: sql<
+        string | null
+      >`CASE WHEN NOT ${invoices.memberBilled} THEN ${invoices.fleetId} END`,
+      name: sql<string | null>`max(${invoiceRecipientNameSql})`,
+      cents: sumOf(outstanding),
+      count: count(),
+    })
+    .from(invoices)
+    .leftJoin(fleets, eq(fleets.id, invoices.fleetId))
+    .leftJoin(drivers, eq(drivers.id, invoices.driverId))
+    .where(open)
+    .groupBy(sql`1`, sql`2`)
+    .orderBy(sql`4 DESC`, sql`3`)
+    .limit(OUTSTANDING_CUSTOMERS);
+  return { currency: input.currency, ...foldAgeBuckets(rows), customers };
 }
 
 // --- Payments to assign (D14) ---
@@ -507,6 +602,8 @@ export interface PaymentsToAssign {
   data: PaymentToAssign[];
   total: number;
   totalUnassignedCents: number;
+  /** Payments in another currency with money to assign: not in the list or its total. */
+  otherCurrencyCount: number;
 }
 
 /**
@@ -525,12 +622,14 @@ export async function paymentsToAssign(input: {
   page: number;
   limit: number;
 }): Promise<PaymentsToAssign> {
-  const where = sql`rp.reversed_at IS NULL AND rp.method <> 'provider'
-    AND ${inCompanyCurrency(sql`rp.currency`, input.currency)}
-    AND ${RP_REMAINDER} > 0`;
-  const totals = await db.execute<{ n: unknown; cents: unknown }>(sql`
-    SELECT COUNT(*) AS n, COALESCE(SUM(${RP_REMAINDER}), 0)::bigint AS cents
-    FROM received_payments rp WHERE ${where}`);
+  const open = sql`rp.reversed_at IS NULL AND rp.method <> 'provider' AND ${RP_REMAINDER} > 0`;
+  const own = inCompanyCurrency(sql`rp.currency`, input.currency);
+  const where = sql`${open} AND ${own}`;
+  const totals = await db.execute<{ n: unknown; cents: unknown; other: unknown }>(sql`
+    SELECT COUNT(*) FILTER (WHERE ${own}) AS n,
+      COALESCE(SUM(${RP_REMAINDER}) FILTER (WHERE ${own}), 0)::bigint AS cents,
+      COUNT(*) FILTER (WHERE NOT ${own}) AS other
+    FROM received_payments rp WHERE ${open}`);
   const rows = await db.execute<{
     id: string;
     currency: string;
@@ -556,6 +655,7 @@ export async function paymentsToAssign(input: {
     currency: input.currency,
     total: toCents(totals[0]?.n),
     totalUnassignedCents: toCents(totals[0]?.cents),
+    otherCurrencyCount: toCents(totals[0]?.other),
     data: rows.map((r) => ({
       id: r.id,
       currency: r.currency,
@@ -577,7 +677,7 @@ export const REFUND_SOURCES = ['provider', 'recorded'] as const;
 export type RefundSource = (typeof REFUND_SOURCES)[number];
 
 export interface RefundRow {
-  /** `provider:<payment record id>:<provider refund id>` or `recorded:<received payment id>`. */
+  /** `provider:<payment record id>:<provider refund id>` or `recorded:<refund row id>`. */
   id: string;
   source: RefundSource;
   refundedAt: Date;
@@ -601,64 +701,77 @@ export interface RefundRow {
 export interface RefundListInput {
   range: FinanceRange;
   source?: RefundSource | undefined;
+  /** Only the provider refunds of the sessions and fees on this invoice. */
+  invoiceId?: string | undefined;
   page: number;
   limit: number;
 }
 
 /**
  * The refund rows as one SQL union (the single refund rule of D15): one row per provider
- * refund entry of a payment record, any state, and one per received payment with a
- * recorded refund, reversed payments left out. Columns: id, source, refunded_at,
+ * refund entry of a payment record, any state, and one per recorded refund of a received
+ * payment (`received_payment_refunds`), reversed payments left out. Columns: id, source, refunded_at,
  * amount_cents, currency, state, provider, method, reference, payment_record_id,
  * session_id, reservation_id, received_payment_id, invoice_id, driver_id.
  */
 export function refundRowsSql(input: {
   range: FinanceRange;
   source?: RefundSource | undefined;
+  invoiceId?: string | undefined;
 }): SQL {
+  // Read through the session and invoice indexes; the caller still compares invoice_id.
+  const ofInvoice =
+    input.invoiceId == null
+      ? sql``
+      : sql`AND (pr.invoice_id = ${input.invoiceId} OR pr.session_id IN (
+          SELECT li.session_id FROM invoice_line_items li WHERE li.invoice_id = ${input.invoiceId}))`;
   const providerPart = sql`
     SELECT 'provider:' || pr.id::text || ':' || (r.entry->>'refundId') AS id,
       'provider' AS source, ${PROVIDER_REFUND_AT} AS refunded_at,
       (r.entry->>'amountCents')::bigint AS amount_cents, upper(pr.currency) AS currency,
-      r.entry->>'state' AS state, pr.provider AS provider, NULL::text AS method,
-      r.entry->>'refundId' AS reference, pr.id AS payment_record_id, pr.session_id,
+      r.entry->>'state' AS state, pr.provider AS provider,
+      CASE WHEN pr.payment_source = 'prepaid' THEN 'prepaid' END AS method,
+      -- The id of an amount refunded before v0.1.57 is made up.
+      CASE WHEN r.entry->>'kind' IS NULL THEN r.entry->>'refundId' END AS reference, pr.id AS payment_record_id, pr.session_id,
       pr.reservation_id, NULL::text AS received_payment_id,
-      COALESCE(pr.invoice_id, (SELECT ili.invoice_id FROM invoice_line_items ili
-        JOIN invoices iv ON iv.id = ili.invoice_id
-        WHERE ili.session_id = pr.session_id AND iv.kind = 'invoice'
-        ORDER BY iv.issued_at NULLS LAST, iv.id LIMIT 1)) AS invoice_id,
+      -- The invoice the session is on now; after a credit note without a new one, the last it was on.
+      COALESCE(pr.invoice_id,
+        (SELECT ics.invoice_id FROM charging_sessions ics WHERE ics.id = pr.session_id),
+        (SELECT ili.invoice_id FROM invoice_line_items ili
+          JOIN invoices iv ON iv.id = ili.invoice_id
+          WHERE ili.session_id = pr.session_id AND iv.kind = 'invoice'
+          ORDER BY iv.issued_at DESC NULLS LAST, iv.id DESC LIMIT 1)) AS invoice_id,
       pr.driver_id
     FROM payment_records pr
     CROSS JOIN LATERAL jsonb_array_elements(pr.provider_refunds) AS r(entry)
-    WHERE ${instantRangeSql(PROVIDER_REFUND_AT, input.range)}`;
+    WHERE ${HAS_PROVIDER_REFUNDS} AND ${instantRangeSql(PROVIDER_REFUND_AT, input.range)} ${ofInvoice}`;
   const recordedPart = sql`
-    SELECT 'recorded:' || rp.id AS id, 'recorded' AS source, rp.refunded_at,
-      rp.refunded_cents::bigint AS amount_cents, upper(rp.currency) AS currency,
+    SELECT 'recorded:' || rpr.id::text AS id, 'recorded' AS source, rpr.refunded_at,
+      rpr.amount_cents::bigint AS amount_cents, upper(rp.currency) AS currency,
       'succeeded' AS state, NULL::text AS provider, rp.method::text AS method,
-      rp.refund_reference::text AS reference, NULL::int AS payment_record_id,
+      rpr.reference::text AS reference, NULL::int AS payment_record_id,
       NULL::text AS session_id, NULL::text AS reservation_id, rp.id AS received_payment_id,
       NULL::text AS invoice_id, rp.payer_driver_id AS driver_id
-    FROM received_payments rp
-    WHERE rp.refunded_cents > 0 AND rp.reversed_at IS NULL
-      AND ${instantRangeSql(sql`rp.refunded_at`, input.range)}`;
+    FROM ${RECORDED_REFUNDS}
+    WHERE ${instantRangeSql(sql`rpr.refunded_at`, input.range)}`;
   const parts: SQL[] = [];
   if (input.source !== 'recorded') parts.push(providerPart);
-  if (input.source !== 'provider') parts.push(recordedPart);
+  if (input.source !== 'provider' && input.invoiceId == null) parts.push(recordedPart);
   return sql.join(parts, sql` UNION ALL `);
 }
 
 /**
  * Every refund, newest first: the provider refunds of card payments (one row per
  * `provider_refunds` entry, any state) and the refunds of unallocated money recorded on
- * the ledger (one row per payment: its refunded total, last refund date and reference;
- * reversed payments left out). Each row keeps its own currency.
+ * the ledger (one row per refund; reversed payments left out). Each row keeps its own currency.
  */
 export async function listRefunds(
   input: RefundListInput,
 ): Promise<{ data: RefundRow[]; total: number }> {
   const unioned = refundRowsSql(input);
+  const where = input.invoiceId == null ? sql`` : sql`WHERE invoice_id = ${input.invoiceId}`;
   const totals = await db.execute<{ n: unknown }>(
-    sql`SELECT COUNT(*) AS n FROM (${unioned}) AS refunds`,
+    sql`SELECT COUNT(*) AS n FROM (${unioned}) AS refunds ${where}`,
   );
   const rows = await db.execute<{
     id: string;
@@ -677,7 +790,7 @@ export async function listRefunds(
     invoice_id: string | null;
     driver_id: string | null;
   }>(sql`
-    SELECT * FROM (${unioned}) AS refunds
+    SELECT * FROM (${unioned}) AS refunds ${where}
     ORDER BY refunded_at DESC, id DESC
     LIMIT ${input.limit} OFFSET ${(input.page - 1) * input.limit}`);
   return {

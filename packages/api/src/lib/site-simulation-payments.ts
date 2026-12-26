@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import {
@@ -48,7 +48,8 @@ export async function stopSiteSimulationsOnLivePayments(logger: ServiceLogger): 
           actor: 'system',
           actorLabel: 'payments',
           before: { status: 'running' },
-          after: { cars: run.cars, endsAt: run.endsAt, status: run.status },
+          after: { status: run.status },
+          facts: { cars: run.cars, endsAt: run.endsAt },
           notes: 'site simulation stopped: the payment provider can take real payments',
         },
         db,

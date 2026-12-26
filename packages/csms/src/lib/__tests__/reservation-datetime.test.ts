@@ -1,23 +1,24 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  formatDateTimeLocal,
   getDefaultExpiresAt,
   getDefaultStartsAt,
   isStartsAtInFuture,
   nextRepresentableLocal,
   validateReservationDateRange,
 } from '../reservation-datetime';
+import { fromZonedInput, toZonedInput } from '@evtivity/lib/timezone';
 
+const ZONE = 'America/New_York';
 const HOUR_MS = 60 * 60 * 1000;
 
 // US Eastern: DST ends 2026-11-01 at 02:00 EDT (01:00 to 02:00 repeats) and
 // starts 2026-03-08 at 02:00 EST (02:00 to 03:00 does not exist).
 describe('reservation default times across DST changes (America/New_York)', () => {
   beforeAll(() => {
-    vi.stubEnv('TZ', 'America/New_York');
+    vi.stubEnv('TZ', 'Asia/Tokyo');
   });
   afterAll(() => {
     vi.unstubAllEnvs();
@@ -29,28 +30,28 @@ describe('reservation default times across DST changes (America/New_York)', () =
   function defaultsAt(nowIso: string): { start: string; end: string } {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date(nowIso));
-    const start = getDefaultStartsAt();
-    return { start, end: getDefaultExpiresAt(start) };
+    const start = getDefaultStartsAt(ZONE);
+    return { start, end: getDefaultExpiresAt(start, ZONE) };
   }
 
   function expectValidWindow({ start, end }: { start: string; end: string }): void {
-    const startMs = new Date(start).getTime();
-    const endMs = new Date(end).getTime();
+    const startMs = fromZonedInput(start, ZONE).getTime();
+    const endMs = fromZonedInput(end, ZONE).getTime();
     expect(startMs).toBeGreaterThanOrEqual(Date.now());
     expect(endMs - startMs).toBeGreaterThanOrEqual(HOUR_MS);
     expect(
       validateReservationDateRange({
         startsAt: start,
         expiresAt: end,
+        timezone: ZONE,
         maxHours: 24,
         startsAtRequired: false,
       }),
     ).toEqual({ startsAtError: null, expiresAtError: null });
   }
 
-  it('checks that the zone is applied', () => {
-    expect(new Date('2026-11-01T05:30:00Z').getTimezoneOffset()).toBe(240);
-    expect(new Date('2026-11-01T06:30:00Z').getTimezoneOffset()).toBe(300);
+  it('runs in a browser far from the zone', () => {
+    expect(new Date('2026-11-01T05:30:00Z').getTimezoneOffset()).toBe(-540);
   });
 
   it('keeps one hour after the start on an ordinary day', () => {
@@ -84,16 +85,16 @@ describe('reservation default times across DST changes (America/New_York)', () =
 
   it('moves an instant of the second occurrence to the first value that names it', () => {
     const second = new Date('2026-11-01T06:20:00Z');
-    expect(nextRepresentableLocal(second).toISOString()).toBe('2026-11-01T07:00:00.000Z');
+    expect(nextRepresentableLocal(second, ZONE).toISOString()).toBe('2026-11-01T07:00:00.000Z');
     const first = new Date('2026-11-01T05:20:00Z');
-    expect(nextRepresentableLocal(first).toISOString()).toBe(first.toISOString());
+    expect(nextRepresentableLocal(first, ZONE).toISOString()).toBe(first.toISOString());
   });
 });
 
 describe('validateReservationDateRange', () => {
   const NOW = new Date('2026-06-10T12:00:00Z');
   const at = (minutes: number): string =>
-    formatDateTimeLocal(new Date(NOW.getTime() + minutes * 60_000));
+    toZonedInput(new Date(NOW.getTime() + minutes * 60_000), ZONE);
   const check = (
     startsAt: string,
     expiresAt: string,
@@ -102,6 +103,7 @@ describe('validateReservationDateRange', () => {
     validateReservationDateRange({
       startsAt,
       expiresAt,
+      timezone: ZONE,
       maxHours: 0,
       startsAtRequired: false,
       ...over,
@@ -154,19 +156,15 @@ describe('reservation datetime helpers', () => {
   });
 
   it('gives no default end for a start that does not parse', () => {
-    expect(getDefaultExpiresAt('')).toBe('');
-    expect(getDefaultExpiresAt('not a date')).toBe('');
+    expect(getDefaultExpiresAt('', ZONE)).toBe('');
+    expect(getDefaultExpiresAt('not a date', ZONE)).toBe('');
   });
 
   it('tells a start more than a minute ahead from one that is not', () => {
     vi.useFakeTimers({ toFake: ['Date'] });
-    vi.setSystemTime(new Date(2026, 5, 10, 12, 0));
-    expect(isStartsAtInFuture('2026-06-10T12:05')).toBe(true);
-    expect(isStartsAtInFuture('2026-06-10T12:01')).toBe(false);
-    expect(isStartsAtInFuture('  ')).toBe(false);
-  });
-
-  it('formats a date as a datetime-local value', () => {
-    expect(formatDateTimeLocal(new Date(2026, 0, 2, 3, 4))).toBe('2026-01-02T03:04');
+    vi.setSystemTime(new Date('2026-06-10T16:00:00Z'));
+    expect(isStartsAtInFuture('2026-06-10T12:05', ZONE)).toBe(true);
+    expect(isStartsAtInFuture('2026-06-10T12:01', ZONE)).toBe(false);
+    expect(isStartsAtInFuture('  ', ZONE)).toBe(false);
   });
 });

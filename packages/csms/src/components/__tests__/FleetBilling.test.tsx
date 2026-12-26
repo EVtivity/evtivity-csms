@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -16,6 +16,7 @@ const { patchMock, getMock, toastMock, permission } = vi.hoisted(() => ({
 vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: () => undefined },
   useTranslation: () => ({
+    i18n: { language: 'en' },
     t: (key: string, opts?: { time?: string }) =>
       opts?.time != null ? `${key} ${opts.time}` : key,
   }),

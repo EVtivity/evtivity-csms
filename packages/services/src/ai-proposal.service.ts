@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
@@ -30,7 +30,7 @@ import {
   operatorStationSql,
   writeAudit,
 } from '@evtivity/database';
-import type { AuditActor } from '@evtivity/database';
+import type { AuditActor, AuditChange } from '@evtivity/database';
 import { aiArgsHash, createLogger } from '@evtivity/lib';
 import type { ServiceLogger } from '@evtivity/lib';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
@@ -78,14 +78,14 @@ export const AI_PROPOSAL_CLAIM_TIMEOUT_MS = 10 * 60_000;
 // Side effects (fail-open, P9)
 // ---------------------------------------------------------------------------
 
-async function audit(
+async function audit<B, A>(
   row: Pick<AiProposalRow, 'id'>,
   action: 'created' | 'confirmed' | 'executed' | 'failed' | 'rejected' | 'expired' | 'stale',
   actor: AiProposalActor,
-  fields: { before?: unknown; after?: unknown; notes?: string | null },
+  fields: AuditChange<B, A> & { notes?: string | null },
   log: ServiceLogger,
 ): Promise<void> {
-  await writeAudit(
+  await writeAudit<unknown, unknown>(
     { table: aiProposalAuditLog, idColumn: 'ai_proposal_id' },
     {
       entityId: row.id,
@@ -95,8 +95,9 @@ async function audit(
       actorUserId: actor.actorUserId ?? null,
       actorApiKeyId: actor.actorApiKeyId ?? null,
       actorLabel: actor.actorLabel ?? null,
-      before: fields.before ?? null,
-      after: fields.after ?? null,
+      before: fields.before,
+      after: fields.after,
+      facts: fields.facts,
       notes: fields.notes ?? null,
       viaAi: null,
     },
@@ -479,7 +480,11 @@ export async function finishAiProposal(
     row,
     outcome.status,
     actor,
-    { before: { ...PENDING, decidedBy: row.decidedBy }, after: { status: row.status, result } },
+    {
+      before: PENDING,
+      after: { status: row.status },
+      facts: { decidedBy: row.decidedBy, result },
+    },
     log,
   );
   await afterEnd(row, actor, log);
@@ -724,8 +729,9 @@ export async function sweepAiProposals(
       'failed',
       SWEEP_ACTOR,
       {
-        before: { ...PENDING, decidedBy: row.decidedBy },
+        before: PENDING,
         after: { status: row.status },
+        facts: { decidedBy: row.decidedBy },
         notes: 'The confirm did not finish',
       },
       log,

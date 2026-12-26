@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it, vi } from 'vitest';
@@ -208,18 +208,24 @@ describe('importFleetCards', () => {
     ).rejects.toThrow('database down');
   });
 
-  it('never matches a member by email for a fleet user: the whole file is refused before any lookup', async () => {
+  it('refuses each row with a member email for a fleet user, before any lookup, and adds the rest', async () => {
     const createCard = vi.fn(() => Promise.resolve({ id: 'dtk_x' }));
     const memberEmails = vi.fn(() => Promise.resolve(new Map([['lee@example.com', 'drv_lee']])));
-    const csv = 'idToken,memberEmail\nX1,lee@example.com\nX2,bob@example.com\n';
-    await expect(
-      importFleetCards(fleetUserScope, csv, actor, {
-        memberEmails,
-        createCard: createCard as unknown as FleetCardImportDeps['createCard'],
-      }),
-    ).rejects.toThrow('not by member email');
+    const csv = 'idToken,memberEmail\nX1,lee@example.com\nX2,bob@example.com\nX3,\n';
+    const result = await importFleetCards(fleetUserScope, csv, actor, {
+      memberEmails,
+      createCard: createCard as unknown as FleetCardImportDeps['createCard'],
+    });
+    // A member's address and a stranger's read the same (security case 449).
+    expect(result).toEqual({
+      created: 1,
+      refused: [
+        { row: 2, field: 'memberEmail', reason: 'not_allowed' },
+        { row: 3, field: 'memberEmail', reason: 'not_allowed' },
+      ],
+    });
     expect(memberEmails).not.toHaveBeenCalled();
-    expect(createCard).not.toHaveBeenCalled();
+    expect(createCard).toHaveBeenCalledTimes(1);
   });
 
   it('imports a fleet user file whose member email column is empty', async () => {

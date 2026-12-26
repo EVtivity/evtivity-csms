@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The Fleet Readiness tab of a Depot site: the departures of the depot with
@@ -26,6 +26,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import { InfoNote } from '@/components/ui/info-note';
 import { useToast } from '@/components/ui/toast';
 import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
@@ -33,12 +34,14 @@ import { getErrorMessage } from '@/lib/error-message';
 import { formatDepotDateTime, formatDepotTime } from '@/lib/depot-time';
 import { formatNumber } from '@/lib/formatting';
 import { AssignVehicleDialog, type UnidentifiedSession } from './AssignVehicleDialog';
+import { DepartureStateBadge } from '../fleet/DepartureStateBadge';
 import { DepartureSourceBadge } from '../fleet/DepartureSourceBadge';
 import {
   READINESS_STATES,
-  cancelReasonLabel,
+  departureReasonLabel,
   deliveredOfTarget,
   departureTimeLabel,
+  isMissed,
   readinessVariant,
   siteChargingPlanKey,
   targetWithMaxLabel,
@@ -148,10 +151,11 @@ export function SiteFleetReadinessTab({
     }
     return out;
   }, [departures]);
+  const missed = (departures ?? []).filter(isMissed).length;
   // The chart and its horizon start at the time the plan was read.
   const nowMs = query.dataUpdatedAt;
 
-  const columns = 10;
+  const columns = 11;
   return (
     <>
       <TabPanel
@@ -194,7 +198,18 @@ export function SiteFleetReadinessTab({
                 {t(`fleets.departures.readiness.${state}`)}: {String(counts.get(state) ?? 0)}
               </Badge>
             ))}
+            <Badge variant={missed > 0 ? 'destructive' : 'outline'}>
+              {t('fleets.departures.missed')}: {String(missed)}
+            </Badge>
           </div>
+        )}
+
+        {view != null && view.unidentifiedSessions.length > 0 && !cancelledView && (
+          <InfoNote tone="warning">
+            {t('sites.fleetReadiness.unidentifiedHint', {
+              count: view.unidentifiedSessions.length,
+            })}
+          </InfoNote>
         )}
 
         <SegmentedControl
@@ -215,15 +230,16 @@ export function SiteFleetReadinessTab({
               <TableHeader>
                 <TableRow>
                   <TableHead>{t('fleets.departures.departure')}</TableHead>
-                  <TableHead>{t('fleets.departures.source')}</TableHead>
                   <TableHead>{t('fleets.departures.vehicle')}</TableHead>
-                  <TableHead>{t('vehicles.bodyType')}</TableHead>
-                  <TableHead>{t('sites.fleetReadiness.stationEvse')}</TableHead>
-                  <TableHead>{t('fleets.departures.target')}</TableHead>
                   <TableHead>{t('fleets.departures.state')}</TableHead>
-                  <TableHead>{t('fleets.departures.delivered')}</TableHead>
-                  <TableHead>{t('fleets.departures.predictedReady')}</TableHead>
                   <TableHead>{t('fleets.departures.reason')}</TableHead>
+                  <TableHead>{t('fleets.departures.predictedReady')}</TableHead>
+                  <TableHead>{t('fleets.departures.target')}</TableHead>
+                  <TableHead>{t('fleets.departures.delivered')}</TableHead>
+                  <TableHead className="text-right">{t('fleets.departures.priority')}</TableHead>
+                  <TableHead>{t('sites.fleetReadiness.stationEvse')}</TableHead>
+                  <TableHead>{t('fleets.departures.source')}</TableHead>
+                  <TableHead>{t('vehicles.bodyType')}</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -253,15 +269,41 @@ export function SiteFleetReadinessTab({
                         </div>
                       )}
                     </TableCell>
-                    <TableCell>
-                      <DepartureSourceBadge departure={d} />
-                    </TableCell>
                     <TableCell className="wrap-anywhere">{vehicleLabel(d.vehicle)}</TableCell>
                     <TableCell>
-                      {d.vehicle?.bodyType != null
-                        ? t(`vehicles.bodyTypes.${d.vehicle.bodyType as VehicleBodyType}`)
-                        : NOT_PLANNED}
+                      <DepartureStateBadge departure={d} planning={planning} />
                     </TableCell>
+                    <TableCell data-testid={`readiness-reason-${d.id}`}>
+                      {departureReasonLabel(t, d, planning)}
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap">
+                      {d.status === 'scheduled' && showReadiness && d.predictedReadyAt != null
+                        ? formatDepotTime(d.predictedReadyAt, timezone)
+                        : NOT_PLANNED}
+                      {d.status === 'scheduled' &&
+                        showReadiness &&
+                        d.predictedMaxReadyAt != null && (
+                          <div className="text-xs text-muted-foreground">
+                            {t('fleets.departures.predictedMaxReady', {
+                              time: formatDepotTime(d.predictedMaxReadyAt, timezone),
+                            })}
+                          </div>
+                        )}
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap">{targetWithMaxLabel(t, d)}</TableCell>
+                    <TableCell className="whitespace-nowrap">
+                      <div>{deliveredOfTarget(t, d)}</div>
+                      {d.status === 'scheduled' &&
+                        d.deliveredKwh != null &&
+                        d.plannedAt != null && (
+                          <div className="text-xs text-muted-foreground">
+                            {t('fleets.departures.deliveredAsOf', {
+                              time: formatDepotTime(d.plannedAt, timezone),
+                            })}
+                          </div>
+                        )}
+                    </TableCell>
+                    <TableCell className="text-right">{d.priority}</TableCell>
                     <TableCell className="whitespace-nowrap">
                       {d.station != null
                         ? d.station.evseId != null
@@ -284,37 +326,13 @@ export function SiteFleetReadinessTab({
                         </div>
                       )}
                     </TableCell>
-                    <TableCell className="whitespace-nowrap">{targetWithMaxLabel(t, d)}</TableCell>
                     <TableCell>
-                      {d.status === 'cancelled' ? (
-                        <Badge variant="outline">{t('fleets.departures.statuses.cancelled')}</Badge>
-                      ) : showReadiness && d.readiness != null ? (
-                        <Badge variant={readinessVariant(d.readiness)}>
-                          {t(`fleets.departures.readiness.${d.readiness}`)}
-                        </Badge>
-                      ) : (
-                        NOT_PLANNED
-                      )}
+                      <DepartureSourceBadge departure={d} />
                     </TableCell>
-                    <TableCell className="whitespace-nowrap">{deliveredOfTarget(t, d)}</TableCell>
-                    <TableCell className="whitespace-nowrap">
-                      {showReadiness && d.predictedReadyAt != null
-                        ? formatDepotTime(d.predictedReadyAt, timezone)
+                    <TableCell>
+                      {d.vehicle?.bodyType != null
+                        ? t(`vehicles.bodyTypes.${d.vehicle.bodyType as VehicleBodyType}`)
                         : NOT_PLANNED}
-                      {showReadiness && d.predictedMaxReadyAt != null && (
-                        <div className="text-xs text-muted-foreground">
-                          {t('fleets.departures.predictedMaxReady', {
-                            time: formatDepotTime(d.predictedMaxReadyAt, timezone),
-                          })}
-                        </div>
-                      )}
-                    </TableCell>
-                    <TableCell data-testid={`readiness-reason-${d.id}`}>
-                      {d.status === 'cancelled'
-                        ? cancelReasonLabel(t, d.cancelReason ?? null)
-                        : showReadiness && d.readinessReason != null
-                          ? t(`fleets.departures.reasons.${d.readinessReason}`)
-                          : NOT_PLANNED}
                     </TableCell>
                   </TableRow>
                 ))}

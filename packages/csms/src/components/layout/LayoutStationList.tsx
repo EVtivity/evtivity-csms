@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The site summary chip and the accessible station list of the 3D site
@@ -9,7 +9,7 @@
 // keyboard and screen readers; choosing one turns the view to the station
 // and opens its popup.
 
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatEnergy, formatNumber } from '@/lib/formatting';
 import {
@@ -19,6 +19,7 @@ import {
   type StationDisplayState,
 } from '@/lib/station-display-state';
 import { cn } from '@/lib/utils';
+import { SearchInput } from '@/components/search-input';
 import { LAYOUT_CHIP_FRAME_CLASS, LAYOUT_CHIP_ITEM_CLASS } from './layout-chip';
 import type { LayoutStation } from './StationCard';
 import { layoutChargerName } from './site-layout-units';
@@ -126,85 +127,133 @@ interface StationListProps {
   currentDrawKw: (stationId: string) => number | undefined;
   selectedId: string | null;
   onSelect: (stationId: string) => void;
+  /** After the station name (the designer's New mark). */
+  badge?: ((station: LayoutStation) => React.ReactNode) | undefined;
+  /** Beside the row, outside its button (the designer's style button). */
+  action?: ((station: LayoutStation) => React.ReactNode) | undefined;
+  className?: string | undefined;
 }
 
-/** The station list beside the 3D view: one button per station, Up and Down move between them. */
+/** From this many stations the list has a search field. */
+const SEARCH_FROM = 8;
+
+/**
+ * The station list of the site layout (beside the 3D view, in the designer's
+ * Browser, and in place of the view in a browser without 3D): one button per
+ * station, Up and Down move between them, a search by name or state.
+ */
 export function LayoutStationList({
   stations,
   currentDrawKw,
   selectedId,
   onSelect,
+  badge,
+  action,
+  className,
 }: StationListProps): React.JSX.Element {
   const { t } = useTranslation();
   const listRef = useRef<HTMLUListElement>(null);
+  const [search, setSearch] = useState('');
+  const wanted = search.trim().toLowerCase();
+  const shown =
+    wanted === ''
+      ? stations
+      : stations.filter((s) =>
+          [layoutChargerName(s, t), t(stationStateLabelKey(stationDisplayState(s)))].some((v) =>
+            v.toLowerCase().includes(wanted),
+          ),
+        );
 
   function move(from: HTMLElement, step: number): void {
-    const buttons = [...(listRef.current?.querySelectorAll('button') ?? [])];
+    const buttons = [
+      ...(listRef.current?.querySelectorAll<HTMLButtonElement>('button[data-station-row]') ?? []),
+    ];
     const at = buttons.indexOf(from as HTMLButtonElement);
     const next = buttons[Math.min(buttons.length - 1, Math.max(0, at + step))];
     next?.focus();
   }
 
   return (
-    <ul
-      ref={listRef}
-      aria-label={t('sites.layoutView.stationList')}
-      data-testid="site-layout-station-list"
-      className="grid gap-1"
-    >
-      {stations.map((s) => {
-        const state = stationDisplayState(s);
-        const stateLabel = t(stationStateLabelKey(state));
-        const kw = currentDrawKw(s.id) ?? 0;
-        const energy = s.session?.energyDeliveredWh ?? stationEnergyWh(s);
-        const driver = s.session?.driver?.name ?? null;
-        const sessionText =
-          energy != null
-            ? driver != null
-              ? `${driver} · ${formatEnergy(energy)}`
-              : formatEnergy(energy)
-            : t('sites.layoutView.noSession');
-        const power = `${formatNumber(kw, 1)} kW`;
-        return (
-          <li key={s.id}>
-            <button
-              type="button"
-              data-testid={`site-layout-list-${s.id}`}
-              aria-current={selectedId === s.id ? 'true' : undefined}
-              aria-label={t('sites.layoutView.listItemLabel', {
-                id: layoutChargerName(s, t),
-                state: stateLabel,
-                power,
-                session: sessionText,
-              })}
-              className={cn(
-                'grid w-full min-w-0 gap-0.5 rounded-md border px-2 py-1.5 text-left text-xs hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
-                selectedId === s.id ? 'border-primary bg-primary/5' : 'bg-card',
-              )}
-              onClick={() => {
-                onSelect(s.id);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-                  e.preventDefault();
-                  move(e.currentTarget, e.key === 'ArrowDown' ? 1 : -1);
-                }
-              }}
-            >
-              <span className="flex min-w-0 items-baseline justify-between gap-2">
-                <span className="min-w-0 truncate font-semibold">{layoutChargerName(s, t)}</span>
-                <span className="shrink-0 tabular-nums text-muted-foreground">{power}</span>
-              </span>
-              <span className="flex min-w-0 items-baseline justify-between gap-2">
-                <span className="shrink-0" style={{ color: stationStateTextColor(state) }}>
-                  {stateLabel}
+    <div className={cn('grid gap-2', className)}>
+      {stations.length >= SEARCH_FROM && (
+        <SearchInput
+          value={search}
+          onDebouncedChange={setSearch}
+          placeholder={t('sites.layoutView.searchStations')}
+          resultCount={shown.length}
+          className="w-full"
+        />
+      )}
+      {shown.length === 0 && (
+        <p className="px-1 text-xs text-muted-foreground">
+          {t('sites.layoutView.noStationMatches')}
+        </p>
+      )}
+      <ul
+        ref={listRef}
+        aria-label={t('sites.layoutView.stationList')}
+        data-testid="site-layout-station-list"
+        className="grid gap-1"
+      >
+        {shown.map((s) => {
+          const state = stationDisplayState(s);
+          const stateLabel = t(stationStateLabelKey(state));
+          const kw = currentDrawKw(s.id) ?? 0;
+          const energy = s.session?.energyDeliveredWh ?? stationEnergyWh(s);
+          const driver = s.session?.driver?.name ?? null;
+          const sessionText =
+            energy != null
+              ? driver != null
+                ? `${driver} · ${formatEnergy(energy)}`
+                : formatEnergy(energy)
+              : t('sites.layoutView.noSession');
+          const power = `${formatNumber(kw, 1)} kW`;
+          return (
+            <li key={s.id} className="flex items-center gap-1">
+              <button
+                type="button"
+                data-station-row
+                data-testid={`site-layout-list-${s.id}`}
+                aria-current={selectedId === s.id ? 'true' : undefined}
+                aria-label={t('sites.layoutView.listItemLabel', {
+                  id: layoutChargerName(s, t),
+                  state: stateLabel,
+                  power,
+                  session: sessionText,
+                })}
+                className={cn(
+                  'grid min-w-0 flex-1 gap-0.5 rounded-md pointer-coarse:min-h-11 border px-2 py-1.5 text-left text-xs hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
+                  selectedId === s.id ? 'border-primary bg-primary/5' : 'bg-card',
+                )}
+                onClick={() => {
+                  onSelect(s.id);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    move(e.currentTarget, e.key === 'ArrowDown' ? 1 : -1);
+                  }
+                }}
+              >
+                <span className="flex min-w-0 items-baseline justify-between gap-2">
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <span className="truncate font-semibold">{layoutChargerName(s, t)}</span>
+                    {badge?.(s)}
+                  </span>
+                  <span className="shrink-0 tabular-nums text-muted-foreground">{power}</span>
                 </span>
-                <span className="min-w-0 truncate text-muted-foreground">{sessionText}</span>
-              </span>
-            </button>
-          </li>
-        );
-      })}
-    </ul>
+                <span className="flex min-w-0 items-baseline justify-between gap-2">
+                  <span className="shrink-0" style={{ color: stationStateTextColor(state) }}>
+                    {stateLabel}
+                  </span>
+                  <span className="min-w-0 truncate text-muted-foreground">{sessionText}</span>
+                </span>
+              </button>
+              {action?.(s)}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
   );
 }

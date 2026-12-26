@@ -1,10 +1,18 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect } from 'vitest';
 import { readSsoMfaFragment } from '../sso-mfa';
 
 describe('readSsoMfaFragment', () => {
+  it('reads where the code was sent', () => {
+    expect(
+      readSsoMfaFragment(
+        '#ssoMfaToken=tok&ssoMfaMethod=email&ssoMfaChallengeId=4&ssoMfaSentTo=a***%40example.com',
+      ),
+    ).toMatchObject({ sentTo: 'a***@example.com' });
+  });
+
   it('reads the MFA pending state of an SSO login', () => {
     expect(readSsoMfaFragment('#ssoMfaToken=tok&ssoMfaMethod=email&ssoMfaChallengeId=42')).toEqual({
       mfaRequired: true,

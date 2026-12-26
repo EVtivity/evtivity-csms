@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { randomUUID } from 'node:crypto';
@@ -794,7 +794,7 @@ export class ChaosOrchestrator {
         ORDER BY d.departure_at
         LIMIT 1
       ) nd ON true
-      WHERE s.layout_settings->>'siteType' = 'depot'
+      WHERE s.site_type = 'depot'
       `;
     } catch (err) {
       logger.error({ err }, 'Load of the depot stations failed, chaos runs without depot journeys');

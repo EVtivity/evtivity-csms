@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { CsTestCase, StepResult } from '../../../../cs-types.js';
@@ -42,6 +42,7 @@ const txDefaultProfile = {
   chargingSchedule: [
     {
       id: 1,
+      startSchedule: new Date().toISOString(),
       chargingRateUnit: 'A',
       chargingSchedulePeriod: [{ startPeriod: 0, limit: 16, numberPhases: 3 }],
     },
@@ -56,6 +57,7 @@ const stationMaxProfile = {
   chargingSchedule: [
     {
       id: 2,
+      startSchedule: new Date().toISOString(),
       chargingRateUnit: 'A',
       chargingSchedulePeriod: [{ startPeriod: 0, limit: 32, numberPhases: 3 }],
     },

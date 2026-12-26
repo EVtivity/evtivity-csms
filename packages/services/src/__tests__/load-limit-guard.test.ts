@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Guard: what a station might enforce has one rule, `mightEnforceKw` (and its
@@ -106,6 +106,17 @@ function parsedFiles(): Array<{ rel: string; uses: NameUse[]; raw: NameUse[] }> 
   return parsed;
 }
 
+/**
+ * Names of the removed model that another feature uses for something else: the
+ * dynamic QR changes mark a change without an answer as `unconfirmed`.
+ */
+const OTHER_FEATURES: ReadonlyArray<{ name: string; path: RegExp }> = [
+  {
+    name: 'unconfirmed',
+    path: /web-?payment|WebPayments|SiteDynamicQrPanel|database\/src\/schema\/payments\.ts$/,
+  },
+];
+
 describe('load management limit records', () => {
   it('scans the source of the packages', { timeout: 30_000 }, () => {
     const files = parsedFiles().map((f) => f.rel);
@@ -137,6 +148,7 @@ describe('load management limit records', () => {
     const offenders: string[] = [];
     for (const { rel, uses } of parsedFiles()) {
       for (const use of uses) {
+        if (OTHER_FEATURES.some((o) => o.name === use.name && o.path.test(rel))) continue;
         if (REMOVED_NAMES.has(use.name)) offenders.push(`${rel}:${String(use.line)} ${use.name}`);
       }
     }

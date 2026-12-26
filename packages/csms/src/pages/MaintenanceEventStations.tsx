@@ -1,6 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { stateText } from '@/lib/state-text';
 import { useState } from 'react';
 import { useParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
@@ -22,7 +23,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { api } from '@/lib/api';
-import { formatDateTime } from '@/lib/timezone';
+import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { EmptyState, TableStateRow } from '@/components/ui/content-state';
 import { StationStatusBadge } from '@/components/StationStatusBadge';
 import { useListPage } from '@/hooks/use-list-page';
@@ -110,7 +111,8 @@ export function MaintenanceEventStations(): React.JSX.Element {
       api.get<{ id: string; name: string; timezone: string }>(`/v1/sites/${siteId ?? ''}`),
     enabled: siteId != null,
   });
-  const timezone = site?.timezone ?? 'UTC';
+  const userTimezone = useUserTimezone();
+  const timezone = site?.timezone ?? userTimezone;
 
   const { data: event } = useQuery({
     queryKey: ['maintenance', 'event', siteId, eventId],
@@ -222,7 +224,7 @@ export function MaintenanceEventStations(): React.JSX.Element {
                       <TableCell>{r.command}</TableCell>
                       <TableCell>
                         <Badge variant={COMMAND_STATUS_VARIANT[r.commandStatus] ?? 'outline'}>
-                          {r.commandStatus}
+                          {stateText(t, r.commandStatus)}
                         </Badge>
                       </TableCell>
                       <TableCell className="max-w-xs truncate text-sm" title={r.error ?? ''}>

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -57,6 +57,8 @@ describe('portal api refresh and action logging', () => {
       configurable: true,
     });
     api = (await import('../api')).api;
+    // A signed-in driver: only then are actions logged.
+    (await import('../page-account')).pageAccount.set('drv_1');
   });
 
   afterEach(() => {

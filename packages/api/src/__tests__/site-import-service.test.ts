@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -98,14 +98,12 @@ const mockUnits = vi.hoisted(() => ({
   featureOn: vi.fn(),
 }));
 
-const mockPlaceStationOnLayout = vi.hoisted(() => vi.fn(() => Promise.resolve({ x: 20, y: 20 })));
-const mockMoveStationLayout = vi.hoisted(() => vi.fn(() => Promise.resolve()));
+const mockMarkStationMoved = vi.hoisted(() => vi.fn(() => Promise.resolve()));
 const mockHandOffSim = vi.hoisted(() => vi.fn(() => Promise.resolve(null)));
 
 vi.mock('@evtivity/database', async () => ({
   ...(await import('./helpers/conformance-station-mocks.js')).conformanceStationMocks(),
-  placeStationOnLayout: mockPlaceStationOnLayout,
-  moveStationLayout: mockMoveStationLayout,
+  markStationMoved: mockMarkStationMoved,
   handOffStationSimAttachments: mockHandOffSim,
   setStationUsesUnits: mockUnits.setStationUsesUnits,
   stationUnitsFeatureOnInTx: mockUnits.featureOn,
@@ -653,7 +651,7 @@ describe('importSitesCsv', () => {
     await importSitesCsv([{ siteName: 'Moved', stationId: 'CS-001' }], true);
 
     expect(mockSiteMove).toHaveBeenCalledWith('station-1', 'site-0', 'site-1', undefined);
-    expect(mockMoveStationLayout).toHaveBeenCalledWith(expect.anything(), 'station-1', 'site-1');
+    expect(mockMarkStationMoved).toHaveBeenCalledWith(expect.anything(), 'station-1');
   });
 
   it('audits a moved station and re-renders its screens for the new site', async () => {
@@ -678,7 +676,7 @@ describe('importSitesCsv', () => {
       log as never,
     );
 
-    // The SIM history so far stays with the old site (release review AZ-M2).
+    // The SIM history so far stays with the old site.
     expect(mockHandOffSim).toHaveBeenCalledWith(
       'station-1',
       previous.siteId,
@@ -714,7 +712,6 @@ describe('importSitesCsv', () => {
       actorUserId: 'usr_1',
     });
 
-    expect(mockPlaceStationOnLayout).toHaveBeenCalled();
     expect(vi.mocked(writeAudit)).toHaveBeenCalledWith(
       expect.objectContaining({ idColumn: 'station_id' }),
       expect.objectContaining({

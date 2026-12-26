@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import {
@@ -43,6 +43,8 @@ const SECRET_EXACT_NAMES = new Set([
   'attestationObject',
   'authenticatorData',
   'userHandle',
+  // The key of a guest start opens the guest's session, like its token.
+  'startKey',
   // A SIM's subscriber identity: kept out of every stored log, as out of the audit.
   'imsi',
   // The SAML reply of the SSO callback holds the user's email and attributes, and the
@@ -57,6 +59,28 @@ function isSecretName(name: string): boolean {
   if (SECRET_EXACT_NAMES.has(name)) return true;
   if (SECRET_NAME_PATTERN.test(name)) return true;
   return TOKEN_NAME_PATTERN.test(name) && !NON_SECRET_TOKEN_NAMES.has(name);
+}
+
+/** `walt@example.com` as `w***@example.com`: enough to follow a support case. */
+export function maskEmailAddress(value: string): string {
+  const at = value.lastIndexOf('@');
+  return at < 1 ? '***' : `${value.slice(0, 1)}***${value.slice(at)}`;
+}
+
+/** The email address fields of a driver or guest request, masked at any depth. */
+const EMAIL_NAMES = new Set(['email', 'guestemail', 'newemail', 'recipientemail']);
+
+function maskEmails(value: unknown, depth: number): unknown {
+  if (value == null || typeof value !== 'object' || depth > MAX_DEPTH) return value;
+  if (Array.isArray(value)) return value.map((v) => maskEmails(v, depth + 1));
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    out[k] =
+      typeof v === 'string' && EMAIL_NAMES.has(k.toLowerCase())
+        ? maskEmailAddress(v)
+        : maskEmails(v, depth + 1);
+  }
+  return out;
 }
 
 function redact(value: unknown, depth: number): unknown {
@@ -99,7 +123,9 @@ export function redactAccessLogBody(
   // A URL password the masker cannot show masked (a space, a control, or a raw
   // `/`, `?` or `#` in the userinfo) is refused by the routes, but the body of
   // the refused request is still logged: it is stored as the marker whole.
-  const sanitized = redact(maskStationCredentials(dropUnmaskableUrls(body, 0)), 0) as Record<
+  const redacted = redact(maskStationCredentials(dropUnmaskableUrls(body, 0)), 0);
+  // Drivers and guests: their email addresses are personal data the log does not need.
+  const sanitized = (path.startsWith('/v1/portal/') ? maskEmails(redacted, 0) : redacted) as Record<
     string,
     unknown
   >;

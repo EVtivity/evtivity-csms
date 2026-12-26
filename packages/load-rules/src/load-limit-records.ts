@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { parseLimitRecord, UNKNOWN_LIMIT, type LimitRecord } from './load-limit-state.js';
@@ -65,6 +65,11 @@ export interface AppliedAllocation {
    * fit, each with its time, recorded before the limit that carries the pause.
    */
   pauses?: AppliedPause[];
+  /**
+   * The sessions of the station without a share since they started, by session id: they wait for
+   * a budget that knows them. No pause: the rules decided nothing about them.
+   */
+  waiting?: string[];
   /**
    * Sessions load management ended because the station kept drawing after it
    * accepted their pause: one stop per session, recorded before the send.
@@ -196,7 +201,12 @@ export function parseAppliedAllocations(value: unknown): AppliedAllocation[] | n
     }
     const unitsOf = (raw: unknown): ChargingRateUnit[] =>
       Array.isArray(raw) ? (['A', 'W'] as const).filter((u) => (raw as unknown[]).includes(u)) : [];
-    const rejectedUnits = unitsOf(row['rejectedUnits']);
+    // In the order of their last refusal, the latest last (`sendRateUnit`).
+    const rejectedUnits = Array.isArray(row['rejectedUnits'])
+      ? [...new Set(row['rejectedUnits'] as unknown[])].filter(
+          (u): u is ChargingRateUnit => u === 'A' || u === 'W',
+        )
+      : [];
     const acceptedUnits = unitsOf(row['acceptedUnits']);
     const evses = parseAppliedEvseLimits(row['evses']);
     const onDefaults = row['method'] === 'evse_defaults';
@@ -215,6 +225,9 @@ export function parseAppliedAllocations(value: unknown): AppliedAllocation[] | n
     );
     const sessionStops = parseAppliedSessionStops(row['sessionStops']);
     const pauses = parseAppliedPauses(row['pauses']);
+    const waiting = Array.isArray(row['waiting'])
+      ? (row['waiting'] as unknown[]).filter((id): id is string => typeof id === 'string')
+      : [];
     result.push({
       stationId: row['stationId'],
       stationDbId: row['stationDbId'],
@@ -233,6 +246,7 @@ export function parseAppliedAllocations(value: unknown): AppliedAllocation[] | n
       ...(retiredDefaults.length > 0 ? { retiredDefaults } : {}),
       ...(retiredEvses.length > 0 ? { retiredEvses } : {}),
       ...(pauses.length > 0 ? { pauses } : {}),
+      ...(waiting.length > 0 ? { waiting } : {}),
       ...(sessionStops.length > 0 ? { sessionStops } : {}),
       ...parsePhaseWeights(row['phaseWeights']),
       ...(onDefaults ? { method: 'evse_defaults' as const } : {}),

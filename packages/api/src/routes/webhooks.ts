@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance } from 'fastify';
@@ -15,6 +15,7 @@ import {
 } from '@evtivity/payments';
 import { itemResponse, errorWith } from '../lib/response-schemas.js';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
+import { config as apiConfig } from '../lib/config.js';
 import { paymentContext } from '../lib/payments.js';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
 import { ALL_TEMPLATES_DIRS } from '@evtivity/services/template-dirs';
@@ -45,7 +46,7 @@ const STRIPE_DOC: WebhookRouteDoc = {
   providerId: 'stripe',
   summary: 'Handle Stripe webhook events',
   description:
-    'Receives the events of both EVtivity endpoints in Stripe: the platform endpoint (signed with stripe.webhookSecretEnc) and the Connect endpoint (signed with stripe.connectWebhookSecretEnc). Verifies the stripe-signature header with either secret, records each event id once (a replay is acknowledged and skipped), then applies payment_intent.payment_failed (only to pending or pre-authorized payments), charge.refunded (never lowering the refunded total), logs charge.dispute.created and passes account.updated to the site payout accounts. Answers {"received":true}.',
+    'Receives the events of both EVtivity endpoints in Stripe: the platform endpoint (signed with stripe.webhookSecretEnc) and the Connect endpoint (signed with stripe.connectWebhookSecretEnc). Verifies the stripe-signature header with either secret, records each event id once (a replay is acknowledged and skipped), then applies payment_intent.payment_failed (only to pending or pre-authorized payments), charge.refunded, refund.updated and refund.failed (a signal to read the refunds of the payment at Stripe), logs charge.dispute.created and passes account.updated to the site payout accounts. Answers {"received":true}.',
   operationId: 'handleStripeWebhook',
   ack: stripeAck,
 };
@@ -155,6 +156,7 @@ function registerPaymentWebhookRoute(app: FastifyInstance, doc: WebhookRouteDoc)
       if (result.notices.length > 0) {
         await dispatchPaymentWebhookNotices(result.notices, {
           templatesDirs: ALL_TEMPLATES_DIRS,
+          csmsUrl: apiConfig.CSMS_URL,
           pubsub: getPubSub(),
           logger: request.log,
         });
@@ -219,6 +221,7 @@ function registerTerminalWebhookRoute(app: FastifyInstance): void {
         }),
         logger: request.log,
         deploymentPortalUrl,
+        csmsUrl: apiConfig.CSMS_URL,
       };
       let result;
       try {

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { createServer } from 'node:http';
@@ -480,7 +480,7 @@ export const securityEventsCriticalLastHour = new Gauge({
   registers: [register],
 });
 
-// --- Invoices (review M4) ---
+// --- Invoices ---
 
 export const invoiceIssueProblemsLastHour = new Gauge({
   name: 'invoice_issue_problems_last_hour',

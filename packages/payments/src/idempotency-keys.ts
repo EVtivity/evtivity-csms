@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { createHash } from 'node:crypto';
@@ -48,11 +48,26 @@ export function topUpKey(paymentId: string): string {
 }
 
 /**
- * A retry top-up of a recorded shortfall. The captured total tells retries
- * apart: it rises when one succeeds, so the next shortfall gets a new key.
+ * The top-up after `tries` refused ones. A provider replays a refusal while it
+ * keeps the key (Adyen for days), so a new try needs a new key; a try without
+ * an answer keeps its key, because only a refusal counts (`topUpTries`).
  */
-export function topUpRetryKey(paymentId: string, capturedCents: number): string {
-  return bounded('topup_retry', `topup_retry_${paymentId}_${String(capturedCents)}`);
+export function topUpRetryKey(paymentId: string, capturedCents: number, tries: number): string {
+  return bounded(
+    'topup_retry',
+    `topup_retry_${paymentId}_${String(capturedCents)}_${String(Math.max(1, tries))}`,
+  );
+}
+
+/**
+ * How long a provider surely replays its first answer to a key, from the first
+ * try: an hour less than Stripe's 24 hours, half a day less than the 7 days
+ * Adyen keeps a key at least. Any other provider counts as the shortest.
+ */
+const KEY_KEPT_HOURS: Record<string, number> = { stripe: 23, adyen: 156 };
+
+export function keyKeptHours(provider: string | null): number {
+  return KEY_KEPT_HOURS[provider ?? ''] ?? 23;
 }
 
 /** Authorisation adjustment of a hold to a new total. */
@@ -60,19 +75,32 @@ export function adjustKey(paymentId: string, newTotalCents: number): string {
   return bounded('adjust', `adjust_${paymentId}_${String(newTotalCents)}`);
 }
 
+/** What tells the refund requests on one payment apart. */
+export interface RefundKeyInput {
+  /** Pending refunds included. */
+  refundedSoFarCents: number;
+  amountCents: number;
+  ledgerEntries: number;
+  /** Refunds the provider refused outright (`refundRefusals`). */
+  refusals: number;
+}
+
+/** The keys of a payment without a refusal stay those of earlier releases. */
+function refusedSuffix({ refusals }: RefundKeyInput): string {
+  return refusals === 0 ? '' : `_r${String(refusals)}`;
+}
+
 /**
  * A refund request on a payment (the hold's payment id). The refunded total
  * so far (pending refunds included), the amount and the number of refunds the
  * record lists (`provider_refunds`, failed ones included) tell requests apart:
  * a retry of a request that wrote nothing reuses its key, a request after a
- * refund failed gets a new one. Top-up n of the request adds `_topup_<n>`.
+ * refund failed gets a new one. So does a request after a refusal (`_r<n>`),
+ * which a provider replays for the key; a request without an answer never does.
+ * Top-up n of the request adds `_topup_<n>`.
  */
-export function refundKey(
-  paymentId: string,
-  input: { refundedSoFarCents: number; amountCents: number; ledgerEntries: number },
-  topUpNumber?: number,
-): string {
-  const request = `refund_${paymentId}_${String(input.refundedSoFarCents)}_${String(input.amountCents)}_${String(input.ledgerEntries)}`;
+export function refundKey(paymentId: string, input: RefundKeyInput, topUpNumber?: number): string {
+  const request = `refund_${paymentId}_${String(input.refundedSoFarCents)}_${String(input.amountCents)}_${String(input.ledgerEntries)}${refusedSuffix(input)}`;
   const key = topUpNumber == null ? request : `${request}_topup_${String(topUpNumber)}`;
   return bounded('refund', key);
 }
@@ -119,14 +147,13 @@ export function terminalVoidKey(providerTxnRef: string): string {
   return bounded('terminal_void', `terminal_void_${providerTxnRef}`);
 }
 
-/** A refund of a terminal capture: the refunded total so far and the amount tell requests apart. */
-export function terminalRefundKey(
-  providerTxnRef: string,
-  refundedSoFarCents: number,
-  amountCents: number,
-): string {
-  return bounded(
-    'terminal_refund',
-    `terminal_refund_${providerTxnRef}_${String(refundedSoFarCents)}_${String(amountCents)}`,
-  );
+/**
+ * A refund of a terminal capture: the refunded total so far, the amount and the
+ * number of refunds the record lists (failed ones included) and refusals tell requests
+ * apart, as `refundKey` does. The first refund keeps the key of earlier releases.
+ */
+export function terminalRefundKey(providerTxnRef: string, input: RefundKeyInput): string {
+  const request = `terminal_refund_${providerTxnRef}_${String(input.refundedSoFarCents)}_${String(input.amountCents)}`;
+  const listed = input.ledgerEntries === 0 ? request : `${request}_${String(input.ledgerEntries)}`;
+  return bounded('terminal_refund', `${listed}${refusedSuffix(input)}`);
 }

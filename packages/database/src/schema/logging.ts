@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import {
@@ -10,9 +10,9 @@ import {
   integer,
   doublePrecision,
   timestamp,
-  jsonb,
   index,
 } from 'drizzle-orm/pg-core';
+import { jsonb, packedJsonb } from './jsonb.js';
 import { chargingStations } from './assets.js';
 import { drivers } from './drivers.js';
 import { users } from './identity.js';
@@ -30,7 +30,7 @@ export const ocppMessageLogs = pgTable(
     messageType: integer('message_type').notNull(),
     messageId: varchar('message_id', { length: 36 }).notNull(),
     action: varchar('action', { length: 100 }),
-    payload: jsonb('payload'),
+    payload: packedJsonb('payload'),
     errorCode: varchar('error_code', { length: 50 }),
     errorDescription: text('error_description'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -63,7 +63,7 @@ export const connectionLogs = pgTable(
     event: varchar('event', { length: 50 }).notNull(),
     remoteAddress: varchar('remote_address', { length: 45 }),
     protocol: varchar('protocol', { length: 50 }),
-    metadata: jsonb('metadata'),
+    metadata: packedJsonb('metadata'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [

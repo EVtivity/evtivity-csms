@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { limitInBackoff, limitMightKw } from './load-limit-state.js';
@@ -8,6 +8,7 @@ import { type AppliedCredit, creditMayHold } from './load-limit-credit.js';
 import { clearPending, onEvseDefaults } from './load-limit-evse-records.js';
 import { stationCredit, stationLimitRecord, type StoredLimit } from './load-limit-might.js';
 import { type AppliedAllocation, EPSILON_KW } from './load-limit-records.js';
+import { isZone } from './load-management-zone.js';
 import { heldForLimitCheck, isLimitReserved, recordNotInForce } from './load-limit-reservations.js';
 
 // Refusal backoff: which retries wait and which stations are sent again.
@@ -26,19 +27,22 @@ export function creditRetryInBackoff(credit: AppliedCredit | undefined, nowMs: n
  * clear. It stays reserved meanwhile. A station whose credit waits but whose
  * station limit is lost or unknown is retried without the credit profile.
  * With `retryKw`, a retry below the station limit it may enforce is a cut,
- * which never waits for the credit profile.
+ * which never waits for the credit profile. The budget of a zone
+ * (`isZone`) waits for no refusal: the controller may still run a
+ * higher one (safety spec Z3).
  */
 export function stationRetryInBackoff(
   entry: AppliedAllocation | undefined,
   nowMs: number,
   storedLimit: StoredLimit | null = null,
   retryKw: number | null = null,
+  station?: Pick<StationPowerInfo, 'zone'>,
 ): boolean {
   // A station on EVSE defaults is retried at once: each default that waits
   // for its backoff is left out of the send on its own (`evseDefaultInBackoff`).
   if (onEvseDefaults(entry)) return false;
   const base = stationLimitRecord(entry, storedLimit);
-  if (limitInBackoff(base, nowMs)) return true;
+  if (limitInBackoff(base, nowMs) && (station == null || !isZone(station))) return true;
   if (recordNotInForce(base)) return false;
   if (!creditWaitHoldsRetry(stationCredit(entry, storedLimit), nowMs)) return false;
   if (retryKw == null) return true;
@@ -100,7 +104,7 @@ export function retryStationIds(
       const entry = byId.get(s.id);
       const stored = storedLimits.get(s.id) ?? null;
       const held =
-        stationRetryInBackoff(entry, nowMs, stored) &&
+        stationRetryInBackoff(entry, nowMs, stored, null, s) &&
         !(options.includeCreditHeld === true && retryHeldForCredit(entry, nowMs, stored));
       return (
         s.isOnline && isLimitReserved(s, entry, nowMs, stored) && !held && !heldForLimitCheck(s)

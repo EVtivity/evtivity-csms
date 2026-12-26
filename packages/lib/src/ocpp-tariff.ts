@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The OCPP 2.1 TariffType a station receives for local cost calculation
@@ -470,7 +470,7 @@ export interface OcppKindTariff {
 
 /**
  * The Authorize tariff of a station whose AC and DC EVSEs are priced
- * differently (owner decision D-D, I08 comes before the EVSE is known). A
+ * differently. A
  * station with tariff conditions gets the AC elements with `evseKind: AC`,
  * the DC elements with `evseKind: DC` and the tariff for an unknown kind
  * (the Both tariffs) as the unconditioned fallback. Null when the station

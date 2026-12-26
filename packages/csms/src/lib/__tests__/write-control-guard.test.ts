@@ -1,11 +1,11 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect } from 'vitest';
 import ts from 'typescript';
 
 /**
- * No write control a viewer cannot use (owner request 2026-12-12): every
+ * No write control a viewer cannot use: every
  * create, edit, delete, command, assign or upload control is hidden unless the
  * viewer holds the permission its API route checks. The shared write buttons
  * require an `access` prop (`lib/write-access.ts`) and render nothing without
@@ -51,11 +51,13 @@ const WRITE_BUTTONS = [
   'credit-note',
   'detach',
   'disable',
+  'disable-icon',
   'duplicate',
   'edit',
   'edit-icon',
   'email',
   'enable',
+  'enable-icon',
   'generate',
   'import',
   'make-default',

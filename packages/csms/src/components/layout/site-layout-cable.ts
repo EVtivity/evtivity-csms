@@ -1,10 +1,10 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The charging cable between a charger and a vehicle in the 3D layout,
 // without three.js: when its connector delivers energy the cable carries a
-// flowing green light from the charger to the vehicle (owner rule
-// 2026-11-02: it reads as electric flow). The color is the CSMS charging
+// flowing green light from the charger to the vehicle (it reads as electric flow). The color is
+// the CSMS charging
 // state color, so the flow matches the station marker and the legend.
 
 import { STATUS_COLORS } from '@/lib/chart-theme';
@@ -14,7 +14,7 @@ import { INLET, inletDoorBounds } from './site-layout-vehicle-inlet';
 const FLOWING_STATUSES: ReadonlySet<string> = new Set(['charging', 'discharging']);
 
 /**
- * The flowing light on a charging cable (owner request 2026-11-02: clearly
+ * The flowing light on a charging cable (clearly
  * visible): a bright core tube in a lightened charging green around the
  * cable, a wide soft halo in the charging state color, and pulses about
  * 0.3 m long every `pitchM` moving toward the vehicle. The core is at least
@@ -65,7 +65,7 @@ export const CHARGE_FLOW_STOPS: ReadonlyArray<readonly [number, number]> = [
 
 /**
  * Whether energy flows through a connector of this status: only while it reports Charging
- * or Discharging (owner decision 2026-11-04). Every other status shows no flow, an open
+ * or Discharging. Every other status shows no flow, an open
  * session included: Available means no vehicle is connected, and a station that sends no
  * charging state shows none.
  */
@@ -92,7 +92,7 @@ export function chargeFlowOffset(time: number | null): number {
   return -((time * CHARGE_FLOW.speedMps) / CHARGE_FLOW.pitchM);
 }
 
-// Where the charge port of a car is (owner rule 2026-11-02): per car, stable,
+// Where the charge port of a car is: per car, stable,
 // one of the real positions. US Access Board, Design Recommendations for
 // Accessible Electric Vehicle Charging Stations (2022), "inlet placement
 // varies across make and model of EVs": Tesla Model S, 3, X and Y driver side

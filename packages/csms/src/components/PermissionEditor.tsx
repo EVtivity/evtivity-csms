@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useQuery } from '@tanstack/react-query';
@@ -9,6 +9,7 @@ import {
   type PermissionKind,
 } from '@evtivity/lib/permissions';
 import { api } from '@/lib/api';
+import { Button } from '@/components/ui/button';
 import { CheckboxField } from '@/components/ui/checkbox-field';
 import { useIsFleetUser } from '@/lib/auth';
 
@@ -34,6 +35,8 @@ interface PermissionEditorProps {
    * every one when unset.
    */
   allowed?: readonly string[] | undefined;
+  /** Shows Select All, Read Only and Clear All, which choose among these permissions. */
+  presets?: readonly string[] | undefined;
 }
 
 export function PermissionEditor({
@@ -43,6 +46,7 @@ export function PermissionEditor({
   columns = 2,
   maxHeight,
   allowed,
+  presets,
 }: PermissionEditorProps): React.JSX.Element {
   const { t } = useTranslation();
   // A fleet user (its own API keys) cannot read the catalog route and never
@@ -100,46 +104,86 @@ export function PermissionEditor({
   const gridClass =
     columns === 1 ? 'grid grid-cols-1 gap-2' : 'grid grid-cols-1 md:grid-cols-2 gap-2';
 
-  return (
-    <div
-      className="space-y-4"
-      style={maxHeight != null ? { maxHeight, overflowY: 'auto' } : undefined}
-    >
-      {pageGroups.length > 0 && (
-        <div className="space-y-3">
-          <p className="text-sm font-medium">{t('users.pagePermissions')}</p>
-          <div className={gridClass}>
-            {pageGroups.map((group) => (
-              <PermissionGroupRow
-                key={group.resource}
-                group={group}
-                valueSet={valueSet}
-                onToggle={handleToggle}
-                disabled={disabled}
-              />
-            ))}
-          </div>
-        </div>
-      )}
+  const presetButtons =
+    presets == null
+      ? []
+      : [
+          { label: t('users.selectAllRights'), perms: [...presets] },
+          { label: t('users.readOnlyRights'), perms: readRights(presets) },
+          { label: t('users.clearAllRights'), perms: [] },
+        ];
 
-      {settingsGroups.length > 0 && (
-        <div className="space-y-3">
-          <p className="text-sm font-medium">{t('users.settingsPermissions')}</p>
-          <div className={gridClass}>
-            {settingsGroups.map((group) => (
-              <PermissionGroupRow
-                key={group.resource}
-                group={group}
-                valueSet={valueSet}
-                onToggle={handleToggle}
-                disabled={disabled}
-              />
-            ))}
-          </div>
+  return (
+    <div className="space-y-3">
+      {presetButtons.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {presetButtons.map(({ label, perms }) => (
+            <Button
+              key={label}
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={disabled}
+              onClick={() => {
+                onChange(perms);
+              }}
+            >
+              {label}
+            </Button>
+          ))}
         </div>
       )}
+      <div
+        className="space-y-4"
+        style={maxHeight != null ? { maxHeight, overflowY: 'auto' } : undefined}
+      >
+        {pageGroups.length > 0 && (
+          <div className="space-y-3">
+            <p className="text-sm font-medium">{t('users.pagePermissions')}</p>
+            <div className={gridClass}>
+              {pageGroups.map((group) => (
+                <PermissionGroupRow
+                  key={group.resource}
+                  group={group}
+                  valueSet={valueSet}
+                  onToggle={handleToggle}
+                  disabled={disabled}
+                />
+              ))}
+            </div>
+          </div>
+        )}
+
+        {settingsGroups.length > 0 && (
+          <div className="space-y-3">
+            <p className="text-sm font-medium">{t('users.settingsPermissions')}</p>
+            <div className={gridClass}>
+              {settingsGroups.map((group) => (
+                <PermissionGroupRow
+                  key={group.resource}
+                  group={group}
+                  valueSet={valueSet}
+                  onToggle={handleToggle}
+                  disabled={disabled}
+                />
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   );
+}
+
+/** The reading rights a set gives: a write right covers its read. */
+function readRights(perms: readonly string[]): string[] {
+  return [
+    ...new Set(
+      perms
+        .map((p) => p.replace(/:write$/, ':read'))
+        .filter((p) => !p.endsWith(':write') && permissionCatalog.all().includes(p)),
+    ),
+  ];
 }
 
 function PermissionGroupRow({
@@ -162,7 +206,7 @@ function PermissionGroupRow({
     (readPerm != null && valueSet.has(readPerm)) || (writePerm != null && valueSet.has(writePerm));
 
   return (
-    <div className="flex items-center gap-4 rounded-md border border-border p-2">
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-md border border-border p-2">
       <span className="text-sm font-medium min-w-28">{t(group.labelKey, group.resource)}</span>
       <div className="flex items-center gap-4 ml-auto">
         {searchPerm != null && (

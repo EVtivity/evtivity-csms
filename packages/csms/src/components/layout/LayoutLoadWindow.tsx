@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useId } from 'react';
@@ -63,6 +63,8 @@ export function loadWindowStations(
 }
 
 interface LayoutLoadWindowProps {
+  /** Placement classes over the default top left place (the site layout designer moves it). */
+  placementClassName?: string | undefined;
   siteId: string;
   stations: readonly LoadManagementStation[];
   roots: readonly HierarchyLinkNode[];
@@ -82,6 +84,7 @@ export function LayoutLoadWindow({
   roots,
   focusId,
   onClose,
+  placementClassName,
 }: LayoutLoadWindowProps): React.JSX.Element {
   const { t } = useTranslation();
   const titleId = useId();
@@ -91,7 +94,10 @@ export function LayoutLoadWindow({
     <section
       aria-labelledby={titleId}
       data-testid="layout-load-window"
-      className="pointer-events-auto absolute left-3 right-3 top-[5.5rem] z-[890] flex max-h-[calc(100%-6.5rem)] flex-col overflow-hidden rounded-lg border bg-card text-card-foreground shadow-lg sm:right-auto sm:w-[26rem] sm:max-w-[calc(100%-1.5rem)]"
+      className={cn(
+        'pointer-events-auto absolute left-3 right-3 top-[5.5rem] z-[890] flex max-h-[calc(100%-6.5rem)] flex-col overflow-hidden rounded-lg border bg-card text-card-foreground shadow-lg sm:right-auto sm:w-[26rem] sm:max-w-[calc(100%-1.5rem)]',
+        placementClassName,
+      )}
     >
       <div className="flex items-center justify-between gap-2 border-b px-3 py-1.5">
         <h2 id={titleId} className="flex items-center gap-2 text-sm font-semibold">

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
@@ -28,7 +28,7 @@ const {
   mockHeartbeat,
   mockSwitchTariffSegment,
   mockPriceSessionAt,
-  mockStoreRunningCost,
+  mockChargeUnderLimits,
   mockSendTariffChange,
   mockClient,
   mockUpdateSet,
@@ -41,7 +41,7 @@ const {
   mockHeartbeat: vi.fn(),
   mockSwitchTariffSegment: vi.fn(),
   mockPriceSessionAt: vi.fn(),
-  mockStoreRunningCost: vi.fn(),
+  mockChargeUnderLimits: vi.fn(),
   mockSendTariffChange: vi.fn(),
   mockClient: { __client: true },
   mockUpdateSet: vi.fn(),
@@ -67,12 +67,13 @@ vi.mock('@evtivity/database', () => ({
   effectiveDataPlanSql: 'effective-data-plan-sql',
   switchTariffSegment: mockSwitchTariffSegment,
   priceSessionAt: mockPriceSessionAt,
-  storeRunningCost: mockStoreRunningCost,
+  chargeUnderLimits: mockChargeUnderLimits,
   resolveStationTariff: mockResolveTariff,
   sendSessionTariffChange: mockSendTariffChange,
 }));
 
 vi.mock('drizzle-orm', () => ({
+  and: vi.fn(),
   eq: vi.fn(),
   sql: vi.fn(() => 'sql'),
 }));
@@ -156,7 +157,8 @@ describe('tariffBoundaryCheckHandler', () => {
     mockHeartbeat.mockResolvedValue(300);
     mockSwitchTariffSegment.mockResolvedValue({ fromTariffId: 'tar_old' });
     mockPriceSessionAt.mockResolvedValue(breakdown(712));
-    mockStoreRunningCost.mockResolvedValue(true);
+    // A money limit leaves 7.00 of the 7.12.
+    mockChargeUnderLimits.mockResolvedValue({ breakdown: breakdown(700), stopFor: null });
     mockSendTariffChange.mockResolvedValue('unchanged');
   });
 
@@ -284,7 +286,9 @@ describe('tariffBoundaryCheckHandler', () => {
     expect(params).not.toHaveProperty('sessionIdleMinutes');
 
     expect(mockPriceSessionAt).toHaveBeenCalledWith(mockClient, 'ses_1', params.at, 1500);
-    expect(mockStoreRunningCost).toHaveBeenCalledWith(mockClient, 'ses_1', breakdown(712));
+    expect(mockChargeUnderLimits).toHaveBeenCalledWith(mockClient, 'ses_1', breakdown(712), {
+      measuredAt: params.at,
+    });
 
     expect(log.info).toHaveBeenCalledWith(
       { sessionId: 'ses_1', oldTariffId: 'tar_old', newTariffId: 'tar_new' },
@@ -298,7 +302,7 @@ describe('tariffBoundaryCheckHandler', () => {
     expect(body).toMatchObject({
       stationId: 'CS-001',
       action: 'CostUpdated',
-      payload: { totalCost: 7.12, transactionId: 'tx-001' },
+      payload: { totalCost: 7, transactionId: 'tx-001' },
       version: 'ocpp2.1',
     });
     expect(typeof body.commandId).toBe('string');
@@ -341,16 +345,16 @@ describe('tariffBoundaryCheckHandler', () => {
       mockClient,
       expect.objectContaining({ energyWh: 0 }),
     );
-    expect(mockStoreRunningCost).not.toHaveBeenCalled();
+    expect(mockChargeUnderLimits).not.toHaveBeenCalled();
     expect(mockPublish).not.toHaveBeenCalled();
 
-    // storeRunningCost writes active sessions only: false means the session
+    // Only an active session is written: null means the session
     // ended after the select, and the station keeps its final cost.
     activeSessions = [activeSession()];
     mockPriceSessionAt.mockResolvedValue(breakdown(712));
-    mockStoreRunningCost.mockResolvedValue(false);
+    mockChargeUnderLimits.mockResolvedValue(null);
     await mod.tariffBoundaryCheckHandler(log);
-    expect(mockStoreRunningCost).toHaveBeenCalled();
+    expect(mockChargeUnderLimits).toHaveBeenCalled();
     expect(mockPublish).not.toHaveBeenCalled();
   });
 

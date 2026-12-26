@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, describe, it, expect, vi } from 'vitest';
@@ -9,6 +9,7 @@ vi.mock('react-i18next', () => ({
     t: (key: string) => key,
   }),
 }));
+vi.mock('@/lib/timezone', () => ({ useUserTimezone: () => 'America/New_York' }));
 
 import { DateRangeControl } from '../DateRangeControl';
 
@@ -48,6 +49,62 @@ describe('DateRangeControl', () => {
     const [start, end] = getDateInputs(container);
     expect(start?.value).toBe(expected.from);
     expect(end?.value).toBe(expected.to);
+  });
+
+  it('offers this month and last month, and names a range that is one of them', () => {
+    const onCustomChange = vi.fn();
+    const control = (from: string | null, to: string | null): React.JSX.Element => (
+      <DateRangeControl
+        days={30}
+        from={from}
+        to={to}
+        onPresetChange={() => {}}
+        onCustomChange={onCustomChange}
+      />
+    );
+    const { rerender } = render(control(null, null));
+    const select = screen.getByLabelText<HTMLSelectElement>('common.dateRange');
+    fireEvent.change(select, { target: { value: 'lastMonth' } });
+    const [from, to] = onCustomChange.mock.calls[0] as [string, string];
+    expect(from).toMatch(/-01$/);
+    // The day after the last month is the first of this one.
+    const next = new Date(`${to}T00:00:00Z`);
+    next.setUTCDate(next.getUTCDate() + 1);
+    const thisMonth = expectedRange(0).to.slice(0, 7);
+    expect(next.toISOString().slice(0, 10)).toBe(`${thisMonth}-01`);
+    expect(from.slice(0, 7)).toBe(to.slice(0, 7));
+    rerender(control(from, to));
+    expect(select.value).toBe('lastMonth');
+
+    fireEvent.change(select, { target: { value: 'thisMonth' } });
+    expect(onCustomChange).toHaveBeenLastCalledWith(`${thisMonth}-01`, expectedRange(0).to);
+    rerender(control('2026-06-01', '2026-06-03'));
+    expect(select.value).toBe('');
+  });
+
+  it('keeps an end before the start in the field with a message and asks for nothing', () => {
+    const onCustomChange = vi.fn();
+    const { container } = render(
+      <DateRangeControl
+        days={7}
+        from="2026-06-10"
+        to="2026-06-20"
+        onPresetChange={() => {}}
+        onCustomChange={onCustomChange}
+      />,
+    );
+    const end = getDateInputs(container)[1] as HTMLInputElement;
+    fireEvent.change(end, { target: { value: '2026-06-01' } });
+    fireEvent.blur(end);
+    expect(onCustomChange).not.toHaveBeenCalled();
+    expect(screen.getByText('validation.endBeforeStart')).toBeTruthy();
+    expect(getDateInputs(container)[1]?.value).toBe('2026-06-01');
+
+    const start = getDateInputs(container)[0] as HTMLInputElement;
+    fireEvent.change(start, { target: { value: '2026-05-20' } });
+    fireEvent.blur(start);
+    expect(onCustomChange).toHaveBeenLastCalledWith('2026-05-20', '2026-06-01');
+    expect(screen.queryByText('validation.endBeforeStart')).toBeNull();
   });
 
   it('shows custom dates when set', () => {

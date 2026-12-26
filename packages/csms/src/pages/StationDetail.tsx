@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useEffect, useState } from 'react';
@@ -14,7 +14,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { AlertCircle, AlertTriangle } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { EntityHistoryTab } from '@/components/EntityHistoryTab';
 import { ConnectorStatus } from '@/components/charts/ConnectorStatus';
 import { StationCommands } from '@/components/StationCommands';
@@ -22,6 +22,7 @@ import { OcppMessageLog } from '@/components/OcppMessageLog';
 import { StationSecurity } from '@/components/StationSecurity';
 import { StationDisplayMessages } from '@/components/StationDisplayMessages';
 import { StationCertificates } from '@/components/StationCertificates';
+import { StationConfigDrift } from '@/components/StationConfigDrift';
 import { StationLocalAuthList } from '@/components/StationLocalAuthList';
 import { AuthorizeLogView } from '@/components/AuthorizeLogView';
 import { ExplainButton } from '@/components/ai/ExplainButton';
@@ -46,6 +47,8 @@ import { StationQrTab } from '@/components/station/StationQrTab';
 import { StationPricingTab } from '@/components/station/StationPricingTab';
 import { StationReservationsTab } from '@/components/station/StationReservationsTab';
 import { StationSimulatorConflict } from '@/components/station/StationSimulatorConflict';
+import { SiteTimeZone } from '@/lib/site-timezone';
+import { useUserTimezone } from '@/lib/timezone';
 import { api } from '@/lib/api';
 import { useFeatureFlags } from '@/hooks/use-feature-flags';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -81,6 +84,7 @@ interface Station {
   imsi: string | null;
   availability: string;
   onboardingStatus: string;
+  deletable?: boolean;
   status: string;
   statusReason: string | null;
   disabledReason: string | null;
@@ -134,6 +138,7 @@ interface Evse {
 
 export function StationDetail(): React.JSX.Element {
   const { id } = useParams<{ id: string }>();
+  const userTimezone = useUserTimezone();
   const queryClient = useQueryClient();
   const [detailsTab, setDetailsTab] = useTab('info');
   useEffect(() => {
@@ -206,9 +211,6 @@ export function StationDetail(): React.JSX.Element {
       onSuccess: () => {
         toast({ variant: 'success', title: t(successKey) });
       },
-      onError: (err: unknown) => {
-        toast({ variant: 'destructive', title: getErrorMessage(err, t) });
-      },
       onSettled: () => {
         void queryClient.invalidateQueries({ queryKey: ['stations'] });
       },
@@ -216,11 +218,13 @@ export function StationDetail(): React.JSX.Element {
   }
 
   const approveMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: () => api.post(`/v1/stations/${id ?? ''}/approve`, {}),
     ...onboardingMutationOptions('stations.approvedSuccess'),
   });
 
   const rejectMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: () => api.post(`/v1/stations/${id ?? ''}/reject`, {}),
     ...onboardingMutationOptions('stations.rejectedSuccess'),
   });
@@ -244,6 +248,7 @@ export function StationDetail(): React.JSX.Element {
   });
 
   const unblockMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: () => api.post(`/v1/stations/${id ?? ''}/unblock`, {}),
     ...onboardingMutationOptions('stations.unblockedSuccess'),
   });
@@ -256,452 +261,448 @@ export function StationDetail(): React.JSX.Element {
     return <SaveError>{t('stations.stationNotFound')}</SaveError>;
   }
 
-  const siteTimezone = station.siteTimezone ?? 'America/New_York';
+  const siteTimezone = station.siteTimezone ?? userTimezone;
   const availabilityActions = stationAvailabilityActions(station);
   const explainContext = { kind: 'station' as const, id: station.id, label: station.stationId };
 
+  // One row that scrolls, tabs on one subject side by side. Each tab keeps its address (?tab=).
+  const tab = (value: string, label: string, show = true) => (show ? [{ value, label }] : []);
+  const isOcpp16 = station.ocppProtocol === 'ocpp1.6';
+  const tabs = [
+    ...tab('info', t('common.details')),
+    ...tab('images', t('stations.images')),
+    ...tab('metrics', t('stations.metrics')),
+    ...tab('sessions', t('sessions.title'), canReadSessions),
+    ...tab('connectors', t('stations.evseConnectorsTab')),
+    ...tab('meter-values', t('sessions.meterValuesTab')),
+    ...tab('smart-charging', t('stations.smartChargingTab'), canReadSmartCharging),
+    ...tab('charging-needs', t('stations.chargingNeedsTab'), !isOcpp16),
+    ...tab('reservations', t('reservations.title'), reservationEnabled),
+    ...tab('commands', t('stations.ocppCommands')),
+    ...tab('simulate', t('simulate.tab'), station.isSimulator && canWriteStations),
+    ...tab('messages', t('stations.displayMessages'), !isOcpp16),
+    ...tab('events', t('stations.events'), !isOcpp16),
+    ...tab('payment-terminals', t('paymentTerminals.title'), showTerminalsTab),
+    ...tab('qr', t('stations.qrCodes')),
+    ...tab('pricing', t('stations.pricing')),
+    ...tab('local-auth', t('stations.localAuthList'), canReadAuthorizeLog),
+    ...tab('authorize-log', t('tokens.authorizeLog'), canReadAuthorizeLog),
+    ...tab('connectivity', t('stations.sim.tab'), simEnabled),
+    ...tab('configurations', t('stations.configurations')),
+    ...tab('data-plan', t('dataPlan.title')),
+    ...tab('firmware-history', t('stations.firmwareUpdates')),
+    ...tab('security', t('stations.security')),
+    ...tab('certificates', t('pnc.certificates'), isOcpp2x(station.ocppProtocol)),
+    ...tab('ai-insights', t('aiInsights.list.title'), showInsightsTab),
+    ...tab('history', t('audit.history'), canReadAudit),
+  ];
+
   return (
-    <DetailPage
-      backTo="/stations"
-      title={station.stationId}
-      subtitle={<CopyableId id={station.id} />}
-      badges={
-        <>
-          <StationOnlineBadge
-            isOnline={station.isOnline}
-            viaLocalController={station.offlineViaLocalController === true}
-          />
-          <StationStatusBadge status={station.status} statusReason={station.statusReason} />
-          {station.isSimulator && <Badge variant="info">{t('stations.simulator')}</Badge>}
-          {station.siteFreeVendEnabled && <Badge variant="info">{t('stations.freeVend')}</Badge>}
-          {station.onboardingStatus === 'pending' && (
-            <Badge variant="warning">{t('status.pending')}</Badge>
-          )}
-          {station.onboardingStatus === 'blocked' && (
-            <Badge variant="destructive">{t('status.blocked')}</Badge>
-          )}
-        </>
-      }
-      nav={<EntityNavButtons resource="stations" basePath="/stations" currentId={id} />}
-      actions={
-        <>
-          {(!station.isOnline || station.status === 'faulted') && (
-            <ExplainButton context={explainContext} size="header" />
-          )}
-          {canWriteStations && localControllerEnabled && (
-            <StationLocalControllerAction
-              station={station}
-              onChanged={() => {
-                void queryClient.invalidateQueries({ queryKey: ['stations', id] });
-              }}
+    <SiteTimeZone timezone={station.siteTimezone}>
+      <DetailPage
+        backTo="/stations"
+        title={station.stationId}
+        subtitle={<CopyableId id={station.id} />}
+        badges={
+          <>
+            <StationOnlineBadge
+              isOnline={station.isOnline}
+              viaLocalController={station.offlineViaLocalController === true}
             />
-          )}
-          {canWriteStations && availabilityActions.enable && (
-            <EnableButton
-              access="stations:write"
-              label={t('stations.enableStation')}
-              size="header"
-              onClick={() => {
-                setAvailabilityConfirm('available');
-              }}
-            />
-          )}
-          {canWriteStations && availabilityActions.disable && (
-            <DisableButton
-              access="stations:write"
-              label={t('stations.disableStation')}
-              size="header"
-              onClick={() => {
-                setAvailabilityConfirm('unavailable');
-              }}
-            />
-          )}
-        </>
-      }
-    >
-      <ConfirmDialog
-        open={availabilityConfirm != null}
-        onOpenChange={(open) => {
-          if (!open) setAvailabilityConfirm(null);
-        }}
-        title={
-          availabilityConfirm === 'available'
-            ? t('stations.enableStationTitle')
-            : t('stations.disableStationTitle')
+            <StationStatusBadge status={station.status} statusReason={station.statusReason} />
+            {station.isSimulator && <Badge variant="info">{t('stations.simulator')}</Badge>}
+            {station.siteFreeVendEnabled && <Badge variant="info">{t('stations.freeVend')}</Badge>}
+            {station.onboardingStatus === 'pending' && (
+              <Badge variant="warning">{t('status.pending')}</Badge>
+            )}
+            {station.onboardingStatus === 'blocked' && (
+              <Badge variant="destructive">{t('status.blocked')}</Badge>
+            )}
+          </>
         }
-        description={
-          availabilityConfirm === 'available'
-            ? t('stations.enableStationDescription')
-            : t('stations.disableStationDescription')
-        }
-        confirmLabel={
-          availabilityConfirm === 'available'
-            ? t('stations.enableStation')
-            : t('stations.disableStation')
-        }
-        variant={availabilityConfirm === 'available' ? 'default' : 'destructive'}
-        isPending={availabilityMutation.isPending}
-        onConfirm={() => {
-          if (availabilityConfirm != null) availabilityMutation.mutate(availabilityConfirm);
-          return false;
-        }}
-      />
-
-      <ConfirmDialog
-        open={rejectConfirmOpen}
-        onOpenChange={setRejectConfirmOpen}
-        title={t('stations.rejectStationTitle')}
-        description={t('stations.rejectStationDescription')}
-        confirmLabel={t('stations.reject')}
-        variant="destructive"
-        isPending={rejectMutation.isPending}
-        onConfirm={() => {
-          rejectMutation.mutate(undefined, {
-            onSettled: () => {
-              setRejectConfirmOpen(false);
-            },
-          });
-          return false;
-        }}
-      />
-
-      {localControllerEnabled && <StationLocalControllerNotice station={station} />}
-
-      {station.isSimulator && station.simulatorConflictAt != null && (
-        <StationSimulatorConflict
-          stationDbId={station.id}
-          stationId={station.stationId}
-          conflictAt={station.simulatorConflictAt}
-          timezone={siteTimezone}
-        />
-      )}
-
-      {station.onboardingStatus === 'pending' && (
-        <Alert variant="warning" className="flex-col items-stretch sm:flex-row sm:items-center">
-          <div className="flex min-w-0 flex-1 items-center gap-3">
-            <AlertTriangle className="h-4 w-4 shrink-0" />
-            <AlertDescription>{t('stations.pendingApproval')}</AlertDescription>
-          </div>
-          {canWriteStations && (
-            <div className="flex flex-wrap gap-2 *:grow sm:*:grow-0 sm:shrink-0">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  setRejectConfirmOpen(true);
+        nav={<EntityNavButtons resource="stations" basePath="/stations" currentId={id} />}
+        actions={
+          <>
+            {(!station.isOnline || station.status === 'faulted') && (
+              <ExplainButton context={explainContext} size="header" />
+            )}
+            {canWriteStations && localControllerEnabled && (
+              <StationLocalControllerAction
+                station={station}
+                onChanged={() => {
+                  void queryClient.invalidateQueries({ queryKey: ['stations', id] });
                 }}
-                disabled={rejectMutation.isPending}
-              >
-                {t('stations.reject')}
-              </Button>
-              <Button
-                size="sm"
+              />
+            )}
+            {canWriteStations && availabilityActions.enable && (
+              <EnableButton
+                access="stations:write"
+                label={t('stations.enableStation')}
+                size="header"
                 onClick={() => {
-                  approveMutation.mutate();
+                  setAvailabilityConfirm('available');
                 }}
-                disabled={approveMutation.isPending}
-              >
-                {t('stations.approve')}
-              </Button>
-            </div>
-          )}
-        </Alert>
-      )}
-      {station.onboardingStatus === 'blocked' && (
-        <Alert variant="destructive" className="justify-between">
-          <div className="flex min-w-0 flex-1 items-center gap-3">
-            <AlertCircle className="h-4 w-4 shrink-0" />
-            <AlertDescription>{t('stations.blockedInfo')}</AlertDescription>
-          </div>
-          {canWriteStations && (
-            <Button
-              size="sm"
-              className="shrink-0"
-              onClick={() => {
-                unblockMutation.mutate();
-              }}
-              disabled={unblockMutation.isPending}
-            >
-              {t('stations.unblock')}
-            </Button>
-          )}
-        </Alert>
-      )}
-
-      {showInsightsTab && (
-        <RecordInsight
-          filter={{ stationId: station.id }}
-          onOpen={() => {
-            setDetailsTab('ai-insights');
+              />
+            )}
+            {canWriteStations && availabilityActions.disable && (
+              <DisableButton
+                access="stations:write"
+                label={t('stations.disableStation')}
+                size="header"
+                onClick={() => {
+                  setAvailabilityConfirm('unavailable');
+                }}
+              />
+            )}
+          </>
+        }
+      >
+        <ConfirmDialog
+          open={availabilityConfirm != null}
+          onOpenChange={(open) => {
+            if (!open) setAvailabilityConfirm(null);
+          }}
+          title={
+            availabilityConfirm === 'available'
+              ? t('stations.enableStationTitle')
+              : t('stations.disableStationTitle')
+          }
+          description={
+            availabilityConfirm === 'available'
+              ? t('stations.enableStationDescription')
+              : t('stations.disableStationDescription')
+          }
+          confirmLabel={
+            availabilityConfirm === 'available'
+              ? t('stations.enableStation')
+              : t('stations.disableStation')
+          }
+          variant={availabilityConfirm === 'available' ? 'default' : 'destructive'}
+          isPending={availabilityMutation.isPending}
+          onConfirm={() => {
+            if (availabilityConfirm != null) availabilityMutation.mutate(availabilityConfirm);
+            return false;
           }}
         />
-      )}
 
-      <Tabs value={detailsTab} onValueChange={setDetailsTab}>
-        <TabsList>
-          <TabsTrigger value="info">{t('common.details')}</TabsTrigger>
-          <TabsTrigger value="images">{t('stations.images')}</TabsTrigger>
-          <TabsTrigger value="metrics">{t('stations.metrics')}</TabsTrigger>
-          {canReadSessions && <TabsTrigger value="sessions">{t('sessions.title')}</TabsTrigger>}
-          <TabsTrigger value="connectors">{t('stations.evseConnectorsTab')}</TabsTrigger>
-          {showTerminalsTab && (
-            <TabsTrigger value="payment-terminals">{t('paymentTerminals.title')}</TabsTrigger>
-          )}
-          <TabsTrigger value="commands">{t('stations.ocppCommands')}</TabsTrigger>
-          {station.isSimulator && canWriteStations && (
-            <TabsTrigger value="simulate">{t('simulate.tab')}</TabsTrigger>
-          )}
-          <TabsTrigger value="security">{t('stations.security')}</TabsTrigger>
-          {simEnabled && <TabsTrigger value="connectivity">{t('stations.sim.tab')}</TabsTrigger>}
-          {isOcpp2x(station.ocppProtocol) && (
-            <TabsTrigger value="certificates">{t('pnc.certificates')}</TabsTrigger>
-          )}
-          {station.ocppProtocol !== 'ocpp1.6' && (
-            <TabsTrigger value="messages">{t('stations.displayMessages')}</TabsTrigger>
-          )}
-          <TabsTrigger value="meter-values">{t('sessions.meterValuesTab')}</TabsTrigger>
-          {station.ocppProtocol !== 'ocpp1.6' && (
-            <TabsTrigger value="events">{t('stations.events')}</TabsTrigger>
-          )}
-          <TabsTrigger value="configurations">{t('stations.configurations')}</TabsTrigger>
-          <TabsTrigger value="data-plan">{t('dataPlan.title')}</TabsTrigger>
-          <TabsTrigger value="firmware-history">{t('stations.firmwareUpdates')}</TabsTrigger>
-          {canReadSmartCharging && (
-            <TabsTrigger value="smart-charging">{t('stations.smartChargingTab')}</TabsTrigger>
-          )}
-          {station.ocppProtocol !== 'ocpp1.6' && (
-            <TabsTrigger value="charging-needs">{t('stations.chargingNeedsTab')}</TabsTrigger>
-          )}
-          <TabsTrigger value="qr">{t('stations.qrCodes')}</TabsTrigger>
-          <TabsTrigger value="pricing">{t('stations.pricing')}</TabsTrigger>
-          {canReadAuthorizeLog && (
-            <TabsTrigger value="local-auth">{t('stations.localAuthList')}</TabsTrigger>
-          )}
-          {canReadAuthorizeLog && (
-            <TabsTrigger value="authorize-log">{t('tokens.authorizeLog')}</TabsTrigger>
-          )}
-          {reservationEnabled && (
-            <TabsTrigger value="reservations">{t('reservations.title')}</TabsTrigger>
-          )}
-          {showInsightsTab && (
-            <TabsTrigger value="ai-insights">{t('aiInsights.list.title')}</TabsTrigger>
-          )}
-          {canReadAudit && <TabsTrigger value="history">{t('audit.history')}</TabsTrigger>}
-        </TabsList>
+        <ConfirmDialog
+          open={rejectConfirmOpen}
+          onOpenChange={setRejectConfirmOpen}
+          title={t('stations.rejectStationTitle')}
+          description={t('stations.rejectStationDescription')}
+          confirmLabel={t('stations.reject')}
+          variant="destructive"
+          isPending={rejectMutation.isPending}
+          onConfirm={() => {
+            rejectMutation.mutate(undefined, {
+              onSettled: () => {
+                setRejectConfirmOpen(false);
+              },
+            });
+            return false;
+          }}
+        />
 
-        <TabsContent value="info">
-          <StationInfoTab
-            station={station}
-            stationId={id ?? ''}
-            siteTimezone={siteTimezone}
-            simEnabled={simEnabled}
-          />
-        </TabsContent>
+        {localControllerEnabled && <StationLocalControllerNotice station={station} />}
 
-        <TabsContent value="images">
-          <StationImages stationId={id ?? ''} />
-        </TabsContent>
-
-        <TabsContent value="metrics">
-          <EntityMetricsTab kind="station" id={id ?? ''} />
-        </TabsContent>
-
-        {canReadSessions && (
-          <TabsContent value="sessions">
-            <StationSessionsTab stationId={id ?? ''} timezone={siteTimezone} />
-          </TabsContent>
-        )}
-
-        <TabsContent value="connectors">
-          <ConnectorStatus
-            data={connectorsData}
-            isLoading={connectorsLoading || unitsLoading}
-            isError={connectorsError}
-            unitsError={unitsError && units == null}
-            onRetry={() => {
-              void refetchConnectors();
-              void refetchUnits();
-            }}
-            stationId={station.id}
-            stationOcppId={station.stationId}
-            ocppProtocol={station.ocppProtocol}
-            isOnline={station.isOnline}
-            isSimulator={station.isSimulator}
-            units={units}
-            usesUnits={station.usesUnits}
-            stationStatus={station.status}
-            statusReason={station.statusReason}
-          />
-        </TabsContent>
-
-        {showTerminalsTab && (
-          <TabsContent value="payment-terminals">
-            <StationPaymentTerminalsCard stationId={station.id} />
-          </TabsContent>
-        )}
-
-        <TabsContent value="commands">
-          <StationCommands stationId={station.stationId} ocppProtocol={station.ocppProtocol} />
-          <OcppMessageLog stationDbId={station.id} timezone={siteTimezone} />
-        </TabsContent>
-
-        {simEnabled && (
-          <TabsContent value="connectivity">
-            <StationConnectivityTab
-              stationId={id ?? ''}
-              iccid={station.iccid}
-              timezone={siteTimezone}
-              stationSignalEnabled={simStationSignalEnabled}
-            />
-          </TabsContent>
-        )}
-
-        <TabsContent value="security">
-          <StationSecurity
-            stationId={station.stationId}
+        {station.isSimulator && station.simulatorConflictAt != null && (
+          <StationSimulatorConflict
             stationDbId={station.id}
-            securityProfile={station.securityProfile}
-            pendingSecurityProfile={station.pendingSecurityProfile}
-            hasPassword={station.hasPassword}
-            isOnline={station.isOnline}
+            stationId={station.stationId}
+            conflictAt={station.simulatorConflictAt}
             timezone={siteTimezone}
-            ocppProtocol={station.ocppProtocol}
           />
-        </TabsContent>
-
-        {isOcpp2x(station.ocppProtocol) && (
-          <TabsContent value="certificates">
-            <StationCertificates stationId={station.id} />
-          </TabsContent>
         )}
 
-        {station.ocppProtocol !== 'ocpp1.6' && (
-          <TabsContent value="messages">
-            <StationDisplayMessages
-              stationId={station.id}
-              isOnline={station.isOnline}
-              timezone={siteTimezone}
-              ocppProtocol={station.ocppProtocol}
-            />
-          </TabsContent>
+        {station.onboardingStatus === 'pending' && (
+          <Alert variant="warning" className="flex-col items-stretch sm:flex-row sm:items-center">
+            <div className="flex min-w-0 flex-1 items-center gap-3">
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+              <AlertDescription>{t('stations.pendingApproval')}</AlertDescription>
+            </div>
+            {canWriteStations && (
+              <div className="flex flex-wrap gap-2 *:grow sm:*:grow-0 sm:shrink-0">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setRejectConfirmOpen(true);
+                  }}
+                  disabled={rejectMutation.isPending}
+                >
+                  {t('stations.reject')}
+                </Button>
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    approveMutation.mutate();
+                  }}
+                  disabled={approveMutation.isPending}
+                >
+                  {t('stations.approve')}
+                </Button>
+              </div>
+            )}
+          </Alert>
         )}
-
-        <TabsContent value="meter-values">
-          <MeterValuesTable
-            queryKey={['stations', station.id, 'meter-values']}
-            url={`/v1/stations/${station.id}/standalone-meter-values`}
-            description={t('stations.meterValuesDescription')}
-          />
-        </TabsContent>
-
-        <TabsContent value="events">
-          <StationEventsTab stationId={station.id} timezone={siteTimezone} />
-        </TabsContent>
-
-        <TabsContent value="configurations">
-          <StationConfigurationsTab
-            stationId={station.id}
-            stationOcppId={station.stationId}
-            isOnline={station.isOnline}
-            ocppProtocol={station.ocppProtocol}
-          />
-        </TabsContent>
-
-        <TabsContent value="data-plan">
-          <StationDataPlanCard station={station} />
-        </TabsContent>
-
-        <TabsContent value="firmware-history">
-          <StationFirmwareTab stationId={station.id} timezone={siteTimezone} />
-        </TabsContent>
-
-        {canReadSmartCharging && (
-          <TabsContent value="smart-charging">
-            <StationChargingProfilesTab
-              stationId={station.id}
-              timezone={siteTimezone}
-              isOnline={station.isOnline}
-              ocppProtocol={station.ocppProtocol}
-            />
-          </TabsContent>
-        )}
-
-        {station.ocppProtocol !== 'ocpp1.6' && (
-          <TabsContent value="charging-needs">
-            <StationChargingNeedsTab
-              stationId={station.id}
-              isOnline={station.isOnline}
-              timezone={siteTimezone}
-              ocppProtocol={station.ocppProtocol}
-            />
-          </TabsContent>
-        )}
-
-        <TabsContent value="qr">
-          <StationQrTab
-            stationId={id ?? ''}
-            stationOcppId={station.stationId}
-            guestChargingEnabled={guestChargingEnabled}
-            ocppProtocol={station.ocppProtocol}
-            isOnline={station.isOnline}
-            portalListed={station.portalListed}
-          />
-        </TabsContent>
-
-        <TabsContent value="pricing">
-          <StationPricingTab
-            stationId={id ?? ''}
-            siteTimezone={station.siteTimezone ?? undefined}
-          />
-        </TabsContent>
-
-        {canReadAuthorizeLog && (
-          <TabsContent value="local-auth">
-            <StationLocalAuthList
-              stationId={station.id}
-              isOnline={station.isOnline}
-              timezone={siteTimezone}
-            />
-          </TabsContent>
-        )}
-
-        {canReadAuthorizeLog && (
-          <TabsContent value="authorize-log">
-            <AuthorizeLogView
-              title={t('tokens.authorizeLog')}
-              fixedFilters={{ stationId: station.stationId }}
-              hideStationColumn
-            />
-          </TabsContent>
-        )}
-
-        {reservationEnabled && (
-          <TabsContent value="reservations">
-            <StationReservationsTab station={station} timezone={siteTimezone} />
-          </TabsContent>
-        )}
-
-        {station.isSimulator && canWriteStations && (
-          <TabsContent value="simulate">
-            <StationSimulate
-              stationId={station.stationId}
-              evseIds={connectorsData?.map((e) => e.evseId) ?? [1]}
-              evses={connectorsData}
-              isOnline={station.isOnline}
-              ocppProtocol={station.ocppProtocol}
-            />
-          </TabsContent>
+        {station.onboardingStatus === 'blocked' && (
+          <Alert variant="destructive" className="justify-between">
+            <div className="flex min-w-0 flex-1 items-center gap-3">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <AlertDescription>{t('stations.blockedInfo')}</AlertDescription>
+            </div>
+            {canWriteStations && (
+              <Button
+                size="sm"
+                className="shrink-0"
+                onClick={() => {
+                  unblockMutation.mutate();
+                }}
+                disabled={unblockMutation.isPending}
+              >
+                {t('stations.unblock')}
+              </Button>
+            )}
+          </Alert>
         )}
 
         {showInsightsTab && (
-          <TabsContent value="ai-insights">
-            <RecordInsightsTab filter={{ stationId: station.id }} />
-          </TabsContent>
+          <RecordInsight
+            filter={{ stationId: station.id }}
+            onOpen={() => {
+              setDetailsTab('ai-insights');
+            }}
+          />
         )}
-        <TabsContent value="history">
-          <EntityHistoryTab entityType="station" entityId={station.id} />
-        </TabsContent>
-      </Tabs>
-    </DetailPage>
+
+        <Tabs value={detailsTab} onValueChange={setDetailsTab}>
+          <TabsList>
+            {tabs.map(({ value, label }) => (
+              <TabsTrigger key={value} value={value}>
+                {label}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+
+          <TabsContent value="info">
+            <StationInfoTab
+              station={station}
+              stationId={id ?? ''}
+              siteTimezone={siteTimezone}
+              simEnabled={simEnabled}
+            />
+          </TabsContent>
+
+          <TabsContent value="images">
+            <StationImages stationId={id ?? ''} />
+          </TabsContent>
+
+          <TabsContent value="metrics">
+            <EntityMetricsTab kind="station" id={id ?? ''} />
+          </TabsContent>
+
+          {canReadSessions && (
+            <TabsContent value="sessions">
+              <StationSessionsTab stationId={id ?? ''} timezone={siteTimezone} />
+            </TabsContent>
+          )}
+
+          <TabsContent value="connectors">
+            <ConnectorStatus
+              data={connectorsData}
+              isLoading={connectorsLoading || unitsLoading}
+              isError={connectorsError}
+              unitsError={unitsError && units == null}
+              onRetry={() => {
+                void refetchConnectors();
+                void refetchUnits();
+              }}
+              stationId={station.id}
+              stationOcppId={station.stationId}
+              ocppProtocol={station.ocppProtocol}
+              isOnline={station.isOnline}
+              isSimulator={station.isSimulator}
+              units={units}
+              usesUnits={station.usesUnits}
+              stationStatus={station.status}
+              statusReason={station.statusReason}
+            />
+          </TabsContent>
+
+          {showTerminalsTab && (
+            <TabsContent value="payment-terminals">
+              <StationPaymentTerminalsCard stationId={station.id} />
+            </TabsContent>
+          )}
+
+          <TabsContent value="commands">
+            <StationCommands stationId={station.stationId} ocppProtocol={station.ocppProtocol} />
+            <OcppMessageLog stationDbId={station.id} timezone={siteTimezone} />
+          </TabsContent>
+
+          {simEnabled && (
+            <TabsContent value="connectivity">
+              <StationConnectivityTab
+                stationId={id ?? ''}
+                iccid={station.iccid}
+                timezone={siteTimezone}
+                stationSignalEnabled={simStationSignalEnabled}
+              />
+            </TabsContent>
+          )}
+
+          <TabsContent value="security">
+            <StationSecurity
+              stationId={station.stationId}
+              stationDbId={station.id}
+              securityProfile={station.securityProfile}
+              pendingSecurityProfile={station.pendingSecurityProfile}
+              hasPassword={station.hasPassword}
+              isOnline={station.isOnline}
+              timezone={siteTimezone}
+              ocppProtocol={station.ocppProtocol}
+            />
+          </TabsContent>
+
+          {isOcpp2x(station.ocppProtocol) && (
+            <TabsContent value="certificates">
+              <StationCertificates stationId={station.id} ocppProtocol={station.ocppProtocol} />
+            </TabsContent>
+          )}
+
+          {station.ocppProtocol !== 'ocpp1.6' && (
+            <TabsContent value="messages">
+              <StationDisplayMessages
+                stationId={station.id}
+                isOnline={station.isOnline}
+                timezone={siteTimezone}
+                ocppProtocol={station.ocppProtocol}
+              />
+            </TabsContent>
+          )}
+
+          <TabsContent value="meter-values">
+            <MeterValuesTable
+              queryKey={['stations', station.id, 'meter-values']}
+              url={`/v1/stations/${station.id}/standalone-meter-values`}
+              description={t('stations.meterValuesDescription')}
+            />
+          </TabsContent>
+
+          <TabsContent value="events">
+            <StationEventsTab stationId={station.id} timezone={siteTimezone} />
+          </TabsContent>
+
+          <TabsContent value="configurations">
+            <StationConfigDrift
+              stationId={station.id}
+              ocppProtocol={station.ocppProtocol}
+              isOnline={station.isOnline}
+            />
+            <StationConfigurationsTab
+              stationId={station.id}
+              stationOcppId={station.stationId}
+              isOnline={station.isOnline}
+              ocppProtocol={station.ocppProtocol}
+            />
+          </TabsContent>
+
+          <TabsContent value="data-plan">
+            <StationDataPlanCard station={station} />
+          </TabsContent>
+
+          <TabsContent value="firmware-history">
+            <StationFirmwareTab stationId={station.id} timezone={siteTimezone} />
+          </TabsContent>
+
+          {canReadSmartCharging && (
+            <TabsContent value="smart-charging">
+              <StationChargingProfilesTab
+                stationId={station.id}
+                timezone={siteTimezone}
+                isOnline={station.isOnline}
+                ocppProtocol={station.ocppProtocol}
+              />
+            </TabsContent>
+          )}
+
+          {station.ocppProtocol !== 'ocpp1.6' && (
+            <TabsContent value="charging-needs">
+              <StationChargingNeedsTab
+                stationId={station.id}
+                isOnline={station.isOnline}
+                timezone={siteTimezone}
+                ocppProtocol={station.ocppProtocol}
+              />
+            </TabsContent>
+          )}
+
+          <TabsContent value="qr">
+            <StationQrTab
+              stationId={id ?? ''}
+              stationOcppId={station.stationId}
+              guestChargingEnabled={guestChargingEnabled}
+              ocppProtocol={station.ocppProtocol}
+              isOnline={station.isOnline}
+              portalListed={station.portalListed}
+            />
+          </TabsContent>
+
+          <TabsContent value="pricing">
+            <StationPricingTab
+              stationId={id ?? ''}
+              siteTimezone={station.siteTimezone ?? undefined}
+            />
+          </TabsContent>
+
+          {canReadAuthorizeLog && (
+            <TabsContent value="local-auth">
+              <StationLocalAuthList
+                stationId={station.id}
+                isOnline={station.isOnline}
+                timezone={siteTimezone}
+              />
+            </TabsContent>
+          )}
+
+          {canReadAuthorizeLog && (
+            <TabsContent value="authorize-log">
+              <AuthorizeLogView
+                title={t('tokens.authorizeLog')}
+                fixedFilters={{ stationId: station.stationId }}
+                hideStationColumn
+              />
+            </TabsContent>
+          )}
+
+          {reservationEnabled && (
+            <TabsContent value="reservations">
+              <StationReservationsTab station={station} timezone={siteTimezone} />
+            </TabsContent>
+          )}
+
+          {station.isSimulator && canWriteStations && (
+            <TabsContent value="simulate">
+              <StationSimulate
+                stationId={station.stationId}
+                evseIds={connectorsData?.map((e) => e.evseId) ?? [1]}
+                evses={connectorsData}
+                isOnline={station.isOnline}
+                ocppProtocol={station.ocppProtocol}
+              />
+            </TabsContent>
+          )}
+
+          {showInsightsTab && (
+            <TabsContent value="ai-insights">
+              <RecordInsightsTab filter={{ stationId: station.id }} />
+            </TabsContent>
+          )}
+          <TabsContent value="history">
+            <EntityHistoryTab entityType="station" entityId={station.id} />
+          </TabsContent>
+        </Tabs>
+      </DetailPage>
+    </SiteTimeZone>
   );
 }

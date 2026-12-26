@@ -1,6 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { PROVIDER_REQUEST_TIMEOUT_MS, PROVIDER_RETRIES } from '../../provider-timeouts.js';
 import { tryParseJson } from '@evtivity/lib';
 import { PaymentProviderUnavailableError, PaymentValidationError } from '../../errors.js';
 
@@ -120,8 +121,8 @@ export class AdyenCheckoutClient {
     this.apiKey = options.apiKey;
     this.baseUrl = options.baseUrl;
     this.fetchFn = options.fetch ?? globalThis.fetch;
-    this.timeoutMs = options.timeoutMs ?? 30_000;
-    this.maxRetries = options.maxRetries ?? 2;
+    this.timeoutMs = options.timeoutMs ?? PROVIDER_REQUEST_TIMEOUT_MS;
+    this.maxRetries = options.maxRetries ?? PROVIDER_RETRIES;
     this.sleep =
       options.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
   }

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The free guest start on the charger page answers the owed legal documents
@@ -112,6 +112,7 @@ function renderPage(): QueryClient {
 }
 
 afterEach(() => {
+  localStorage.clear();
   cleanup();
   getMock.mockReset();
   postMock.mockReset();

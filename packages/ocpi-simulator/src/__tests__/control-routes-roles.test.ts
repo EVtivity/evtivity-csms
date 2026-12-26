@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -215,6 +215,62 @@ describe('CPO controls', () => {
       url: 'http://ocpi:7104/ocpi/2.2.1/emsp/locations/NL/SIM/NL-SIM-LOC001',
       body: { id: 'NL-SIM-LOC001', publish: true },
     });
+    // OCPI GeoLocation: 5 to 7 decimals, else the receiver refuses the location.
+    const coordinates = sent().body?.['coordinates'] as Record<string, string>;
+    expect(coordinates['latitude']).toMatch(/^-?[0-9]{1,2}\.[0-9]{5,7}$/);
+    expect(coordinates['longitude']).toMatch(/^-?[0-9]{1,3}\.[0-9]{5,7}$/);
+  });
+
+  it('charges a driver of the partner: session and CDR carry that token', async () => {
+    const own = {
+      uid: 'DRV-1',
+      type: 'RFID',
+      contract_id: 'US-EVT-1',
+      country_code: 'US',
+      party_id: 'EVT',
+    };
+    state.partnerEndpoints.push({
+      identifier: 'tokens',
+      role: 'SENDER',
+      url: `${BASE}/emsp/tokens`,
+    });
+    const page = (data: unknown): Response =>
+      new Response(JSON.stringify({ data, status_code: 1000, status_message: 'OK' }));
+    fetchMock.mockResolvedValueOnce(page([{ ...own, valid: true }]));
+    const session = await cpo.inject({
+      method: 'POST',
+      url: '/sim/push-session',
+      payload: { session_id: 'S1', token_uid: 'DRV-1', status: 'COMPLETED', kwh: 4 },
+    });
+    expect(session.statusCode).toBe(200);
+    expect(sent(1).body).toMatchObject({ cdr_token: own, status: 'COMPLETED', kwh: 4 });
+
+    fetchMock.mockResolvedValueOnce(page([{ ...own, valid: true }]));
+    await cpo.inject({
+      method: 'POST',
+      url: '/sim/push-cdr',
+      payload: { session_id: 'S1', token_uid: 'DRV-1', total_energy: 4 },
+    });
+    expect(sent(3).body).toMatchObject({ cdr_token: own, session_id: 'S1' });
+
+    fetchMock.mockResolvedValueOnce(page([]));
+    const unknown = await cpo.inject({
+      method: 'POST',
+      url: '/sim/push-cdr',
+      payload: { token_uid: 'NOBODY' },
+    });
+    expect(unknown.statusCode).toBe(404);
+    expect(fetchMock).toHaveBeenCalledTimes(5);
+  });
+
+  it('refuses a session status it does not know', async () => {
+    const res = await cpo.inject({
+      method: 'POST',
+      url: '/sim/push-session',
+      payload: { status: 'PAUSED' },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('pushes a session with a generated id and the sent energy', async () => {
@@ -244,7 +300,8 @@ describe('CPO controls', () => {
     expect(sent(0)).toMatchObject({
       method: 'POST',
       url: 'http://ocpi:7104/ocpi/2.2.1/emsp/cdrs',
-      body: { total_energy: 3, currency: 'USD' },
+      // The receiver refuses a price that is not a number.
+      body: { total_energy: 3, currency: 'USD', total_cost: { excl_vat: 1.5 } },
     });
     await cpo.inject({ method: 'POST', url: '/sim/push-cdr' });
     expect(sent(1).body).toMatchObject({ total_energy: 10 });

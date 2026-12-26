@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -32,6 +32,7 @@ vi.mock('@/lib/auth', async () => {
 });
 vi.mock('@/lib/ocpp-command-access', () => ({ useCanSendOcppCommand: () => () => true }));
 
+import { MutationErrorToasts } from '@/components/MutationErrorToasts';
 import { ConnectorStatus } from '../charts/ConnectorStatus';
 import type { StationUnit } from '@/lib/station-units';
 
@@ -76,6 +77,7 @@ function renderTab(units: StationUnit[], usesUnits = true): void {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
+      <MutationErrorToasts />
       <ConnectorStatus
         data={EVSES as never}
         stationId="sta_1"
@@ -203,7 +205,7 @@ describe('Create EVSE unit field', () => {
     fireEvent.change(screen.getByLabelText('stationUnits.unit'), { target: { value: 'unt_a' } });
     fireEvent.submit(form);
     await waitFor(() => {
-      expect(toastMock).toHaveBeenCalled();
+      expect(toastMock).toHaveBeenCalledTimes(1);
     });
     expect(putMock).not.toHaveBeenCalled();
   });

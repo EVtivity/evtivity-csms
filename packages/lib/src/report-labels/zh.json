@@ -52,7 +52,8 @@
     "sheets": {
       "byDay": "按日",
       "bySite": "按充电站",
-      "payments": "付款"
+      "payments": "付款",
+      "notes": "说明"
     },
     "columns": {
       "revenue": "收入",
@@ -60,6 +61,7 @@
       "electricityCost": "电费成本",
       "profit": "利润",
       "billedOnAccount": "车队挂账（未付）",
+      "uncollected": "无法收取（无可计费对象）",
       "paymentStatus": "付款状态",
       "sessionsWithoutElectricityCost": "无电费成本的会话（不计入利润）"
     },
@@ -70,9 +72,11 @@
       "totalElectricityCost": "总电费成本",
       "totalProfit": "总利润",
       "totalBilledOnAccount": "车队挂账总额（未付）",
+      "totalUncollected": "无法收取总额（无可计费对象）",
       "totalSessions": "会话总数",
       "totalSessionsWithoutElectricityCost": "无电费成本的会话总数（不计入利润）"
-    }
+    },
+    "profitNote": "利润：不含税总收入减去总电力成本。没有电力成本的会话，以及发票付款前未付款的账户会话，不计入。无法向任何人计费的会话也不计入。"
   },
   "energy": {
     "title": "电量报告",
@@ -302,7 +306,7 @@
     },
     "kinds": {
       "invoice": "发票",
-      "credit_note": "贷记单"
+      "credit_note": "贷项通知单"
     },
     "statuses": {
       "draft": "草稿",
@@ -329,7 +333,8 @@
       "card_external": "信用卡（EVtivity 外）",
       "provider": "支付服务商",
       "other": "其他",
-      "mixed": "混合"
+      "mixed": "混合",
+      "prepaid": "预付余额"
     },
     "refundSources": {
       "provider": "支付提供商",

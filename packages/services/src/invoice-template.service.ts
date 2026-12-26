@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm';
@@ -22,7 +22,7 @@ import {
   STANDARD_INVOICE_TEMPLATE_REVISION_ID,
   writeAudit,
 } from '@evtivity/database';
-import type { InvoiceNumberOverlap, WriteAuditArgs } from '@evtivity/database';
+import type { InvoiceNumberOverlap, SameAuditFields, WriteAuditArgs } from '@evtivity/database';
 import { AppError, ValidationError } from '@evtivity/lib';
 import {
   DEFAULT_INVOICE_DOCUMENTS,
@@ -395,17 +395,26 @@ export async function readTemplateFacts(): Promise<InvoiceTemplateFacts> {
   return { zeroRateTariffActive, currency };
 }
 
-async function audit(
+async function audit<B, A>(
   tx: InvoiceTx,
   templateId: string,
   action: 'created' | 'revision_created' | 'default_changed' | 'archived' | 'restored',
   actor: InvoiceTemplateActor,
-  before: unknown,
-  after: unknown,
+  before: B,
+  after: A & SameAuditFields<B, A>,
+  facts?: Record<string, unknown>,
 ): Promise<void> {
-  await writeAudit(
+  await writeAudit<unknown, unknown>(
     { table: invoiceTemplateAuditLog, idColumn: 'invoice_template_id' },
-    { entityId: templateId, entityIdSnapshot: templateId, action, ...actor, before, after },
+    {
+      entityId: templateId,
+      entityIdSnapshot: templateId,
+      action,
+      ...actor,
+      before: before,
+      after: after,
+      facts,
+    },
     tx,
   );
 }
@@ -587,8 +596,9 @@ export async function saveTemplate(
         templateId,
         'revision_created',
         actor,
-        { revisionId: template.currentRevisionId, ...(renamed ? { name: template.name } : {}) },
-        { revisionId: created.id, revision: next, ...(renamed ? { name } : {}) },
+        { revisionId: template.currentRevisionId, name: template.name },
+        { revisionId: created.id, name: renamed ? name : template.name },
+        { revision: next },
       );
     }),
   );

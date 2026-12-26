@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { DOCS_SEARCH_OPERATION_ID } from '../services/ai/docs/docs-search.js';
@@ -40,7 +40,6 @@ describe('AI tool policy and catalog', () => {
     expect(policyCoverageProblems(AI_OPERATIONS, AI_TOOL_POLICY)).toEqual([]);
   });
 
-  // Security review AF-M1 and AF-L1 (owner decision 2026-12-04).
   it('never offers fleet membership or the e-invoice downloads as a tool', () => {
     for (const op of [
       'addFleetDriver',
@@ -172,7 +171,7 @@ describe('AI tool policy and catalog', () => {
       'notifyRecipient',
       'url',
       'webhookUrl',
-      // Security review 2, AI I2.
+      // Outbound destinations.
       'host',
       'smtpHost',
       'bucket',

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { and, eq, gt, lt, lte, sql } from 'drizzle-orm';
@@ -8,9 +8,11 @@ import {
   getWebPaymentSettings,
   stationWebPaymentHoldCodes,
   stationWebPaymentHolds,
+  chargingSessions,
 } from '@evtivity/database';
 import { clampHoldSeconds } from '@evtivity/lib/web-payment-settings';
 import { isOcpp21 } from '@evtivity/lib/ocpp-version';
+import { lockEvseStarts, startOpen } from '@evtivity/payments';
 import { sendOcppCommandAndWait } from '@evtivity/services/ocpp-command';
 import type { QrScan } from './web-payment.service.js';
 
@@ -25,6 +27,12 @@ import type { QrScan } from './web-payment.service.js';
 const HOLD_REPLY_TIMEOUT_MS = 10_000;
 
 type Logger = Pick<FastifyBaseLogger, 'info' | 'warn'>;
+
+/** An EVSE by its row id and its number at the station. */
+export interface EvseRef {
+  id: string;
+  evseId: number;
+}
 
 export type WebPaymentHoldOutcome =
   | 'off'
@@ -57,7 +65,7 @@ const HOLD_CODE_RETENTION = sql`interval '3 hours'`;
  * send: a lost send leaves the EVSE claimed, never held twice.
  */
 export async function claimWebPaymentHold(
-  scan: Pick<QrScan, 'stationDbId' | 'evseId' | 'codeStartedAt'>,
+  scan: Pick<QrScan, 'stationDbId' | 'stationOcppId' | 'evseId' | 'codeStartedAt'>,
   holdSeconds: number,
 ): Promise<boolean> {
   const heldUntil = sql`now() + make_interval(secs => ${holdSeconds})`;
@@ -76,6 +84,10 @@ export async function claimWebPaymentHold(
       )
       .limit(1);
     if (running.length > 0) return false;
+    // A start waits at the EVSE for its session: the hold would keep that
+    // driver's own local use off and protect nobody.
+    await lockEvseStarts(tx, scan);
+    if (await startOpen(scan, tx)) return false;
     const usedCode = await tx
       .select({ codeStartedAt: stationWebPaymentHoldCodes.codeStartedAt })
       .from(stationWebPaymentHoldCodes)
@@ -136,12 +148,45 @@ export async function resetWebPaymentHoldCodes(stationDbId: string): Promise<voi
     );
     await tx
       .update(stationWebPaymentHolds)
-      .set({ codeStartedAt: sql`'-infinity'::timestamptz`, updatedAt: sql`now()` })
+      // `updated_at` is when the last hold began (evseHeldByScan): a rotation
+      // must not make a hold that a session ended count again.
+      .set({ codeStartedAt: sql`'-infinity'::timestamptz` })
       .where(eq(stationWebPaymentHolds.stationId, stationDbId));
     await tx
       .delete(stationWebPaymentHoldCodes)
       .where(eq(stationWebPaymentHoldCodes.stationId, stationDbId));
   });
+}
+
+/**
+ * Whether a dynamic QR code scan holds the EVSE right now for the driver who
+ * scanned. The station keeps local users off, but a RequestStartTransaction
+ * ends its hold (C25.FR.22), so the CSMS must not send one for a guest who came
+ * by the printed link and has not paid yet. The hold ends here too once a
+ * session ran at the EVSE after the scan. Only a new start asks this: the first
+ * guest whose payment is confirmed has the EVSE, and a later scan does not
+ * refuse a guest whose bank approved. It is the only point where dynamic QR codes touch a static
+ * start: whether they are on, off or unconfirmed never matters.
+ */
+export async function evseHeldByScan(stationDbId: string, evse: EvseRef): Promise<boolean> {
+  const [held] = await db
+    .select({ evseId: stationWebPaymentHolds.evseId })
+    .from(stationWebPaymentHolds)
+    .where(
+      and(
+        eq(stationWebPaymentHolds.stationId, stationDbId),
+        eq(stationWebPaymentHolds.evseId, evse.evseId),
+        gt(stationWebPaymentHolds.heldUntil, sql`now()`),
+        sql`NOT EXISTS (
+          SELECT 1 FROM ${chargingSessions} cs
+          WHERE cs.evse_id = ${evse.id}
+            AND cs.status IN ('active', 'completed')
+            AND cs.created_at >= ${stationWebPaymentHolds.updatedAt}
+        )`,
+      ),
+    )
+    .limit(1);
+  return held != null;
 }
 
 /**

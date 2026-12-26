@@ -1,11 +1,11 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi } from 'vitest';
 import type { CreatePaymentRegistryOptions, SimulatedWebhookDelivery } from '@evtivity/payments';
 
 const registryOptions = vi.hoisted(() => ({ value: null as CreatePaymentRegistryOptions | null }));
-const mockResolveActiveProvider = vi.hoisted(() => vi.fn());
+const mockDriverPaymentState = vi.hoisted(() => vi.fn());
 vi.mock('@evtivity/payments', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@evtivity/payments')>();
   return {
@@ -14,13 +14,13 @@ vi.mock('@evtivity/payments', async (importOriginal) => {
       registryOptions.value = options;
       return {};
     }),
-    resolveActiveProvider: mockResolveActiveProvider,
+    driverPaymentState: mockDriverPaymentState,
   };
 });
 vi.stubEnv('OCPP_PORT', '8080');
 vi.stubEnv('SETTINGS_ENCRYPTION_KEY', 'k');
 
-const { activePaymentProvider, paymentRegistry, setSimulatedEventSink } =
+const { driverPayment, paymentRegistry, setSimulatedEventSink } =
   await import('../lib/payments.js');
 
 const delivery: SimulatedWebhookDelivery = {
@@ -49,13 +49,12 @@ describe('OCPP payment registry: simulated events', () => {
   });
 });
 
-describe('activePaymentProvider', () => {
-  it('resolves through the shared resolver with this process registry and the caller logger', async () => {
+describe('driverPayment', () => {
+  it('reads the shared state with this process registry and the caller logger', async () => {
     const logger = { warn: vi.fn(), error: vi.fn(), info: vi.fn(), debug: vi.fn() };
-    const provider = { id: 'stripe' };
-    mockResolveActiveProvider.mockResolvedValueOnce(provider);
-    await expect(activePaymentProvider(logger)).resolves.toBe(provider);
-    expect(mockResolveActiveProvider).toHaveBeenCalledWith({
+    mockDriverPaymentState.mockResolvedValueOnce({ kind: 'ready' });
+    await expect(driverPayment('drv_1', logger)).resolves.toEqual({ kind: 'ready' });
+    expect(mockDriverPaymentState).toHaveBeenCalledWith('drv_1', {
       registry: paymentRegistry,
       logger,
       actor: { actor: 'system', actorLabel: 'payments' },

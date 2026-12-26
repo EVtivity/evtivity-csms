@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach, afterEach, type MockInstance } from 'vitest';
@@ -87,7 +87,7 @@ function makeSql(db: Db): postgres.Sql {
     if (q.includes('FROM fleet_stations')) {
       if (db.fleetError != null) return Promise.reject(db.fleetError);
       // The query keeps depot stations only; an unfiltered query would return every row.
-      const depotOnly = q.includes("layout_settings->>'siteType' = 'depot'");
+      const depotOnly = q.includes("s.site_type = 'depot'");
       return Promise.resolve(
         (db.fleetTokens ?? [])
           .filter((r) => !depotOnly || r.depot)
@@ -648,7 +648,7 @@ describe('ChaosOrchestrator session journeys', () => {
 
     const fleet = queries.find((q) => q.includes('FROM fleet_stations'));
     expect(fleet).toContain('vehicle_departures');
-    expect(fleet).toContain("layout_settings->>'siteType' = 'depot'");
+    expect(fleet).toContain("s.site_type = 'depot'");
     const pool = queries.find((q) => q.includes('FROM driver_tokens'));
     expect(pool).toContain("NOT IN ('box_truck', 'bus', 'semi_truck')");
   });

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { and, desc, eq, gt, isNull } from 'drizzle-orm';
@@ -41,7 +41,7 @@ const invalidToken = (): AppError =>
 
 /**
  * The public onboarding page of a token (also the Stripe `refresh_url`). Links
- * that carry a one-time token stay on PORTAL_URL (owner decision 2026-12-17).
+ * that carry a one-time token stay on PORTAL_URL.
  */
 export function payoutOnboardingUrl(rawToken: string): string {
   return `${config.PORTAL_URL}/payout-onboarding?token=${encodeURIComponent(rawToken)}`;

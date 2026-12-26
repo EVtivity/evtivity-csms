@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect } from 'vitest';
@@ -40,7 +40,15 @@ describe('buildDerivedStatusSubquery', () => {
     expect(stationBlock).toBeLessThan(firstPlugCheck);
     // The plug summary keeps its order after the station block.
     const plugSql = sql.slice(firstPlugCheck);
-    const order = ['charging', 'reserved', 'faulted', 'unknown', 'available', 'unavailable'];
+    const order = [
+      'charging',
+      'ev_connected',
+      'reserved',
+      'faulted',
+      'unknown',
+      'available',
+      'unavailable',
+    ];
     const positions = order.map((st) => plugSql.indexOf(`'${st}'`));
     expect(positions.every((p) => p >= 0)).toBe(true);
     expect([...positions].sort((a, b) => a - b)).toEqual(positions);
@@ -57,14 +65,25 @@ describe('buildDerivedStatusSubquery', () => {
     expect(sql).toContain("'firmware_failed'");
   });
 
-  it('counts idle and discharging plugs as charging', () => {
+  it('shows charging only for a charging connector or an active session, else EV connected', () => {
     const { sql } = db
       .select({ status: buildDerivedStatusSubquery(chargingStations.id) })
       .from(chargingStations)
       .toSQL();
     const chargingClause = sql.slice(0, sql.indexOf("THEN 'charging'"));
-    expect(chargingClause).toContain("'idle'");
-    expect(chargingClause).toContain("'discharging'");
+    expect(chargingClause).toContain("IN ('charging', 'discharging')");
+    // The session counts only at a connector with a vehicle on it.
+    const session = chargingClause.slice(chargingClause.indexOf('EXISTS'));
+    expect(session).toContain("cs2.status = 'active'");
+    expect(session).toMatch(/c5\.status::text IN \('occupied', 'charging', [^)]*\)/);
+    expect(session).not.toContain("'faulted'");
+    const connectedClause = sql.slice(
+      sql.indexOf("THEN 'charging'"),
+      sql.indexOf("THEN 'ev_connected'"),
+    );
+    for (const status of ['occupied', 'preparing', 'ev_connected', 'finishing', 'idle']) {
+      expect(connectedClause).toContain(`'${status}'`);
+    }
   });
 
   it('drops connector_faulted while another plug is in use or reserved, like the status', () => {

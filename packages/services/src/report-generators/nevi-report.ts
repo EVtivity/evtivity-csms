@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import ExcelJS from 'exceljs';
@@ -17,6 +17,7 @@ import {
   operatorStationSql,
 } from '@evtivity/database';
 import type { UiLanguage } from '@evtivity/lib/languages';
+import { portOutageCtes } from '../port-outages.js';
 import { stationSiteInScope, type ReportSiteScope } from '../report-scope.js';
 
 /**
@@ -76,7 +77,11 @@ interface UptimeRow {
   month_number: number;
   outage_minutes: string;
   excluded_minutes: string;
-  minutes_in_month: string;
+  /** Minutes of the month so far in which the port was in service; null: not yet in service. */
+  minutes_in_service: string | null;
+  month_started: boolean;
+  /** Whether the status log knows the port for all of the month it counts. */
+  recorded: boolean;
 }
 
 interface OutageRow {
@@ -364,6 +369,15 @@ async function buildSessionsTab(
   autoSizeColumns(sheet);
 }
 
+/** Uptime of a month before a port was put into service (EV-ChART columns are English). */
+export const NOT_IN_SERVICE = 'Not in Service';
+
+/**
+ * The uptime of a port in a month that begins before the status log knows the port: its
+ * outages are not known, so it has no figure.
+ */
+export const NOT_RECORDED = 'Not Recorded';
+
 // ── Tab 3: Uptime ──────────────────────────────────────────────────────────────
 
 async function buildUptimeTab(
@@ -388,44 +402,21 @@ async function buildUptimeTab(
     // misclassified outages near month boundaries.
     const monthLabel = `${String(monthInfo.year)}-${pad2(monthInfo.month)}`;
 
+    const monthStart = sql`(${monthInfo.startDate}::date::timestamp AT TIME ZONE ${tz})`;
+    // A month that is still running counts until now.
+    const monthEnd = sql`LEAST((${monthInfo.endDate}::date + INTERVAL '1 day')::timestamp AT TIME ZONE ${tz}, now())`;
+
     const rows = await db.execute(sql`
       WITH bounds AS (
-        SELECT
-          (${monthInfo.startDate}::date::timestamp AT TIME ZONE ${tz}) AS month_start,
-          ((${monthInfo.endDate}::date + INTERVAL '1 day')::timestamp AT TIME ZONE ${tz}) AS month_end
+        SELECT ${monthStart} AS month_start, ${monthEnd} AS month_end
       ),
-      port_transitions AS (
-        SELECT
-          psl.station_id,
-          psl.evse_id,
-          psl.new_status,
-          psl.timestamp,
-          LEAD(psl.timestamp) OVER (
-            PARTITION BY psl.station_id, psl.evse_id
-            ORDER BY psl.timestamp
-          ) AS next_timestamp
-        FROM port_status_log psl, bounds
-        WHERE psl.timestamp <= bounds.month_end
+      ports AS (
+        SELECT e.station_id, e.evse_id
+        FROM evses e
+        INNER JOIN charging_stations cs ON cs.id = e.station_id
+        WHERE true ${csInScope(scope)}
       ),
-      outage_segments AS (
-        SELECT
-          pt.station_id,
-          pt.evse_id,
-          GREATEST(pt.timestamp, bounds.month_start) AS seg_start,
-          LEAST(COALESCE(pt.next_timestamp, bounds.month_end), bounds.month_end) AS seg_end
-        FROM port_transitions pt, bounds
-        WHERE pt.new_status IN ('faulted', 'unavailable')
-          AND pt.timestamp < bounds.month_end
-          AND COALESCE(pt.next_timestamp, bounds.month_end) > bounds.month_start
-      ),
-      outage_per_port AS (
-        SELECT
-          station_id,
-          evse_id,
-          SUM(EXTRACT(EPOCH FROM (seg_end - seg_start)) / 60) AS outage_minutes
-        FROM outage_segments
-        GROUP BY station_id, evse_id
-      ),
+      ${portOutageCtes({ from: monthStart, to: monthEnd })},
       excluded_segments AS (
         SELECT
           ned.station_id,
@@ -444,34 +435,62 @@ async function buildUptimeTab(
         FROM excluded_segments
         GROUP BY station_id, evse_id
       ),
+      -- A port is in service from the day of its first status or session (stored, the
+      -- status log is pruned). 23 CFR 680.116(b) counts the minutes of a port in operation
+      -- and says nothing of the time before: a port not built yet had no uptime.
       all_ports AS (
-        SELECT DISTINCT station_id, evse_id FROM evses
+        SELECT station_id, evse_id,
+          date_trunc('day', in_service_since AT TIME ZONE ${tz}) AT TIME ZONE ${tz} AS in_service_from,
+          date_trunc('day', recorded_from AT TIME ZONE ${tz}) AT TIME ZONE ${tz} AS recorded_from
+        FROM port_since
       )
       SELECT
         cs.station_id AS station_id,
         ap.evse_id AS evse_id,
         ${monthInfo.month} AS month_number,
-        COALESCE(opp.outage_minutes, 0) AS outage_minutes,
+        COALESCE(pu.down_minutes, 0) AS outage_minutes,
         COALESCE(epp.excluded_minutes, 0) AS excluded_minutes,
-        (SELECT EXTRACT(EPOCH FROM (month_end - month_start)) / 60 FROM bounds) AS minutes_in_month
+        CASE WHEN ap.in_service_from < bounds.month_end THEN
+          EXTRACT(EPOCH FROM (bounds.month_end - GREATEST(bounds.month_start, ap.in_service_from))) / 60
+        END AS minutes_in_service,
+        bounds.month_start < now() AS month_started,
+        COALESCE(ap.recorded_from <= GREATEST(bounds.month_start, ap.in_service_from), false)
+          AS recorded
       FROM all_ports ap
+      CROSS JOIN bounds
       INNER JOIN charging_stations cs ON cs.id = ap.station_id
-      LEFT JOIN outage_per_port opp
-        ON opp.station_id = ap.station_id AND opp.evse_id = ap.evse_id
+      LEFT JOIN port_uptime pu
+        ON pu.station_id = ap.station_id AND pu.evse_id = ap.evse_id
       LEFT JOIN excluded_per_port epp
         ON epp.station_id = ap.station_id AND epp.evse_id = ap.evse_id
-      WHERE 1=1 ${csInScope(scope)}
     `);
 
     for (const row of rows as unknown as UptimeRow[]) {
+      const totalMinutes = Number(row.minutes_in_service ?? 0);
+      if (!(totalMinutes > 0)) {
+        sheet.addRow({
+          stationId: row.station_id,
+          evseId: row.evse_id,
+          month: monthLabel,
+          // A month of the quarter that has not begun says nothing about the port.
+          uptimePercent: row.month_started ? NOT_IN_SERVICE : '',
+        });
+        continue;
+      }
+      if (!row.recorded) {
+        sheet.addRow({
+          stationId: row.station_id,
+          evseId: row.evse_id,
+          month: monthLabel,
+          uptimePercent: NOT_RECORDED,
+        });
+        continue;
+      }
       const outageMinutes = Number(row.outage_minutes);
       const excludedMinutes = Math.min(Number(row.excluded_minutes), outageMinutes);
-      const totalMinutes = Number(row.minutes_in_month);
       const adjustedOutage = outageMinutes - excludedMinutes;
       const uptimePercent =
-        totalMinutes > 0
-          ? Math.round(((totalMinutes - adjustedOutage) / totalMinutes) * 10000) / 100
-          : 100;
+        Math.round(((totalMinutes - adjustedOutage) / totalMinutes) * 10000) / 100;
 
       sheet.addRow({
         stationId: row.station_id,
@@ -506,45 +525,30 @@ async function buildOutageTab(
   ];
 
   // Quarter bounds derived from the operator-local calendar dates, same
-  // pattern as buildUptimeTab. Filtering on local-day boundaries keeps
-  // outage-event attribution aligned with the operator's reporting period.
+  // pattern as buildUptimeTab. Every outage of the quarter with its own start and
+  // end, also one that began before the quarter or ended after it.
+  const periodStart = sql`(${dates.startDate}::date::timestamp AT TIME ZONE ${tz})`;
+  const periodEnd = sql`LEAST((${dates.endDate}::date + INTERVAL '1 day')::timestamp AT TIME ZONE ${tz}, now())`;
   const rows = await db.execute(sql`
-    WITH bounds AS (
-      SELECT
-        (${dates.startDate}::date::timestamp AT TIME ZONE ${tz}) AS period_start,
-        ((${dates.endDate}::date + INTERVAL '1 day')::timestamp AT TIME ZONE ${tz}) AS period_end
+    WITH ports AS (
+      SELECT e.station_id, e.evse_id
+      FROM evses e
+      INNER JOIN charging_stations cs ON cs.id = e.station_id
+      WHERE true ${csInScope(scope)}
     ),
-    transitions AS (
-      SELECT
-        cs.station_id AS station_id,
-        psl.evse_id,
-        psl.new_status,
-        psl.timestamp,
-        LEAD(psl.timestamp) OVER (
-          PARTITION BY psl.station_id, psl.evse_id
-          ORDER BY psl.timestamp
-        ) AS next_timestamp
-      FROM port_status_log psl
-      INNER JOIN charging_stations cs ON cs.id = psl.station_id
-      CROSS JOIN bounds
-      WHERE psl.timestamp >= bounds.period_start
-        AND psl.timestamp <= bounds.period_end
-        ${csInScope(scope)}
-    )
+    ${portOutageCtes({ from: sql`'-infinity'::timestamptz`, to: sql`now()` })}
     SELECT
-      station_id,
-      evse_id,
-      timestamp AS start_time,
-      next_timestamp AS end_time,
-      CASE
-        WHEN next_timestamp IS NOT NULL
-        THEN EXTRACT(EPOCH FROM (next_timestamp - timestamp)) / 60
-        ELSE NULL
-      END AS duration_minutes,
-      new_status
-    FROM transitions
-    WHERE new_status IN ('faulted', 'unavailable')
-    ORDER BY station_id, evse_id, timestamp
+      cs.station_id AS station_id,
+      o.evse_id,
+      o.started_at AS start_time,
+      CASE WHEN o.ended_at < now() THEN o.ended_at END AS end_time,
+      CASE WHEN o.ended_at < now()
+        THEN EXTRACT(EPOCH FROM (o.ended_at - o.started_at)) / 60 END AS duration_minutes,
+      o.status AS new_status
+    FROM port_outages o
+    INNER JOIN charging_stations cs ON cs.id = o.station_id
+    WHERE o.started_at < ${periodEnd} AND o.ended_at > ${periodStart}
+    ORDER BY cs.station_id, o.evse_id, o.started_at
   `);
 
   for (const row of rows as unknown as OutageRow[]) {

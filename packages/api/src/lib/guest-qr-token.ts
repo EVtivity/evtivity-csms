@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { createHmac, timingSafeEqual } from 'node:crypto';
@@ -7,9 +7,10 @@ import { deriveKey, KEY_LABELS } from '@evtivity/lib/derived-keys';
 
 /**
  * Short-lived proof that a guest scanned a valid dynamic QR code (OCPP 2.1
- * C25). `POST /v1/portal/guest/qr/validate` issues it for a valid URL and
- * `POST /v1/portal/guest/start` requires it at a station with dynamic QR codes,
- * so a guest cannot skip the scan by opening the static charger URL.
+ * C25). `POST /v1/portal/guest/qr/validate` issues it for a valid URL. A guest
+ * start needs it only while a scan holds the EVSE, so a guest with the printed
+ * link never takes the EVSE from the driver who scanned (printed codes keep working beside
+ * dynamic ones).
  *
  * Format `v1.<expiry unix seconds>.<base64url HMAC-SHA256>`. The MAC covers the
  * version, the OCPP station identity, the EVSE id and the expiry, so a token

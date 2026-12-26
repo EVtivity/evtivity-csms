@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { TariffRestrictions } from './tariff-restrictions.js';
@@ -35,7 +35,7 @@ export function isUnrestrictedTariff(restrictions: TariffRestrictions | null): b
 
 /**
  * True when the tariff can be its group's default: no restrictions, charging
- * type Both and All Sites (owner decision 2026-11-13: the default covers
+ * type Both and All Sites (the default covers
  * every session of the group).
  */
 export function isDefaultCapableTariff(
@@ -45,7 +45,7 @@ export function isDefaultCapableTariff(
 }
 
 /**
- * The default rule of a pricing group (owner decision 2026-10-09): a group
+ * The default rule of a pricing group: a group
  * with active tariffs has exactly one active default tariff, and that tariff
  * has no restrictions, so every time and energy matches a tariff of the
  * group. A group without active tariffs needs no default (the resolver goes

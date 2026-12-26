@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -329,5 +329,41 @@ describe('SiteFleetReadinessTab', () => {
     );
     expect(await within(dialog).findByText('validation.selectRequired')).toBeTruthy();
     expect(putMock).not.toHaveBeenCalled();
+  });
+
+  it('keeps a bus that left without its target in the list as missed, with what it had', async () => {
+    const left = {
+      ...departure,
+      id: 'vdp_left',
+      status: 'completed' as const,
+      outcome: 'short' as const,
+      targetEnergyKwh: 10,
+      deliveredKwh: 1.6,
+      readiness: null,
+      readinessReason: null,
+    };
+    const met = { ...left, id: 'vdp_met', outcome: 'met' as const, deliveredKwh: 12.1 };
+    wrap(plan({ departures: [left, met, departure] }));
+    const row = await screen.findByTestId('readiness-row-vdp_left');
+    expect(row.textContent).toContain('fleets.departures.missed');
+    expect(row.textContent).toContain('fleets.departures.missedShort');
+    expect(row.textContent).toContain('delivered=1.6,target=10.0');
+    expect(screen.getByTestId('readiness-row-vdp_met').textContent).toContain(
+      'fleets.departures.statuses.completed',
+    );
+    expect(screen.getByTestId('fleet-readiness-summary').textContent).toContain(
+      'fleets.departures.missed: 1',
+    );
+  });
+
+  it('says that sessions without a vehicle take a share, when the plan last measured, and the priority', async () => {
+    wrap(
+      plan({ departures: [{ ...departure, plannedAt: '2026-11-03T10:00:00.000Z', priority: 9 }] }),
+    );
+    const row = await screen.findByTestId('readiness-row-vdp_1');
+    expect(row.textContent).toContain('fleets.departures.deliveredAsOf');
+    expect(screen.getByRole('columnheader', { name: 'fleets.departures.priority' })).toBeDefined();
+    expect(row.textContent).toContain('9');
+    expect(screen.getByText('sites.fleetReadiness.unidentifiedHint:count=1')).toBeDefined();
   });
 });

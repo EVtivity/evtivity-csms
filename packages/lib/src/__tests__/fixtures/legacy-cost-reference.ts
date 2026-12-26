@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // A frozen copy of the session cost math as it billed before the single cost
@@ -9,7 +9,7 @@
 // except for the two rule changes of 2026-10-09: tax is the exact decimal
 // product rounded half up (bug B12, the float product could round a cent
 // short), and the idle grace is the session's first idle minutes, taken from
-// the first segment forward (owner decision).
+// the first segment forward.
 
 import { exactTaxOnNet } from '../../testing/pricing-oracle.js';
 

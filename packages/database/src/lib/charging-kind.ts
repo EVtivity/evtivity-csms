@@ -1,8 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The charging kind (AC or DC) a price is resolved for, from the connectors
-// of an EVSE (owner decisions 2026-11-13, tariff charging types): an EVSE
+// of an EVSE (tariff charging types): an EVSE
 // with only AC connectors is AC, only DC is DC; a mixed EVSE (Type 2 and
 // CCS2 on one EVSE) takes the kind of the connector the station names, and
 // is unknown until then (only Both tariffs apply, D-E).

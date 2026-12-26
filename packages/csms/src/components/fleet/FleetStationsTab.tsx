@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useEffect, useState } from 'react';
@@ -47,6 +47,7 @@ export function FleetStationsTab({ fleetId }: FleetStationsTabProps): React.JSX.
   const canWrite = useHasPermission('fleets:write');
 
   const removeStationMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: (stationId: string) => api.delete(`/v1/fleets/${fleetId}/stations/${stationId}`),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['fleets', fleetId, 'stations'] });

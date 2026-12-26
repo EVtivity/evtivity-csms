@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -47,6 +47,8 @@ const mockResolveOwner = vi.hoisted(() => vi.fn());
 vi.mock('@evtivity/database', () => ({
   isRoamingEnabled: mockIsRoamingEnabled,
   resolveOcpiTokenOwner: mockResolveOwner,
+  pgConnectionErrorKind: (err: { code?: string }) =>
+    err.code === 'CONNECTION_CLOSED' ? 'interrupted' : null,
   getIdlingGracePeriodMinutes: mockGetIdlingGrace,
   getCompanyPriceDisplay: mockGetCompanyPriceDisplay,
   writeReservationAudit: mockWriteReservationAudit,
@@ -281,7 +283,7 @@ describe('createProjectionNotifier', () => {
       const h = makeHarness();
       h.query.mockResolvedValueOnce(STATION).mockResolvedValueOnce([{ id: 1 }]);
       mockResolveOwner.mockResolvedValueOnce(owner());
-      await h.notify.linkCpoRoamingSession('sess-1', 'TOKEN-1');
+      await h.notify.linkCpoRoamingSession('sess-1', 'TOKEN-1', null, false);
       expect(mockResolveOwner).toHaveBeenCalledWith(
         { stationOcppId: 'CS-1', tokenUid: 'TOKEN-1', remoteStartId: null },
         expect.anything(),
@@ -314,7 +316,7 @@ describe('createProjectionNotifier', () => {
           authorizationReference: 'REF-1',
         }),
       );
-      await h.notify.linkCpoRoamingSession('sess-1', 'TOKEN-1', 77);
+      await h.notify.linkCpoRoamingSession('sess-1', 'TOKEN-1', 77, false);
       expect(mockResolveOwner).toHaveBeenCalledWith(
         expect.objectContaining({ remoteStartId: 77 }),
         expect.anything(),
@@ -336,7 +338,7 @@ describe('createProjectionNotifier', () => {
       const h = makeHarness();
       h.query.mockResolvedValueOnce(STATION);
       mockResolveOwner.mockResolvedValueOnce({ owner: null, ambiguous: true });
-      await h.notify.linkCpoRoamingSession('sess-1', 'SHARED');
+      await h.notify.linkCpoRoamingSession('sess-1', 'SHARED', null, false);
       expect(h.query).toHaveBeenCalledTimes(1);
       expect(h.logger.warn).toHaveBeenCalledWith(
         expect.objectContaining({ sessionId: 'sess-1', idToken: 'SHARED' }),
@@ -348,20 +350,35 @@ describe('createProjectionNotifier', () => {
       const h = makeHarness();
       h.query.mockResolvedValue(STATION);
       mockResolveOwner.mockResolvedValueOnce(owner({ isValid: false }));
-      await h.notify.linkCpoRoamingSession('sess-1', 'T');
+      await h.notify.linkCpoRoamingSession('sess-1', 'T', null, false);
       mockResolveOwner.mockResolvedValueOnce({ owner: null, ambiguous: false });
-      await h.notify.linkCpoRoamingSession('sess-1', 'T');
+      await h.notify.linkCpoRoamingSession('sess-1', 'T', null, false);
       expect(h.query).toHaveBeenCalledTimes(2);
     });
 
     it('logs a failure at warn and continues', async () => {
       const h = makeHarness();
       h.query.mockRejectedValueOnce(new Error('db down'));
-      await expect(h.notify.linkCpoRoamingSession('sess-1', 'T')).resolves.toBeUndefined();
+      await expect(
+        h.notify.linkCpoRoamingSession('sess-1', 'T', null, false),
+      ).resolves.toBeUndefined();
       expect(h.logger.warn).toHaveBeenCalledWith(
         expect.objectContaining({ sessionId: 'sess-1' }),
         'OCPI roaming session link failed; continuing',
       );
+    });
+
+    // Swallowed, the session stayed roaming without a link: no payment gate
+    // and no CDR, so nobody paid for it.
+    it('gives a lost connection to the projection retry, and logs it on the last run', async () => {
+      const lost = Object.assign(new Error('closed'), { code: 'CONNECTION_CLOSED' });
+      const h = makeHarness();
+      h.query.mockRejectedValueOnce(lost);
+      await expect(h.notify.linkCpoRoamingSession('sess-1', 'T', null, false)).rejects.toBe(lost);
+      h.query.mockRejectedValueOnce(lost);
+      await expect(
+        h.notify.linkCpoRoamingSession('sess-1', 'T', null, true),
+      ).resolves.toBeUndefined();
     });
   });
 

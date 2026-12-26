@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
@@ -10,8 +10,8 @@ import { PrevNextButtons } from '@/components/ui/prev-next-buttons';
  * siblings (same kind, same parent, the tree's order) through the tree's own
  * `onSelect`, so the tree selection moves with them. The outline buttons and
  * chevrons of `EntityNavButtons`, at the 40 px icon size of the header actions
- * beside them, right after the item's name. Always shown (owner decision
- * 2026-12-01): previous is off on the first item and next on the last, both
+ * beside them, right after the item's name. Always shown:
+ * previous is off on the first item and next on the last, both
  * when the item has no sibling.
  */
 export function SiblingNavButtons({

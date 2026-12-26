@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The structure of a solar carport canopy in the 3D site layout, without
@@ -15,8 +15,13 @@
 // the back edge (u = 0, the low edge) to the far edge (u = depth), heights in
 // meters above the paving. Sources: SOLAR_CARPORT.
 
-import { STANDARD_DIMENSIONS, parkingHeadStrip, parkingRowGap } from '@evtivity/lib/site-layout';
-import { chargersAtBack, rowFrontZ, type Lot } from './site-layout-grid';
+import {
+  freeFootprint,
+  parkingHeadStrip,
+  parkingRowGap,
+  type FreePlacement,
+} from '@evtivity/lib/site-layout';
+import { chargersAtBack, rowFrontZ, type Box, type Lot, type Point } from './site-layout-grid';
 
 const FT = 0.3048;
 const EPS = 1e-9;
@@ -279,7 +284,7 @@ export function rowCarport(
   lot: Lot,
   blocked: ReadonlySet<number> = new Set(),
 ): RowCarport {
-  const d = STANDARD_DIMENSIONS;
+  const d = lot.dims;
   // Every parking lot row is painted the full lot width, also an inner row
   // with no charger slots (Lot Edge), so the canopy covers all of it.
   const spots = lot.cols;
@@ -389,4 +394,116 @@ export function clearColumnXs(
     }
   }
   return xs;
+}
+
+/** A carport pier on the ground: its center in lot meters and its radius. */
+export interface PierCircle {
+  x: number;
+  z: number;
+  radiusM: number;
+}
+
+/** The piers of a row canopy (`rowCarport`), in lot meters. */
+export function rowCarportPiers(carport: RowCarport): PierCircle[] {
+  const r = SOLAR_CARPORT.pierDiameterM / 2;
+  return carport.frame.columnXs.map((x) => ({ x, z: carport.columnZ, radiusM: r }));
+}
+
+/**
+ * The piers of a free-standing canopy in lot meters: its columns along its
+ * back long side (u = half the column depth from the back edge), turned by
+ * its turn about its center, as `buildFreeSolarCanopy` draws them.
+ */
+export function freeCanopyPiers(
+  free: { x: number; z: number; rotationDeg: number; depthM: number },
+  columnXs: readonly number[],
+): PierCircle[] {
+  const r = SOLAR_CARPORT.pierDiameterM / 2;
+  const t = (-free.rotationDeg * Math.PI) / 180;
+  const z = SOLAR_CARPORT.columnDepthM / 2 - free.depthM / 2;
+  return columnXs.map((x) => ({
+    x: free.x + x * Math.cos(t) + z * Math.sin(t),
+    z: free.z - x * Math.sin(t) + z * Math.cos(t),
+    radiusM: r,
+  }));
+}
+
+/**
+ * The stall lines of `rows` no canopy column may stand on (`rowColumnLines`
+ * `blocked`): the line of a charger standing between its two spots
+ * (`pairedChargers`, their points in lot meters and their rows), and the lines
+ * across the accessible charging space and its access aisle.
+ */
+export function blockedCarportLines(
+  rows: readonly number[],
+  lot: Lot,
+  pairedChargers: ReadonlyArray<{ row: number; point: Point }>,
+  accessible: { vehicle: Box; aisle: Box } | null | undefined,
+): Set<number> {
+  const lines = new Set<number>();
+  for (const c of pairedChargers) {
+    if (!rows.includes(c.row)) continue;
+    const line = c.point.x / lot.spotW;
+    if (Math.abs(line - Math.round(line)) < 0.01) lines.add(Math.round(line));
+  }
+  if (accessible != null) {
+    const a = accessible;
+    const minZ = Math.min(a.vehicle.minZ, a.aisle.minZ);
+    const maxZ = Math.max(a.vehicle.maxZ, a.aisle.maxZ);
+    const inRows = rows.some((r) => {
+      const front = rowFrontZ(r, lot);
+      return maxZ > front + 0.01 && minZ < front + lot.spotD - 0.01;
+    });
+    if (inRows) {
+      const minX = Math.min(a.vehicle.minX, a.aisle.minX);
+      const maxX = Math.max(a.vehicle.maxX, a.aisle.maxX);
+      for (let l = Math.ceil(minX / lot.spotW - 0.01); l * lot.spotW <= maxX + 0.01; l++) {
+        lines.add(l);
+      }
+    }
+  }
+  return lines;
+}
+
+/** A row canopy clear of the paired chargers' lines and the accessible space (`blockedCarportLines`). */
+export function clearRowCarport(
+  row: number,
+  lot: Lot,
+  pairedChargers: ReadonlyArray<{ row: number; point: Point }>,
+  accessible: { vehicle: Box; aisle: Box } | null | undefined,
+): RowCarport {
+  const first = rowCarport(row, lot);
+  return rowCarport(row, lot, blockedCarportLines(first.rows, lot, pairedChargers, accessible));
+}
+
+/**
+ * The column positions of a free-standing canopy (`freeColumnXs`) kept clear
+ * of the stations of a custom site or depot under it (`clearColumnXs`; their
+ * chargers and spots, `freeFootprint`, in the canopy frame: x along it, u
+ * across from its back edge).
+ */
+export function freeCanopyColumns(
+  free: FreePlacement & { lengthM: number; depthM: number },
+  stations: ReadonlyArray<{ free?: FreePlacement | null | undefined; spots?: number | undefined }>,
+): number[] {
+  const turn = (free.rotationDeg * Math.PI) / 180;
+  const cos = Math.cos(turn);
+  const sin = Math.sin(turn);
+  const obstacles: CanopyObstacle[] = stations.flatMap((s) => {
+    if (s.free == null) return [];
+    return [
+      freeFootprint(s.free, s.spots ?? 1).map((p) => {
+        const dx = p.x - free.x;
+        const dz = p.z - free.z;
+        return { x: dx * cos + dz * sin, u: -dx * sin + dz * cos + free.depthM / 2 };
+      }),
+    ];
+  });
+  return clearColumnXs(
+    freeColumnXs(free.lengthM),
+    SOLAR_CARPORT.columnDepthM / 2,
+    -free.lengthM / 2,
+    free.lengthM / 2,
+    obstacles,
+  );
 }

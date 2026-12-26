@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The OCPP 2.1 tariff a station uses for local cost calculation: built from
@@ -165,7 +165,7 @@ async function tariffEnvironment(sql: postgres.Sql, q: StationTariffQuery) {
  * The AuthorizeResponse tariff (I08), before the EVSE is known. A station
  * whose EVSEs are all AC or all DC gets the tariff of that kind. A station
  * with AC and DC EVSEs (or a mixed EVSE) whose AC and DC tariffs differ
- * (owner decision D-D) gets AC and DC elements with `evseKind` and the Both
+ * gets AC and DC elements with `evseKind` and the Both
  * tariff as the fallback when it supports conditions; otherwise null (no
  * tariff in AuthorizeResponse), and the session's tariff follows with
  * ChangeTransactionTariff after TransactionEvent Started

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -22,6 +22,8 @@ import { useHasPermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
 import { formatCents } from '@/lib/formatting';
 import { BillToButton } from '@/components/bill-to-button';
+import { changedInvoiceTotal, type InvoiceTotalQuestion } from '@/lib/invoice-total';
+import { InvoiceTotalChanged } from '@/components/invoices/InvoiceTotalChanged';
 import { useBillingRecipientMove } from './use-billing-recipient-move';
 import { Pagination } from '@/components/ui/pagination';
 import { useClientPage } from '@/hooks/use-client-page';
@@ -39,6 +41,8 @@ export interface FleetMemberPreview {
   netCents: number;
   taxCents: number;
   totalCents: number;
+  /** What the invoice is issued over: after the discount of the fleet. */
+  issueTotalCents?: number;
   existingInvoice: { id: string; invoiceNumber: string; status: string } | null;
   hasEmail: boolean;
   hasAddress: boolean;
@@ -92,7 +96,10 @@ export function FleetMemberInvoices({
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const canWrite = useHasPermission('invoices:write');
-  const [target, setTarget] = useState<FleetMemberPreview | null>(null);
+  const [target, setTarget] = useState<{
+    member: FleetMemberPreview;
+    question: InvoiceTotalQuestion;
+  } | null>(null);
   const [allOpen, setAllOpen] = useState(false);
   const pending = members.filter(canInvoiceMember);
   const money = (cents: number): string => formatCents(cents, currency);
@@ -103,10 +110,17 @@ export function FleetMemberInvoices({
   }
 
   const generate = useMutation({
-    mutationFn: (driverId: string) =>
+    mutationFn: ({
+      driverId,
+      expectedTotalCents,
+    }: {
+      driverId: string;
+      expectedTotalCents: number;
+    }) =>
       api.post<{ emailed: boolean }>(`/v1/fleets/${fleetId}/member-invoices`, {
         period,
         driverId,
+        expectedTotalCents,
       }),
     onSuccess: (result) => {
       toast({
@@ -119,6 +133,14 @@ export function FleetMemberInvoices({
       refresh();
     },
     onError: (err: unknown) => {
+      const changed = changedInvoiceTotal(err);
+      if (changed != null) {
+        setTarget((open) =>
+          open == null ? null : { ...open, question: { ...changed, changed: true } },
+        );
+        refresh();
+        return;
+      }
       toast({ variant: 'destructive', title: getErrorMessage(err, t) });
       setTarget(null);
     },
@@ -262,7 +284,14 @@ export function FleetMemberInvoices({
                         <Button
                           disabled={!canInvoiceMember(member) || generate.isPending}
                           onClick={() => {
-                            setTarget(member);
+                            setTarget({
+                              member,
+                              question: {
+                                totalCents: member.issueTotalCents ?? member.totalCents,
+                                currency,
+                                changed: false,
+                              },
+                            });
                           }}
                         >
                           {t('fleets.invoices.generateMember')}
@@ -290,16 +319,23 @@ export function FleetMemberInvoices({
         title={t('fleets.invoices.generateMemberTitle')}
         description={t('fleets.invoices.generateMemberConfirm', {
           period: monthLabel,
-          driver: target?.driverName ?? '',
-          total: target != null ? money(target.totalCents) : '',
+          driver: target?.member.driverName ?? '',
+          total: target != null ? money(target.question.totalCents) : '',
         })}
         confirmLabel={t('fleets.invoices.generateMember')}
         isPending={generate.isPending}
         onConfirm={() => {
-          if (target != null) generate.mutate(target.driverId);
+          if (target != null) {
+            generate.mutate({
+              driverId: target.member.driverId,
+              expectedTotalCents: target.question.totalCents,
+            });
+          }
           return false;
         }}
-      />
+      >
+        {target?.question.changed === true && <InvoiceTotalChanged question={target.question} />}
+      </ConfirmDialog>
       {move.dialog}
       <ConfirmDialog
         open={allOpen}

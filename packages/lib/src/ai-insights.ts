@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
@@ -362,7 +362,7 @@ export const aiInsightDtoSchema = z.object({
   action: aiProposalDtoSchema.nullable(),
   /**
    * The model analysis of a regeneration read the regenerating user's note on
-   * the insight it replaced (owner decision 2026-10-14).
+   * the insight it replaced.
    */
   feedbackUsed: z.boolean(),
 });
@@ -373,8 +373,8 @@ export type AiInsightDto = z.infer<typeof aiInsightDtoSchema>;
  * The note on a wrong vote is untrusted operator text. It is shown to readers
  * of the insight (`GET /v1/ai/insights/:id/feedback`, plain text) and reaches
  * a model only when its own author regenerates the insight: the new analysis
- * reads that one note, framed as untrusted and redacted (owner decision
- * 2026-10-14). Votes and other users' notes never feed any prompt.
+ * reads that one note, framed as untrusted and redacted.
+ * Votes and other users' notes never feed any prompt.
  */
 export const INSIGHT_FEEDBACK_REASON_MAX_LENGTH = 500;
 /** The window of the Settings quality summary (helpful rate by kind). */
@@ -533,7 +533,7 @@ export const AI_INSIGHT_SETTING_KEYS = {
 } as const;
 
 /**
- * The AI insights scope (owner decision v0.1.48): `all` analyzes every site
+ * The AI insights scope: `all` analyzes every site
  * and station (the default, and the behavior before the scope existed);
  * `selected` analyzes only the selected sites (`sites.ai_insights_enabled`)
  * and, inside them, the stations not turned off

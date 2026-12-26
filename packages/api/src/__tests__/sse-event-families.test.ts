@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Every event family published on csms_events (directly, through notifyChange
@@ -117,6 +117,7 @@ describe('SSE event families', () => {
     ['access.log', 'logs:read', ['audit:read', 'notifications:read']],
     ['roaming.syncLog', 'roaming:read', ['stations:read']],
     ['station.firmware', 'stations:read', ['settings.firmware:read']],
+    ['station.webPayments', 'stations:read', ['sites:read', 'payments:read']],
   ])('%s reaches %s holders only', (eventType, permission, others) => {
     expect(isEventPermitted([permission], { eventType })).toBe(true);
     expect(isEventPermitted(others, { eventType })).toBe(false);

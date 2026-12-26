@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -69,6 +69,27 @@ describe('StationImages upload', () => {
       expect(getMock).toHaveBeenCalled();
     });
     expect(input.accept).toBe('image/png,image/jpeg,image/webp');
+  });
+
+  it.each([
+    ['an SVG', new File(['<svg/>'], 'a.svg', { type: 'image/svg+xml' })],
+    [
+      'a picture over 10 MB',
+      Object.defineProperty(new File(['x'], 'b.png', { type: 'image/png' }), 'size', {
+        value: 10 * 1024 * 1024 + 1,
+      }),
+    ],
+  ])('names the formats and the limit for %s and uploads nothing', async (_name, file) => {
+    getMock.mockResolvedValue([]);
+    const input = await renderImages();
+    expect(screen.getAllByText(/stations\.imageFormats/).length).toBeGreaterThan(0);
+    fireEvent.change(input, { target: { files: [file] } });
+    await waitFor(() => {
+      expect(toastMock).toHaveBeenCalledWith(
+        expect.objectContaining({ description: 'stations.imageFormats' }),
+      );
+    });
+    expect(postMock).not.toHaveBeenCalled();
   });
 
   it('posts the file with the presigned form fields, then confirms the quarantine key', async () => {

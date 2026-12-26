@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -7,13 +7,21 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 const { putMock, getMock } = vi.hoisted(() => ({
   putMock: vi.fn(),
-  getMock: vi.fn((): Promise<unknown> => Promise.reject(new Error('not mocked'))),
+  // A save reads the stored settings first; nothing else is mocked.
+  getMock: vi.fn(
+    (url: string): Promise<unknown> =>
+      url === '/v1/settings' ? Promise.resolve(undefined) : Promise.reject(new Error('not mocked')),
+  ),
 }));
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string, options?: { basis?: string }) =>
-      options?.basis != null ? `${key}:${options.basis}` : key,
+    t: (key: string, options?: { basis?: string; from?: string; to?: string }) =>
+      options?.basis != null
+        ? `${key}:${options.basis}`
+        : options?.from != null
+          ? `${key}:${options.from}>${options.to ?? ''}`
+          : key,
   }),
 }));
 
@@ -82,12 +90,15 @@ describe('CompanySettings tax basis', () => {
     expect(screen.getByText('settings.companyTaxBasisHelper')).toBeTruthy();
   });
 
-  it('saves without confirmation when the tax basis is unchanged', async () => {
+  it('saves another field without confirmation when the tax basis is unchanged', async () => {
     putMock.mockResolvedValue({});
     renderSettings(SETTINGS);
+    fireEvent.change(document.getElementById('company-name') as HTMLInputElement, {
+      target: { value: 'EV Two' },
+    });
     submit();
     await waitFor(() => {
-      expect(taxBasisPut()).toEqual(['/v1/settings/company.taxBasis', { value: 'net' }]);
+      expect(putMock.mock.calls).toEqual([['/v1/settings/company.name', { value: 'EV Two' }]]);
     });
     expect(screen.queryByText('settings.companyTaxBasisConfirmTitle')).toBeNull();
   });
@@ -119,8 +130,56 @@ describe('CompanySettings tax basis', () => {
   });
 });
 
+describe('CompanySettings currency', () => {
+  function currencySelect(): HTMLSelectElement {
+    return document.getElementById('company-currency') as HTMLSelectElement;
+  }
+  const currencyPut = (): unknown[] | undefined =>
+    putMock.mock.calls.find((c) => c[0] === '/v1/settings/company.currency') as
+      | unknown[]
+      | undefined;
+
+  it('says what a new currency does before it saves it', async () => {
+    putMock.mockResolvedValue({});
+    renderSettings(SETTINGS);
+    fireEvent.change(currencySelect(), { target: { value: 'USD' } });
+    submit();
+    expect(screen.getByText('settings.companyCurrencyConfirmDescription:EUR>USD')).toBeTruthy();
+    expect(putMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: /settings\.companyCurrencyConfirm$/ }));
+    await waitFor(() => {
+      expect(currencyPut()).toEqual(['/v1/settings/company.currency', { value: 'USD' }]);
+    });
+  });
+
+  it('saves nothing when the question is cancelled', () => {
+    renderSettings(SETTINGS);
+    fireEvent.change(currencySelect(), { target: { value: 'USD' } });
+    submit();
+    fireEvent.click(screen.getByRole('button', { name: /common\.cancel/ }));
+    expect(putMock).not.toHaveBeenCalled();
+  });
+
+  it('asks about the currency, then the tax basis, when both changed', async () => {
+    putMock.mockResolvedValue({});
+    renderSettings(SETTINGS);
+    fireEvent.change(currencySelect(), { target: { value: 'USD' } });
+    fireEvent.change(taxBasisSelect(), { target: { value: 'gross' } });
+    submit();
+    fireEvent.click(screen.getByRole('button', { name: /settings\.companyCurrencyConfirm$/ }));
+    expect(putMock).not.toHaveBeenCalled();
+    fireEvent.click(
+      await screen.findByRole('button', { name: /settings\.companyTaxBasisConfirm$/ }),
+    );
+    await waitFor(() => {
+      expect(currencyPut()).toBeDefined();
+      expect(taxBasisPut()).toBeDefined();
+    });
+  });
+});
+
 describe('CompanySettings images', () => {
-  it('offers Upload with a replace hint and no Remove for each stored image', () => {
+  it('offers Upload and the way back to the default for each stored image', () => {
     renderSettings({
       ...SETTINGS,
       'company.logo': 'data:image/png;base64,AAAA',
@@ -131,8 +190,7 @@ describe('CompanySettings images', () => {
     expect(screen.getByText('settings.uploadFavicon')).toBeTruthy();
     expect(screen.getByText('settings.uploadOgImage')).toBeTruthy();
     expect(screen.getByText('settings.uploadSvg')).toBeTruthy();
-    expect(screen.getAllByText(/settings\.uploadReplacesHint/)).toHaveLength(4);
-    expect(screen.queryByText(/settings\.remove/)).toBeNull();
+    expect(screen.getAllByRole('button', { name: 'settings.pdfLogoReset' })).toHaveLength(4);
   });
 });
 

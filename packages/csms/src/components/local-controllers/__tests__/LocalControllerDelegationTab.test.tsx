@@ -1,8 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The Load Management tab says when a controller cannot take a delegated panel
-// (owner decision D1 of plan 2026-12-19-lc-standard-members) and shows the
+// and shows the
 // refusal the API sends.
 
 import { afterEach, describe, expect, it, vi } from 'vitest';

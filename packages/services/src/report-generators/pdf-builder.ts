@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import PDFDocument from 'pdfkit';
@@ -176,6 +176,20 @@ export class PdfReportBuilder {
       .text(this.printable(label), MARGIN, this.y, { continued: true });
     this.doc.font(this.fonts.regular).text(`  ${this.printable(value)}`);
     this.y += ROW_HEIGHT + 2;
+    return this;
+  }
+
+  /** A sentence that explains the figures, wrapped to the page. */
+  addNote(text: string): this {
+    const printable = this.printable(text);
+    this.doc.fontSize(FONT_SIZE_TABLE).font(this.fonts.regular);
+    const height = this.doc.heightOfString(printable, { width: this.contentWidth() });
+    this.checkPageBreak(height);
+    this.doc
+      .fillColor('#555555')
+      .text(printable, MARGIN, this.y, { width: this.contentWidth() })
+      .fillColor('#000000');
+    this.y += height + ROW_HEIGHT / 2;
     return this;
   }
 

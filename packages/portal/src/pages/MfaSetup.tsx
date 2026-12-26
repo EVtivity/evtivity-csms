@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -34,6 +34,7 @@ import { SaveError } from '@/components/ui/field-error';
 
 interface EnrollmentConfirmResponse {
   success: true;
+  /** Absent for an account that still holds its recovery codes. */
   recoveryCodes?: string[];
   driver?: Driver;
 }
@@ -98,7 +99,7 @@ export function MfaSetup(): React.JSX.Element {
           },
         ),
       );
-      setConfirmed(data);
+      await confirmedEnrollment(data);
     } catch (err) {
       setPasskeyMessage(passkeyErrorText(err, t));
     } finally {
@@ -112,6 +113,12 @@ export function MfaSetup(): React.JSX.Element {
     void navigate(takeReturnPath() ?? '/', { replace: true });
   }
 
+  // An account that still holds recovery codes gets no new ones: there is nothing to show.
+  async function confirmedEnrollment(data: EnrollmentConfirmResponse): Promise<void> {
+    if ((data.recoveryCodes?.length ?? 0) > 0) setConfirmed(data);
+    else await finish(data);
+  }
+
   return (
     <AuthLayout width="md">
       <AuthCardHeader
@@ -119,9 +126,9 @@ export function MfaSetup(): React.JSX.Element {
         subtitle={confirmed == null ? t('auth.mfaSetupDescription') : null}
       />
       <CardContent>
-        {confirmed != null ? (
+        {confirmed?.recoveryCodes != null ? (
           <RecoveryCodesDisplay
-            codes={confirmed.recoveryCodes ?? []}
+            codes={confirmed.recoveryCodes}
             accountEmail={confirmed.driver?.email ?? null}
             onDone={() => {
               void finish(confirmed);
@@ -235,7 +242,7 @@ export function MfaSetup(): React.JSX.Element {
                   )
                 }
                 onConfirmed={(data) => {
-                  setConfirmed(data);
+                  void confirmedEnrollment(data);
                 }}
               />
             )}

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -15,16 +15,19 @@ const { getMock, postMock, editorProps, state, roleOverride } = vi.hoisted(() =>
   roleOverride: { value: null as null | { id: string; name: string; assignable: boolean }[] },
 }));
 
-vi.mock('@/lib/auth', () => ({
-  useHasAllSiteAccess: () => state.allSites,
-  useAuth: (select: (s: Record<string, unknown>) => unknown) =>
-    select({
-      permissions: ['sites:read', 'fleets:read', 'users:write'],
-      hasAllSiteAccess: true,
-      accessScope: 'sites',
-      fleetIds: [],
-    }),
-}));
+vi.mock('@/lib/auth', async () => {
+  const { permissionCatalog } = await import('@evtivity/lib/permissions');
+  return {
+    useHasAllSiteAccess: () => state.allSites,
+    useAuth: (select: (s: Record<string, unknown>) => unknown) =>
+      select({
+        permissions: permissionCatalog.all(),
+        hasAllSiteAccess: true,
+        accessScope: 'sites',
+        fleetIds: [],
+      }),
+  };
+});
 vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: () => undefined },
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),

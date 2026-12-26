@@ -1,11 +1,12 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import crypto from 'node:crypto';
 import type { FastifyBaseLogger, FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { eq, and, or, asc, sql, isNull } from 'drizzle-orm';
+import { eq, and, or, asc, sql, isNull, type SQL } from 'drizzle-orm';
 import {
+  sessionPowerReadings,
   db,
   client,
   getCompanyCountry,
@@ -13,15 +14,26 @@ import {
   getCompanyTaxBasis,
   getGuestVelocityLimits,
   isStationLevelUnavailable,
+  remoteStartTimeoutDelayMs,
+  isSplitBillingEnabled,
   isStationChargingFree,
-  resolveStationTariff,
+  resolveStationPricing,
   loadEvseChargingKind,
   resolvableKind,
   startChargingKinds,
   guestLegalAcceptanceRecord,
   LegalAcceptanceRequiredError,
 } from '@evtivity/database';
-import { isUiLanguage, publishOcppCommand, TAX_BASES } from '@evtivity/lib';
+import { isUiLanguage, publishOcppCommand, sessionCostLines, TAX_BASES } from '@evtivity/lib';
+import { chargePriceDetails, chargePriceFields } from '../../lib/charge-prices.js';
+import { pausedByField, sessionPausedBySql } from '../../lib/session-list-state.js';
+import { idleFeeStartsAt } from '../../lib/idle-fee-start.js';
+import { costLinesField } from '../../lib/session-cost-lines.js';
+import {
+  SESSION_END_REASONS,
+  type SessionEndReason,
+  sessionEndReason,
+} from '@evtivity/lib/session-end-reason';
 import { paidStartTokenType } from '@evtivity/lib/ocpp-version';
 import type { OwedLegalDocument } from '@evtivity/lib/legal-acceptance';
 import {
@@ -71,10 +83,21 @@ import {
 } from '../../lib/rate-limiters.js';
 import {
   authorizeGuestHold,
+  closeExpiredRemoteStart,
+  EvseTakenError,
+  otherGuestStartOpen,
+  takeEvse,
   claimGuestStart,
   continueGuestHold,
   guestHoldTerms,
   rollbackGuestStart,
+  findGuestStart,
+  isKeyOfGuestSession,
+  refusedStartHoldReleased,
+  guestStartResult,
+  receiveGuestStart,
+  resumeGuestStart,
+  settleGuestStart,
 } from '@evtivity/payments';
 import type { PaymentActor } from '@evtivity/payments';
 import { activePaymentProvider, paymentContext } from '../../lib/payments.js';
@@ -86,11 +109,14 @@ import {
   shopperBrowserBody,
   shopperBrowserContext,
 } from '../../lib/shopper-browser.js';
+import { EVSE_ALREADY_IN_USE } from '../../lib/evse-in-use.js';
 import { isEvseInReservationBuffer } from '../../lib/reservation-buffer.js';
 import { getActiveMaintenanceForStation } from '@evtivity/services/maintenance.service';
-import { checkQrCodeUrl, stationHasDynamicQr } from '../../services/web-payment.service.js';
-import { holdEvseAfterScan } from '../../services/web-payment-hold.service.js';
+import { checkQrCodeUrl } from '../../services/web-payment.service.js';
+import { evseHeldByScan, holdEvseAfterScan } from '../../services/web-payment-hold.service.js';
 import { signGuestQrToken, verifyGuestQrToken } from '../../lib/guest-qr-token.js';
+import { maskEmailAddress } from '../../lib/access-log-redaction.js';
+import { hashGuestLinkToken, sendGuestSessionLink } from '../../lib/guest-session-link.js';
 import { checkRecaptcha } from '../../lib/recaptcha-check.js';
 import {
   checkGuestDeclines,
@@ -99,8 +125,36 @@ import {
   guestVelocityClientIp,
 } from '../../lib/guest-velocity.js';
 
+const RUNNING_GUEST_SESSION_ROUTES = [
+  '/v1/portal/guest/start-result/',
+  // The bank's check of a start already recorded: it finishes, or its hold is released.
+  '/v1/portal/guest/payment-details/',
+  '/v1/portal/guest/status/',
+  '/v1/portal/guest/stop/',
+  '/v1/portal/guest/power-history/',
+  '/v1/portal/guest/energy-history/',
+  '/v1/portal/guest/receipt-email/',
+];
+
+/** The routes of a guest session that was started; they stay open when guest charging is off. */
+export function isRunningGuestSessionRoute(path: string): boolean {
+  return RUNNING_GUEST_SESSION_ROUTES.some((prefix) => path.startsWith(prefix));
+}
+
 /** Guests have no account: their payment writes name `system`, label `guest`. */
 const GUEST_PAYMENT_ACTOR: PaymentActor = { actor: 'system', actorLabel: 'guest' };
+
+/** What a guest reads about the card. */
+const GUEST_PAYMENT_STATES = [
+  'held',
+  'settling',
+  'charged',
+  'released',
+  'failed',
+  'never_held',
+  'hold_may_remain',
+] as const;
+type GuestPaymentState = (typeof GUEST_PAYMENT_STATES)[number];
 
 const guestPricingInfo = z
   .object({
@@ -125,6 +179,17 @@ const guestPricingInfo = z
       .boolean()
       .optional()
       .describe('True when the station&#39;s site has free vend enabled'),
+    restrictions: z
+      .unknown()
+      .nullable()
+      .optional()
+      .describe('When the prices above apply (time, days, season, holidays); null for always'),
+    timezone: z
+      .string()
+      .nullable()
+      .optional()
+      .describe('IANA timezone of the site, the one the times above are in'),
+    ...chargePriceFields,
   })
   .loose();
 
@@ -201,6 +266,65 @@ const guestActionSchema = z
   .describe(
     'Action for the card UI; post its result to POST /v1/portal/guest/payment-details/{sessionToken}',
   );
+
+// 256 random bits the page makes before it sends the start. It opens the guest's
+// session, so it travels in a body only and is stored hashed.
+const startKeyField = z
+  .string()
+  .regex(/^[0-9a-f]{64}$/, 'startKey must be 64 hex characters')
+  .describe(
+    'Secret key of this start, 32 random bytes in hex, made and kept by the client before it sends the start. A repeat with the same key never starts or holds twice',
+  );
+
+const holdDetails = {
+  details: z
+    .object({
+      holdReleased: z
+        .boolean()
+        .optional()
+        .describe(
+          'False when a hold may still show on the card (the payment provider did not confirm its release); true when none is left',
+        ),
+      reason: z
+        .string()
+        .optional()
+        .describe('Decline code of the card (card_declined, insufficient_funds, expired_card)'),
+    })
+    .loose()
+    .optional()
+    .describe('What is left of the payment of a refused start'),
+};
+
+/** The 400 of a start: the documents still owed, and what is left of the payment. */
+const startRefusedFields = {
+  details: legalAcceptanceRequiredFields.details
+    .unwrap()
+    .partial()
+    .extend(holdDetails.details.unwrap().shape)
+    .optional(),
+};
+
+const guestStartResultBody = z.object({ startKey: startKeyField });
+
+const guestStartResultResponse = z
+  .object({
+    result: z
+      .enum(['session', 'processing', 'payment_open', 'refused', 'unknown'])
+      .describe(
+        'session: started, open its page with sessionToken. processing: still running, ask again. payment_open: the 3D Secure step was not finished, nothing is held. refused: nothing started. unknown: the server stopped in the middle and does not know',
+      ),
+    sessionToken: z.string().optional().describe('The guest session (result session)'),
+    sessionStatus: z
+      .enum(['pending_payment', 'payment_authorized', 'charging', 'completed', 'failed', 'expired'])
+      .optional()
+      .describe('Guest session lifecycle state (result session)'),
+    code: z.string().optional().describe('Error code the start was refused with (result refused)'),
+    holdReleased: z
+      .boolean()
+      .optional()
+      .describe('Result refused: whether no hold is left on the card'),
+  })
+  .loose();
 
 const guestStartResponse = z
   .object({
@@ -281,6 +405,10 @@ const guestStatusResponse = z
       .length(3)
       .optional()
       .describe('ISO 4217 currency the charging session is billed in, once one is linked'),
+    isFree: z
+      .boolean()
+      .optional()
+      .describe('True when the site had free vend on: the charging session costs nothing'),
     failureReason: z
       .string()
       .max(500)
@@ -293,6 +421,42 @@ const guestStatusResponse = z
       .describe(
         'True when the linked charging session ended faulted or failed. The guest session then reads failed and was not billed',
       ),
+    costLines: costLinesField,
+    endReason: z
+      .enum(SESSION_END_REASONS)
+      .nullable()
+      .optional()
+      .describe('Why the session ended or never started; null while it runs'),
+    startExpiresAt: z.coerce
+      .date()
+      .nullable()
+      .optional()
+      .describe('Until when the cable must be plugged in, while the start waits for it'),
+    stationOnline: z.boolean().optional().describe('Whether the charger is connected now'),
+    payment: z
+      .object({
+        heldCents: z.number().int().min(0).describe('Amount held on the card at the start'),
+        chargedCents: z
+          .number()
+          .int()
+          .min(0)
+          .nullable()
+          .describe('Amount taken from the card; null until that is known'),
+        state: z
+          .enum(GUEST_PAYMENT_STATES)
+          .describe(
+            'held: the session runs. settling: it ended, the amount is being taken. charged: the rest of the hold is released. released: nothing was charged. failed: the amount could not be taken. never_held: the bank approved nothing. hold_may_remain: the provider gave no answer, so a hold may show for a few days',
+          ),
+        currency: z.string().length(3).describe('ISO 4217 currency of both amounts'),
+      })
+      .nullable()
+      .optional()
+      .describe('The card of a paid session; null for a free one'),
+    receiptEmail: z
+      .string()
+      .nullable()
+      .optional()
+      .describe('Where the receipt goes, the name part shortened (w***@example.com)'),
     startedAt: z.coerce.date().nullable().optional().describe('Charging start timestamp'),
     endedAt: z.coerce.date().nullable().optional().describe('Charging end timestamp'),
     idleStartedAt: z.coerce
@@ -300,6 +464,12 @@ const guestStatusResponse = z
       .nullable()
       .optional()
       .describe('Timestamp the EV stopped drawing power, used to bill idle fees'),
+    pausedBy: pausedByField.optional(),
+    idleFeeStartsAt: z.coerce
+      .date()
+      .nullable()
+      .optional()
+      .describe('When the idle fee starts or started, null while the car charges or without a fee'),
   })
   .loose();
 
@@ -392,7 +562,7 @@ const guestStartBody = z.object({
     .max(200)
     .optional()
     .describe(
-      'Scan token from POST /v1/portal/guest/qr/validate (qrToken). Required at a station with dynamic QR codes, else 403 QR_SCAN_REQUIRED',
+      'Scan token from POST /v1/portal/guest/qr/validate (qrToken). Optional: only while the scan of another driver holds the EVSE is a start without a valid one refused (403 QR_SCAN_REQUIRED)',
     ),
   recaptchaToken: z
     .string()
@@ -407,6 +577,7 @@ const guestStartBody = z.object({
       'UI language of the guest (en, de, es, zh, zh-TW). Guest notices use it; any other value is ignored and the company language applies',
     ),
   legalAcceptances: legalAcceptancesBody,
+  startKey: startKeyField.optional(),
 });
 
 const sessionTokenParams = z.object({
@@ -419,6 +590,16 @@ const sessionTokenParams = z.object({
     .regex(/^[0-9a-f]{20}$/, 'sessionToken must be 20 hex characters')
     .describe('Guest session token returned from the start endpoint (20-char hex)'),
 });
+
+const receiptEmailBody = z.object({
+  startKey: startKeyField.describe(
+    'The key of the start (startKey): only the device that started the session holds it',
+  ),
+  email: z.email().max(255).describe('The corrected address'),
+});
+
+/** A mistyped address needs one correction; more would be a way to email strangers. */
+const MAX_GUEST_EMAIL_CHANGES = 3;
 
 const qrValidateBody = z.object({
   url: z.string().min(1).max(2048).describe('Full URL the EV driver opened from the QR code'),
@@ -492,7 +673,7 @@ async function auditGuestCommand(
 
 interface GuestStartFailure {
   statusCode: 502 | 504;
-  body: { error: string; code: string };
+  body: { error: string; code: string; details: { holdReleased: boolean } };
 }
 
 /**
@@ -513,15 +694,21 @@ async function dispatchGuestStart(
   },
   log: FastifyBaseLogger,
 ): Promise<GuestStartFailure | null> {
-  const cmdResult = await sendOcppCommandAndWait(input.stationOcppId, 'RequestStartTransaction', {
-    evseId: input.evseId,
-    remoteStartId: Math.floor(Math.random() * 2_147_483_647),
-    // A paid session is an ad hoc payment (OCPP 2.1 C25.FR.23); 2.0.1 and 1.6 have no DirectPayment.
-    idToken: {
-      idToken: input.sessionToken,
-      type: input.paymentId != null ? paidStartTokenType(input.ocppProtocol) : 'Central',
+  const cmdResult = await sendOcppCommandAndWait(
+    input.stationOcppId,
+    'RequestStartTransaction',
+    {
+      evseId: input.evseId,
+      remoteStartId: Math.floor(Math.random() * 2_147_483_647),
+      // A paid session is an ad hoc payment (OCPP 2.1 C25.FR.23); 2.0.1 and 1.6 have no DirectPayment.
+      idToken: {
+        idToken: input.sessionToken,
+        type: input.paymentId != null ? paidStartTokenType(input.ocppProtocol) : 'Central',
+      },
     },
-  });
+    undefined,
+    { noQueue: true },
+  );
   await auditGuestCommand(
     {
       stationOcppId: input.stationOcppId,
@@ -534,23 +721,136 @@ async function dispatchGuestStart(
   );
   const cmdStatus = cmdResult.response?.['status'] as string | undefined;
   if (cmdResult.error == null && cmdStatus === 'Accepted') {
+    await settleGuestStart(input.sessionToken, null);
+    // The way back for a guest who lost the page. Not awaited: a slow mail
+    // server never holds up the reply.
+    void sendGuestSessionLink(input.sessionToken, log);
     // Closes the start if the guest never plugs in (no transaction by the
     // station's connection timeout): the guest session fails, the hold is cancelled.
     await scheduleGuestStartTimeout(input.sessionToken, log);
     return null;
   }
 
-  await rollbackGuestStart(
+  const holdReleased = await rollbackGuestStart(
     { sessionToken: input.sessionToken, paymentId: input.paymentId },
     paymentContext(log, GUEST_PAYMENT_ACTOR),
   );
+  const code = cmdResult.error != null ? 'STATION_TIMEOUT' : 'STATION_REJECTED';
+  await settleGuestStart(input.sessionToken, { code, holdReleased });
   if (cmdResult.error != null) {
-    return { statusCode: 504, body: { error: 'Station did not respond', code: 'STATION_TIMEOUT' } };
+    return {
+      statusCode: 504,
+      body: { error: 'Station did not respond', code, details: { holdReleased } },
+    };
   }
   return {
     statusCode: 502,
-    body: { error: `Station rejected start: ${cmdStatus ?? 'Unknown'}`, code: 'STATION_REJECTED' },
+    body: {
+      error: `Station rejected start: ${cmdStatus ?? 'Unknown'}`,
+      code,
+      details: { holdReleased },
+    },
   };
+}
+
+type GuestRow = typeof guestSessions.$inferSelect;
+
+/**
+ * Why a guest session without a transaction ended. Before the station was asked it was the
+ * payment: refused by the bank (`failed`), or its step never finished (`expired`).
+ */
+function neverStartedReason(guest: GuestRow): SessionEndReason {
+  if (guest.startRequestedAt != null) return 'not_plugged_in';
+  return guest.status === 'failed' ? 'payment_refused' : 'payment_not_finished';
+}
+
+/** Until when the start waits for the cable (the station's connection timeout). */
+async function plugInDeadline(
+  guest: GuestRow,
+  station: { id: string; ocppProtocol: string | null } | undefined,
+): Promise<Date | null> {
+  if (guest.status !== 'payment_authorized' || guest.startRequestedAt == null) return null;
+  if (station == null) return null;
+  return new Date(guest.startRequestedAt.getTime() + (await remoteStartTimeoutDelayMs(station)));
+}
+
+/** What happened to the guest's card, from the payment record of the session. */
+async function guestPaymentView(
+  guest: GuestRow,
+  status: string,
+): Promise<{
+  heldCents: number;
+  chargedCents: number | null;
+  state: GuestPaymentState;
+  currency: string;
+} | null> {
+  if (guest.providerPaymentId == null || guest.preAuthAmountCents == null) return null;
+  const heldCents = guest.preAuthAmountCents;
+  const [record] =
+    guest.chargingSessionId != null
+      ? await db
+          .select({
+            status: paymentRecords.status,
+            pendingOperation: paymentRecords.pendingOperation,
+            capturedCents: paymentRecords.capturedAmountCents,
+            currency: paymentRecords.currency,
+          })
+          .from(paymentRecords)
+          .where(eq(paymentRecords.sessionId, guest.chargingSessionId))
+          .orderBy(asc(paymentRecords.id))
+          .limit(1)
+      : [];
+  const currency = (record?.currency ?? (await getCompanyCurrency())).toUpperCase();
+  const view = (state: GuestPaymentState, chargedCents: number | null) => ({
+    heldCents,
+    chargedCents,
+    state,
+    currency,
+  });
+  if (record == null) {
+    const ended = status === 'failed' || status === 'expired';
+    if (ended && guest.startRequestedAt == null) {
+      // The bank never approved it. A refusal without an answer may still show a hold.
+      return (await refusedStartHoldReleased(guest.sessionToken)) === false
+        ? view('hold_may_remain', null)
+        : view('never_held', 0);
+    }
+    // No session ran: the hold was cancelled with the guest session.
+    return status === 'failed' || status === 'expired' ? view('released', 0) : view('held', null);
+  }
+  if (record.pendingOperation != null) return view('settling', null);
+  switch (record.status) {
+    case 'captured':
+    case 'partially_refunded':
+    case 'refunded':
+      return view('charged', record.capturedCents ?? 0);
+    case 'cancelled':
+      return view('released', 0);
+    case 'failed':
+      return view('failed', null);
+    default:
+      return status === 'charging' ? view('held', null) : view('settling', null);
+  }
+}
+
+/** Why the card was declined, for the page to say in the guest's language. */
+function declineDetails(reason: string | null): { details?: { reason: string } } {
+  return reason != null ? { details: { reason } } : {};
+}
+
+/** A repeated start without a session to open: the page asks for the result of its key. */
+function repeatedStartRefusal(result: 'processing' | 'payment_open' | 'refused' | 'unknown') {
+  return result === 'processing' || result === 'unknown'
+    ? { error: 'This start is still running', code: 'GUEST_START_IN_PROGRESS' }
+    : { error: 'This start was closed. Start again', code: 'GUEST_START_CLOSED' };
+}
+
+/** The session a page or an emailed link opens: by its own token or by the link's. */
+function guestByToken(token: string): SQL {
+  return or(
+    eq(guestSessions.sessionToken, token),
+    eq(guestSessions.linkTokenHash, hashGuestLinkToken(token)),
+  ) as SQL;
 }
 
 export function portalGuestRoutes(app: FastifyInstance): void {
@@ -579,7 +879,7 @@ export function portalGuestRoutes(app: FastifyInstance): void {
       // The EVSE hold never delays or changes this reply: it is not awaited
       // and logs its own failures.
       if (qrScan != null) void holdEvseAfterScan(qrScan, request.log);
-      // The guest start at this station requires the scan token.
+      // The scan token lets this driver start while the scan holds the EVSE.
       const scan = signGuestQrToken({ stationId: result.stationId, evseId: result.evseId });
       return { ...result, qrToken: scan.token, qrTokenExpiresAt: scan.expiresAt };
     },
@@ -778,14 +1078,16 @@ export function portalGuestRoutes(app: FastifyInstance): void {
       // the start endpoint doesn't try to pre-auth.
       // The EVSE's charging kind (AC and DC tariffs); a mixed EVSE is
       // priced from the Both tariffs until its connector is named (D-E).
-      const tariff = await resolveStationTariff(
+      const chargingKind = resolvableKind(await loadEvseChargingKind(client, evse.id));
+      const resolved = await resolveStationPricing(
         {
           stationUuid: station.id,
           driverUuid: null,
-          chargingKind: resolvableKind(await loadEvseChargingKind(client, evse.id)),
+          chargingKind,
         },
         client,
       );
+      const tariff = resolved?.tariff ?? null;
       // Free or paid as the start decides it: a mixed EVSE is free only when
       // free at Both, AC and DC (the session is re-priced once named).
       const isFree = await isStationChargingFree(
@@ -830,6 +1132,16 @@ export function portalGuestRoutes(app: FastifyInstance): void {
                 idleFeePricePerMinute: tariff.idleFeePricePerMinute,
                 taxRate: tariff.taxRate,
                 taxBasis,
+                restrictions: tariff.restrictions ?? null,
+                timezone: tariff.timezone,
+                ...(await chargePriceDetails(
+                  [{ tariff, groupTariffs: resolved?.groupTariffs ?? [], chargingKind }],
+                  {
+                    siteId: station.siteId ?? null,
+                    splitBilling: await isSplitBillingEnabled(),
+                    forDriver: false,
+                  },
+                )),
               }
             : undefined;
 
@@ -906,33 +1218,45 @@ export function portalGuestRoutes(app: FastifyInstance): void {
               ERROR_CODES.STATION_OFFLINE,
               ERROR_CODES.VALIDATION_ERROR,
             ],
-            legalAcceptanceRequiredFields,
+            startRefusedFields,
           ),
           403: errorWith('Forbidden', [
             ERROR_CODES.CONNECTOR_RESERVED,
             ERROR_CODES.QR_SCAN_REQUIRED,
             ERROR_CODES.RECAPTCHA_FAILED,
+            ERROR_CODES.STATION_BLOCKED,
             ERROR_CODES.STATION_OFFLINE,
+            ERROR_CODES.STATION_PENDING,
           ]),
           404: errorWith('Resource not found', [
             ERROR_CODES.EVSE_NOT_FOUND,
             ERROR_CODES.STATION_NOT_FOUND,
           ]),
-          409: errorWith('Conflict', [
-            ERROR_CODES.EVSE_IN_USE,
-            ERROR_CODES.RESERVATION_BUFFER_ACTIVE,
-            ERROR_CODES.MAINTENANCE_ACTIVE,
-            ERROR_CODES.STATION_UNAVAILABLE,
-            ERROR_CODES.PAYMENT_SETUP_CHANGED,
-          ]),
+          409: errorWith(
+            'Conflict',
+            [
+              ERROR_CODES.EVSE_IN_USE,
+              ERROR_CODES.RESERVATION_BUFFER_ACTIVE,
+              ERROR_CODES.MAINTENANCE_ACTIVE,
+              ERROR_CODES.STATION_UNAVAILABLE,
+              ERROR_CODES.PAYMENT_SETUP_CHANGED,
+              ERROR_CODES.GUEST_START_IN_PROGRESS,
+              ERROR_CODES.GUEST_START_CLOSED,
+            ],
+            holdDetails,
+          ),
           429: errorWith('Too many guest starts or declined cards from this address', [
             ERROR_CODES.RATE_LIMITED,
           ]),
-          502: errorWith('Station rejected', [ERROR_CODES.STATION_REJECTED]),
+          502: errorWith('Station rejected', [ERROR_CODES.STATION_REJECTED], holdDetails),
           503: errorWith('The legal documents cannot be read right now', [
             ERROR_CODES.LEGAL_ACCEPTANCE_UNAVAILABLE,
           ]),
-          504: errorWith('Station did not respond within timeout', [ERROR_CODES.STATION_TIMEOUT]),
+          504: errorWith(
+            'Station did not respond within timeout',
+            [ERROR_CODES.STATION_TIMEOUT],
+            holdDetails,
+          ),
         },
       },
       config: { rateLimit: { max: 5, timeWindow: '1 minute' } },
@@ -947,6 +1271,20 @@ export function portalGuestRoutes(app: FastifyInstance): void {
           code: 'VALIDATION_ERROR',
         });
         return;
+      }
+
+      // A repeat of a start this server knows gets its result: the lost reply of a
+      // start that ran, never a second hold.
+      const place = { stationOcppId: params.stationId, evseId: params.evseId };
+      if (body.startKey != null) {
+        const known = await findGuestStart({ ...place, startKey: body.startKey });
+        if (known != null) {
+          if (known.result === 'session') {
+            return { status: 'started', sessionToken: known.sessionToken };
+          }
+          await reply.status(409).send(repeatedStartRefusal(known.result));
+          return;
+        }
       }
 
       // Card testing: reCAPTCHA (no-op when disabled), then the per-IP
@@ -1017,19 +1355,6 @@ export function portalGuestRoutes(app: FastifyInstance): void {
 
       // Second layer (P11): the onboarding gate runs before any other state.
       if (!(await checkStationOnboarded(station, reply))) return;
-
-      // A station with dynamic QR codes (OCPP 2.1 C25) starts a guest only
-      // after a valid scan: the token from qr/validate, bound to this EVSE.
-      if (
-        (await stationHasDynamicQr(station.id)) &&
-        !verifyGuestQrToken(body.qrToken, { stationId: station.stationId, evseId: params.evseId })
-      ) {
-        await reply.status(403).send({
-          error: 'Scan the QR code shown on the charger to start charging',
-          code: 'QR_SCAN_REQUIRED',
-        });
-        return;
-      }
 
       const guestActiveMaintenance = await getActiveMaintenanceForStation(station.id);
       if (guestActiveMaintenance != null) {
@@ -1123,15 +1448,33 @@ export function portalGuestRoutes(app: FastifyInstance): void {
       // StatusNotification refresh during a transaction), and we must never allow two
       // concurrent sessions on the same EVSE.
       const [evseActiveSession] = await db
-        .select({ id: chargingSessions.id })
+        .select({ id: chargingSessions.id, remoteStartId: chargingSessions.remoteStartId })
         .from(chargingSessions)
         .where(and(eq(chargingSessions.evseId, evse.id), eq(chargingSessions.status, 'active')))
         .limit(1);
-      if (evseActiveSession != null) {
+      // The open start of a driver with an account is an active session and
+      // refuses the guest, until the station's connection timeout has passed.
+      if (
+        evseActiveSession != null &&
+        (evseActiveSession.remoteStartId == null ||
+          !(await closeExpiredRemoteStart(
+            evseActiveSession.id,
+            paymentContext(request.log, GUEST_PAYMENT_ACTOR),
+            getPubSub(),
+          )))
+      ) {
         await reply.status(409).send({
           error: 'Another session is already active on this connector',
           code: 'EVSE_IN_USE',
         });
+        return;
+      }
+
+      // The start of another guest waits here for its session (payment
+      // confirmed, cable maybe not plugged in): refused before a card is held.
+      // Decided again under the EVSE's lock when this start is recorded.
+      if (await otherGuestStartOpen({ stationOcppId: station.stationId, evseId: params.evseId })) {
+        await reply.status(409).send(EVSE_ALREADY_IN_USE);
         return;
       }
 
@@ -1141,6 +1484,24 @@ export function portalGuestRoutes(app: FastifyInstance): void {
         await reply.status(409).send({
           error: 'This connector has an upcoming reservation and cannot start a new session',
           code: 'RESERVATION_BUFFER_ACTIVE',
+        });
+        return;
+      }
+
+      // Another driver just scanned the dynamic QR code of this EVSE and is
+      // paying: a guest who came by the printed link waits until that hold ends.
+      // A scan of the code on the screen (its token) starts at any time. Asked
+      // here only: a guest the bank approved is not refused for a later scan.
+      if (
+        !verifyGuestQrToken(body.qrToken, {
+          stationId: station.stationId,
+          evseId: params.evseId,
+        }) &&
+        (await evseHeldByScan(station.id, { id: evse.id, evseId: params.evseId }))
+      ) {
+        await reply.status(403).send({
+          error: 'Someone is already starting a session here. Please try again in a few minutes.',
+          code: 'QR_SCAN_REQUIRED',
         });
         return;
       }
@@ -1174,175 +1535,262 @@ export function portalGuestRoutes(app: FastifyInstance): void {
       const sessionToken = crypto.randomBytes(10).toString('hex');
       const expiresAt = new Date(Date.now() + 15 * 60 * 1000); // 15 minutes
 
-      // Hoisted so the rollback block at the end can cancel the pre-auth if
-      // the station never acks RequestStartTransaction.
-      let paymentIntentId: string | null = null;
+      // From here on every way out settles the key, so the page can learn the result.
+      if (
+        body.startKey != null &&
+        !(await receiveGuestStart({ ...place, startKey: body.startKey, sessionToken }))
+      ) {
+        // The same key arrived twice at once, or the page closed it meanwhile.
+        const known = await findGuestStart({ ...place, startKey: body.startKey });
+        await reply
+          .status(409)
+          .send(repeatedStartRefusal(known?.result === 'refused' ? 'refused' : 'processing'));
+        return;
+      }
+      const refuse = async (
+        statusCode: 400 | 409 | 429,
+        refusal: { error: string; code: string; details?: Record<string, unknown> },
+        holdReleased = true,
+      ): Promise<void> => {
+        await settleGuestStart(sessionToken, { code: refusal.code, holdReleased });
+        await reply
+          .status(statusCode)
+          .send({ ...refusal, details: { ...refusal.details, holdReleased } });
+      };
 
-      if (chargingIsFree) {
-        // Free charging: skip payment, insert guest session directly, its
-        // legal answers checked under the documents' locks in the same transaction.
-        let legalRefusal: OwedLegalDocument[] | null = null;
-        try {
-          await db.transaction(async (tx) => {
-            const legalAcceptances = await guestLegalAcceptanceRecord(legalAnswers, tx);
-            await tx.insert(guestSessions).values({
-              stationOcppId: station.stationId,
-              evseId: params.evseId,
-              guestEmail: body.guestEmail ?? '',
-              language: guestLanguage,
-              status: 'payment_authorized',
-              startRequestedAt: new Date(),
-              sessionToken,
-              expiresAt,
-              maxCostCents: body.maxCostCents ?? null,
-              maxEnergyWh: body.maxEnergyWh ?? null,
-              maxTimeSeconds: body.maxTimeSeconds ?? null,
-              legalAcceptances,
+      try {
+        // Hoisted so the rollback block at the end can cancel the pre-auth if
+        // the station never acks RequestStartTransaction.
+        let paymentIntentId: string | null = null;
+
+        if (chargingIsFree) {
+          // Free charging: skip payment, insert guest session directly, its
+          // legal answers checked under the documents' locks in the same transaction.
+          let legalRefusal: OwedLegalDocument[] | null = null;
+          try {
+            await db.transaction(async (tx) => {
+              const legalAcceptances = await guestLegalAcceptanceRecord(legalAnswers, tx);
+              await takeEvse(tx, {
+                stationOcppId: station.stationId,
+                evseId: params.evseId,
+                sessionToken,
+              });
+              await tx.insert(guestSessions).values({
+                stationOcppId: station.stationId,
+                evseId: params.evseId,
+                guestEmail: body.guestEmail ?? '',
+                language: guestLanguage,
+                status: 'payment_authorized',
+                startRequestedAt: new Date(),
+                sessionToken,
+                expiresAt,
+                maxCostCents: body.maxCostCents ?? null,
+                maxEnergyWh: body.maxEnergyWh ?? null,
+                maxTimeSeconds: body.maxTimeSeconds ?? null,
+                legalAcceptances,
+              });
             });
-          });
-        } catch (err) {
-          if (!(err instanceof LegalAcceptanceRequiredError)) throw err;
-          legalRefusal = err.owed;
-        }
-        if (legalRefusal != null) {
-          await reply.status(400).send({
-            error: 'Accept or acknowledge the legal documents to continue',
-            code: 'LEGAL_ACCEPTANCE_REQUIRED',
-            details: { owed: owedForClients(legalRefusal) },
-          });
-          return;
-        }
-      } else {
-        // Paid charging: require payment method and email
-        const methodPayload: unknown = body.paymentMethod?.payload ?? body.paymentMethodId;
-        if (body.paymentMethod == null && body.paymentMethodId == null) {
-          await reply.status(400).send({
-            error: 'Payment method required',
-            code: 'PAYMENT_METHOD_REQUIRED',
-          });
-          return;
-        }
-        if (body.guestEmail == null) {
-          await reply.status(400).send({
-            error: 'Email required for paid charging',
-            code: 'EMAIL_REQUIRED',
-          });
-          return;
-        }
-        // The 3DS return page continues the hold with the session token.
-        const browserInput = body.paymentMethod?.browser;
-        const portalBase =
-          browserInput != null ? await portalBrowserBase(browserInput.origin) : null;
-        const browser =
-          browserInput != null && portalBase != null
-            ? shopperBrowserContext(browserInput, portalBase, '/payments/return', {
-                flow: 'guest',
-                token: sessionToken,
-              })
-            : undefined;
-        if (browser === null && portalBase != null) {
-          await reply.status(400).send(originMismatchError(portalBase));
-          return;
-        }
-        // A card collected by another provider's UI (the active provider
-        // changed after the page loaded) is refused before any hold.
-        if (body.paymentMethod != null) {
-          const active = await activePaymentProvider(request.log);
-          if (active != null && active.id !== body.paymentMethod.provider) {
-            await reply.status(400).send({
-              error: 'The card was collected for another payment provider; reload the page',
-              code: 'PAYMENT_PROVIDER_NOT_CONFIGURED',
+          } catch (err) {
+            if (err instanceof EvseTakenError) {
+              await refuse(409, EVSE_ALREADY_IN_USE);
+              return;
+            }
+            if (!(err instanceof LegalAcceptanceRequiredError)) throw err;
+            legalRefusal = err.owed;
+          }
+          if (legalRefusal != null) {
+            await refuse(400, {
+              error: 'Accept or acknowledge the legal documents to continue',
+              code: 'LEGAL_ACCEPTANCE_REQUIRED',
+              details: { owed: owedForClients(legalRefusal) },
             });
             return;
           }
+        } else {
+          // Paid charging: require payment method and email
+          const methodPayload: unknown = body.paymentMethod?.payload ?? body.paymentMethodId;
+          if (body.paymentMethod == null && body.paymentMethodId == null) {
+            await refuse(400, {
+              error: 'Payment method required',
+              code: 'PAYMENT_METHOD_REQUIRED',
+            });
+            return;
+          }
+          if (body.guestEmail == null) {
+            await refuse(400, {
+              error: 'Email required for paid charging',
+              code: 'EMAIL_REQUIRED',
+            });
+            return;
+          }
+          // The 3DS return page continues the hold with the session token.
+          const browserInput = body.paymentMethod?.browser;
+          const portalBase =
+            browserInput != null ? await portalBrowserBase(browserInput.origin) : null;
+          const browser =
+            browserInput != null && portalBase != null
+              ? shopperBrowserContext(browserInput, portalBase, '/payments/return', {
+                  flow: 'guest',
+                  token: sessionToken,
+                })
+              : undefined;
+          if (browser === null && portalBase != null) {
+            await refuse(400, originMismatchError(portalBase));
+            return;
+          }
+          // A card collected by another provider's UI (the active provider
+          // changed after the page loaded) is refused before any hold.
+          if (body.paymentMethod != null) {
+            const active = await activePaymentProvider(request.log);
+            if (active != null && active.id !== body.paymentMethod.provider) {
+              await refuse(400, {
+                error: 'The card was collected for another payment provider; reload the page',
+                code: 'PAYMENT_PROVIDER_NOT_CONFIGURED',
+              });
+              return;
+            }
+          }
+
+          // Card testing: an address with too many declined cards this hour
+          // places no new hold.
+          const declineRefusal = await checkGuestDeclines(
+            velocityIp,
+            velocityLimits.declinesPerIpPerHour,
+            request.log,
+          );
+          if (declineRefusal != null) {
+            void reply.header('Retry-After', String(declineRefusal.retryAfterSeconds));
+            await refuse(429, {
+              error: 'Too many declined cards from this address',
+              code: 'RATE_LIMITED',
+            });
+            return;
+          }
+
+          // The hold (shopper present, one-time card) and the guest session
+          // row; the service cancels the hold when the row cannot be stored.
+          const hold = await authorizeGuestHold(
+            {
+              sessionToken,
+              stationOcppId: station.stationId,
+              evseId: params.evseId,
+              siteId: station.siteId ?? null,
+              methodPayload,
+              ...(browser != null ? { browser } : {}),
+              guestEmail: body.guestEmail,
+              language: guestLanguage,
+              maxCostCents: body.maxCostCents ?? null,
+              maxEnergyWh: body.maxEnergyWh ?? null,
+              maxTimeSeconds: body.maxTimeSeconds ?? null,
+              legalAnswers,
+              expiresAt,
+              ...(body.onBehalfOf !== undefined
+                ? { expectedPayoutAccountId: body.onBehalfOf }
+                : {}),
+            },
+            paymentContext(request.log, GUEST_PAYMENT_ACTOR),
+          );
+          if (hold.outcome === 'legal_required') {
+            await refuse(
+              400,
+              {
+                error: 'Accept or acknowledge the legal documents to continue',
+                code: 'LEGAL_ACCEPTANCE_REQUIRED',
+                details: { owed: owedForClients(hold.owed) },
+              },
+              hold.holdReleased,
+            );
+            return;
+          }
+          if (hold.outcome === 'evse_in_use') {
+            await refuse(409, EVSE_ALREADY_IN_USE, hold.holdReleased);
+            return;
+          }
+          if (hold.outcome === 'setup_changed') {
+            await refuse(409, {
+              error: 'The payment setup of this charger changed. Reload the payment form',
+              code: 'PAYMENT_SETUP_CHANGED',
+            });
+            return;
+          }
+          if (hold.outcome === 'not_configured') {
+            await refuse(400, {
+              error: 'Payment not configured for this station',
+              code: 'PAYMENT_NOT_CONFIGURED',
+            });
+            return;
+          }
+          if (hold.outcome === 'declined') {
+            await countGuestDecline(velocityIp, request.log);
+            await refuse(
+              400,
+              { error: hold.reason, code: 'PAYMENT_FAILED', ...declineDetails(hold.code) },
+              hold.holdReleased,
+            );
+            return;
+          }
+          if (hold.outcome === 'action_required') {
+            // 3D Secure: the session waits in pending_payment; the details
+            // route authorizes the hold and starts charging.
+            await settleGuestStart(sessionToken, null);
+            return { status: 'action_required', sessionToken, action: hold.action };
+          }
+          paymentIntentId = hold.paymentId;
         }
 
-        // Card testing: an address with too many declined cards this hour
-        // places no new hold.
-        const declineRefusal = await checkGuestDeclines(
-          velocityIp,
-          velocityLimits.declinesPerIpPerHour,
-          request.log,
-        );
-        if (declineRefusal != null) {
-          await reply
-            .header('Retry-After', String(declineRefusal.retryAfterSeconds))
-            .status(429)
-            .send({ error: 'Too many declined cards from this address', code: 'RATE_LIMITED' });
-          return;
-        }
-
-        // The hold (shopper present, one-time card) and the guest session
-        // row; the service cancels the hold when the row cannot be stored.
-        const hold = await authorizeGuestHold(
+        const failure = await dispatchGuestStart(
           {
             sessionToken,
             stationOcppId: station.stationId,
             evseId: params.evseId,
-            siteId: station.siteId ?? null,
-            methodPayload,
-            ...(browser != null ? { browser } : {}),
-            guestEmail: body.guestEmail,
-            language: guestLanguage,
-            maxCostCents: body.maxCostCents ?? null,
-            maxEnergyWh: body.maxEnergyWh ?? null,
-            maxTimeSeconds: body.maxTimeSeconds ?? null,
-            legalAnswers,
-            expiresAt,
-            ...(body.onBehalfOf !== undefined ? { expectedPayoutAccountId: body.onBehalfOf } : {}),
+            paymentId: paymentIntentId,
+            ocppProtocol: station.ocppProtocol,
           },
-          paymentContext(request.log, GUEST_PAYMENT_ACTOR),
+          request.log,
         );
-        if (hold.outcome === 'legal_required') {
-          await reply.status(400).send({
-            error: 'Accept or acknowledge the legal documents to continue',
-            code: 'LEGAL_ACCEPTANCE_REQUIRED',
-            details: { owed: owedForClients(hold.owed) },
-          });
+        if (failure != null) {
+          await reply.status(failure.statusCode).send(failure.body);
           return;
         }
-        if (hold.outcome === 'setup_changed') {
-          await reply.status(409).send({
-            error: 'The payment setup of this charger changed. Reload the payment form',
-            code: 'PAYMENT_SETUP_CHANGED',
-          });
-          return;
-        }
-        if (hold.outcome === 'not_configured') {
-          await reply.status(400).send({
-            error: 'Payment not configured for this station',
-            code: 'PAYMENT_NOT_CONFIGURED',
-          });
-          return;
-        }
-        if (hold.outcome === 'declined') {
-          await countGuestDecline(velocityIp, request.log);
-          await reply.status(400).send({ error: hold.reason, code: 'PAYMENT_FAILED' });
-          return;
-        }
-        if (hold.outcome === 'action_required') {
-          // 3D Secure: the session waits in pending_payment; the details
-          // route authorizes the hold and starts charging.
-          return { status: 'action_required', sessionToken, action: hold.action };
-        }
-        paymentIntentId = hold.paymentId;
+        return { status: 'started', sessionToken };
+      } catch (err) {
+        // Where it stopped is not known, so the page may not say that no hold is left.
+        await settleGuestStart(sessionToken, { code: 'INTERNAL_ERROR', holdReleased: false });
+        throw err;
       }
+    },
+  );
 
-      const failure = await dispatchGuestStart(
-        {
-          sessionToken,
-          stationOcppId: station.stationId,
-          evseId: params.evseId,
-          paymentId: paymentIntentId,
-          ocppProtocol: station.ocppProtocol,
+  app.post(
+    '/portal/guest/start-result/:stationId/:evseId',
+    {
+      schema: {
+        tags: ['Portal Guest'],
+        summary: 'Get what became of a guest start',
+        description:
+          'Answers with the key the page made before it sent POST /v1/portal/guest/start (startKey). A page that lost the reply, or was closed and opened again, finds its session here instead of starting twice. A key the server never received is closed first, so a start still on its way is refused (409 GUEST_START_CLOSED) and takes no money. holdReleased says whether no hold is left on the card. Stays open when guest charging is switched off. Rate limited like the session polling: 30 a minute per address and key, 120 per address.',
+        operationId: 'portalGuestGetStartResult',
+        security: [],
+        params: zodSchema(chargerConfigParams),
+        body: zodSchema(guestStartResultBody),
+        response: {
+          200: itemResponse(guestStartResultResponse),
+          429: errorWith('Rate limited', [ERROR_CODES.RATE_LIMITED]),
         },
-        request.log,
-      );
-      if (failure != null) {
-        await reply.status(failure.statusCode).send(failure.body);
+      },
+    },
+    async (request, reply) => {
+      const params = request.params as z.infer<typeof chargerConfigParams>;
+      const { startKey } = request.body as z.infer<typeof guestStartResultBody>;
+      if (isGuestSessionRateLimited(request.ip, startKey)) {
+        await reply.status(429).send({ error: 'Too many requests', code: 'RATE_LIMITED' });
         return;
       }
-      return { status: 'started', sessionToken };
+      return guestStartResult({
+        startKey,
+        stationOcppId: params.stationId,
+        evseId: params.evseId,
+      });
     },
   );
 
@@ -1353,20 +1801,30 @@ export function portalGuestRoutes(app: FastifyInstance): void {
         tags: ['Portal Guest'],
         summary: 'Continue a guest payment after 3D Secure and start charging',
         description:
-          'Second step of a guest start that answered status action_required: sends the 3D Secure result (the card UI onAdditionalDetails data, or the redirectResult the return page <portal URL>/payments/return (the Company Portal URL or PORTAL_URL whose origin the browser sent)?flow=guest&token= received) to the provider the guest session is pinned to. An authorized hold moves the session to payment_authorized and dispatches RequestStartTransaction exactly once, also when the provider webhook attached the hold first; a replay after the start answers status started without a second start. A further action answers status action_required. A refused card is 400 PAYMENT_FAILED and the session fails. 404 SESSION_NOT_FOUND when no session under the token waits for its payment (unknown, expired, failed). Station rejection or timeout rolls back the session and cancels the hold (502/504). Rate limited like the auth routes.',
+          'Second step of a guest start that answered status action_required: sends the 3D Secure result (the card UI onAdditionalDetails data, or the redirectResult the return page <portal URL>/payments/return (the Company Portal URL or PORTAL_URL whose origin the browser sent)?flow=guest&token= received) to the provider the guest session is pinned to. An authorized hold moves the session to payment_authorized and dispatches RequestStartTransaction exactly once, also when the provider webhook attached the hold first; a replay after the start answers status started without a second start. When another guest or driver started at the connector meanwhile, or a session runs there, the hold is cancelled and nothing is started (409 EVSE_IN_USE). A further action answers status action_required. A refused card is 400 PAYMENT_FAILED and the session fails. 404 SESSION_NOT_FOUND when no session under the token waits for its payment (unknown, expired, failed). Station rejection or timeout rolls back the session and cancels the hold (502/504). Rate limited like the auth routes.',
         operationId: 'portalGuestContinuePayment',
         security: [],
         params: zodSchema(sessionTokenParams),
         body: zodSchema(guestDetailsBody),
         response: {
           200: itemResponse(guestStartResponse),
-          400: errorWith('Bad request', [
-            ERROR_CODES.PAYMENT_FAILED,
-            ERROR_CODES.PAYMENT_NOT_CONFIGURED,
-          ]),
+          400: errorWith(
+            'Bad request',
+            [ERROR_CODES.PAYMENT_FAILED, ERROR_CODES.PAYMENT_NOT_CONFIGURED],
+            holdDetails,
+          ),
           404: errorWith('No guest session waits for its payment', [ERROR_CODES.SESSION_NOT_FOUND]),
-          502: errorWith('Station rejected', [ERROR_CODES.STATION_REJECTED]),
-          504: errorWith('Station did not respond within timeout', [ERROR_CODES.STATION_TIMEOUT]),
+          409: errorWith(
+            'Another guest or session took the connector meanwhile, or the start was closed; the hold is cancelled',
+            [ERROR_CODES.EVSE_IN_USE, ERROR_CODES.GUEST_START_CLOSED],
+            holdDetails,
+          ),
+          502: errorWith('Station rejected', [ERROR_CODES.STATION_REJECTED], holdDetails),
+          504: errorWith(
+            'Station did not respond within timeout',
+            [ERROR_CODES.STATION_TIMEOUT],
+            holdDetails,
+          ),
         },
       },
       config: {
@@ -1380,32 +1838,83 @@ export function portalGuestRoutes(app: FastifyInstance): void {
       const { sessionToken } = request.params as z.infer<typeof sessionTokenParams>;
       const body = request.body as z.infer<typeof guestDetailsBody>;
 
+      // The key of the start (when it has one) follows this second step too.
+      await resumeGuestStart(sessionToken);
+      const refuse = async (
+        statusCode: 400 | 409,
+        refusal: { error: string; code: string; details?: Record<string, unknown> },
+        holdReleased: boolean,
+      ): Promise<void> => {
+        await settleGuestStart(sessionToken, { code: refusal.code, holdReleased });
+        await reply
+          .status(statusCode)
+          .send({ ...refusal, details: { ...refusal.details, holdReleased } });
+      };
       const continued = await continueGuestHold(
         { sessionToken, details: body.details },
         paymentContext(request.log, GUEST_PAYMENT_ACTOR),
       );
       if (continued.outcome === 'not_configured') {
+        await refuse(
+          400,
+          {
+            error: 'Payment not configured for this station',
+            code: 'PAYMENT_NOT_CONFIGURED',
+          },
+          true,
+        );
+        return;
+      }
+      if (continued.outcome === 'other_payment') {
+        // The start still waits for its own result; the attempt counts against the address.
+        await countGuestDecline(guestVelocityClientIp(request), request.log);
+        await settleGuestStart(sessionToken, null);
         await reply.status(400).send({
-          error: 'Payment not configured for this station',
-          code: 'PAYMENT_NOT_CONFIGURED',
+          error: 'This result belongs to another payment',
+          code: 'PAYMENT_FAILED',
+          details: { holdReleased: true },
         });
         return;
       }
       if (continued.outcome === 'declined') {
         // A card refused after 3D Secure counts against the address too.
         await countGuestDecline(guestVelocityClientIp(request), request.log);
-        await reply.status(400).send({ error: continued.reason, code: 'PAYMENT_FAILED' });
+        await refuse(
+          400,
+          { error: continued.reason, code: 'PAYMENT_FAILED', ...declineDetails(continued.code) },
+          continued.holdReleased,
+        );
         return;
       }
       if (continued.outcome === 'action_required') {
+        await settleGuestStart(sessionToken, null);
         return { status: 'action_required', sessionToken, action: continued.action };
+      }
+
+      if (continued.outcome === 'closed') {
+        // Expired or closed while the bank checked: said with what became of the hold.
+        await refuse(
+          409,
+          { error: 'This start was closed. Start again', code: 'GUEST_START_CLOSED' },
+          continued.holdReleased,
+        );
+        return;
       }
 
       // authorized, or not_pending for a session that already moved on (a
       // replayed details post after the start): the claim tells which.
       const claim = await claimGuestStart(sessionToken);
       if (claim.claim === 'already_requested') return { status: 'started', sessionToken };
+      if (claim.claim === 'evse_in_use') {
+        const holdReleased = await rollbackGuestStart(
+          { sessionToken, paymentId: claim.paymentId },
+          paymentContext(request.log, GUEST_PAYMENT_ACTOR),
+        );
+        await refuse(409, EVSE_ALREADY_IN_USE, holdReleased);
+        return;
+      }
       if (claim.claim === 'not_startable') {
+        await settleGuestStart(sessionToken, null);
         await reply.status(404).send({
           error: 'No guest session waits for its payment under this token',
           code: 'SESSION_NOT_FOUND',
@@ -1457,10 +1966,7 @@ export function portalGuestRoutes(app: FastifyInstance): void {
         return;
       }
 
-      const [guest] = await db
-        .select()
-        .from(guestSessions)
-        .where(eq(guestSessions.sessionToken, sessionToken));
+      const [guest] = await db.select().from(guestSessions).where(guestByToken(sessionToken));
 
       if (guest == null) {
         await reply.status(404).send({ error: 'Session not found', code: 'SESSION_NOT_FOUND' });
@@ -1470,7 +1976,12 @@ export function portalGuestRoutes(app: FastifyInstance): void {
       // Look up isSimulator on the parent station so the portal can show
       // simulator-specific instructions in confirmation dialogs.
       const [parentStation] = await db
-        .select({ isSimulator: chargingStations.isSimulator })
+        .select({
+          id: chargingStations.id,
+          isSimulator: chargingStations.isSimulator,
+          isOnline: chargingStations.isOnline,
+          ocppProtocol: chargingStations.ocppProtocol,
+        })
         .from(chargingStations)
         .where(eq(chargingStations.stationId, guest.stationOcppId));
 
@@ -1496,7 +2007,13 @@ export function portalGuestRoutes(app: FastifyInstance): void {
         evseId: guest.evseId,
         unitName: evseUnit?.unitName ?? null,
         isSimulator: parentStation?.isSimulator ?? false,
+        stationOnline: parentStation?.isOnline ?? false,
+        receiptEmail: guest.guestEmail !== '' ? maskEmailAddress(guest.guestEmail) : null,
+        startExpiresAt: await plugInDeadline(guest, parentStation),
+        endReason: guest.status === 'expired' ? neverStartedReason(guest) : null,
+        payment: null,
       };
+      let stoppedReason: string | null = null;
 
       // If we have a linked charging session, include live data
       if (guest.chargingSessionId != null) {
@@ -1507,10 +2024,14 @@ export function portalGuestRoutes(app: FastifyInstance): void {
             currentCostCents: chargingSessions.currentCostCents,
             finalCostCents: chargingSessions.finalCostCents,
             taxCents: chargingSessions.taxCents,
+            costBreakdown: chargingSessions.costBreakdown,
             currency: sessionCurrencySql(),
             startedAt: chargingSessions.startedAt,
             endedAt: chargingSessions.endedAt,
             idleStartedAt: chargingSessions.idleStartedAt,
+            pausedBy: sessionPausedBySql(),
+            stoppedReason: chargingSessions.stoppedReason,
+            freeVend: chargingSessions.freeVend,
           })
           .from(chargingSessions)
           .where(eq(chargingSessions.id, guest.chargingSessionId));
@@ -1520,11 +2041,20 @@ export function portalGuestRoutes(app: FastifyInstance): void {
           result['currentCostCents'] = session.currentCostCents;
           result['finalCostCents'] = session.finalCostCents;
           result['taxCents'] = session.taxCents;
+          result['costLines'] = sessionCostLines({
+            costCents: session.finalCostCents ?? session.currentCostCents,
+            costBreakdown: session.costBreakdown,
+          });
           result['currency'] = session.currency;
+          result['isFree'] = session.freeVend;
           result['startedAt'] = session.startedAt;
           result['endedAt'] = session.endedAt;
           result['idleStartedAt'] = session.idleStartedAt;
+          result['pausedBy'] = session.pausedBy;
+          result['idleFeeStartsAt'] =
+            session.idleStartedAt != null ? await idleFeeStartsAt(guest.chargingSessionId) : null;
           result['limitReached'] = await sessionLimitReached(guest.chargingSessionId);
+          if (session.status !== 'active') stoppedReason = session.stoppedReason;
           // A faulted or failed charging session is terminal and unbilled
           // (P5): the guest sees it failed even when the guest row was not
           // updated (an end path without the guest fail step, or a fail-open
@@ -1547,7 +2077,85 @@ export function portalGuestRoutes(app: FastifyInstance): void {
         }
       }
 
+      const status = String(result['status']);
+      if (guest.status === 'failed' && guest.chargingSessionId == null) {
+        // The start timeout failed it: the station reported no transaction.
+        result['endReason'] = neverStartedReason(guest);
+      } else if (guest.chargingSessionId != null) {
+        result['endReason'] = sessionEndReason(stoppedReason);
+      }
+      result['payment'] = await guestPaymentView(guest, status);
       return result;
+    },
+  );
+
+  app.post(
+    '/portal/guest/receipt-email/:sessionToken',
+    {
+      schema: {
+        tags: ['Portal Guest'],
+        summary: 'Correct the email address of a guest session',
+        description:
+          'Replaces the address the receipt goes to, for a mistyped one. Only the device that started the session can do it (startKey, else 404). The link sent to the old address stops working and a new one goes to the new address. Only while the session waits or charges and at most 3 times per session, else 409 GUEST_EMAIL_LOCKED. Rate limited 5/min per IP.',
+        operationId: 'portalGuestChangeReceiptEmail',
+        security: [],
+        params: zodSchema(sessionTokenParams),
+        body: zodSchema(receiptEmailBody),
+        response: {
+          200: itemResponse(
+            z
+              .object({
+                receiptEmail: z.string().describe('The new address, the name part shortened'),
+              })
+              .loose(),
+          ),
+          404: errorWith('Session not found', [ERROR_CODES.SESSION_NOT_FOUND]),
+          409: errorWith('The address cannot be changed any more', [
+            ERROR_CODES.GUEST_EMAIL_LOCKED,
+          ]),
+        },
+      },
+      config: { rateLimit: { max: 5, timeWindow: '1 minute' } },
+    },
+    async (request, reply) => {
+      const { sessionToken } = request.params as z.infer<typeof sessionTokenParams>;
+      const { email, startKey } = request.body as z.infer<typeof receiptEmailBody>;
+      const [guest] = await db
+        .select({ sessionToken: guestSessions.sessionToken })
+        .from(guestSessions)
+        .where(guestByToken(sessionToken));
+      if (guest == null || !(await isKeyOfGuestSession(startKey, guest.sessionToken))) {
+        await reply.status(404).send({ error: 'Session not found', code: 'SESSION_NOT_FOUND' });
+        return;
+      }
+      const own = eq(guestSessions.sessionToken, guest.sessionToken);
+      const changed = await db
+        .update(guestSessions)
+        .set({
+          guestEmail: email,
+          // The link in the hands of a stranger ends here, whatever becomes of the new one.
+          linkTokenHash: null,
+          emailChanges: sql`${guestSessions.emailChanges} + 1`,
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            own,
+            sql`${guestSessions.status} IN ('payment_authorized', 'charging')`,
+            sql`${guestSessions.guestEmail} <> ''`,
+            sql`${guestSessions.emailChanges} < ${MAX_GUEST_EMAIL_CHANGES}`,
+          ),
+        )
+        .returning({ id: guestSessions.id });
+      if (changed.length === 0) {
+        await reply.status(409).send({
+          error: 'The email address of this session cannot be changed any more',
+          code: 'GUEST_EMAIL_LOCKED',
+        });
+        return;
+      }
+      void sendGuestSessionLink(guest.sessionToken, request.log);
+      return { receiptEmail: maskEmailAddress(email) };
     },
   );
 
@@ -1558,7 +2166,7 @@ export function portalGuestRoutes(app: FastifyInstance): void {
         tags: ['Portal Guest'],
         summary: 'Stop a guest charging session',
         description:
-          'Fire-and-forget RequestStopTransaction dispatched via pub/sub for the guest session linked to the supplied sessionToken. The portal polls /status to detect the actual stop. Rate limited 10/min. Returns 400 if the session is not in charging state.',
+          'Fire-and-forget RequestStopTransaction dispatched via pub/sub for the guest session linked to the supplied sessionToken. The portal polls /status to detect the actual stop. Rate limited 10/min. Returns 400 if the session is not in charging state, or STATION_OFFLINE when the charger is not connected (nothing is sent).',
         operationId: 'portalGuestStopCharging',
         security: [],
         params: zodSchema(sessionTokenParams),
@@ -1567,6 +2175,7 @@ export function portalGuestRoutes(app: FastifyInstance): void {
           400: errorWith('Bad request', [
             ERROR_CODES.NOT_CHARGING,
             ERROR_CODES.NO_CHARGING_SESSION,
+            ERROR_CODES.STATION_OFFLINE,
             ERROR_CODES.SESSION_NOT_FOUND,
           ]),
           404: errorWith('Session not found', [ERROR_CODES.SESSION_NOT_FOUND]),
@@ -1577,10 +2186,7 @@ export function portalGuestRoutes(app: FastifyInstance): void {
     async (request, reply) => {
       const { sessionToken } = request.params as z.infer<typeof sessionTokenParams>;
 
-      const [guest] = await db
-        .select()
-        .from(guestSessions)
-        .where(eq(guestSessions.sessionToken, sessionToken));
+      const [guest] = await db.select().from(guestSessions).where(guestByToken(sessionToken));
 
       if (guest == null) {
         await reply.status(404).send({ error: 'Session not found', code: 'SESSION_NOT_FOUND' });
@@ -1624,6 +2230,16 @@ export function portalGuestRoutes(app: FastifyInstance): void {
           error: 'Session is not currently charging',
           code: 'NOT_CHARGING',
         });
+        return;
+      }
+
+      // The command would be lost: say so instead of letting the page wait for it.
+      const [station] = await db
+        .select({ isOnline: chargingStations.isOnline })
+        .from(chargingStations)
+        .where(eq(chargingStations.stationId, guest.stationOcppId));
+      if (station?.isOnline === false) {
+        await reply.status(400).send({ error: 'Station is offline', code: 'STATION_OFFLINE' });
         return;
       }
 
@@ -1683,7 +2299,7 @@ export function portalGuestRoutes(app: FastifyInstance): void {
       const [guest] = await db
         .select({ chargingSessionId: guestSessions.chargingSessionId })
         .from(guestSessions)
-        .where(eq(guestSessions.sessionToken, sessionToken));
+        .where(guestByToken(sessionToken));
 
       if (guest == null) {
         await reply.status(404).send({ error: 'Session not found', code: 'SESSION_NOT_FOUND' });
@@ -1694,21 +2310,7 @@ export function portalGuestRoutes(app: FastifyInstance): void {
         return { data: [] };
       }
 
-      const rows = await db
-        .select({
-          timestamp: meterValues.timestamp,
-          powerW: sql<number>`${meterValues.value}::double precision`,
-        })
-        .from(meterValues)
-        .where(
-          and(
-            eq(meterValues.sessionId, guest.chargingSessionId),
-            eq(meterValues.measurand, 'Power.Active.Import'),
-          ),
-        )
-        .orderBy(asc(meterValues.timestamp));
-
-      return { data: rows };
+      return { data: await sessionPowerReadings(guest.chargingSessionId) };
     },
   );
 
@@ -1746,7 +2348,7 @@ export function portalGuestRoutes(app: FastifyInstance): void {
       const [guest] = await db
         .select({ chargingSessionId: guestSessions.chargingSessionId })
         .from(guestSessions)
-        .where(eq(guestSessions.sessionToken, sessionToken));
+        .where(guestByToken(sessionToken));
 
       if (guest == null) {
         await reply.status(404).send({ error: 'Session not found', code: 'SESSION_NOT_FOUND' });

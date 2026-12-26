@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { deriveKey, KEY_LABELS } from '@evtivity/lib/derived-keys';
@@ -18,10 +18,16 @@ import {
 } from '@evtivity/database';
 import { drivers } from '@evtivity/database';
 import { InvoiceRulesMissingError } from '@evtivity/services/invoice-rules-guard';
+import { InvoiceTotalChangedError } from '@evtivity/services/invoice.service';
+import { ReservationTooLongError } from '@evtivity/services/reservation-errors';
 import { eq } from 'drizzle-orm';
 import { registerApiAccessLog } from './plugins/api-access-log.js';
 import { registerCors } from './plugins/cors.js';
-import { frameworkClientError, sendRouteNotFound } from './lib/framework-error.js';
+import {
+  frameworkClientError,
+  sendRouteNotFound,
+  issueFieldErrors,
+} from './lib/framework-error.js';
 import {
   CSRF_SKIP_METHODS,
   csrfTokensMatch,
@@ -98,7 +104,7 @@ import { portalPaymentRoutes } from './routes/portal/payments.js';
 import { portalPaymentProviderRoutes } from './routes/portal/payment-provider.js';
 import { portalSessionRoutes } from './routes/portal/sessions.js';
 import { portalChargerRoutes } from './routes/portal/charger.js';
-import { portalGuestRoutes } from './routes/portal/guest.js';
+import { isRunningGuestSessionRoute, portalGuestRoutes } from './routes/portal/guest.js';
 import { portalPayoutOnboardingRoutes } from './routes/portal/payout-onboarding.js';
 import { reservationRoutes } from './routes/reservations.js';
 import { maintenanceRoutes, maintenancePreviewRoutes } from './routes/maintenance.js';
@@ -112,6 +118,7 @@ import { receivedPaymentRoutes } from './routes/received-payments.js';
 import { financeRoutes } from './routes/finance.js';
 import { fleetInvoiceRoutes } from './routes/fleet-invoices.js';
 import { adHocPaymentRoutes } from './routes/ad-hoc-payments.js';
+import { siteWebPaymentRoutes } from './routes/site-web-payments.js';
 import { stationWebPaymentRoutes } from './routes/station-web-payments.js';
 import { supportCaseRoutes } from './routes/support-cases.js';
 import { portalSupportCaseRoutes } from './routes/portal/support-cases.js';
@@ -156,6 +163,7 @@ import { workerLogRoutes } from './routes/worker-logs.js';
 import { workerDashboardRoutes } from './routes/worker-dashboard.js';
 import { apiKeyRoutes } from './routes/api-keys.js';
 import { stationImageRoutes } from './routes/station-images.js';
+import { siteLayoutDesignRoutes } from './routes/site-layout-design.js';
 import { stationMessageTemplateRoutes } from './routes/station-message-templates.js';
 import { fleetReservationRoutes } from './routes/fleet-reservations.js';
 import { cssRoutes } from './routes/css.js';
@@ -165,6 +173,7 @@ import { transformerRoutes } from './routes/transformers.js';
 import { localControllerRoutes, localControllerSwitchHook } from './routes/local-controllers.js';
 import { localControllerDashboardRoutes } from './routes/local-controller-dashboard.js';
 import { localControllerCaRoutes } from './routes/local-controller-ca.js';
+import { localControllerSetupRoutes } from './routes/local-controller-setup.js';
 import { unitLoadBudgetRoutes } from './routes/unit-load-budgets.js';
 import { stationLimitCheckRoutes } from './routes/station-limit-checks.js';
 import { energyAssetRoutes } from './routes/energy-assets.js';
@@ -239,11 +248,27 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
         });
       return;
     }
+    if (error instanceof ReservationTooLongError) {
+      void reply.status(error.statusCode).send({
+        error: error.message,
+        code: error.code,
+        details: { maxHours: error.maxHours },
+      });
+      return;
+    }
     if (error instanceof InvoiceRulesMissingError) {
       void reply.status(error.statusCode).send({
         error: error.message,
         code: error.code,
         details: { profile: error.profile, missing: error.missing },
+      });
+      return;
+    }
+    if (error instanceof InvoiceTotalChangedError) {
+      void reply.status(error.statusCode).send({
+        error: error.message,
+        code: error.code,
+        details: { totalCents: error.totalCents, currency: error.currency },
       });
       return;
     }
@@ -258,7 +283,9 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     if (error instanceof AppError) {
       // A ValidationError that names the refused field (`{ field: 'ipAddress' }`)
       // tells the caller which one, so a form can mark it.
+      // The issues of a rule the JSON Schema cannot carry (`parseZodRequest`) name theirs.
       const details: unknown = error instanceof ValidationError ? error.details : null;
+      const fields = issueFieldErrors(details);
       const field =
         details != null && typeof details === 'object' && 'field' in details
           ? details.field
@@ -267,6 +294,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
         error: error.message,
         code: error.code,
         ...(typeof field === 'string' ? { field } : {}),
+        ...(fields != null ? { details: fields } : {}),
       });
       return;
     }
@@ -360,6 +388,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
       await v1.register(fleetInvoiceRoutes);
       await v1.register(adHocPaymentRoutes);
       await v1.register(stationWebPaymentRoutes);
+      await v1.register(siteWebPaymentRoutes);
       await v1.register(supportCaseRoutes);
       await v1.register(portalVehicleRoutes);
       await v1.register(portalInvoiceRoutes);
@@ -403,6 +432,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
       await v1.register(workerDashboardRoutes);
       await v1.register(apiKeyRoutes);
       await v1.register(stationImageRoutes);
+      await v1.register(siteLayoutDesignRoutes);
       await v1.register(stationMessageTemplateRoutes);
       await v1.register(fleetReservationRoutes);
       await v1.register(cssRoutes);
@@ -412,6 +442,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
       await v1.register(localControllerRoutes);
       await v1.register(localControllerDashboardRoutes);
       await v1.register(localControllerCaRoutes);
+      await v1.register(localControllerSetupRoutes);
       await v1.register(unitLoadBudgetRoutes);
       await v1.register(stationLimitCheckRoutes);
       await v1.register(energyAssetRoutes);
@@ -498,10 +529,12 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     }
   });
 
-  // Block guest charging routes when Guest Charging is disabled
+  // Block guest charging routes when Guest Charging is disabled. A guest who already
+  // charges keeps the session page and Stop: those routes need the session's secret.
   app.addHook('onRequest', async (request, reply) => {
     const url = routePath(request);
     if (!url.startsWith('/v1/portal/guest/')) return;
+    if (isRunningGuestSessionRoute(url)) return;
     const enabled = await isGuestChargingEnabled();
     if (!enabled) {
       await reply

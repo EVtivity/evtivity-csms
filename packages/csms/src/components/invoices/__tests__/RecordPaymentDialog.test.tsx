@@ -1,18 +1,23 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
-const h = vi.hoisted(() => ({ post: vi.fn(), toast: vi.fn() }));
+const h = vi.hoisted(() => ({
+  get: vi.fn(() => Promise.resolve<Record<string, string>>({})),
+  post: vi.fn(),
+  toast: vi.fn(),
+}));
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
 }));
+vi.mock('@/lib/timezone', () => ({ useUserTimezone: () => 'America/New_York' }));
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
-  api: { post: h.post },
+  api: { get: h.get, post: h.post },
 }));
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: h.toast }) }));
 
@@ -58,6 +63,9 @@ function postedBodies(): Body[] {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  // The time zone one test sets is another day than New York for three hours each night.
+  h.get.mockReset();
+  vi.useRealTimers();
 });
 
 describe('RecordPaymentDialog', () => {
@@ -107,7 +115,7 @@ describe('RecordPaymentDialog', () => {
     expect(options).toEqual(['bank_transfer', 'cash', 'direct_debit', 'card_external', 'other']);
   });
 
-  it('allocates only what the invoice owes and keeps the rest as credit', async () => {
+  it('asks once before it records more than the outstanding amount', async () => {
     h.post.mockResolvedValue({ id: 'rpy_1' });
     renderDialog({ ...INVOICE, fleetId: 'flt_1', driverId: null });
     fireEvent.change(screen.getByLabelText(/invoices\.paymentAmount/), {
@@ -115,6 +123,13 @@ describe('RecordPaymentDialog', () => {
     });
     expect(screen.getByText('invoices.paymentAmountOverHelp')).toBeDefined();
     submit();
+    expect(screen.getByText('invoices.paymentOverTitle')).toBeDefined();
+    expect(h.post).not.toHaveBeenCalled();
+    // Cancel goes back to the form with the amount still there.
+    fireEvent.click(screen.getByRole('button', { name: /common\.cancel/ }));
+    expect(screen.getByLabelText<HTMLInputElement>(/invoices\.paymentAmount/).value).toBe('20');
+    submit();
+    fireEvent.click(screen.getByRole('button', { name: /invoices\.paymentOverConfirm/ }));
     await waitFor(() => {
       expect(h.post).toHaveBeenCalledTimes(1);
     });
@@ -175,5 +190,104 @@ describe('RecordPaymentDialog', () => {
     });
     const [first, second] = postedBodies();
     expect(second?.requestId).not.toBe(first?.requestId);
+  });
+
+  // Noon of the user can be another day in the company's zone.
+  it('sends the day of the company time zone, not of the user', async () => {
+    h.get.mockResolvedValue({ timezone: 'America/Los_Angeles' });
+    h.post.mockResolvedValue({ id: 'rpy_1' });
+    renderDialog();
+    await waitFor(() => {
+      expect(h.get).toHaveBeenCalledWith('/v1/portal/branding');
+    });
+    fireEvent.change(screen.getByLabelText('invoices.paymentDate'), {
+      target: { value: '2026-01-10' },
+    });
+    submit();
+    await waitFor(() => {
+      expect(h.post).toHaveBeenCalledTimes(1);
+    });
+    // Noon in Los Angeles; the user is in New York.
+    expect(postedBodies()[0]?.['receivedAt']).toBe('2026-01-10T20:00:00.000Z');
+  });
+
+  it('starts on the day of the company time zone, also when that loads after the form', async () => {
+    // 00:30 on December 25 in New York, still December 24 in Los Angeles.
+    vi.useFakeTimers({ now: new Date('2026-12-25T05:30:00Z'), toFake: ['Date'] });
+    h.get.mockResolvedValue({ timezone: 'America/Los_Angeles' });
+    h.post.mockResolvedValue({ id: 'rpy_1' });
+    renderDialog();
+    const day = screen.getByLabelText<HTMLInputElement>('invoices.paymentDate');
+    await waitFor(() => {
+      expect(day.value).toBe('2026-12-24');
+    });
+    submit();
+    await waitFor(() => {
+      expect(h.post).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  // The server refuses a repeated request id with another content, also with
+  // another millisecond of today.
+  it('repeats the same request a second after a lost reply, so one payment is stored', async () => {
+    const stored = new Map<string, string>();
+    h.post.mockImplementation((_path: string, body: Body) => {
+      const known = stored.get(body.requestId);
+      if (known == null) {
+        stored.set(body.requestId, JSON.stringify(body));
+        return Promise.reject(new TypeError('Failed to fetch'));
+      }
+      return known === JSON.stringify(body)
+        ? Promise.resolve({ id: 'rpy_1' })
+        : Promise.reject(new ApiError(409, { code: 'PAYMENT_REQUEST_ID_REUSED' }));
+    });
+    const { onOpenChange } = renderDialog();
+    submit();
+    await waitFor(() => {
+      expect(h.toast).toHaveBeenCalledTimes(1);
+      // The button takes the second click once the failed request is over.
+      const buttons = screen.getAllByRole<HTMLButtonElement>('button', {
+        name: 'invoices.recordPayment',
+      });
+      expect(buttons[buttons.length - 1]?.disabled).toBe(false);
+    });
+    vi.useFakeTimers({ now: Date.now() + 1000, toFake: ['Date'] });
+    submit();
+    vi.useRealTimers();
+    await waitFor(() => {
+      expect(onOpenChange).toHaveBeenCalledWith(false);
+    });
+    expect(stored.size).toBe(1);
+  });
+
+  it('asks before the same payment is recorded again', async () => {
+    h.post
+      .mockRejectedValueOnce(new ApiError(409, { error: 'x', code: 'PAYMENT_SIMILAR_RECORDED' }))
+      .mockResolvedValue({ id: 'rpy_2' });
+    const { onOpenChange } = renderDialog();
+    submit();
+    const again = await screen.findByRole('button', { name: 'invoices.paymentAgain' });
+    expect(postedBodies()).toMatchObject([{ refuseSimilar: true }]);
+    expect(h.toast).not.toHaveBeenCalled();
+    fireEvent.click(again);
+    await waitFor(() => {
+      expect(onOpenChange).toHaveBeenCalledWith(false);
+    });
+    expect(postedBodies()[1]).not.toHaveProperty('refuseSimilar');
+    expect(postedBodies()[1]?.requestId).toBe(postedBodies()[0]?.requestId);
+  });
+
+  it('records nothing when the user does not confirm', async () => {
+    h.post.mockRejectedValueOnce(
+      new ApiError(409, { error: 'x', code: 'PAYMENT_SIMILAR_RECORDED' }),
+    );
+    renderDialog();
+    submit();
+    await screen.findByRole('button', { name: 'invoices.paymentAgain' });
+    fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'invoices.paymentAgain' })).toBeNull();
+    });
+    expect(h.post).toHaveBeenCalledTimes(1);
   });
 });

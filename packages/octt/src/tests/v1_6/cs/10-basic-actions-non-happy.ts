@@ -1,6 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { drainMessages, waitForConnectorStatus } from '../../../cs-test-helpers.js';
 import type { CsTestCase, StepResult } from '../../../cs-types.js';
 
 export const TC_023_4_CS: CsTestCase = {
@@ -30,12 +31,14 @@ export const TC_023_4_CS: CsTestCase = {
     // consumed
     await ctx.server.waitForMessageOrNull('Authorize', 5000);
 
+    // The RFID card alone may already have changed the status and back.
+    await drainMessages(ctx.server, 'StatusNotification');
+
     // Plug in cable
     await ctx.station.plugIn(1);
 
     // Step 3: StatusNotification Preparing (no transaction should start)
-    const sn = await ctx.server.waitForMessage('StatusNotification', 10_000);
-    const snStatus = sn['status'] as string | undefined;
+    const snStatus = await waitForConnectorStatus(ctx.server, 'Preparing');
     steps.push({
       step: 3,
       description: 'StatusNotification Preparing (no transaction)',

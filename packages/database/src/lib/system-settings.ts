@@ -1,8 +1,10 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { currentTimezone } from '@evtivity/lib/timezone-names';
 import { eq, inArray } from 'drizzle-orm';
 import {
+  settingText,
   COMPANY_BANK_ACCOUNT_HOLDER_KEY,
   COMPANY_BANK_NAME_KEY,
   COMPANY_BIC_KEY,
@@ -73,7 +75,7 @@ let cachedDriverDefaultsAt = 0;
 /**
  * Cached reader for the `system.timezone` setting. Used by dashboard
  * endpoints that aggregate sessions by day in the operator's local
- * time. Falls back to America/New_York when unset or on error.
+ * time. Falls back to America/New_York when unset, unknown or on error.
  */
 export async function getSystemTimezone(): Promise<string> {
   const now = Date.now();
@@ -87,7 +89,8 @@ export async function getSystemTimezone(): Promise<string> {
       .from(settings)
       .where(eq(settings.key, 'system.timezone'));
 
-    cachedTimezone = typeof row?.value === 'string' ? row.value : DEFAULT_TIMEZONE;
+    cachedTimezone =
+      (typeof row?.value === 'string' ? currentTimezone(row.value) : null) ?? DEFAULT_TIMEZONE;
     cachedAt = now;
     return cachedTimezone;
   } catch (err) {
@@ -263,7 +266,7 @@ export async function getCompanyName(): Promise<string> {
       .from(settings)
       .where(eq(settings.key, 'company.name'));
 
-    const name = typeof row?.value === 'string' ? row.value.trim() : '';
+    const name = settingText(row?.value)?.trim() ?? '';
     cachedCompanyName = name !== '' ? name : DEFAULT_COMPANY_NAME;
     cachedCompanyNameAt = now;
     return cachedCompanyName;
@@ -292,7 +295,7 @@ export async function getCompanySupportPhone(): Promise<string> {
       .from(settings)
       .where(eq(settings.key, 'company.supportPhone'));
 
-    cachedSupportPhone = typeof row?.value === 'string' ? row.value.trim() : '';
+    cachedSupportPhone = settingText(row?.value)?.trim() ?? '';
     cachedSupportPhoneAt = now;
     return cachedSupportPhone;
   } catch (err) {

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance, FastifyReply } from 'fastify';
@@ -9,7 +9,7 @@ import { zodSchema } from '../lib/zod-schema.js';
 import { sendRouteNotFound } from '../lib/framework-error.js';
 
 /**
- * Portal paths that open the operator's mobile app (owner decision 2026-12-18):
+ * Portal paths that open the operator's mobile app:
  * the dynamic QR code (`/qr/...`, OCPP 2.1 C25) and the static charger link
  * (`/charge/...`). Every other portal path stays in the browser.
  */

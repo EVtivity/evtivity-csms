@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { AppError } from '@evtivity/lib';
@@ -86,6 +86,11 @@ export interface FinalizeInput {
   acceptTypes?: readonly AttachmentMime[];
   /** How an image is re-encoded; the default keeps its aspect within the attachment edge limit. */
   image?: ImageShape;
+  /**
+   * Leaves an accepted upload in quarantine, for a request that can run twice at once; the
+   * caller removes it once the record exists.
+   */
+  keepUpload?: boolean;
 }
 
 /**
@@ -146,7 +151,7 @@ export async function finalizeUpload(
 
   const key = typeof cleanKey === 'string' ? cleanKey : cleanKey(result.contentType);
   await storage.putObject(storage.bucket, key, result.bytes, result.contentType);
-  await removeQuarantine();
+  if (input.keepUpload !== true) await removeQuarantine();
   return result;
 }
 

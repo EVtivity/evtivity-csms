@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Property test of invoice line discounts (invariants I1 to I6): random
@@ -111,7 +111,7 @@ function checkCase(lines: DiscountableLine[], rule: InvoiceDiscountRule | null):
     if (got.discountCents === 0) expect(got.taxCents).toBe(input.taxCents);
     // I5.
     expect(got.listNetCents + got.listTaxCents).toBe(input.netCents + input.taxCents);
-    // A discount never raises the gross, so never the tax (owner decision D-2).
+    // A discount never raises the gross, so never the tax.
     expect(got.taxCents).toBeLessThanOrEqual(got.listTaxCents);
     expect(got.netCents + got.taxCents).toBeLessThanOrEqual(got.listNetCents + got.listTaxCents);
     expect(got.rule).toEqual(rule);

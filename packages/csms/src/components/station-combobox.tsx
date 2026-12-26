@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
@@ -10,11 +10,14 @@ interface Station {
   id: string;
   stationId: string;
   isOnline: boolean;
+  siteTimezone?: string | null;
 }
 
 export interface StationSelection {
   id: string;
   stationId: string;
+  /** The time zone of its site; missing when the lookup does not return it. */
+  siteTimezone?: string | null;
 }
 
 interface StationComboboxProps {
@@ -54,7 +57,15 @@ export function StationCombobox({
       value={value?.id ?? ''}
       valueLabel={value?.stationId ?? null}
       onChange={(_stationId, station) => {
-        onSelect(station == null ? null : { id: station.id, stationId: station.stationId });
+        onSelect(
+          station == null
+            ? null
+            : {
+                id: station.id,
+                stationId: station.stationId,
+                siteTimezone: station.siteTimezone ?? null,
+              },
+        );
       }}
       placeholder={t('stations.searchPlaceholder')}
       excludeIds={excludeIds}

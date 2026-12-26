@@ -1,44 +1,107 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance } from 'fastify';
-import { eq, and, sql } from 'drizzle-orm';
+import { eq, and } from 'drizzle-orm';
 import { db, ocpiExternalLocations } from '@evtivity/database';
+import { createLogger } from '@evtivity/lib';
 import { ocpiSuccess, ocpiError, OcpiStatusCode } from '../../lib/ocpi-response.js';
 import { ocpiAuthenticate } from '../../middleware/ocpi-auth.js';
 import { ocpiParamLimits } from '../../middleware/ocpi-params.js';
 import { namespaceMismatch } from '../../lib/namespace-check.js';
+import { bodyIdentityMismatch, patchChangesIdentity } from '../../lib/ocpi-fields.js';
+import { isOlderThanStored } from '../../lib/received-order.js';
 import {
-  bodyIdentityMismatch,
-  fitsOcpiString,
-  isOcpiGeoLocation,
-  patchChangesIdentity,
-} from '../../lib/ocpi-fields.js';
-import type { OcpiVersion, OcpiLocation, OcpiEVSE } from '../../types/ocpi.js';
+  isEvseShape,
+  locationProblem,
+  receivedLocation,
+  receivedLocationColumns,
+} from '../../lib/received-location.js';
+import type { OcpiConnector, OcpiEVSE, OcpiLocation, OcpiVersion } from '../../types/ocpi.js';
 
 function invalid(message: string) {
   return ocpiError(OcpiStatusCode.CLIENT_INVALID_PARAMS, message);
 }
 
-// An EVSE object with the fields the receiver reads: uid and connectors.
-function isEvseShape(value: unknown): boolean {
-  if (value == null || typeof value !== 'object' || Array.isArray(value)) return false;
-  const evse = value as Record<string, unknown>;
-  return fitsOcpiString(evse['uid'], 36) && Array.isArray(evse['connectors']);
+const logger = createLogger('ocpi-received');
+
+interface LocationKey {
+  partnerId: string;
+  countryCode: string;
+  partyId: string;
+  locationId: string;
 }
 
-// A Location's checked fields (PUT, or the merged result of a PATCH):
-// GeoLocation per OCPI 8.4.16 (the portal geo search casts the stored
-// values), name at most 255 characters, evses an array of EVSE objects.
-function locationProblem(location: Record<string, unknown>): string | null {
-  if (!isOcpiGeoLocation(location['coordinates'])) return 'Invalid location coordinates';
-  const name = location['name'];
-  if (name != null && !fitsOcpiString(name, 255)) return 'Invalid location name';
-  const evses = location['evses'];
-  if (evses != null && (!Array.isArray(evses) || !evses.every(isEvseShape))) {
-    return 'Invalid location evses';
+/** An answer other than 1000, sent instead of a change. */
+interface Refusal {
+  status: 400 | 404;
+  body: ReturnType<typeof ocpiError>;
+}
+const refuse = (status: Refusal['status'], body: Refusal['body']): { refusal: Refusal } => ({
+  refusal: { status, body },
+});
+const unknown = (what: string) =>
+  refuse(404, ocpiError(OcpiStatusCode.CLIENT_UNKNOWN_LOCATION, `${what} not found`));
+
+/** The changed location, a refusal, or null: the change is older than what is stored. */
+type LocationChange = { location: OcpiLocation } | { refusal: Refusal } | null;
+
+/**
+ * Changes a received location under its row lock. A location is one row, and a
+ * partner reports its EVSEs in parallel: without the lock each request wrote
+ * the whole row it had read, and all but one of the changes were lost.
+ */
+async function changeLocation(
+  key: LocationKey,
+  change: (stored: OcpiLocation | null) => LocationChange,
+): Promise<Refusal | null> {
+  // Two attempts: an insert that loses the race against another first PUT
+  // finds the row on the second pass.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const result = await db.transaction(async (tx): Promise<Refusal | null | 'retry'> => {
+      const [existing] = await tx
+        .select({
+          id: ocpiExternalLocations.id,
+          locationData: ocpiExternalLocations.locationData,
+        })
+        .from(ocpiExternalLocations)
+        .where(
+          and(
+            eq(ocpiExternalLocations.partnerId, key.partnerId),
+            eq(ocpiExternalLocations.countryCode, key.countryCode),
+            eq(ocpiExternalLocations.partyId, key.partyId),
+            eq(ocpiExternalLocations.locationId, key.locationId),
+          ),
+        )
+        .limit(1)
+        .for('update');
+      const changed = change((existing?.locationData as OcpiLocation | undefined) ?? null);
+      if (changed == null) {
+        logger.info(
+          { partnerId: key.partnerId, locationId: key.locationId },
+          'Ignored a received change older than the stored location',
+        );
+        return null;
+      }
+      if ('refusal' in changed) return changed.refusal;
+      const columns = receivedLocationColumns(changed.location);
+      if (existing != null) {
+        await tx
+          .update(ocpiExternalLocations)
+          .set({ ...columns, updatedAt: new Date() })
+          .where(eq(ocpiExternalLocations.id, existing.id));
+        return null;
+      }
+      const inserted = await tx
+        .insert(ocpiExternalLocations)
+        .values({ ...key, ...columns })
+        .onConflictDoNothing()
+        .returning({ id: ocpiExternalLocations.id });
+      return inserted.length > 0 ? null : 'retry';
+    });
+    if (result !== 'retry') return result;
   }
-  return null;
+  throw new Error('Received location upsert did not settle');
 }
 
 function registerEmspLocationRoutes(app: FastifyInstance, version: OcpiVersion): void {
@@ -242,40 +305,22 @@ function registerEmspLocationRoutes(app: FastifyInstance, version: OcpiVersion):
       }
       const body = rawBody as OcpiLocation;
 
-      const evseCount = String(Array.isArray(body.evses) ? body.evses.length : 0);
-
-      // Upsert on the unique (partner, country, party, location id), so two
-      // concurrent first PUTs store one row.
-      await db
-        .insert(ocpiExternalLocations)
-        .values({
+      const refusal = await changeLocation(
+        {
           partnerId: partner.partnerId,
           countryCode: country_code,
           partyId: party_id,
           locationId: location_id,
-          name: body.name ?? null,
-          latitude: body.coordinates.latitude,
-          longitude: body.coordinates.longitude,
-          evseCount,
-          locationData: body,
-        })
-        .onConflictDoUpdate({
-          target: [
-            ocpiExternalLocations.partnerId,
-            ocpiExternalLocations.countryCode,
-            ocpiExternalLocations.partyId,
-            ocpiExternalLocations.locationId,
-          ],
-          set: {
-            name: sql`excluded.name`,
-            latitude: sql`excluded.latitude`,
-            longitude: sql`excluded.longitude`,
-            evseCount: sql`excluded.evse_count`,
-            locationData: sql`excluded.location_data`,
-            updatedAt: sql`now()`,
-          },
-        });
-
+        },
+        (stored) => {
+          const location = receivedLocation(stored, body);
+          return location != null ? { location } : null;
+        },
+      );
+      if (refusal != null) {
+        await reply.status(refusal.status).send(refusal.body);
+        return;
+      }
       return ocpiSuccess(null);
     },
   );
@@ -310,51 +355,34 @@ function registerEmspLocationRoutes(app: FastifyInstance, version: OcpiVersion):
         await reply.status(400).send(invalid('Invalid EVSE object'));
         return;
       }
-      if ((rawEvse as Record<string, unknown>)['uid'] !== evse_uid) {
+      if (rawEvse.uid !== evse_uid) {
         await reply.status(400).send(invalid('EVSE uid does not match the URL'));
         return;
       }
-      const evseBody = rawEvse as OcpiEVSE;
+      const evseBody: OcpiEVSE = rawEvse;
 
-      const [existing] = await db
-        .select()
-        .from(ocpiExternalLocations)
-        .where(
-          and(
-            eq(ocpiExternalLocations.partnerId, partner.partnerId),
-            eq(ocpiExternalLocations.countryCode, country_code),
-            eq(ocpiExternalLocations.partyId, party_id),
-            eq(ocpiExternalLocations.locationId, location_id),
-          ),
-        )
-        .limit(1);
-
-      if (existing == null) {
-        await reply
-          .status(404)
-          .send(ocpiError(OcpiStatusCode.CLIENT_UNKNOWN_LOCATION, 'Location not found'));
+      const refusal = await changeLocation(
+        {
+          partnerId: partner.partnerId,
+          countryCode: country_code,
+          partyId: party_id,
+          locationId: location_id,
+        },
+        (stored) => {
+          if (stored == null) return unknown('Location');
+          const evses = [...(stored.evses ?? [])];
+          const index = evses.findIndex((e) => e.uid === evse_uid);
+          const current = evses[index];
+          if (current == null) evses.push(evseBody);
+          else if (isOlderThanStored(current, evseBody)) return null;
+          else evses[index] = evseBody;
+          return { location: { ...stored, evses } };
+        },
+      );
+      if (refusal != null) {
+        await reply.status(refusal.status).send(refusal.body);
         return;
       }
-
-      const locationData = existing.locationData as OcpiLocation;
-      const evses = locationData.evses ?? [];
-      const evseIndex = evses.findIndex((e) => e.uid === evse_uid);
-      if (evseIndex >= 0) {
-        evses[evseIndex] = evseBody;
-      } else {
-        evses.push(evseBody);
-      }
-      locationData.evses = evses;
-
-      await db
-        .update(ocpiExternalLocations)
-        .set({
-          evseCount: String(evses.length),
-          locationData,
-          updatedAt: new Date(),
-        })
-        .where(eq(ocpiExternalLocations.id, existing.id));
-
       return ocpiSuccess(null);
     },
   );
@@ -399,50 +427,30 @@ function registerEmspLocationRoutes(app: FastifyInstance, version: OcpiVersion):
         return;
       }
 
-      const [existing] = await db
-        .select()
-        .from(ocpiExternalLocations)
-        .where(
-          and(
-            eq(ocpiExternalLocations.partnerId, partner.partnerId),
-            eq(ocpiExternalLocations.countryCode, country_code),
-            eq(ocpiExternalLocations.partyId, party_id),
-            eq(ocpiExternalLocations.locationId, location_id),
-          ),
-        )
-        .limit(1);
-
-      if (existing == null) {
-        await reply
-          .status(404)
-          .send(ocpiError(OcpiStatusCode.CLIENT_UNKNOWN_LOCATION, 'Location not found'));
+      const refusal = await changeLocation(
+        {
+          partnerId: partner.partnerId,
+          countryCode: country_code,
+          partyId: party_id,
+          locationId: location_id,
+        },
+        (stored) => {
+          if (stored == null) return unknown('Location');
+          const evse = stored.evses?.find((e) => e.uid === evse_uid);
+          if (evse == null) return unknown('EVSE');
+          const index = evse.connectors.findIndex((c) => c.id === connector_id);
+          const current = evse.connectors[index];
+          const connector = connectorBody as OcpiConnector;
+          if (current == null) evse.connectors.push(connector);
+          else if (isOlderThanStored(current, connector)) return null;
+          else evse.connectors[index] = connector;
+          return { location: stored };
+        },
+      );
+      if (refusal != null) {
+        await reply.status(refusal.status).send(refusal.body);
         return;
       }
-
-      const locationData = existing.locationData as OcpiLocation;
-      const evse = locationData.evses?.find((e) => e.uid === evse_uid);
-      if (evse == null) {
-        await reply
-          .status(404)
-          .send(ocpiError(OcpiStatusCode.CLIENT_UNKNOWN_LOCATION, 'EVSE not found'));
-        return;
-      }
-
-      const connIndex = evse.connectors.findIndex((c) => c.id === connector_id);
-      if (connIndex >= 0) {
-        evse.connectors[connIndex] = connectorBody as (typeof evse.connectors)[number];
-      } else {
-        evse.connectors.push(connectorBody as (typeof evse.connectors)[number]);
-      }
-
-      await db
-        .update(ocpiExternalLocations)
-        .set({
-          locationData,
-          updatedAt: new Date(),
-        })
-        .where(eq(ocpiExternalLocations.id, existing.id));
-
       return ocpiSuccess(null);
     },
   );
@@ -483,73 +491,33 @@ function registerEmspLocationRoutes(app: FastifyInstance, version: OcpiVersion):
         return;
       }
 
-      const [existing] = await db
-        .select()
-        .from(ocpiExternalLocations)
-        .where(
-          and(
-            eq(ocpiExternalLocations.partnerId, partner.partnerId),
-            eq(ocpiExternalLocations.countryCode, country_code),
-            eq(ocpiExternalLocations.partyId, party_id),
-            eq(ocpiExternalLocations.locationId, location_id),
-          ),
-        )
-        .limit(1);
-
-      if (existing == null) {
-        await reply
-          .status(404)
-          .send(ocpiError(OcpiStatusCode.CLIENT_UNKNOWN_LOCATION, 'Location not found'));
-        return;
-      }
-
       const patch = rawPatch as Record<string, unknown>;
-      const currentData = existing.locationData as Record<string, unknown>;
-      const identity = patchChangesIdentity(patch, { id: location_id, country_code, party_id }, [
-        'id',
-        'country_code',
-        'party_id',
-      ]);
-      if (identity != null) {
-        await reply.status(400).send(invalid(`Cannot change ${identity}`));
+      const refusal = await changeLocation(
+        {
+          partnerId: partner.partnerId,
+          countryCode: country_code,
+          partyId: party_id,
+          locationId: location_id,
+        },
+        (stored) => {
+          if (stored == null) return unknown('Location');
+          const identity = patchChangesIdentity(
+            patch,
+            { id: location_id, country_code, party_id },
+            ['id', 'country_code', 'party_id'],
+          );
+          if (identity != null) return refuse(400, invalid(`Cannot change ${identity}`));
+          if (isOlderThanStored(stored, patch)) return null;
+          const merged = { ...stored, ...patch };
+          const problem = locationProblem(merged);
+          if (problem != null) return refuse(400, invalid(problem));
+          return { location: merged };
+        },
+      );
+      if (refusal != null) {
+        await reply.status(refusal.status).send(refusal.body);
         return;
       }
-      const merged = { ...currentData, ...patch };
-      const problem = locationProblem(merged);
-      if (problem != null) {
-        await reply.status(400).send(invalid(problem));
-        return;
-      }
-      const mergedData = merged as unknown as OcpiLocation;
-
-      const updateFields: {
-        locationData: OcpiLocation;
-        updatedAt: Date;
-        name?: string | null;
-        latitude?: string | null;
-        longitude?: string | null;
-        evseCount?: string;
-      } = {
-        locationData: mergedData,
-        updatedAt: new Date(),
-      };
-
-      if (typeof patch['name'] === 'string') {
-        updateFields.name = patch['name'];
-      }
-      if (patch['coordinates'] != null) {
-        updateFields.latitude = mergedData.coordinates.latitude;
-        updateFields.longitude = mergedData.coordinates.longitude;
-      }
-      if (Array.isArray(patch['evses'])) {
-        updateFields.evseCount = String(patch['evses'].length);
-      }
-
-      await db
-        .update(ocpiExternalLocations)
-        .set(updateFields)
-        .where(eq(ocpiExternalLocations.id, existing.id));
-
       return ocpiSuccess(null);
     },
   );
@@ -589,58 +557,34 @@ function registerEmspLocationRoutes(app: FastifyInstance, version: OcpiVersion):
         return;
       }
 
-      const [existing] = await db
-        .select()
-        .from(ocpiExternalLocations)
-        .where(
-          and(
-            eq(ocpiExternalLocations.partnerId, partner.partnerId),
-            eq(ocpiExternalLocations.countryCode, country_code),
-            eq(ocpiExternalLocations.partyId, party_id),
-            eq(ocpiExternalLocations.locationId, location_id),
-          ),
-        )
-        .limit(1);
-
-      if (existing == null) {
-        await reply
-          .status(404)
-          .send(ocpiError(OcpiStatusCode.CLIENT_UNKNOWN_LOCATION, 'Location not found'));
-        return;
-      }
-
-      const locationData = existing.locationData as OcpiLocation;
-      const evses = locationData.evses ?? [];
-      const evseIndex = evses.findIndex((e) => e.uid === evse_uid);
-      if (evseIndex < 0) {
-        await reply
-          .status(404)
-          .send(ocpiError(OcpiStatusCode.CLIENT_UNKNOWN_LOCATION, 'EVSE not found'));
-        return;
-      }
-
       const patch = rawPatch as Record<string, unknown>;
-      const currentEvse = evses[evseIndex] as unknown as Record<string, unknown>;
-      if (patchChangesIdentity(patch, { uid: evse_uid }, ['uid']) != null) {
-        await reply.status(400).send(invalid('Cannot change uid'));
+      const refusal = await changeLocation(
+        {
+          partnerId: partner.partnerId,
+          countryCode: country_code,
+          partyId: party_id,
+          locationId: location_id,
+        },
+        (stored) => {
+          if (stored == null) return unknown('Location');
+          const evses = [...(stored.evses ?? [])];
+          const index = evses.findIndex((e) => e.uid === evse_uid);
+          const current = evses[index];
+          if (current == null) return unknown('EVSE');
+          if (patchChangesIdentity(patch, { uid: evse_uid }, ['uid']) != null) {
+            return refuse(400, invalid('Cannot change uid'));
+          }
+          if (isOlderThanStored(current, patch)) return null;
+          const merged = { ...current, ...patch };
+          if (!isEvseShape(merged)) return refuse(400, invalid('Invalid EVSE object'));
+          evses[index] = merged;
+          return { location: { ...stored, evses } };
+        },
+      );
+      if (refusal != null) {
+        await reply.status(refusal.status).send(refusal.body);
         return;
       }
-      const mergedEvse = { ...currentEvse, ...patch };
-      if (!isEvseShape(mergedEvse)) {
-        await reply.status(400).send(invalid('Invalid EVSE object'));
-        return;
-      }
-      evses[evseIndex] = mergedEvse as unknown as OcpiEVSE;
-      locationData.evses = evses;
-
-      await db
-        .update(ocpiExternalLocations)
-        .set({
-          locationData,
-          updatedAt: new Date(),
-        })
-        .where(eq(ocpiExternalLocations.id, existing.id));
-
       return ocpiSuccess(null);
     },
   );
@@ -683,62 +627,33 @@ function registerEmspLocationRoutes(app: FastifyInstance, version: OcpiVersion):
         return;
       }
 
-      const [existing] = await db
-        .select()
-        .from(ocpiExternalLocations)
-        .where(
-          and(
-            eq(ocpiExternalLocations.partnerId, partner.partnerId),
-            eq(ocpiExternalLocations.countryCode, country_code),
-            eq(ocpiExternalLocations.partyId, party_id),
-            eq(ocpiExternalLocations.locationId, location_id),
-          ),
-        )
-        .limit(1);
-
-      if (existing == null) {
-        await reply
-          .status(404)
-          .send(ocpiError(OcpiStatusCode.CLIENT_UNKNOWN_LOCATION, 'Location not found'));
-        return;
-      }
-
-      const locationData = existing.locationData as OcpiLocation;
-      const evse = locationData.evses?.find((e) => e.uid === evse_uid);
-      if (evse == null) {
-        await reply
-          .status(404)
-          .send(ocpiError(OcpiStatusCode.CLIENT_UNKNOWN_LOCATION, 'EVSE not found'));
-        return;
-      }
-
-      const connIndex = evse.connectors.findIndex((c) => c.id === connector_id);
-      if (connIndex < 0) {
-        await reply
-          .status(404)
-          .send(ocpiError(OcpiStatusCode.CLIENT_UNKNOWN_LOCATION, 'Connector not found'));
-        return;
-      }
-
       const patch = rawPatch as Record<string, unknown>;
-      if (patchChangesIdentity(patch, { id: connector_id }, ['id']) != null) {
-        await reply.status(400).send(invalid('Cannot change id'));
+      const refusal = await changeLocation(
+        {
+          partnerId: partner.partnerId,
+          countryCode: country_code,
+          partyId: party_id,
+          locationId: location_id,
+        },
+        (stored) => {
+          if (stored == null) return unknown('Location');
+          const evse = stored.evses?.find((e) => e.uid === evse_uid);
+          if (evse == null) return unknown('EVSE');
+          const index = evse.connectors.findIndex((c) => c.id === connector_id);
+          const current = evse.connectors[index];
+          if (current == null) return unknown('Connector');
+          if (patchChangesIdentity(patch, { id: connector_id }, ['id']) != null) {
+            return refuse(400, invalid('Cannot change id'));
+          }
+          if (isOlderThanStored(current, patch)) return null;
+          evse.connectors[index] = { ...current, ...patch };
+          return { location: stored };
+        },
+      );
+      if (refusal != null) {
+        await reply.status(refusal.status).send(refusal.body);
         return;
       }
-      const currentConn = evse.connectors[connIndex] as unknown as Record<string, unknown>;
-      evse.connectors[connIndex] = {
-        ...currentConn,
-        ...patch,
-      } as unknown as (typeof evse.connectors)[number];
-
-      await db
-        .update(ocpiExternalLocations)
-        .set({
-          locationData,
-          updatedAt: new Date(),
-        })
-        .where(eq(ocpiExternalLocations.id, existing.id));
-
       return ocpiSuccess(null);
     },
   );

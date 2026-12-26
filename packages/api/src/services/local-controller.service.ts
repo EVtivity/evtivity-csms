@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { hash } from 'argon2';
@@ -9,7 +9,9 @@ import {
   STATION_PASSWORD_HASH_OPTIONS,
   ValidationError,
   createLogger,
+  generateStationPassword,
   publishOcppCommand,
+  publishStationAuthInvalidation,
   publishStationDisconnect,
   validateStationPassword,
   type Ocpp201NetworkInterface,
@@ -28,6 +30,12 @@ import {
   localControllerFunctionsValue,
   parseLocalControllerFunctions,
 } from '@evtivity/lib/local-controller-functions';
+import {
+  LC_CSMS_ROOT_CA_SETTING_KEY,
+  LOCAL_CONTROLLER_SETUP_CODE_TTL_MS,
+  localControllerSetupCodeHash,
+  newLocalControllerSetupCode,
+} from '@evtivity/lib/local-controller-setup-code';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
 import { normalizeStationCertificateOrganization } from '@evtivity/lib/local-controller-cso-name';
 import {
@@ -50,6 +58,7 @@ import { forgetStoredLimits } from '@evtivity/services/local-controller-zone';
 import {
   joinSkipsMemberList,
   mayDelegateToController,
+  mayUpdateForExtension,
   mayMoveMember,
   refreshLocalControllerReport,
   sendConfiguredFunctions,
@@ -70,7 +79,10 @@ import {
 } from '@evtivity/ocpp';
 import {
   buildControllerUpdateFirmware,
+  buildNativeReleaseLocation,
   isControllerImageReference,
+  isControllerReleasePlatform,
+  isControllerReleaseVersion,
 } from '@evtivity/lib/local-controller-update';
 import { config as apiConfig } from '../lib/config.js';
 import {
@@ -90,6 +102,7 @@ import {
   LOCAL_CONTROLLER_STRATEGIES,
   strategyUnsupported,
 } from '../lib/local-controller-strategy.js';
+import type { AuditChange } from '@evtivity/database';
 
 const logger = createLogger('local-controller-service');
 
@@ -123,21 +136,22 @@ function delegationInvalid(message: string): AppError {
   return new AppError(message, 409, 'LOCAL_CONTROLLER_DELEGATION_INVALID');
 }
 
-async function audit(
+async function audit<B, A>(
   stationDbId: string,
   action: 'created' | 'updated' | 'deleted',
   ctx: LocalControllerContext,
-  change: { before?: unknown; after?: unknown; notes?: string },
+  change: AuditChange<B, A> & { notes?: string },
 ): Promise<void> {
-  await writeAudit(
+  await writeAudit<unknown, unknown>(
     { table: stationAuditLog, idColumn: 'station_id' },
     {
       entityId: stationDbId,
       entityIdSnapshot: stationDbId,
       action,
       ...ctx.actor,
-      before: change.before ?? null,
-      after: change.after ?? null,
+      before: change.before,
+      after: change.after,
+      facts: change.facts,
       notes: change.notes ?? null,
     },
     db,
@@ -307,7 +321,8 @@ export async function updateLocalController(
     .where(eq(localControllers.stationId, id));
   await audit(id, 'updated', ctx, {
     before: { dnsName: controller.dnsName },
-    after: { dnsName, autoSignHeld: true },
+    after: { dnsName },
+    facts: { autoSignHeld: true },
   });
 }
 
@@ -315,8 +330,7 @@ export async function updateLocalController(
  * The stored Local Controller CA, or null. `readLcOperatorCa` refuses a bundle
  * that fails the structural upload checks; the API adds the suffix rule of the
  * upload route (no public suffix, no served host), so a CA seeded from
- * seed.config.json signs and installs nothing the upload would refuse
- * (security review AUTH-I2, PL-I4).
+ * seed.config.json signs and installs nothing the upload would refuse.
  */
 async function readCheckedLcOperatorCa(): Promise<LcOperatorCa | null> {
   const ca = await readLcOperatorCa(apiConfig.SETTINGS_ENCRYPTION_KEY);
@@ -377,7 +391,7 @@ async function delegatedPanelOf(
 /**
  * The site row lock of a membership change: `setDelegatedPanel` takes the
  * same lock and checks the members, so a join or leave and a delegation
- * cannot pass each other's check (CSMS review M2). Then the controller row,
+ * cannot pass each other's check. Then the controller row,
  * so the member count holds.
  */
 async function lockSiteAndController(
@@ -523,7 +537,7 @@ async function readControllerReport(
 
 /**
  * The member list of a join: none for a controller this join read as
- * standard (it keeps its own admission list, owner decision D3), else sent.
+ * standard (it keeps its own admission list), else sent.
  */
 async function pushJoinMemberList(
   localControllerId: string,
@@ -555,11 +569,13 @@ async function sendMemberEndpoint(
     return { endpoint: 'manual', lcUrl };
   }
   if (!mayMoveMember(memberList, report)) {
-    throw new AppError(
-      'The local controller did not accept its member list; is it connected?',
-      409,
-      'STATION_OFFLINE',
-    );
+    throw controller.isOnline
+      ? new AppError(
+          'The local controller did not accept its member list',
+          409,
+          'LOCAL_CONTROLLER_LIST_REFUSED',
+        )
+      : new AppError('The local controller is offline', 409, 'LOCAL_CONTROLLER_OFFLINE');
   }
   if (lcUrl == null) {
     throw memberInvalid('The local controller has not reported its station URL (OcppLcUrl)');
@@ -597,7 +613,7 @@ export interface MemberLeaveResult {
   csmsUrl: string | null;
   memberList: MemberListDelivery;
   /**
-   * The station password after the leave (security review AUTH-L1): rotated
+   * The station password after the leave: rotated
    * on a connected profile 1 or 2 station, change_required when the station
    * could not take a new one (offline, or it refused), not_applicable on
    * profile 3.
@@ -670,7 +686,7 @@ export async function removeMember(
     );
   if (await underDelegation(client)) throw stillDelegated();
   // Events the controller stored for the station reach the CSMS only through
-  // the controller: the station stays until they are delivered (CSMS review L3).
+  // the controller: the station stays until they are delivered.
   const queuedCount = await queuedEventsOf(localControllerId, station.stationId);
   if (queuedCount > 0) {
     throw memberInvalid(
@@ -692,7 +708,7 @@ export async function removeMember(
       WHERE id = ${station.id} AND local_controller_id = ${localControllerId}
     `;
     // A firmware campaign the station still waits for no longer waits for the
-    // controller's copy: it downloads from the vendor (CSMS review I5).
+    // controller's copy: it downloads from the vendor.
     await tx`
       UPDATE firmware_campaign_stations SET publication_id = NULL, updated_at = now()
       WHERE station_id = ${station.id} AND status = 'pending' AND dispatched_at IS NULL
@@ -736,18 +752,21 @@ export async function setDelegatedPanel(
   if (panelId == null) {
     await setPanelLocalController(client, localControllerId, null);
   } else {
+    if (
+      !isCompatibleLocalControllerVersion(controller.firmwareVersion) &&
+      mayUpdateForExtension(await storedLocalControllerExtension(localControllerId))
+    ) {
+      throw new AppError(
+        'Update the local controller to a compatible version before delegating a panel',
+        409,
+        'LOCAL_CONTROLLER_VERSION_UNSUPPORTED',
+      );
+    }
     if (!mayDelegateToController(await storedLocalControllerExtension(localControllerId))) {
       throw new AppError(
         'Power sharing needs the EVtivity Local Controller in EVtivity mode',
         409,
         'LOCAL_CONTROLLER_EXTENSION_UNSUPPORTED',
-      );
-    }
-    if (!isCompatibleLocalControllerVersion(controller.firmwareVersion)) {
-      throw new AppError(
-        'Update the local controller to a compatible version before delegating a panel',
-        409,
-        'LOCAL_CONTROLLER_VERSION_UNSUPPORTED',
       );
     }
     await client.begin(async (tx) => {
@@ -840,7 +859,7 @@ async function afterDelegationChange(
     members.map((m) => m.id),
   );
   // The CSMS's stored ISO 15118 TxProfile of a running session is never sent
-  // again once the manager changes (security review OO-L2).
+  // again once the manager changes.
   if (members.length > 0) {
     await client`
       UPDATE ev_charging_needs SET csms_charging_profile = NULL
@@ -1169,14 +1188,241 @@ export async function retryHeldMessages(
   return { delivery, released };
 }
 
+/**
+ * What a setup code is bound to: the password hash stored when it was made.
+ * Every writer of the password and the security profile changes that hash, so
+ * the code ends in the same statement, whichever route or process writes it.
+ */
+const PASSWORD_REF = `encode(sha256(convert_to(COALESCE(cs.basic_auth_password_hash, ''), 'UTF8')), 'hex')`;
+const OPEN_SETUP_CODE = `lc.setup_code_expires_at > now() AND cs.security_profile = 2
+  AND lc.setup_code_password_ref = ${PASSWORD_REF}`;
+
+/** When the open setup code of a controller expires; null without one that still works. */
+export async function openSetupCodeExpiry(localControllerId: string): Promise<string | null> {
+  const [row] = await client<{ expires_at: Date }[]>`
+    SELECT lc.setup_code_expires_at AS expires_at
+    FROM local_controllers lc JOIN charging_stations cs ON cs.id = lc.station_id
+    WHERE lc.station_id = ${localControllerId} AND lc.setup_code_hash IS NOT NULL
+      AND ${client.unsafe(OPEN_SETUP_CODE)}
+  `;
+  return row == null ? null : new Date(row.expires_at).toISOString();
+}
+
+/** Why a controller cannot be set up with a code, or null. */
+export type SetupCodeProblem = 'securityProfile' | 'stationUrl' | 'rootCa';
+
+/** The public CA certificates a controller checks the CSMS against; empty when not set. */
+async function csmsRootCa(): Promise<string> {
+  const [row] = await db
+    .select({ value: settings.value })
+    .from(settings)
+    .where(eq(settings.key, LC_CSMS_ROOT_CA_SETTING_KEY));
+  return typeof row?.value === 'string' ? row.value.trim() : '';
+}
+
+/** What setup codes need: profile 2, the public OCPP address and the CSMS root CA. */
+export async function setupCodeProblem(securityProfile: number): Promise<SetupCodeProblem | null> {
+  if (securityProfile !== 2) return 'securityProfile';
+  if (csmsStationTlsUrl() == null) return 'stationUrl';
+  return (await csmsRootCa()) === '' ? 'rootCa' : null;
+}
+
+const SETUP_CODE_PROBLEMS: Record<SetupCodeProblem, string> = {
+  securityProfile: 'Setup codes need a controller with security profile 2',
+  stationUrl: 'Set OCPP_STATION_TLS_URL, the public OCPP address of the CSMS',
+  rootCa: 'Set the CSMS Root CA under Settings > Integrations & Features > Station',
+};
+
+function setupUnavailable(problem: SetupCodeProblem): AppError {
+  return new AppError(SETUP_CODE_PROBLEMS[problem], 409, 'LOCAL_CONTROLLER_SETUP_UNAVAILABLE');
+}
+
+/**
+ * Makes the one setup code of a controller; an earlier one stops working. Only
+ * its hash is stored, so the code is shown once.
+ */
+export async function createSetupCode(
+  localControllerId: string,
+  ctx: LocalControllerContext,
+): Promise<{ code: string; expiresAt: string }> {
+  const controller = await loadLocalController(localControllerId);
+  const problem = await setupCodeProblem(controller.securityProfile);
+  if (problem != null) throw setupUnavailable(problem);
+  const code = newLocalControllerSetupCode();
+  const expiresAt = new Date(Date.now() + LOCAL_CONTROLLER_SETUP_CODE_TTL_MS);
+  await client`
+    UPDATE local_controllers lc
+    SET setup_code_hash = ${localControllerSetupCodeHash(code)},
+        setup_code_expires_at = ${expiresAt.toISOString()},
+        setup_code_password_ref = ${client.unsafe(PASSWORD_REF)}, updated_at = now()
+    FROM charging_stations cs
+    WHERE cs.id = lc.station_id AND lc.station_id = ${localControllerId}
+  `;
+  await audit(localControllerId, 'updated', ctx, {
+    notes: `Setup code created, valid until ${expiresAt.toISOString()}`,
+  });
+  return { code, expiresAt: expiresAt.toISOString() };
+}
+
+/** Ends the open setup code. */
+export async function revokeSetupCode(
+  localControllerId: string,
+  ctx: LocalControllerContext,
+): Promise<void> {
+  await loadLocalController(localControllerId);
+  await db
+    .update(localControllers)
+    .set({
+      setupCodeHash: null,
+      setupCodeExpiresAt: null,
+      setupCodePasswordRef: null,
+      updatedAt: new Date(),
+    })
+    .where(eq(localControllers.stationId, localControllerId));
+  await audit(localControllerId, 'updated', ctx, { notes: 'Setup code revoked' });
+}
+
+export interface SetupBundle {
+  identity: string;
+  csmsUrl: string;
+  csmsRootCaPem: string;
+  securityProfile: 2;
+  password: string;
+  dnsName: string;
+  stationPort: number;
+}
+
+/**
+ * Exchanges a setup code for the controller's settings: the one place that uses
+ * a code up (safety spec I7). The code goes and the new password comes in one
+ * transaction, so two requests with one code cannot both get an answer, and a
+ * failure leaves the code usable. Unknown, used, revoked and expired codes look
+ * the same. The password it had before stops working.
+ */
+export async function redeemSetupCode(
+  typed: string,
+  from: string,
+  log: Logger,
+): Promise<SetupBundle> {
+  const invalid = (): AppError =>
+    new AppError('The setup code is unknown, used or expired', 404, 'SETUP_CODE_INVALID');
+  const codeHash = localControllerSetupCodeHash(typed);
+  if (codeHash == null) throw invalid();
+  const [known] = await db
+    .select({ id: localControllers.stationId })
+    .from(localControllers)
+    .where(eq(localControllers.setupCodeHash, codeHash));
+  if (known == null) throw invalid();
+  const csmsUrl = csmsStationTlsUrl();
+  const csmsRootCaPem = await csmsRootCa();
+  if (csmsUrl == null) throw setupUnavailable('stationUrl');
+  if (csmsRootCaPem === '') throw setupUnavailable('rootCa');
+  const password = generateStationPassword();
+  // Argon2 takes a moment: outside the transaction.
+  const passwordHash = await hash(password, { ...STATION_PASSWORD_HASH_OPTIONS });
+
+  const used = await client.begin(async (tx) => {
+    const [row] = await tx<
+      { id: string; station_id: string; dns_name: string; lc_tls_port: number | null }[]
+    >`
+      UPDATE local_controllers lc
+      SET setup_code_hash = NULL, setup_code_expires_at = NULL, setup_code_password_ref = NULL,
+          updated_at = now()
+      FROM charging_stations cs
+      WHERE cs.id = lc.station_id AND cs.kind = 'local_controller' AND cs.security_profile = 2
+        AND lc.setup_code_hash = ${codeHash} AND ${tx.unsafe(OPEN_SETUP_CODE)}
+      RETURNING cs.id, cs.station_id, lc.dns_name, lc.lc_tls_port
+    `;
+    if (row == null) throw invalid();
+    await tx`
+      UPDATE charging_stations SET basic_auth_password_hash = ${passwordHash}, updated_at = now()
+      WHERE id = ${row.id}
+    `;
+    return row;
+  });
+  await publishStationAuthInvalidation(getPubSub(), used.id, log);
+  // A controller still connected with the old password is another host: end it.
+  await publishStationDisconnect(getPubSub(), used.station_id, log);
+  await audit(
+    used.id,
+    'updated',
+    {
+      actor: {
+        actor: 'system',
+        actorUserId: null,
+        actorDriverId: null,
+        actorApiKeyId: null,
+        actorLabel: 'setup code',
+      },
+      log,
+    },
+    { notes: `Setup code used from ${from}: the controller got its settings and a new password` },
+  );
+  return {
+    identity: used.station_id,
+    csmsUrl,
+    csmsRootCaPem,
+    securityProfile: 2,
+    password,
+    dnsName: used.dns_name,
+    stationPort: used.lc_tls_port ?? 8443,
+  };
+}
+
 export interface ControllerUpdateInput {
-  imageReference: string;
+  /** The image by digest, for a controller that runs in a container. */
+  imageReference?: string | undefined;
+  /** The release version, for a controller installed from a package. */
+  releaseVersion?: string | undefined;
   installWhileCharging: boolean;
+}
+
+/** The UpdateFirmware location of an update: the form follows how the controller is installed. */
+async function updateLocation(
+  localControllerId: string,
+  input: ControllerUpdateInput,
+): Promise<string> {
+  const [installed] = await db
+    .select({
+      installKind: localControllers.installKind,
+      platform: localControllers.platform,
+      releaseBaseUrl: localControllers.releaseBaseUrl,
+    })
+    .from(localControllers)
+    .where(eq(localControllers.stationId, localControllerId));
+  if (installed?.installKind !== 'native') {
+    const imageReference = input.imageReference?.trim() ?? '';
+    if (input.releaseVersion != null || !isControllerImageReference(imageReference)) {
+      throw new ValidationError(
+        'imageReference must name the controller image by digest (<repository>@sha256:<64 hex>)',
+      );
+    }
+    return imageReference;
+  }
+  const version = input.releaseVersion?.trim() ?? '';
+  if (input.imageReference != null || !isControllerReleaseVersion(version)) {
+    throw new ValidationError(
+      'releaseVersion must name a controller release such as 0.1.57: this controller is installed from a package',
+    );
+  }
+  if (!isControllerReleasePlatform(installed.platform)) {
+    throw new AppError(
+      `The controller releases have no package for ${installed.platform ?? 'its platform'}`,
+      409,
+      'LOCAL_CONTROLLER_VERSION_UNSUPPORTED',
+    );
+  }
+  return buildNativeReleaseLocation({
+    releaseBaseUrl: installed.releaseBaseUrl,
+    version,
+    platform: installed.platform,
+  });
 }
 
 /**
  * Asks the controller to update itself (UpdateFirmware on its own connection,
- * plan D7): an image named by digest. The controller waits until no
+ * plan D7): an image named by digest, or a release version for a controller
+ * installed from a package. The controller waits until no
  * member charges unless `installWhileCharging` is set. The update row is
  * written before the send (P4), so the controller's status reports land on it;
  * a refused or undelivered command ends it through the firmware projection.
@@ -1187,19 +1433,14 @@ export async function requestLocalControllerUpdate(
   input: ControllerUpdateInput,
   ctx: LocalControllerContext,
 ): Promise<{ delivery: CommandDelivery; requestId: number }> {
-  const imageReference = input.imageReference.trim();
-  if (!isControllerImageReference(imageReference)) {
-    throw new ValidationError(
-      'imageReference must name the controller image by digest (<repository>@sha256:<64 hex>)',
-    );
-  }
   const controller = await loadLocalController(localControllerId);
+  const location = await updateLocation(localControllerId, input);
   const requestId = newFirmwareRequestId();
   const retrieveDateTime = new Date();
   await db.insert(firmwareUpdates).values({
     stationId: controller.id,
     requestId,
-    firmwareUrl: imageReference,
+    firmwareUrl: location,
     retrieveDateTime,
     initiatedAt: retrieveDateTime,
   });
@@ -1208,21 +1449,21 @@ export async function requestLocalControllerUpdate(
     'UpdateFirmware',
     buildControllerUpdateFirmware({
       requestId,
-      imageReference,
+      location,
       retrieveDateTime,
       installWhileCharging: input.installWhileCharging,
     }),
   );
   const delivery = deliveryOf(result);
   await audit(localControllerId, 'updated', ctx, {
-    notes: `Controller update to ${imageReference} requested${input.installWhileCharging ? ', installing even while members charge' : ''}: ${delivery}`,
+    notes: `Controller update to ${location} requested${input.installWhileCharging ? ', installing even while members charge' : ''}: ${delivery}`,
   });
   return { delivery, requestId };
 }
 
 /**
  * Clears the flag of a station that reported a LocalController component
- * without being registered as one (CSMS review L3): its boots are accepted
+ * without being registered as one: its boots are accepted
  * again and its reports never flag it again. False when it was not flagged.
  */
 export async function clearUnregisteredControllerFlag(

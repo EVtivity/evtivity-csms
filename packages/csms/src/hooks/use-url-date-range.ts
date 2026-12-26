@@ -1,28 +1,10 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useCallback, useMemo } from 'react';
 import { useSearchParams } from 'react-router';
-
-const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
-
-/** A `yyyy-mm-dd` value that is a real calendar day, else ''. */
-export function validDay(value: string | null): string {
-  if (value == null || !DAY_PATTERN.test(value)) return '';
-  const d = new Date(`${value}T00:00:00`);
-  return Number.isNaN(d.getTime()) ? '' : value;
-}
-
-/**
- * The API bounds of picked local days: the start of `from` and the last
- * millisecond of `to` (the log and audit lists include both bounds).
- */
-export function dayRangeApiParams(from: string, to: string): Record<string, string> {
-  const params: Record<string, string> = {};
-  if (from !== '') params['from'] = new Date(`${from}T00:00:00`).toISOString();
-  if (to !== '') params['to'] = new Date(`${to}T23:59:59.999`).toISOString();
-  return params;
-}
+import { dayRangeApiParams, validDay } from '@/lib/date-range';
+import { useUserTimezone } from '@/lib/timezone';
 
 export interface UrlDateRange {
   from: string;
@@ -40,6 +22,7 @@ export interface UrlDateRange {
  * switches tabs.
  */
 export function useUrlDateRange(): UrlDateRange {
+  const timezone = useUserTimezone();
   const [searchParams, setSearchParams] = useSearchParams();
   const from = validDay(searchParams.get('from'));
   const to = validDay(searchParams.get('to'));
@@ -78,7 +61,7 @@ export function useUrlDateRange(): UrlDateRange {
     write({ from: '', to: '' });
   }, [write]);
 
-  const apiParams = useMemo(() => dayRangeApiParams(from, to), [from, to]);
+  const apiParams = useMemo(() => dayRangeApiParams(from, to, timezone), [from, to, timezone]);
 
   return { from, to, setFrom, setTo, clear, apiParams };
 }

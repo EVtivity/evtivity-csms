@@ -1,10 +1,11 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import type { PendingPaymentOperation, ProviderRefundEntry } from '@evtivity/database';
+import type { OpenPaymentCall, PendingPaymentOperation } from '@evtivity/database';
 import type { HoldRecordInput, PaymentRecord } from '../../payment-records.js';
 import type { TopUpCharge } from '../../top-ups.js';
 import type { PaymentStatus } from '../../types.js';
+import { recordedRefunds } from './refund-state.js';
 
 /** The `metadata.topUps` append of payment-records.ts (skips a listed payment). */
 function appendTopUp(
@@ -33,12 +34,22 @@ function bySession(sessionId: string): PaymentRecord | null {
   return null;
 }
 
-const NO_PENDING = { pendingOperation: null, pendingOperationRef: null, pendingOperationAt: null };
+const NO_PENDING = {
+  pendingOperation: null,
+  pendingOperationRef: null,
+  pendingOperationAt: null,
+  openCall: null,
+};
 
 /** The pending operation columns of an async result (payment-records.ts); none for a confirmed one. */
 function pending(operation: PendingPaymentOperation, ref: string | null): Partial<PaymentRecord> {
   if (ref == null) return NO_PENDING;
-  return { pendingOperation: operation, pendingOperationRef: ref, pendingOperationAt: new Date() };
+  return {
+    ...NO_PENDING,
+    pendingOperation: operation,
+    pendingOperationRef: ref,
+    pendingOperationAt: new Date(),
+  };
 }
 
 function move(
@@ -51,6 +62,12 @@ function move(
   const next = { ...row, ...changes, updatedAt: new Date() };
   rows.set(id, next);
   return next;
+}
+
+/** Changes a row whatever its status. */
+function change(id: number, changes: Partial<PaymentRecord>): PaymentRecord | null {
+  const row = rows.get(id);
+  return row == null ? null : move(id, [row.status], changes);
 }
 
 function insert(
@@ -90,6 +107,8 @@ function insert(
     pendingOperationAt: null,
     providerRefunds: [],
     providerState: input.providerState ?? null,
+    openCall: null,
+    operatorTold: null,
     createdAt: new Date(),
     updatedAt: new Date(),
   });
@@ -125,9 +144,7 @@ export const records = {
     input: {
       capturedCents: number;
       failureReason: string | null;
-      topUp?: { paymentId: string; amountCents: number } | null;
       pendingRef?: string | null;
-      authorizedCents?: number | null;
     },
   ) => {
     if (failCapturedUpdate) {
@@ -135,24 +152,24 @@ export const records = {
       return Promise.reject(new Error('simulated database failure'));
     }
     const row = rows.get(id);
-    const topUp = input.topUp ?? null;
+    const open = row?.openCall?.operation === 'capture' ? row.openCall : null;
     return Promise.resolve(
       move(id, ['pre_authorized'], {
         status: 'captured',
         capturedAmountCents: input.capturedCents,
-        failureReason: input.failureReason,
-        ...(topUp != null && row != null ? { metadata: appendTopUp(row.metadata, topUp) } : {}),
-        ...(input.authorizedCents != null ? { preAuthAmountCents: input.authorizedCents } : {}),
+        failureReason: input.failureReason ?? open?.failureReason ?? null,
+        ...(open?.authorizedCents != null ? { preAuthAmountCents: open.authorizedCents } : {}),
         ...pending('capture', input.pendingRef ?? null),
+        openCall: open?.next ?? null,
       }) != null,
     );
   },
-  markCancelled: (id: number, pendingRef: string | null = null) =>
+  markCancelled: (id: number, input: { pendingRef?: string | null }) =>
     Promise.resolve(
       move(id, ['pre_authorized'], {
         status: 'cancelled',
         capturedAmountCents: 0,
-        ...pending('cancel', pendingRef),
+        ...pending('cancel', input.pendingRef ?? null),
       }) != null,
     ),
   markHoldFailed: (id: number, reason: string) =>
@@ -182,65 +199,57 @@ export const records = {
     if (rows.get(id)?.pendingOperation !== 'adjust') return Promise.resolve(false);
     return Promise.resolve(move(id, ['pre_authorized'], NO_PENDING) != null);
   },
-  markShortfallRecovered: (
+  openPaymentCall: (record: PaymentRecord, call: OpenPaymentCall) => {
+    const row = rows.get(record.id);
+    if (row == null || row.openCall != null) return Promise.resolve(null);
+    return Promise.resolve(move(record.id, [record.status], { openCall: call }));
+  },
+  claimOpenCall: (id: number, key: string) => {
+    const row = rows.get(id);
+    return Promise.resolve(row?.openCall?.key === key ? row : null);
+  },
+  dropOpenCall: (id: number) => Promise.resolve(change(id, { openCall: null })),
+  leaveHoldToOperator: (id: number) => Promise.resolve(change(id, { openCall: null })),
+  touchRecord: () => Promise.resolve(),
+  stopOpenCall: (id: number) => Promise.resolve(change(id, {})),
+  topUpTries: (row: { metadata: unknown }) =>
+    (row.metadata as { topUpTries?: number } | null)?.topUpTries ?? 0,
+  markTopUpCharged: (
     id: number,
     input: { capturedCents: number; topUp: { paymentId: string; amountCents: number } },
   ) =>
     Promise.resolve(
-      move(id, ['captured'], {
+      move(id, ['captured', 'partially_refunded', 'refunded'], {
         capturedAmountCents: input.capturedCents,
         failureReason: null,
+        openCall: null,
         metadata: appendTopUp(rows.get(id)?.metadata ?? null, input.topUp),
       }),
     ),
-  markShortfallRetryFailed: (id: number, reason: string) =>
-    Promise.resolve(move(id, ['captured'], { failureReason: reason }) != null),
-  settlePrepaidSession: () => Promise.resolve(null),
-  lockSessionRecord: (_tx: unknown, sessionId: string) => Promise.resolve(bySession(sessionId)),
-  markRefunded: (
-    id: number,
-    input: {
-      refundedTotalCents: number;
-      full: boolean;
-      topUps?: TopUpCharge[];
-      ledger?: ProviderRefundEntry[];
-    },
-  ) => {
-    const row = rows.get(id);
-    if (row == null || input.refundedTotalCents < row.refundedAmountCents) {
-      return Promise.resolve(null);
-    }
-    const metadata = { ...((row.metadata as Record<string, unknown> | null) ?? {}) };
-    if (input.topUps != null) metadata['topUps'] = input.topUps;
+  markTopUpDeclined: (id: number, _key: string, reason: string) => {
+    const metadata = (rows.get(id)?.metadata as Record<string, unknown> | null) ?? {};
+    const tries = typeof metadata['topUpTries'] === 'number' ? metadata['topUpTries'] : 0;
     return Promise.resolve(
-      move(id, ['captured', 'partially_refunded'], {
-        status: input.full ? 'refunded' : 'partially_refunded',
-        refundedAmountCents: input.refundedTotalCents,
-        ...(input.topUps != null ? { metadata } : {}),
-        providerRefunds: [...row.providerRefunds, ...(input.ledger ?? [])],
+      change(id, {
+        failureReason: reason,
+        openCall: null,
+        metadata: { ...metadata, topUpTries: tries + 1 },
       }),
     );
   },
-  addPendingRefunds: (
-    id: number,
-    entries: Array<{ refundId: string; paymentId: string; amountCents: number }>,
+  markShortfallReason: (id: number, reason: string) =>
+    Promise.resolve(move(id, ['captured'], { failureReason: reason }) != null),
+  settlePrepaidSession: () => Promise.resolve(null),
+  lockRecord: (_tx: unknown, id: number) => Promise.resolve(rows.get(id) ?? null),
+  lockSessionRecord: (_tx: unknown, sessionId: string) => Promise.resolve(bySession(sessionId)),
+  recordRefunds: (
+    _tx: unknown,
+    locked: PaymentRecord,
+    report: Parameters<typeof recordedRefunds>[1],
   ) => {
-    const row = rows.get(id);
-    if (row == null) return Promise.resolve(null);
-    const listed = new Set(row.providerRefunds.map((r) => r.refundId));
-    const requestedAt = new Date().toISOString();
-    const next = {
-      ...row,
-      providerRefunds: [
-        ...row.providerRefunds,
-        ...entries
-          .filter((e) => !listed.has(e.refundId))
-          .map((e) => ({ ...e, state: 'pending' as const, requestedAt })),
-      ],
-      updatedAt: new Date(),
-    };
-    rows.set(id, next);
-    return Promise.resolve(next);
+    const recorded = recordedRefunds(locked, report);
+    rows.set(locked.id, recorded.record);
+    return Promise.resolve(recorded);
   },
 };
 

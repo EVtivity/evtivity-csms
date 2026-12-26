@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
@@ -283,7 +283,7 @@ describe('Portal payment routes - handler logic', () => {
       expect(response.statusCode).toBe(400);
       expect(response.json()).toEqual({
         error: 'Payment setup failed',
-        code: 'PAYMENT_PROVIDER_NOT_CONFIGURED',
+        code: 'PAYMENT_SETUP_FAILED',
       });
       expect(response.body).not.toContain('cus_secret_detail');
     });
@@ -291,6 +291,16 @@ describe('Portal payment routes - handler logic', () => {
 
   describe('POST /v1/portal/payment-methods/ephemeral-key', () => {
     const url = '/portal/payment-methods/ephemeral-key?stripeVersion=2026-01-28.clover';
+
+    it('returns 400 PAYMENT_SETUP_FAILED when the provider setup fails', async () => {
+      mockStartDriverMethodSetup.mockResolvedValueOnce({ status: 'failed', reason: 'secret' });
+      const response = await app.inject({ method: 'POST', url, headers: authHeaders() });
+      expect(response.statusCode).toBe(400);
+      expect(response.json()).toEqual({
+        error: 'Payment setup failed',
+        code: 'PAYMENT_SETUP_FAILED',
+      });
+    });
 
     it('returns 401 without token', async () => {
       const response = await app.inject({ method: 'POST', url });
@@ -344,7 +354,6 @@ describe('Portal payment routes - handler logic', () => {
 
     it.each([
       ['not configured', { status: 'not_configured' }],
-      ['failed', { status: 'failed', reason: 'boom' }],
       [
         'started without an ephemeral key',
         {
@@ -428,7 +437,7 @@ describe('Portal payment routes - handler logic', () => {
       [
         'not_initialized',
         400,
-        { error: 'Payment setup not initialized', code: 'PAYMENT_PROVIDER_NOT_CONFIGURED' },
+        { error: 'Payment setup not initialized', code: 'PAYMENT_SETUP_FAILED' },
       ],
       [
         'not_configured',
@@ -438,7 +447,7 @@ describe('Portal payment routes - handler logic', () => {
       [
         'verify_failed',
         400,
-        { error: 'Could not verify payment method', code: 'PAYMENT_PROVIDER_NOT_CONFIGURED' },
+        { error: 'Could not verify payment method', code: 'PAYMENT_SETUP_FAILED' },
       ],
     ])('maps the %s outcome to %i', async (status, statusCode, body) => {
       mockSaveDriverMethod.mockResolvedValueOnce(
@@ -639,8 +648,8 @@ describe('Portal payment routes - handler logic', () => {
       [{ status: 'refused', reason: 'card_declined' }, 400, 'PAYMENT_FAILED'],
       [{ status: 'invalid', reason: 'Unknown test card' }, 400, 'VALIDATION_ERROR'],
       [{ status: 'not_configured' }, 400, 'PAYMENT_PROVIDER_NOT_CONFIGURED'],
-      [{ status: 'provider_mismatch' }, 400, 'PAYMENT_PROVIDER_NOT_CONFIGURED'],
-      [{ status: 'not_initialized' }, 400, 'PAYMENT_PROVIDER_NOT_CONFIGURED'],
+      [{ status: 'provider_mismatch' }, 400, 'PAYMENT_SETUP_FAILED'],
+      [{ status: 'not_initialized' }, 400, 'PAYMENT_SETUP_FAILED'],
       [{ status: 'forbidden' }, 403, 'FORBIDDEN'],
       [{ status: 'driver_not_found' }, 404, 'DRIVER_NOT_FOUND'],
     ])('maps %j to %i %s', async (outcome, status, code) => {

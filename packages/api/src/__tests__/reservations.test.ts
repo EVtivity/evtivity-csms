@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
@@ -178,8 +178,11 @@ vi.mock('@evtivity/services/ocpp-command', () => ({
   sendOcppCommandAndWait: (...args: unknown[]) => mockSendCommand(...args),
 }));
 const mockApplyCancellation = vi.fn();
-vi.mock('@evtivity/services/reservation-cancel', () => ({
+const mockIsReservationCancelled = vi.fn(() => Promise.resolve(true));
+vi.mock('@evtivity/services/reservation-cancel', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@evtivity/services/reservation-cancel')>()),
   applyReservationCancellation: (...args: unknown[]) => mockApplyCancellation(...args),
+  isReservationCancelled: () => mockIsReservationCancelled(),
 }));
 const mockNotify = vi.fn().mockResolvedValue(undefined);
 vi.mock('@evtivity/services/reservation-notify', () => ({
@@ -926,6 +929,22 @@ describe('Reservation routes', () => {
       const res = await del();
       expect(res.statusCode).toBe(200);
       expect(mockSendCommand).not.toHaveBeenCalled();
+      expect(mockNotify).not.toHaveBeenCalled();
+    });
+
+    it('refuses the cancel when charging just started from the reservation', async () => {
+      setupDbResults([activeRow()]);
+      mockApplyCancellation.mockResolvedValueOnce({
+        feeChargedCents: 0,
+        cancelled: false,
+        feeChargeFailed: false,
+        feeCurrency: null,
+        statusBefore: null,
+      });
+      mockIsReservationCancelled.mockResolvedValueOnce(false);
+      const res = await del();
+      expect(res.statusCode).toBe(400);
+      expect(res.json().code).toBe('RESERVATION_NOT_ACTIVE');
       expect(mockNotify).not.toHaveBeenCalled();
     });
 

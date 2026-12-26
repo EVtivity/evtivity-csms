@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Invoice list filters, the invoice detail session labels, the PDF and JSON
@@ -115,6 +115,7 @@ vi.mock('@evtivity/services/invoice-email-branding', () => ({
   ),
 }));
 vi.mock('@evtivity/services/invoice-audit', () => ({
+  invoiceLastSentAt: vi.fn().mockResolvedValue(null),
   wasInvoiceSent: vi.fn().mockResolvedValue(false),
   writeInvoiceSentAudit: vi.fn().mockResolvedValue(undefined),
 }));

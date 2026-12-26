@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The four charts of the Live dashboard that start hidden: loading, load
@@ -13,8 +13,8 @@ const captured = vi.hoisted((): { options: ApexOptions | null; series: unknown }
   series: null,
 }));
 
-vi.mock('react-apexcharts', () => ({
-  default: (props: { options: ApexOptions; series: unknown }) => {
+vi.mock('@/components/ui/apex-chart', () => ({
+  ApexChart: (props: { options: ApexOptions; series: unknown }) => {
     captured.options = props.options;
     captured.series = props.series;
     return <div data-testid="apex" />;
@@ -134,13 +134,13 @@ describe('new dashboard charts', () => {
       />,
     );
     const cityTitle = (
-      captured.options?.tooltip?.x as { formatter: (v: string) => string }
+      captured.options?.tooltip?.x as unknown as { formatter: (v: string) => string }
     ).formatter(name);
     expect(cityTitle).toBe('&lt;img src=x onerror=alert(1)&gt;');
     cleanup();
     render(<UtilizationChart data={[{ site: name, utilization: 0.5 }]} />);
     const siteTitle = (
-      captured.options?.tooltip?.x as { formatter: (v: string) => string }
+      captured.options?.tooltip?.x as unknown as { formatter: (v: string) => string }
     ).formatter(name);
     const host = document.createElement('div');
     host.innerHTML = siteTitle;

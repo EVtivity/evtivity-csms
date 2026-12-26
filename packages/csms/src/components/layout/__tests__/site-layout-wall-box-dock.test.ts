@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { SURFACE_M } from '../site-layout-cable-surface';
@@ -16,7 +16,7 @@ import {
   wallBoxDock,
   wallBoxHolsterMount,
   type WallBoxPorts,
-} from '../site-layout-model-wall-box';
+} from '../regions/generic/site-layout-model-wall-box';
 import { buildIdleChargerModel } from '../site-layout-scene-charger-model';
 import { WALL_BOX_BOTTOM_M } from '../site-layout-marker';
 import { wallBoxOffset } from '../site-layout-grid';

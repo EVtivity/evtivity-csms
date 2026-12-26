@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance } from 'fastify';
@@ -18,7 +18,7 @@ import {
 } from '../services/fleet-dashboard.service.js';
 import { paginationQuery } from '../lib/pagination.js';
 import { paginatedResponse } from '../lib/response-schemas.js';
-import { sessionChargingPointShape } from '../lib/session-charging-point.js';
+import { sessionChargingPointShape, sessionListStateShape } from '../lib/session-charging-point.js';
 
 const summaryQuery = dateRangeQuery.extend({
   fleetId: ID_PARAMS.fleetId
@@ -110,7 +110,13 @@ const dashboardSessionItem = z
     stationId: z.string().describe('Station ID'),
     stationName: z.string().nullable().describe('OCPP identity of the station'),
     siteName: z.string().nullable().describe('Site name'),
+    siteTimezone: z
+      .string()
+      .nullable()
+      .optional()
+      .describe('IANA time zone of the site; the times of this row are shown in it'),
     ...sessionChargingPointShape,
+    co2AvoidedKg: sessionListStateShape.co2AvoidedKg,
     status: z.string().describe('Session status'),
     startedAt: z.coerce.date().nullable().describe('When the session started'),
     endedAt: z.coerce.date().nullable().describe('When the session ended'),

@@ -1,16 +1,12 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { and, eq } from 'drizzle-orm';
 import { db, driverPaymentMethods, getPlatformFeePercent } from '@evtivity/database';
 import type { PaymentContext } from './context.js';
 import { errorMessage } from './context.js';
-import {
-  PaymentDeclinedError,
-  PaymentMethodOwnershipError,
-  PaymentProviderNotConfiguredError,
-  PaymentValidationError,
-} from './errors.js';
+import { PaymentDeclinedError, PaymentProviderNotConfiguredError } from './errors.js';
+import { callErrorOutcome } from './provider-failure.js';
 import { rebillKey } from './idempotency-keys.js';
 import {
   claimRebillRecord,
@@ -235,11 +231,7 @@ export async function chargeSessionRebill(
     });
     paymentId = result.paymentId;
   } catch (err) {
-    if (
-      err instanceof PaymentDeclinedError ||
-      err instanceof PaymentValidationError ||
-      err instanceof PaymentMethodOwnershipError
-    ) {
+    if (callErrorOutcome(err) === 'declined') {
       const reason = errorMessage(err, 'Payment declined');
       await markChargeFailed(recordId, reason, ctx);
       return {

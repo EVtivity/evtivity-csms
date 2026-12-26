@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -30,7 +30,7 @@ describe('useStationThumbnail', () => {
     const { result } = renderHook(() => useStationThumbnail('dc-dispenser', '#ea7a1a', cache));
     expect(result.current).toBeUndefined();
     await waitFor(() => {
-      expect(result.current).toBe('data:dc-dispenser:#ea7a1a:light');
+      expect(result.current).toBe('data:dc-dispenser:#ea7a1a:light:us');
     });
   });
 
@@ -38,15 +38,23 @@ describe('useStationThumbnail', () => {
     const { cache, render } = fakeCache();
     const { result } = renderHook(() => useStationThumbnail('wall-box', '#2563eb', cache));
     await waitFor(() => {
-      expect(result.current).toBe('data:wall-box:#2563eb:light');
+      expect(result.current).toBe('data:wall-box:#2563eb:light:us');
     });
     act(() => {
       document.documentElement.classList.add('dark');
     });
     await waitFor(() => {
-      expect(result.current).toBe('data:wall-box:#2563eb:dark');
+      expect(result.current).toBe('data:wall-box:#2563eb:dark:us');
     });
     expect(render).toHaveBeenCalledTimes(2);
+  });
+
+  it("renders the site region's charger (a German site's picture is its own)", async () => {
+    const { cache } = fakeCache();
+    const { result } = renderHook(() => useStationThumbnail('curb-post', '#2563eb', cache, 'de'));
+    await waitFor(() => {
+      expect(result.current).toBe('data:curb-post:#2563eb:light:de');
+    });
   });
 
   it('answers null without WebGL', async () => {

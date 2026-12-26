@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { partitionWebhookEndpoints } from '@evtivity/payments';
@@ -12,7 +12,7 @@ export type PaymentWebhookUrlCheck = { ok: true; url: string } | { ok: false; pr
 
 /**
  * Checks the webhook URL the operator sends when creating a provider webhook
- * (plan P3.5, owner decision O1 a): the CSMS shows the API URL plus the path
+ * (plan P3.5): the CSMS shows the API URL plus the path
  * and lets the operator edit it for a tunnel. It must be an absolute https
  * URL whose path is exactly the provider's webhook path, without credentials,
  * query or fragment. Returns the normalized URL or the problem.

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { eq } from 'drizzle-orm';
@@ -57,26 +57,30 @@ export async function logAuthorizeAttempt(
     matchedVehicleId?: string | null;
   },
   logger: Logger,
-): Promise<void> {
+): Promise<number | null> {
   // Logging is best-effort. A failure to record the attempt must not break
   // the handler response that the station is waiting for.
+  let stored: { id: number } | undefined;
   try {
-    await db.insert(authorizeAttempts).values({
-      stationId: args.stationId,
-      idToken: args.idToken,
-      tokenType: args.tokenType,
-      matchedTokenId: args.matchedTokenId ?? null,
-      matchedDriverId: args.matchedDriverId ?? null,
-      outcome: args.outcome,
-      ocppVersion: args.ocppVersion,
-      reason: args.reason ?? null,
-      vehicleIdValue: args.vehicleIdValue ?? null,
-      vehicleIdType: args.vehicleIdType ?? null,
-      matchedVehicleId: args.matchedVehicleId ?? null,
-    });
+    [stored] = await db
+      .insert(authorizeAttempts)
+      .values({
+        stationId: args.stationId,
+        idToken: args.idToken,
+        tokenType: args.tokenType,
+        matchedTokenId: args.matchedTokenId ?? null,
+        matchedDriverId: args.matchedDriverId ?? null,
+        outcome: args.outcome,
+        ocppVersion: args.ocppVersion,
+        reason: args.reason ?? null,
+        vehicleIdValue: args.vehicleIdValue ?? null,
+        vehicleIdType: args.vehicleIdType ?? null,
+        matchedVehicleId: args.matchedVehicleId ?? null,
+      })
+      .returning({ id: authorizeAttempts.id });
   } catch (err) {
     logger.warn({ err, ...args }, 'Failed to record authorize attempt');
-    return;
+    return null;
   }
 
   // Tell the CSMS so the Authorize Log page reloads itself. Best-effort: a
@@ -110,4 +114,5 @@ export async function logAuthorizeAttempt(
       );
     }
   }
+  return stored?.id ?? null;
 }

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi } from 'vitest';
@@ -642,17 +642,41 @@ describe('NotifyMonitoringReport handler', () => {
 });
 
 describe('NotifyPeriodicEventStream handler', () => {
-  it('publishes event and returns empty object', async () => {
-    const { ctx, publishMock } = makeCtx('NotifyPeriodicEventStream', {
-      id: 1,
-      data: [{ timestamp: '2024-01-01T00:00:00Z' }],
-    });
-    const response = await handleNotifyPeriodicEventStream(ctx);
-    expect(response).toEqual({});
+  const stream = {
+    id: 1,
+    pending: 0,
+    basetime: '2024-01-01T00:00:00Z',
+    data: [{ t: 0, v: '230' }],
+  };
+
+  it('publishes the stream with the time its values count from', async () => {
+    const { ctx, publishMock } = makeCtx('NotifyPeriodicEventStream', stream);
+    expect(await handleNotifyPeriodicEventStream(ctx)).toEqual({});
     expect(publishMock).toHaveBeenCalledWith(
-      expect.objectContaining({ eventType: 'ocpp.NotifyPeriodicEventStream' }),
+      expect.objectContaining({
+        eventType: 'ocpp.NotifyPeriodicEventStream',
+        payload: expect.objectContaining({
+          id: 1,
+          basetime: stream.basetime,
+          data: stream.data,
+        }) as unknown,
+      }),
     );
   });
+
+  it.each([{}, null, { ...stream, id: 'x' }, { ...stream, data: 1 }, { ...stream, basetime: 'x' }])(
+    'refuses %j',
+    async (payload) => {
+      const { ctx, publishMock } = makeCtx(
+        'NotifyPeriodicEventStream',
+        payload as unknown as Record<string, unknown>,
+      );
+      await expect(handleNotifyPeriodicEventStream(ctx)).rejects.toThrow(
+        'Invalid NotifyPeriodicEventStream',
+      );
+      expect(publishMock).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe('NotifyPriorityCharging handler', () => {
@@ -719,6 +743,8 @@ describe('NotifySettlement handler', () => {
     expect(response).toEqual({});
     expect(publishMock).toHaveBeenCalledWith(
       expect.objectContaining({ eventType: 'ocpp.NotifySettlement' }),
+      // Answered only once stored (finding F17).
+      { requirePersisted: true },
     );
   });
 });

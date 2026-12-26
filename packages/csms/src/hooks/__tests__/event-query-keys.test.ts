@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect } from 'vitest';
@@ -291,7 +291,7 @@ describe('getQueryKeysForEvent', () => {
     },
   );
 
-  // Owner decision 2026-12-18 (D4): notice-only events change no list.
+  // Notice-only events change no list.
   it.each([
     'station.profileMismatch',
     'config.driftDetected',

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useQuery } from '@tanstack/react-query';
@@ -15,14 +15,22 @@ import { DateRangeControl } from '@/components/DateRangeControl';
 import { useDateRange } from '@/hooks/useDateRange';
 import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
-import { formatCents, formatEnergy, formatDurationMinutes } from '@/lib/formatting';
+import {
+  formatCents,
+  formatDowntime,
+  formatDurationMinutes,
+  formatEnergy,
+  formatNumberUpTo,
+  sessionSuccessText,
+} from '@/lib/formatting';
 
 interface EntityMetrics {
-  uptimePercent: number;
+  uptimePercent: number | null;
   portCount: number;
   utilizationPercent: number;
   totalSessions: number;
   completedSessions: number;
+  endedSessions: number;
   faultedSessions: number;
   sessionSuccessPercent: number;
   totalEnergyWh: number;
@@ -38,6 +46,11 @@ interface EntityMetrics {
   totalTaxCents: number | null;
   totalProfitCents: number | null;
   costMissingSessionCount?: number;
+  billedOnAccountCents?: number | null;
+  billedOnAccountCount?: number;
+  billedOnAccountElectricityCostCents?: number | null;
+  uncollectedCents?: number | null;
+  uncollectedSessionCount?: number;
   currency: string;
   periodMonths: number;
 }
@@ -65,6 +78,7 @@ export function EntityMetricsTab({ kind, id }: EntityMetricsTabProps): React.JSX
   const { t } = useTranslation();
   // Revenue, tax, cost and profit need payments:read, as the API.
   const canReadPayments = useHasPermission('payments:read');
+  const canReadSessions = useHasPermission('sessions:read');
   const resource = kind === 'station' ? 'stations' : 'sites';
   const base = `/v1/${resource}/${id}`;
 
@@ -97,11 +111,7 @@ export function EntityMetricsTab({ kind, id }: EntityMetricsTabProps): React.JSX
   const { data: meterData } = useQuery({
     queryKey: [resource, id, 'meter-values'],
     queryFn: () =>
-      api.get<MeterValueSeries[]>(
-        kind === 'station'
-          ? `${base}/meter-values?hours=24`
-          : `${base}/meter-values?hours=24&measurand=Power.Active.Import`,
-      ),
+      api.get<MeterValueSeries[]>(`${base}/meter-values?hours=24&measurand=Power.Active.Import`),
     refetchInterval: 30_000,
   });
 
@@ -150,17 +160,21 @@ export function EntityMetricsTab({ kind, id }: EntityMetricsTabProps): React.JSX
           <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
             <StatTile
               label={t('metrics.uptime')}
-              value={`${String(metrics.uptimePercent)}%`}
-              tone={uptimeTone(metrics.uptimePercent)}
+              value={
+                metrics.uptimePercent == null
+                  ? t('common.na')
+                  : `${formatNumberUpTo(metrics.uptimePercent, 2)}%`
+              }
+              {...(metrics.uptimePercent != null && { tone: uptimeTone(metrics.uptimePercent) })}
             />
             <StatTile
               label={t('metrics.utilization')}
-              value={`${String(metrics.utilizationPercent)}%`}
+              value={`${formatNumberUpTo(metrics.utilizationPercent, 2)}%`}
             />
             <StatTile
               label={t('metrics.sessionSuccess')}
-              value={`${String(metrics.sessionSuccessPercent)}%`}
-              hint={`${String(metrics.completedSessions)}/${String(metrics.totalSessions)}`}
+              value={sessionSuccessText(metrics, t('common.na'))}
+              hint={`${String(metrics.completedSessions)}/${String(metrics.endedSessions)}`}
             />
             <StatTile
               label={t('metrics.energyDelivered')}
@@ -177,11 +191,11 @@ export function EntityMetricsTab({ kind, id }: EntityMetricsTabProps): React.JSX
             <StatTile label={t('metrics.disconnects')} value={String(metrics.disconnectCount)} />
             <StatTile
               label={t('metrics.avgDowntime')}
-              value={formatDurationMinutes(metrics.avgDowntimeMinutes)}
+              value={formatDowntime(metrics.avgDowntimeMinutes)}
             />
             <StatTile
               label={t('metrics.maxDowntime')}
-              value={formatDurationMinutes(metrics.maxDowntimeMinutes)}
+              value={formatDowntime(metrics.maxDowntimeMinutes)}
             />
             {canReadPayments && (
               <>
@@ -219,6 +233,35 @@ export function EntityMetricsTab({ kind, id }: EntityMetricsTabProps): React.JSX
                       : undefined
                   }
                 />
+                {(metrics.billedOnAccountCount ?? 0) > 0 && (
+                  <StatTile
+                    label={t('dashboard.billedOnAccount')}
+                    value={formatCents(metrics.billedOnAccountCents ?? 0, metrics.currency)}
+                    info={t('dashboard.info.billedOnAccount')}
+                    hint={t('metrics.billedOnAccountHint', {
+                      cost: formatCents(
+                        metrics.billedOnAccountElectricityCostCents ?? 0,
+                        metrics.currency,
+                      ),
+                    })}
+                  />
+                )}
+                {(metrics.uncollectedSessionCount ?? 0) > 0 && (
+                  <StatTile
+                    label={t('metrics.uncollected')}
+                    value={formatCents(metrics.uncollectedCents ?? 0, metrics.currency)}
+                    info={t('dashboard.info.uncollected')}
+                    hint={t('metrics.uncollectedSessions', {
+                      count: metrics.uncollectedSessionCount,
+                    })}
+                    linkTo={
+                      canReadSessions
+                        ? `/sessions?status=uncollected&${kind}Id=${encodeURIComponent(id)}`
+                        : undefined
+                    }
+                    linkLabel={t('dashboard.uncollectedLink')}
+                  />
+                )}
               </>
             )}
           </div>

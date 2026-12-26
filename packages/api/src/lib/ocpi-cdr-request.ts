@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { createLogger } from '@evtivity/lib';
@@ -30,7 +30,7 @@ export async function publishOcpiSessionPush(sessionId: string): Promise<void> {
  * message is lost.
  */
 export async function publishOcpiCdrRequest(
-  request: { sessionId: string; generation: number } | { cdrId: string; retry: string },
+  request: { sessionId: string; generation: number } | { cdrId: string; retry?: string },
 ): Promise<void> {
   try {
     await getPubSub().publish('ocpi_push', JSON.stringify({ type: 'cdr', ...request }));

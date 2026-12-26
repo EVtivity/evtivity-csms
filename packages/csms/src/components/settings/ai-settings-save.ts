@@ -1,8 +1,9 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { AI_STATUS_KEY } from '@/components/ai/use-ai-status';
+import { useSettingsSave, type SettingEntries } from '@/hooks/use-settings-save';
 import { api } from '@/lib/api';
 import { settingSecret } from './stored-secret';
 
@@ -20,7 +21,8 @@ export function providerKeyConfigured(
 }
 
 /**
- * Writes only the keys whose value changed, through the generic settings PUT.
+ * Writes only the keys whose value changed (`useSettingsSave`; `base`: the
+ * values the form loaded).
  * `extraWrites` adds writes the comparison cannot find, such as a stored
  * secret the user replaces or removes (`secretChange`); they go after the
  * compared keys, so a key typed with a new base URL is saved after the base
@@ -29,23 +31,28 @@ export function providerKeyConfigured(
  */
 export function useSaveKeys(
   keys: readonly string[],
-  loaded: Values,
+  base: Values,
   toValue: (key: string, v: string) => unknown,
   extraWrites?: (values: Values) => ReadonlyArray<readonly [string, unknown]>,
   extraBody?: (key: string) => Record<string, unknown> | undefined,
 ) {
   const queryClient = useQueryClient();
+  const saveSettings = useSettingsSave(base);
   return useMutation({
     mutationFn: async (values: Values) => {
-      const changed = keys.filter(
-        (k) => toValue(k, values[k] ?? '') !== toValue(k, loaded[k] ?? ''),
+      const entriesOf = (form: Values): SettingEntries =>
+        Object.fromEntries(keys.map((key) => [key, toValue(key, form[key] ?? '')]));
+      const bodies = keys.map((key): [string, Record<string, unknown> | undefined] => [
+        key,
+        extraBody?.(key),
+      ]);
+      await saveSettings(
+        entriesOf(values),
+        entriesOf(base),
+        Object.fromEntries(
+          bodies.filter((body): body is [string, Record<string, unknown>] => body[1] != null),
+        ),
       );
-      for (const key of changed) {
-        await api.put(`/v1/settings/${key}`, {
-          value: toValue(key, values[key] ?? ''),
-          ...extraBody?.(key),
-        });
-      }
       for (const [key, value] of extraWrites?.(values) ?? []) {
         await api.put(`/v1/settings/${key}`, { value });
       }

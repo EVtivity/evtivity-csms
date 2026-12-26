@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The invoice lists, the payment ledger and the terminal payments refresh in
@@ -24,7 +24,7 @@ const RULES = [
   },
   {
     write:
-      /\.(?:insert|update|delete)\(\s*receivedPayment(?:s|Allocations)\s*\)|(?:INSERT INTO|UPDATE|DELETE FROM) received_payment(?:s|_allocations)\b/,
+      /\.(?:insert|update|delete)\(\s*receivedPayment(?:s|Allocations|Refunds)\s*\)|(?:INSERT INTO|UPDATE|DELETE FROM) received_payment(?:s|_allocations|_refunds)\b/,
     notice: 'announceLedgerChange(',
   },
   {

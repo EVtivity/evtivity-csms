@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -22,14 +22,16 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { DriverCombobox } from '@/components/driver-combobox';
 import { api } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
-import { formatDateTimeLocal } from '@/lib/reservation-datetime';
 import { useToast } from '@/components/ui/toast';
+import { fromZonedInput, toZonedInput, zonedInputToIso } from '@evtivity/lib/timezone';
 import { formatDateTime } from '@/lib/timezone';
 import { formatCents } from '@/lib/formatting';
 import { useCompanyCurrency } from '@/hooks/use-company-currency';
 import { centsToMajorInput, parseMajorInputToCents } from '@evtivity/lib/currency';
 import { useSavedToast } from '@/components/saved-message';
 import { OCPP_ID_TOKEN_TYPES } from '@evtivity/lib/id-token-types';
+import { AddPrepaidMoneyDialog } from '@/components/token/AddPrepaidMoneyDialog';
+import { CreateButton } from '@/components/create-button';
 import { TokenFleetSelect } from '@/components/token/TokenFleetSelect';
 import {
   TokenSessionsAtOnceField,
@@ -94,6 +96,7 @@ export function TokenDetailsTab({ token, timezone }: TokenDetailsTabProps): Reac
   const [tokenType, setTokenType] = useState('');
   const [label, setLabel] = useState('');
   const [isActive, setIsActive] = useState(true);
+  const [reason, setReason] = useState('');
   const [fleetId, setFleetId] = useState('');
   const [expiresAt, setExpiresAt] = useState('');
   const [isPrepaid, setIsPrepaid] = useState(false);
@@ -105,6 +108,7 @@ export function TokenDetailsTab({ token, timezone }: TokenDetailsTabProps): Reac
   const [loadedBalanceCents, setLoadedBalanceCents] = useState<number | null>(null);
   const [selectedDriver, setSelectedDriver] = useState<{ id: string; name: string } | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [addMoneyOpen, setAddMoneyOpen] = useState(false);
   const [hasSubmitted, setHasSubmitted] = useState(false);
 
   const updateMutation = useMutation({
@@ -115,6 +119,7 @@ export function TokenDetailsTab({ token, timezone }: TokenDetailsTabProps): Reac
       driverId?: string | null;
       fleetId?: string | null;
       isActive?: boolean;
+      revokedReason?: string | null;
       expiresAt?: string | null;
       prepaidBalanceCents?: number | null;
       expectedPrepaidBalanceCents?: number | null;
@@ -146,8 +151,9 @@ export function TokenDetailsTab({ token, timezone }: TokenDetailsTabProps): Reac
     setTokenType(token.tokenType);
     setLabel(token.label ?? '');
     setIsActive(token.isActive);
+    setReason(token.revokedReason ?? '');
     setFleetId(token.fleetId ?? '');
-    setExpiresAt(token.expiresAt != null ? formatDateTimeLocal(new Date(token.expiresAt)) : '');
+    setExpiresAt(toZonedInput(token.expiresAt, timezone));
     setSessionsAtOnce(
       token.concurrentSessionLimit != null ? String(token.concurrentSessionLimit) : '',
     );
@@ -177,7 +183,7 @@ export function TokenDetailsTab({ token, timezone }: TokenDetailsTabProps): Reac
     if (idToken.trim() === '') {
       errors.idToken = t('validation.required');
     }
-    if (expiresAt.trim() !== '' && !Number.isFinite(new Date(expiresAt).getTime())) {
+    if (expiresAt.trim() !== '' && Number.isNaN(fromZonedInput(expiresAt, timezone).getTime())) {
       errors.expiresAt = t('validation.invalidValue');
     }
     if (parseSessionsAtOnceInput(sessionsAtOnce) === undefined) {
@@ -208,7 +214,11 @@ export function TokenDetailsTab({ token, timezone }: TokenDetailsTabProps): Reac
       driverId: selectedDriver?.id ?? null,
       ...((token.fleetId ?? '') !== fleetId ? { fleetId: fleetId === '' ? null : fleetId } : {}),
       isActive,
-      expiresAt: expiresAt.trim() !== '' ? new Date(expiresAt).toISOString() : null,
+      ...(!isActive && reason.trim() !== (token.revokedReason ?? '')
+        ? { revokedReason: reason.trim() === '' ? null : reason.trim() }
+        : {}),
+      expiresAt:
+        expiresAt.trim() !== '' ? zonedInputToIso(expiresAt, timezone, token.expiresAt) : null,
       ...(balanceCents !== loadedBalanceCents
         ? { prepaidBalanceCents: balanceCents, expectedPrepaidBalanceCents: loadedBalanceCents }
         : {}),
@@ -225,6 +235,15 @@ export function TokenDetailsTab({ token, timezone }: TokenDetailsTabProps): Reac
         actions={
           !editing && cardWritable ? (
             <div className="flex flex-wrap gap-2 *:grow sm:*:grow-0">
+              {token.prepaidBalanceCents != null && currency != null && (
+                <CreateButton
+                  access={cardWritable}
+                  label={t('tokens.addMoney')}
+                  onClick={() => {
+                    setAddMoneyOpen(true);
+                  }}
+                />
+              )}
               <EditButton access={cardWritable} label={t('common.edit')} onClick={startEdit} />
               <RemoveButton
                 access={cardWritable}
@@ -306,6 +325,22 @@ export function TokenDetailsTab({ token, timezone }: TokenDetailsTabProps): Reac
                 setIsActive(e.target.checked);
               }}
             />
+            {!isActive && (
+              <FormField
+                id="edit-revokedReason"
+                label={t('tokens.deactivationReason')}
+                help={t('tokens.deactivationReasonHint')}
+              >
+                <Input
+                  id="edit-revokedReason"
+                  value={reason}
+                  maxLength={100}
+                  onChange={(e) => {
+                    setReason(e.target.value);
+                  }}
+                />
+              </FormField>
+            )}
             <FormField
               id="edit-expiresAt"
               label={t('tokens.expiresAt')}
@@ -344,6 +379,7 @@ export function TokenDetailsTab({ token, timezone }: TokenDetailsTabProps): Reac
                     {currency != null ? ` (${currency})` : ''}
                   </>
                 }
+                help={token.prepaidBalanceCents != null ? t('tokens.balanceEditHint') : undefined}
                 error={hasSubmitted && validationErrors.prepaidBalance}
               >
                 <DecimalInput
@@ -411,12 +447,12 @@ export function TokenDetailsTab({ token, timezone }: TokenDetailsTabProps): Reac
             {!token.isActive && (
               <>
                 <DescriptionItem label={t('tokens.deactivatedAt')}>
-                  {token.revokedAt != null ? formatDateTime(token.revokedAt, timezone) : 'n/a'}
+                  {token.revokedAt != null ? formatDateTime(token.revokedAt, timezone) : '-'}
                 </DescriptionItem>
                 <DescriptionItem label={t('tokens.deactivatedBy')}>
                   {token.deactivatedBy != null
                     ? t(`tokens.deactivatedByValue.${token.deactivatedBy}`)
-                    : 'n/a'}
+                    : '-'}
                 </DescriptionItem>
                 {token.revokedReason != null && token.revokedReason !== '' && (
                   <DescriptionItem label={t('tokens.deactivationReason')}>
@@ -457,6 +493,14 @@ export function TokenDetailsTab({ token, timezone }: TokenDetailsTabProps): Reac
         )}
       </TabPanel>
 
+      {addMoneyOpen && token.prepaidBalanceCents != null && currency != null && (
+        <AddPrepaidMoneyDialog
+          tokenId={token.id}
+          balanceCents={token.prepaidBalanceCents}
+          currency={currency}
+          onOpenChange={setAddMoneyOpen}
+        />
+      )}
       <ConfirmDialog
         open={deleteOpen}
         onOpenChange={setDeleteOpen}

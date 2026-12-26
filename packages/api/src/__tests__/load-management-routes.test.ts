@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
@@ -485,6 +485,7 @@ describe('Load management routes', () => {
         limitedBy?: 'circuit_limit';
       }> = [],
       reservedKw = new Map<string, number>(),
+      phaseConnections: string | null = null,
     ) {
       vi.mocked(computeSiteAllocation).mockResolvedValueOnce({
         status: { totalDrawKw: 4, stations: [cappedStation] },
@@ -503,7 +504,7 @@ describe('Load management routes', () => {
             breakerRatingAmps: 32,
             voltageV: 230,
             oversubscriptionRatio: 1,
-            phaseConnections: null,
+            phaseConnections,
             phaseLoad: null,
             perPhaseCapacityKw: null,
           },
@@ -598,6 +599,45 @@ describe('Load management routes', () => {
       expect(station.allocationLimitedBy).toBe('circuit_limit');
       expect(station.stationLimit).toMatchObject({ limitA: 16, voltageV: 230, phases: 3 });
       expect(body.hierarchy[0]).toMatchObject({ capacityKw: 22, ownFixedKw: 0 });
+    });
+
+    it.each([
+      // The amperes the station was sent, from the phases its circuit has.
+      ['L1', 5, 21.7, 1],
+      ['L1L2', 5, 12.5, 2],
+      [null, 5, 7.2, 3],
+    ])('GET shows the sent limit in A on circuit %s', async (phases, kw, limitA, count) => {
+      setupDbResults([
+        {
+          siteId: VALID_SITE_ID,
+          strategy: 'equal_share',
+          isEnabled: true,
+          departureBufferMinutes: 30,
+        },
+      ]);
+      allocation(
+        true,
+        [
+          {
+            stationId: 'STATION-001',
+            stationDbId: VALID_STATION_ID,
+            allocatedKw: kw,
+            currentDrawKw: 4,
+          },
+        ],
+        new Map(),
+        phases,
+      );
+      const res = await app.inject({
+        method: 'GET',
+        url: `/sites/${VALID_SITE_ID}/load-management`,
+        headers: { authorization: `Bearer ${token}` },
+      });
+      expect(res.statusCode, res.body).toBe(200);
+      const { stationLimit } = JSON.parse(res.body).stations[0];
+      expect(stationLimit).toMatchObject({ limitA, phases: count });
+      const [schedule] = stationLimit.profile.chargingProfile.chargingSchedule;
+      expect(schedule.chargingSchedulePeriod[0].limit).toBe(limitA);
     });
 
     it('GET names a reserved station as reserved, and nothing without an allocation', async () => {
@@ -1169,7 +1209,7 @@ describe('Load management routes', () => {
         },
       ];
       // Without a record the limits were never sent. A station the site status no longer
-      // knows is left out of the stations list, never shown by its internal id (review L3).
+      // knows is left out of the stations list, never shown by its internal id.
       expect(await get(true, breach)).toEqual({
         since: breach.since,
         nodes,
@@ -1797,7 +1837,7 @@ describe('Load management routes', () => {
   it('PUT /v1/sites/:id/load-management creates new config when none exists', async () => {
     setupDbResults(
       [],
-      // The site row lock of the create transaction (CSMS review M2).
+      // The site row lock of the create transaction.
       [{ id: VALID_SITE_ID }],
       [
         {

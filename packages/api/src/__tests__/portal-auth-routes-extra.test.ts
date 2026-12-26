@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
@@ -148,6 +148,7 @@ vi.mock('@evtivity/database', async () => ({
 }));
 
 vi.mock('drizzle-orm', () => ({
+  ne: vi.fn(),
   eq: vi.fn(),
   and: vi.fn(),
   or: vi.fn(),
@@ -189,15 +190,17 @@ vi.mock('@evtivity/lib', () => ({
   matchTotpStep: vi.fn().mockReturnValue(1),
 }));
 
+vi.mock('../services/session-renewal.service.js', () => ({
+  renewableTokenOwner: vi.fn().mockResolvedValue(null),
+  renewSession: vi.fn().mockResolvedValue({ status: 'refused' }),
+}));
 vi.mock('../services/refresh-token.service.js', () => ({
   createRefreshToken: vi
     .fn()
     .mockResolvedValue({ rawToken: 'new-refresh-token', expiresAt: new Date() }),
-  validateAndRotateRefreshToken: vi.fn().mockResolvedValue(null),
   revokeRefreshToken: vi.fn().mockResolvedValue(undefined),
   endDriverSessions: vi.fn().mockResolvedValue(undefined),
   bumpDriverSessionVersion: vi.fn().mockResolvedValue(1),
-  sessionRefreshTokenDriverId: vi.fn().mockResolvedValue(null),
 }));
 
 vi.mock('../lib/device-attestation/index.js', () => ({
@@ -226,11 +229,17 @@ const signupLimits = vi.hoisted(() => ({
 
 vi.mock('../lib/signup-limits.js', () => signupLimits);
 
+vi.mock(
+  '../services/driver-email.service.js',
+  async () => (await import('./helpers/driver-email-mock.js')).driverEmailMock,
+);
+
 vi.mock('../services/driver-portal-access.service.js', () => ({
   activateDriverPortal: vi.fn(),
 }));
 
 import argon2 from 'argon2';
+import { driverEmailMock, lockedDriver } from './helpers/driver-email-mock.js';
 import { AppError } from '@evtivity/lib';
 import { acceptTotpStep } from '../lib/sign-in-backoff.js';
 import {
@@ -251,17 +260,16 @@ import {
 import { consumeRecoveryCode, countRecoveryCodes } from '../services/mfa-factor.service.js';
 import {
   createRefreshToken,
-  validateAndRotateRefreshToken,
   revokeRefreshToken,
   endDriverSessions,
   bumpDriverSessionVersion,
 } from '../services/refresh-token.service.js';
+import { renewSession } from '../services/session-renewal.service.js';
 import {
   issueChallenge,
   registerIosAttestation,
   verifyDeviceAttestation,
 } from '../lib/device-attestation/index.js';
-import { hashUserToken } from '../lib/user-token.js';
 import { registerAuth } from '../plugins/auth.js';
 import { portalAuthRoutes } from '../routes/portal/auth.js';
 import { DEFAULT_SESSION_LIFETIMES } from '@evtivity/lib/session-lifetimes';
@@ -501,7 +509,12 @@ describe('Portal auth routes - extra coverage', () => {
       expect(writeAudit).not.toHaveBeenCalled();
       const call = vi.mocked(dispatchSystemNotification).mock.calls[0];
       expect(call?.[1]).toBe('driver.RegistrationAttempt');
-      expect(call?.[2]).toEqual({ email: 'john@example.com', firstName: 'John', language: 'de' });
+      expect(call?.[2]).toEqual({
+        email: 'john@example.com',
+        firstName: 'John',
+        language: 'de',
+        driverId: DRIVER_ID,
+      });
       const vars = call?.[3] as { signInUrl: string; resetUrl: string };
       expect(vars.signInUrl).toMatch(/\/login$/);
       expect(vars.resetUrl).toMatch(/\/forgot-password$/);
@@ -518,7 +531,7 @@ describe('Portal auth routes - extra coverage', () => {
       expect(res.json()).toEqual({ success: true });
       expect(cookieMap(res).has('portal_token')).toBe(false);
       expect(argon2.hash).toHaveBeenCalledWith(STRONG);
-      const [driverInsert, tokenInsert] = valuesWrites();
+      const [driverInsert] = valuesWrites();
       expect(driverInsert).toEqual({
         firstName: 'John',
         lastName: 'Doe',
@@ -531,10 +544,12 @@ describe('Portal auth routes - extra coverage', () => {
         timezone: 'America/New_York',
         distanceUnit: 'miles',
       });
-      expect(tokenInsert).toMatchObject({ driverId: DRIVER_ID, type: 'email_verification' });
-      const expiresAt = (tokenInsert as { expiresAt: Date }).expiresAt.getTime();
-      expect(expiresAt - Date.now()).toBeGreaterThan(23 * 60 * 60 * 1000);
-      expect(expiresAt - Date.now()).toBeLessThanOrEqual(24 * 60 * 60 * 1000);
+      expect(driverEmailMock.storeDriverEmailLink).toHaveBeenCalledWith(expect.anything(), {
+        driverId: DRIVER_ID,
+        type: 'email_verification',
+        email: 'john@example.com',
+        ttlMs: 24 * 60 * 60 * 1000,
+      });
 
       const call = vi.mocked(dispatchSystemNotification).mock.calls[0];
       expect(call?.[1]).toBe('driver.AccountVerification');
@@ -542,10 +557,7 @@ describe('Portal auth routes - extra coverage', () => {
       expect(call?.[2]).toEqual(expect.objectContaining({ email: 'john@example.com' }));
       expect(call?.[2]).not.toHaveProperty('phone');
       const vars = call?.[3] as { verifyUrl: string };
-      const rawToken = new URL(vars.verifyUrl).searchParams.get('token') ?? '';
-      expect(vars.verifyUrl).toContain('/verify-email?token=');
-      // The stored hash is the hash of the emailed raw token.
-      expect((tokenInsert as { tokenHash: string }).tokenHash).toBe(hashUserToken(rawToken));
+      expect(vars.verifyUrl).toContain('/verify-email?token=raw-link');
     });
 
     it('refuses a phone number used in too many registrations with 429', async () => {
@@ -787,7 +799,7 @@ describe('Portal auth routes - extra coverage', () => {
       const res = await app.inject({ method: 'POST', url: '/portal/auth/refresh' });
       expect(res.statusCode).toBe(401);
       expect(res.json().code).toBe('NO_REFRESH_TOKEN');
-      expect(validateAndRotateRefreshToken).not.toHaveBeenCalled();
+      expect(renewSession).not.toHaveBeenCalled();
     });
 
     it('returns 401 INVALID_REFRESH_TOKEN and clears cookies for a bad web token', async () => {
@@ -798,10 +810,10 @@ describe('Portal auth routes - extra coverage', () => {
       });
       expect(res.statusCode).toBe(401);
       expect(res.json().code).toBe('INVALID_REFRESH_TOKEN');
-      expect(validateAndRotateRefreshToken).toHaveBeenCalledWith('stale', {
-        realm: 'driver',
-        deviceId: undefined,
-      });
+      expect(renewSession).toHaveBeenCalledWith(
+        { rawToken: 'stale', realm: 'driver', deviceId: undefined },
+        expect.anything(),
+      );
       expect(cookieMap(res).get('portal_token')).toBe('');
     });
 
@@ -813,31 +825,12 @@ describe('Portal auth routes - extra coverage', () => {
       });
       expect(res.statusCode).toBe(401);
       expect(res.json().code).toBe('INVALID_REFRESH_TOKEN');
-      expect(validateAndRotateRefreshToken).not.toHaveBeenCalled();
+      expect(renewSession).not.toHaveBeenCalled();
       expect(cookieMap(res).get('portal_refresh')).toBe('');
     });
 
-    it('returns 401 INVALID_REFRESH_TOKEN for an operator refresh token', async () => {
-      vi.mocked(validateAndRotateRefreshToken).mockResolvedValueOnce({
-        userId: 'usr_1',
-        driverId: null,
-      } as never);
-      const res = await app.inject({
-        method: 'POST',
-        url: '/portal/auth/refresh',
-        headers: MOBILE,
-        payload: { refreshToken: 'operator-token' },
-      });
-      expect(res.statusCode).toBe(401);
-      expect(res.json().code).toBe('INVALID_REFRESH_TOKEN');
-      expect(cookieMap(res).size).toBe(0);
-    });
-
     it('returns 401 ACCOUNT_DISABLED for a deactivated driver', async () => {
-      vi.mocked(validateAndRotateRefreshToken).mockResolvedValueOnce({
-        driverId: DRIVER_ID,
-      } as never);
-      setupDbResults([{ id: DRIVER_ID, isActive: false }]);
+      vi.mocked(renewSession).mockResolvedValueOnce({ status: 'account_disabled' });
       const res = await app.inject({
         method: 'POST',
         url: '/portal/auth/refresh',
@@ -850,9 +843,13 @@ describe('Portal auth routes - extra coverage', () => {
     });
 
     it('sets rotated cookies for a web client', async () => {
-      vi.mocked(validateAndRotateRefreshToken).mockResolvedValueOnce({
-        driverId: DRIVER_ID,
-      } as never);
+      vi.mocked(renewSession).mockResolvedValueOnce({
+        status: 'renewed',
+        accountId: DRIVER_ID,
+        sessionVersion: 0,
+        client: null,
+        refreshToken: 'renewed-refresh',
+      });
       setupDbResults([{ id: DRIVER_ID, isActive: true }]);
       const res = await app.inject({
         method: 'POST',
@@ -862,15 +859,18 @@ describe('Portal auth routes - extra coverage', () => {
       expect(res.statusCode).toBe(200);
       expect(res.json()).toEqual({ success: true });
       const cookies = cookieMap(res);
-      expect(cookies.get('portal_refresh')).toMatch(/^new-refresh-token\./);
+      expect(cookies.get('portal_refresh')).toMatch(/^renewed-refresh\./);
       expect(cookies.get('portal_token')).toBeTruthy();
     });
 
     it('returns device-bound tokens in the body for a mobile client and keeps the mobile claim', async () => {
-      vi.mocked(validateAndRotateRefreshToken).mockResolvedValueOnce({
-        driverId: DRIVER_ID,
+      vi.mocked(renewSession).mockResolvedValueOnce({
+        status: 'renewed',
+        accountId: DRIVER_ID,
+        sessionVersion: 0,
         client: 'mobile',
-      } as never);
+        refreshToken: 'renewed-refresh',
+      });
       setupDbResults([{ id: DRIVER_ID, isActive: true }]);
       const res = await app.inject({
         method: 'POST',
@@ -880,29 +880,26 @@ describe('Portal auth routes - extra coverage', () => {
       });
       expect(res.statusCode).toBe(200);
       const json = res.json();
-      expect(json.refreshToken).toBe('new-refresh-token');
+      expect(json.refreshToken).toBe('renewed-refresh');
       expect(json.expiresIn).toBe(DEFAULT_SESSION_LIFETIMES.driverAccessMinutes * 60);
       const claims = app.jwt.verify<{ driverId: string; client?: string }>(json.token);
       expect(claims.driverId).toBe(DRIVER_ID);
       expect(claims.client).toBe('mobile');
-      expect(validateAndRotateRefreshToken).toHaveBeenCalledWith('valid', {
-        realm: 'driver',
-        deviceId: 'device-123',
-      });
-      expect(createRefreshToken).toHaveBeenCalledWith({
-        driverId: DRIVER_ID,
-        deviceId: 'device-123',
-        client: 'mobile',
-        lifetimeDays: DEFAULT_SESSION_LIFETIMES.driverRefreshDays,
-      });
+      expect(renewSession).toHaveBeenCalledWith(
+        { rawToken: 'valid', realm: 'driver', deviceId: 'device-123' },
+        expect.anything(),
+      );
       expect(cookieMap(res).size).toBe(0);
     });
 
     it('gives no mobile claim to a portal refresh token sent with X-Client: mobile', async () => {
-      vi.mocked(validateAndRotateRefreshToken).mockResolvedValueOnce({
-        driverId: DRIVER_ID,
+      vi.mocked(renewSession).mockResolvedValueOnce({
+        status: 'renewed',
+        accountId: DRIVER_ID,
+        sessionVersion: 0,
         client: null,
-      } as never);
+        refreshToken: 'renewed-refresh',
+      });
       setupDbResults([{ id: DRIVER_ID, isActive: true }]);
       const res = await app.inject({
         method: 'POST',
@@ -913,7 +910,7 @@ describe('Portal auth routes - extra coverage', () => {
       expect(res.statusCode).toBe(200);
       const claims = app.jwt.verify<{ client?: string }>(res.json().token as string);
       expect(claims.client).toBeUndefined();
-      expect(createRefreshToken).toHaveBeenCalledWith(expect.objectContaining({ client: null }));
+      expect(createRefreshToken).not.toHaveBeenCalled();
     });
   });
 
@@ -1031,7 +1028,7 @@ describe('Portal auth routes - extra coverage', () => {
       expect(res.json().code).toBe('VALIDATION_ERROR');
     });
 
-    it('signs in with a recovery code while the method is switched off', async () => {
+    it('asks for a new method after a recovery code while the method is switched off', async () => {
       vi.mocked(getMfaConfig).mockResolvedValue({
         emailEnabled: false,
         totpEnabled: true,
@@ -1048,13 +1045,12 @@ describe('Portal auth routes - extra coverage', () => {
       const res = await app.inject({
         method: 'POST',
         url: '/portal/auth/mfa/verify',
-        headers: MOBILE,
         payload: { mfaToken, recoveryCode: 'abcde-fghjk' },
       });
       expect(res.statusCode).toBe(200);
       expect(res.json()).toMatchObject({ recoveryCodesRemaining: 3 });
-      expect(res.json().token).toEqual(expect.any(String));
-      expect(res.json().mfaEnrollmentRequired).toBeUndefined();
+      expect(res.json().mfaEnrollmentRequired).toBe(true);
+      expect(cookieMap(res).has('portal_token')).toBe(false);
       expect(consumeRecoveryCode).toHaveBeenCalledWith(
         { driverId: DRIVER_ID },
         'abcde-fghjk',
@@ -1407,7 +1403,12 @@ describe('Portal auth routes - extra coverage', () => {
       const call = vi.mocked(dispatchSystemNotification).mock.calls[0];
       expect(call?.[1]).toBe('mfa.VerificationCode');
       // The SMS method sends the code by SMS only, never to the email address.
-      expect(call?.[2]).toEqual({ phone: '+12015550112', firstName: 'John', language: 'en' });
+      expect(call?.[2]).toEqual({
+        phone: '+12015550112',
+        firstName: 'John',
+        language: 'en',
+        driverId: DRIVER_ID,
+      });
       expect(call?.[3]).toEqual({ code: '654321' });
     });
 
@@ -1420,7 +1421,12 @@ describe('Portal auth routes - extra coverage', () => {
       });
       expect(res.statusCode).toBe(200);
       const call = vi.mocked(dispatchSystemNotification).mock.calls[0];
-      expect(call?.[2]).toEqual({ email: 'john@example.com', firstName: 'John', language: 'en' });
+      expect(call?.[2]).toEqual({
+        email: 'john@example.com',
+        firstName: 'John',
+        language: 'en',
+        driverId: DRIVER_ID,
+      });
     });
 
     it('refuses to resend for a switched-off email method when another factor exists', async () => {
@@ -1517,16 +1523,16 @@ describe('Portal auth routes - extra coverage', () => {
       });
       expect(res.statusCode).toBe(200);
       expect(res.json()).toEqual({ success: true });
-      expect(setWrites()[0]?.['revokedAt']).toBeInstanceOf(Date);
-      const tokenInsert = valuesWrites()[0] as { tokenHash: string; expiresAt: Date };
-      expect(tokenInsert).toMatchObject({ driverId: DRIVER_ID, type: 'password_reset' });
-      expect(tokenInsert.expiresAt.getTime() - Date.now()).toBeLessThanOrEqual(60 * 60 * 1000);
-      expect(tokenInsert.expiresAt.getTime() - Date.now()).toBeGreaterThan(59 * 60 * 1000);
+      expect(driverEmailMock.storeDriverEmailLink).toHaveBeenCalledWith(expect.anything(), {
+        driverId: DRIVER_ID,
+        type: 'password_reset',
+        email: 'john@example.com',
+        ttlMs: 60 * 60 * 1000,
+      });
       const call = vi.mocked(dispatchSystemNotification).mock.calls[0];
       expect(call?.[1]).toBe('driver.ForgotPassword');
       const { resetUrl } = call?.[3] as { resetUrl: string };
-      const raw = new URL(resetUrl).searchParams.get('token') ?? '';
-      expect(hashUserToken(raw)).toBe(tokenInsert.tokenHash);
+      expect(new URL(resetUrl).searchParams.get('token')).toBe('raw-link');
       // Email only: no verified phone flag exists, so the link never goes by SMS.
       expect(call?.[2]).not.toHaveProperty('phone');
     });
@@ -1614,8 +1620,7 @@ describe('Portal auth routes - extra coverage', () => {
     });
 
     it('returns 400 INVALID_TOKEN for an unknown, used or expired token', async () => {
-      // The guarded UPDATE (unrevoked, unexpired) matches no row.
-      setupDbResults([]);
+      driverEmailMock.useDriverEmailLink.mockResolvedValueOnce(null);
       const res = await app.inject({
         method: 'POST',
         url: '/portal/auth/reset-password',
@@ -1623,9 +1628,7 @@ describe('Portal auth routes - extra coverage', () => {
       });
       expect(res.statusCode).toBe(400);
       expect(res.json().code).toBe('INVALID_TOKEN');
-      // Only the token consume ran: no password was written.
-      expect(setWrites()).toHaveLength(1);
-      expect(setWrites()[0]?.['passwordHash']).toBeUndefined();
+      expect(setWrites()).toEqual([]);
       expect(endDriverSessions).not.toHaveBeenCalled();
     });
 
@@ -1640,7 +1643,11 @@ describe('Portal auth routes - extra coverage', () => {
     });
 
     it('returns 400 INVALID_TOKEN when the driver was deactivated after the link went out', async () => {
-      setupDbResults([{ driverId: DRIVER_ID }], [{ emailVerified: true, round: 0 }], []);
+      driverEmailMock.useDriverEmailLink.mockResolvedValueOnce({
+        driver: lockedDriver({ id: DRIVER_ID }),
+        email: 'john@example.com',
+      });
+      setupDbResults([{ emailVerified: true, round: 0 }], []);
       const res = await app.inject({
         method: 'POST',
         url: '/portal/auth/reset-password',
@@ -1653,11 +1660,11 @@ describe('Portal auth routes - extra coverage', () => {
     });
 
     it('consumes the token, sets the new hash, verifies the email and revokes every refresh token', async () => {
-      setupDbResults(
-        [{ driverId: DRIVER_ID }],
-        [{ emailVerified: true, round: 0 }],
-        [{ id: DRIVER_ID, round: 0 }],
-      );
+      driverEmailMock.useDriverEmailLink.mockResolvedValueOnce({
+        driver: lockedDriver({ id: DRIVER_ID }),
+        email: 'john@example.com',
+      });
+      setupDbResults([{ emailVerified: true, round: 0 }], [{ id: DRIVER_ID, round: 0 }]);
       const res = await app.inject({
         method: 'POST',
         url: '/portal/auth/reset-password',
@@ -1666,10 +1673,13 @@ describe('Portal auth routes - extra coverage', () => {
       expect(res.statusCode).toBe(200);
       expect(res.json()).toEqual({ success: true });
       expect(argon2.hash).toHaveBeenCalledWith(STRONG);
-      const [tokenSet, driverSet] = setWrites();
-      expect(tokenSet?.['revokedAt']).toBeInstanceOf(Date);
+      const [driverSet] = setWrites();
       expect(driverSet?.['passwordHash']).toBe('$argon2id$hashed_password');
-      expect(driverSet?.['emailVerified']).toBe(true);
+      expect(driverEmailMock.writeDriverEmail).toHaveBeenCalledWith(expect.anything(), DRIVER_ID, {
+        email: 'john@example.com',
+        verified: true,
+        setByOperator: false,
+      });
       // A verified address keeps its legal answers.
       expect(driverSet).not.toHaveProperty('legalAnswersRound');
       // The sessions end in the reset transaction, not after the commit (case 713).
@@ -1690,18 +1700,18 @@ describe('Portal auth routes - extra coverage', () => {
 
   describe('POST /portal/auth/reset-password: reclaimed address (AUTH-L1, case 713)', () => {
     it('starts a new legal answers round and audits it when the reset verifies the address', async () => {
-      setupDbResults(
-        [{ driverId: DRIVER_ID }],
-        [{ emailVerified: false, round: 0 }],
-        [{ id: DRIVER_ID, round: 1 }],
-      );
+      driverEmailMock.useDriverEmailLink.mockResolvedValueOnce({
+        driver: lockedDriver({ id: DRIVER_ID }),
+        email: 'john@example.com',
+      });
+      setupDbResults([{ emailVerified: false, round: 0 }], [{ id: DRIVER_ID, round: 1 }]);
       const res = await app.inject({
         method: 'POST',
         url: '/portal/auth/reset-password',
         payload: { token: 'abc', password: STRONG },
       });
       expect(res.statusCode).toBe(200);
-      const [, driverSet] = setWrites();
+      const [driverSet] = setWrites();
       expect(driverSet).toHaveProperty('legalAnswersRound');
       expect(vi.mocked(writeAudit)).toHaveBeenCalledWith(
         expect.objectContaining({ idColumn: 'driver_id' }),
@@ -1719,7 +1729,7 @@ describe('Portal auth routes - extra coverage', () => {
 
   describe('POST /portal/auth/resend-verification', () => {
     it('returns 400 DRIVER_NOT_FOUND when the driver row is gone', async () => {
-      setupDbResults([]);
+      driverEmailMock.lockDriverEmail.mockResolvedValueOnce(null);
       const res = await app.inject({
         method: 'POST',
         url: '/portal/auth/resend-verification',

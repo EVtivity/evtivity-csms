@@ -1,10 +1,10 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useCallback } from 'react';
 import { hasPermission, type Permission } from '@evtivity/lib/permissions';
 import { useAuth } from '@/lib/auth';
-import { fleetUserPathAllowed } from '@/components/FleetUserRoute';
+import { fleetUserPathAllowed } from './fleet-user-paths';
 
 /**
  * The read permission of a CSMS page, by path prefix. One map for the page
@@ -60,6 +60,20 @@ export const ROUTE_ACCESS: readonly RouteAccess[] = [
   { prefix: '/audit', permission: 'audit:read' },
 ];
 
+/** Create pages: the write permission their form needs, so nobody fills a form without a button. */
+const CREATE_PAGES: ReadonlyArray<readonly [RegExp, Permission]> = [
+  [/^\/stations\/new$/, 'stations:write'],
+  [/^\/reservations\/new$/, 'reservations:write'],
+  [/^\/drivers\/new$/, 'drivers:write'],
+  [/^\/pricing\/new$/, 'pricing:write'],
+  [/^\/pricing\/[^/]+\/tariffs\/new$/, 'pricing:write'],
+  [/^\/fleets\/new$/, 'fleets:write'],
+  [/^\/support-cases\/new$/, 'support:write'],
+  [/^\/firmware-campaigns\/new$/, 'settings.firmware:write'],
+  [/^\/smart-charging\/new$/, 'smartCharging:write'],
+  [/^\/station-configurations\/new$/, 'settings.stationConfig:write'],
+];
+
 /** The path part of a link target: no query string or fragment, no trailing slash. */
 function pathOf(target: string): string {
   const end = target.search(/[?#]/);
@@ -103,6 +117,8 @@ export function routeRefusal(target: string, viewer: ViewerAccess): RouteRefusal
   if (rule.permission != null && !hasPermission([...viewer.permissions], rule.permission)) {
     return 'permission';
   }
+  const create = CREATE_PAGES.find(([page]) => page.test(path));
+  if (create != null && !hasPermission([...viewer.permissions], create[1])) return 'permission';
   if (rule.allSites === true && !viewer.hasAllSiteAccess && !viewer.isFleetUser) {
     return 'allSites';
   }

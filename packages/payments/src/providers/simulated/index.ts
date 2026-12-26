@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import {
@@ -11,6 +11,7 @@ import type { PaymentProviderFactory } from '../../registry.js';
 import type {
   AdjustHoldInput,
   AuthorizeHoldInput,
+  ContinueHoldInput,
   CaptureInput,
   CaptureResult,
   ChargeResult,
@@ -275,9 +276,7 @@ export class SimulatedPaymentProvider implements PaymentProvider {
   }
 
   /** details is `{ outcome: 'approve' | 'fail' }` from the simulated challenge. */
-  continueHold(
-    input: { paymentId: string | null; details: unknown } & Idempotent,
-  ): Promise<HoldResult> {
+  continueHold(input: ContinueHoldInput): Promise<HoldResult> {
     return settle((): HoldResult => {
       const paymentId = input.paymentId;
       const parsed = paymentId == null ? null : parsePaymentId(paymentId);
@@ -356,7 +355,7 @@ export class SimulatedPaymentProvider implements PaymentProvider {
   chargeShortfall(input: ShortfallInput): Promise<ChargeResult> {
     return settle(() => {
       const amountCents = input.finalCostCents - input.capturedCents;
-      if (amountCents <= 0) throw new Error('No shortfall to charge');
+      if (amountCents <= 0) throw new PaymentValidationError('No shortfall to charge');
       const scenario = this.scenarioOf(input.originalPaymentId);
       this.throwOffSessionFailure(scenario, input.idempotencyKey);
       return {
@@ -425,8 +424,6 @@ export class SimulatedPaymentProvider implements PaymentProvider {
               occurredAt,
               refundId,
               amountCents,
-              cumulativeRefundedCents: null,
-              capturedCents: null,
             },
           ],
     );

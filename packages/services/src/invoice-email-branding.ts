@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { EmailAttachment, ServiceLogger } from '@evtivity/lib';
@@ -76,7 +76,7 @@ export async function invoiceEmailBrandingOrDefault(
  * What a driver invoice or credit note email (invoice.Sent, invoice.CreditNote)
  * carries beyond its text: the branding, the PDF when the
  * invoice.attachPdfToDriverEmail setting is on, and the e-invoice frozen at
- * issue in the default format (security review PP-I1; a ZUGFeRD file is the
+ * issue in the default format (a ZUGFeRD file is the
  * PDF too). A PDF that cannot be rendered fails the send, so the email never
  * goes out without the PDF it promises; an e-invoice that cannot be made is
  * left out with an error log.

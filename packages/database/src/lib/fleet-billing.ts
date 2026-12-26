@@ -1,7 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type postgres from 'postgres';
+import { standingPaymentSql } from './standing-payment.js';
 import { isUnbillableFleetCard } from '@evtivity/lib/fleet-card';
 import { isFleetEnabled } from './fleet-setting.js';
 import type { SessionBillingMode } from '../schema/charging.js';
@@ -352,7 +353,7 @@ export async function moveSessionBillingRecipient(
     >`
       SELECT cs.id, cs.driver_id, cs.billing_mode, cs.billing_fleet_id, cs.member_billed,
              cs.invoice_id,
-             EXISTS (SELECT 1 FROM payment_records pr WHERE pr.session_id = cs.id) AS has_payment,
+             EXISTS (SELECT 1 FROM payment_records pr WHERE pr.session_id = cs.id AND ${tx.unsafe(standingPaymentSql('pr'))}) AS has_payment,
              EXISTS (
                SELECT 1 FROM fleet_drivers fd
                WHERE fd.fleet_id = cs.billing_fleet_id AND fd.driver_id = cs.driver_id
@@ -431,7 +432,7 @@ export async function listMovableFleetSessions(
       AND cs.invoice_id IS NULL
       AND cs.status = 'completed'
       AND cs.ended_at < ${input.endsBefore}
-      AND NOT EXISTS (SELECT 1 FROM payment_records pr WHERE pr.session_id = cs.id)
+      AND NOT EXISTS (SELECT 1 FROM payment_records pr WHERE pr.session_id = cs.id AND ${sql.unsafe(standingPaymentSql('pr'))})
     ORDER BY cs.id
   `;
   return rows.map((r) => r.id);

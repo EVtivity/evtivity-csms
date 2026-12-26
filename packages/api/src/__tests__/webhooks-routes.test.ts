@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
@@ -132,6 +132,7 @@ describe('Webhook routes', () => {
     expect(res.statusCode).toBe(200);
     expect(mockDispatchNotices).toHaveBeenCalledWith(notices, {
       templatesDirs: expect.any(Array) as unknown,
+      csmsUrl: 'http://localhost:7100',
       pubsub: expect.anything() as unknown,
       logger: expect.anything() as unknown,
     });

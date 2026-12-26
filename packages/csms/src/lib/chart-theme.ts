@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
@@ -134,8 +134,18 @@ export const STATUS_COLORS: Record<string, string> = {
   idle: '#f59e0b',
   finishing: '#8b5cf6',
   faulted: '#ef4444',
-  unavailable: '#ef4444',
+  // Not a fault: turned off by an operator, a maintenance window or the station.
+  unavailable: '#64748b',
   removed: '#9ca3af',
+};
+
+/**
+ * Status colors of a chart slice. A slice has no icon beside it, so faulted is the only red
+ * and unavailable gets a color of its own.
+ */
+export const STATUS_SLICE_COLORS: Record<string, string> = {
+  ...STATUS_COLORS,
+  unavailable: '#475569',
 };
 
 /**
@@ -160,10 +170,10 @@ export const STATUS_ICON_COLORS: Record<'light' | 'dark', Record<string, string>
   dark: { ...STATUS_COLORS },
 };
 
-/** The icon color of a connector status in a theme (an unknown status shows as unavailable). */
+/** The icon color of a connector status in a theme (an unknown status shows as a fault). */
 export function statusIconColor(status: string, dark: boolean): string {
   const map = STATUS_ICON_COLORS[dark ? 'dark' : 'light'];
-  return map[status] ?? map['unavailable'] ?? '#ef4444';
+  return map[status] ?? map['faulted'] ?? '#ef4444';
 }
 
 export const PAYMENT_STATUS_COLORS: Record<string, string> = {

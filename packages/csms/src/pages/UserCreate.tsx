@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState, useEffect } from 'react';
@@ -26,10 +26,12 @@ import { useFeatureFlags } from '@/hooks/use-feature-flags';
 import { roleLabel } from '@/lib/role-label';
 import { PermissionEditor } from '@/components/PermissionEditor';
 import { rolePermissionCeiling } from '@/lib/permission-ceiling';
-import { useHasAllSiteAccess } from '@/lib/auth';
-import { api, getApiErrorFieldDetails } from '@/lib/api';
+import { isSubsetOf } from '@evtivity/lib/permissions';
+import { useAuth, useHasAllSiteAccess } from '@/lib/auth';
+import { useFormErrors } from '@/hooks/use-form-errors';
+import { api } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
-import { isAdminEquivalent } from '@evtivity/lib/admin-equivalent';
+import { createUserNeedsProof } from '@evtivity/lib/admin-equivalent';
 import {
   FactorProofField,
   proofRejection,
@@ -61,6 +63,7 @@ export function UserCreate(): React.JSX.Element {
   const { t } = useTranslation();
   const createdToast = useCreatedToast();
   const canGrantAllSites = useHasAllSiteAccess();
+  const ownPermissions = useAuth((s) => s.permissions);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
@@ -92,7 +95,6 @@ export function UserCreate(): React.JSX.Element {
   const proofKinds = mfaStatus?.factorProofKinds ?? [];
   const [proof, setProof] = useState<FactorProof | null>(null);
   const [proofFailure, setProofFailure] = useState<ProofRejection | null>(null);
-  const needsProof = proofKinds.length > 0 && isAdminEquivalent(selectedPermissions);
 
   const { data: roles } = useQuery({
     queryKey: ['roles'],
@@ -107,6 +109,10 @@ export function UserCreate(): React.JSX.Element {
   }, [presetRole, roles]);
 
   const selectedRoleName = roles?.find((r) => r.id === roleId)?.name;
+  // The API's own rule, so the field shows exactly when the API asks.
+  const needsProof =
+    proofKinds.length > 0 &&
+    createUserNeedsProof({ roleName: selectedRoleName ?? '', permissions: selectedPermissions });
   // The role decides the access: Fleets for the Fleet Manager role only.
   const fleetManagerRole =
     selectedRoleName != null && accessScopeForRole(selectedRoleName) === 'fleets';
@@ -165,24 +171,38 @@ export function UserCreate(): React.JSX.Element {
     },
   });
 
+  // The API refuses rights the signed-in user does not hold: say so at the role, not at the end.
+  const exceedsOwn = roleId !== '' && !isSubsetOf(selectedPermissions, ownPermissions);
+
   function getValidationErrors(): Record<string, string> {
     const errors: Record<string, string> = {};
     if (!email.trim()) errors.email = t('validation.required');
     if (!firstName.trim()) errors.firstName = t('validation.required');
     if (!lastName.trim()) errors.lastName = t('validation.required');
     if (!roleId) errors.roleId = t('validation.selectRequired');
+    if (exceedsOwn) errors.roleId = t('users.roleExceedsOwn');
     if (roleId && accessKind === 'sites' && selectedSiteIds.length === 0) {
       errors.siteIds = t('users.siteAccessRequired');
     }
     return errors;
   }
 
-  const errors = { ...getValidationErrors(), ...getApiErrorFieldDetails(createMutation.error) };
+  const clientErrors = getValidationErrors();
+  const { errors, saveError } = useFormErrors(createMutation, clientErrors, {
+    email,
+    firstName,
+    lastName,
+    phone,
+    roleId,
+    siteIds: selectedSiteIds,
+    fleetIds: selectedFleetIds,
+    permissions: selectedPermissions,
+  });
 
   function handleSubmit(e: React.SyntheticEvent): void {
     e.preventDefault();
     setHasSubmitted(true);
-    if (Object.keys(errors).length > 0) return;
+    if (Object.keys(clientErrors).length > 0) return;
     if (needsProof && proof == null) return;
     // One request: the user with its final permissions, and one proof (a TOTP code works once).
     createMutation.mutate({
@@ -254,7 +274,11 @@ export function UserCreate(): React.JSX.Element {
                 />
               </FormField>
             </div>
-            <FormField id="user-phone" label={t('users.phone')}>
+            <FormField
+              id="user-phone"
+              label={t('users.phone')}
+              error={hasSubmitted && errors.phone}
+            >
               <Input
                 id="user-phone"
                 type="tel"
@@ -265,7 +289,11 @@ export function UserCreate(): React.JSX.Element {
                 placeholder={t('users.phonePlaceholder')}
               />
             </FormField>
-            <FormField id="user-role" label={t('users.role')} error={hasSubmitted && errors.roleId}>
+            <FormField
+              id="user-role"
+              label={t('users.role')}
+              error={(hasSubmitted || exceedsOwn) && errors.roleId}
+            >
               <Select
                 id="user-role"
                 value={roleId}
@@ -323,13 +351,15 @@ export function UserCreate(): React.JSX.Element {
                 idPrefix="user-create-proof"
                 kinds={proofKinds}
                 codeMethod={mfaStatus?.mfaMethod ?? null}
-                description={t('users.adminProofHint')}
+                description={t(
+                  fleetManagerRole ? 'users.fleetManagerProofHint' : 'users.adminProofHint',
+                )}
                 onChange={setProof}
                 rejection={proofFailure}
                 showMissing={hasSubmitted}
               />
             )}
-            {createMutation.isError && <SaveError error={createMutation.error} />}
+            {createMutation.isError && <SaveError error={saveError} />}
             <div className="flex justify-end gap-2">
               <CancelButton
                 onClick={() => {

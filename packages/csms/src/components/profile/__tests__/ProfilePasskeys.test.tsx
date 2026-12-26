@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
@@ -63,8 +63,10 @@ vi.mock('@/lib/timezone', () => ({
 }));
 
 vi.mock('../RecoveryCodesDisplay', () => ({
-  RecoveryCodesDisplay: ({ codes }: { codes: string[] }) => (
-    <p data-testid="recovery-codes">{codes.join(',')}</p>
+  RecoveryCodesDisplay: ({ codes, onDone }: { codes: string[]; onDone: () => void }) => (
+    <button data-testid="recovery-codes" onClick={onDone}>
+      {codes.join(',')}
+    </button>
   ),
 }));
 
@@ -231,7 +233,7 @@ describe('ProfilePasskeys', () => {
     expect(screen.queryByRole('button', { name: 'passkeys.add' })).toBeNull();
   });
 
-  it('adds a first passkey with the password proof, then names it and shows the codes', async () => {
+  it('adds a first passkey with the password proof, shows its codes at once and then names it', async () => {
     renderCard(
       { mfaEnabled: false, mfaMethod: null, passkeyCount: 0, factorProofKinds: ['password'] },
       [],
@@ -262,6 +264,9 @@ describe('ProfilePasskeys', () => {
     // The options came before the click, so the browser prompt starts inside it.
     expect(startRegistrationMock).toHaveBeenCalledWith({ optionsJSON: OPTIONS });
 
+    // Shown once only, so they come before anything else.
+    expect((await screen.findByTestId('recovery-codes')).textContent).toBe('a,b');
+    fireEvent.click(screen.getByTestId('recovery-codes'));
     const name = await screen.findByLabelText<HTMLInputElement>('passkeys.nameLabel');
     expect(name.value).toBe('passkeys.defaultNamePasskey');
     expect(registrationCalls()).toEqual([
@@ -280,7 +285,6 @@ describe('ProfilePasskeys', () => {
     await waitFor(() => {
       expect(patchMock).toHaveBeenCalledWith('/v1/users/me/webauthn/7', { name: 'Work Laptop' });
     });
-    expect((await screen.findByTestId('recovery-codes')).textContent).toBe('a,b');
   });
 
   it('names a security key as such and saves no rename for the name it already has', async () => {

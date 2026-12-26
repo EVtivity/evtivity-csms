@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { parseAppliedAllocations } from '@evtivity/load-rules/load-limit-records';
@@ -121,7 +121,7 @@ export function windowAmps(m: ModelStation, evseNumber: number, car: ModelCar): 
  * yet (its call is on its way, or the CSMS still awaits its reply), and after one
  * of them was refused, answered with an error or timed out until the first cycle
  * after that has run: the CSMS learns of the failure between cycles and acts on it
- * only in its next cycle (R2 on a pause, owner decision 2026-12-01).
+ * only in its next cycle (R2 on a pause).
  */
 function limitsOnTheirWay(h: Harness, cycle: number): boolean {
   const from = (commandId: string | undefined): boolean =>
@@ -170,7 +170,7 @@ interface Allowance {
   /** The load of the stations counted with no bound, and the node's fixed load. */
   unboundKw: number;
   fixedKw: number;
-  /** The 6 A floors of the AC cars of the stations a limit bounds (review M3). */
+  /** The 6 A floors of the AC cars of the stations a limit bounds. */
   boundedFloorKw: number;
   /** The floors of cars ignoring an accepted 0 A pause that no cycle read yet. */
   unreadFloorKw: number;
@@ -191,7 +191,7 @@ function fail(
   }
   // The unavoidable breach: the stations counted with no bound and the fixed load
   // exceed the node on their own. The cycle must record it (`breachesAtRead`).
-  // Bounded (review M3): the other stations are at their floors at most, else a cut
+  // Bounded: the other stations are at their floors at most, else a cut
   // or stop of theirs could undo it, and an undercount of theirs would hide here.
   if (
     allow != null &&

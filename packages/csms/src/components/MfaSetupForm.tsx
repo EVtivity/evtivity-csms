@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -52,16 +52,22 @@ export function MfaSetupForm<T>({
   onConfirmed,
   proofReady = true,
   onProofMissing,
+  proofField,
   children,
 }: {
   availableMethods: string[];
   setup: (method: string) => Promise<MfaSetupResponse>;
   confirm: (body: MfaConfirmBody) => Promise<T>;
   onConfirmed: (data: T) => void;
-  /** False while a proof field above it is incomplete: Set Up then sends nothing. */
+  /** False while the proof is missing: Set Up and Verify then send nothing. */
   proofReady?: boolean;
-  /** Set Up was clicked without the proof, so the proof field can say so. */
+  /** Set Up or Verify was clicked without the proof, so the proof field can say so. */
   onProofMissing?: () => void;
+  /**
+   * The field that proves the account. The code step shows it again when a
+   * failed try used the proof up, so the setup goes on instead of starting over.
+   */
+  proofField?: React.ReactNode;
   /** Shown above the method choice, such as the status badge. */
   children?: React.ReactNode;
 }): React.JSX.Element {
@@ -74,6 +80,9 @@ export function MfaSetupForm<T>({
   const [error, setError] = useState('');
   const [hasSubmitted, setHasSubmitted] = useState(false);
   const [codeSubmitted, setCodeSubmitted] = useState(false);
+  // Stays while the new proof is entered: the field would vanish with its first answer.
+  const [proofAgain, setProofAgain] = useState(false);
+  if (setupData != null && !proofReady && !proofAgain) setProofAgain(true);
   const methodError = method === '' ? t('validation.selectRequired') : null;
   const codeError = /^\d{6}$/.test(code) ? null : t('profile.mfaEnterCode');
 
@@ -85,7 +94,10 @@ export function MfaSetupForm<T>({
       setError('');
     },
     onError: (err) => {
-      setError(rateLimitedMessage(err, t) ?? t('profile.mfaSetupFailed'));
+      setError(
+        rateLimitedMessage(err, t) ??
+          (isInvalidPassword(err) ? t('errors.INVALID_PASSWORD') : t('profile.mfaSetupFailed')),
+      );
     },
   });
 
@@ -96,6 +108,7 @@ export function MfaSetupForm<T>({
       setCode('');
       setMethod('');
       setError('');
+      setProofAgain(false);
       onConfirmed(data);
     },
     onError: (err) => {
@@ -121,6 +134,7 @@ export function MfaSetupForm<T>({
         }}
       >
         {children}
+        {proofField}
         {error !== '' && <SaveError>{error}</SaveError>}
         <FormField
           id="mfa-method-select"
@@ -158,7 +172,8 @@ export function MfaSetupForm<T>({
       onSubmit={(e) => {
         e.preventDefault();
         setCodeSubmitted(true);
-        if (codeError != null) return;
+        if (!proofReady) onProofMissing?.();
+        if (codeError != null || !proofReady) return;
         setError('');
         confirmMutation.mutate({
           method,
@@ -208,6 +223,7 @@ export function MfaSetupForm<T>({
           className="max-w-[200px]"
         />
       </FormField>
+      {(!proofReady || proofAgain) && proofField}
       <div className="flex flex-wrap gap-2 *:grow sm:*:grow-0">
         <Button type="submit" disabled={confirmMutation.isPending} className="relative">
           <ButtonPendingLabel pending={confirmMutation.isPending}>
@@ -220,6 +236,7 @@ export function MfaSetupForm<T>({
             setCode('');
             setError('');
             setCodeSubmitted(false);
+            setProofAgain(false);
           }}
         />
       </div>

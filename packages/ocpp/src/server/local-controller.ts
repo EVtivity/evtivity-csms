@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type postgres from 'postgres';
@@ -9,6 +9,7 @@ import {
   parseQueuedMessages,
   parseZoneStatus,
 } from '@evtivity/lib/local-controller';
+import { zoneWithinBudget } from '@evtivity/load-rules/load-management-zone';
 import {
   localControllerFunctionsValue,
   parseLocalControllerFunctions,
@@ -144,10 +145,13 @@ export async function recordZoneStatus(
     if (status == null) logger.warn({ localControllerId: stationUuid }, 'Zone status not valid');
     return 'Rejected';
   }
-  if (!status.bounded) {
+  const { budgetKw, counted } = status;
+  if (!zoneWithinBudget(status)) {
     logger.warn(
-      { localControllerId: stationUuid, budgetKw: status.budgetKw },
-      'Local controller zone not bounded, counted at its panel capacity',
+      { localControllerId: stationUuid, budgetKw, countedKw: counted?.most ?? null },
+      counted == null
+        ? 'Local controller zone not bound, counted at its panel capacity'
+        : 'Local controller zone not bound, counted above its budget',
     );
   }
   return 'Accepted';

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
@@ -49,7 +49,7 @@ export function driverDisplayName(driver: DriverForInvoice): string {
  * The bill-to block of a member invoice: the billing name (else the driver's
  * name), the driver's billing address, no tax ID (private persons), and the
  * driver's email, so an invoice without an address still names its recipient
- * (owner decision: a missing address warns and does not block).
+ * (a missing address warns and does not block).
  */
 export function billToFromDriver(driver: DriverForInvoice): FleetBillTo {
   return {

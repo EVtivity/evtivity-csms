@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -565,5 +565,55 @@ describe('FleetDeparturesTab', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'fleets.departures.addSchedule' }));
     expect((await within(dialog).findAllByText('validation.selectRequired')).length).toBe(2);
     expect(postMock).not.toHaveBeenCalled();
+  });
+
+  it('shows a completed departure as Missed when the vehicle left without its target', async () => {
+    getMock.mockImplementation((url: string) =>
+      url.startsWith('/v1/fleets/flt_1/departures')
+        ? Promise.resolve({
+            data: [
+              { ...departure, id: 'vdp_s', status: 'completed', outcome: 'short' },
+              { ...departure, id: 'vdp_n', status: 'completed', outcome: 'no_vehicle' },
+              { ...departure, id: 'vdp_m', status: 'completed', outcome: 'met' },
+              { ...departure, id: 'vdp_u', status: 'completed', outcome: 'unknown_soc' },
+              // An ad hoc request has no departure to miss.
+              {
+                ...departure,
+                id: 'vdp_a',
+                status: 'completed',
+                outcome: 'short',
+                departureAt: null,
+              },
+            ],
+            total: 5,
+          })
+        : Promise.resolve({ data: [], total: 0 }),
+    );
+    wrap();
+    const text = async (id: string): Promise<string | null> =>
+      (await screen.findByTestId(`departure-row-${id}`)).textContent;
+    expect(await text('vdp_s')).toContain('fleets.departures.missedShort');
+    expect(await text('vdp_n')).toContain('fleets.departures.missedNoVehicle');
+    expect(await text('vdp_m')).not.toContain('missed');
+    expect(await text('vdp_u')).toContain('fleets.departures.reasons.unknown_soc');
+    expect(await text('vdp_u')).not.toContain('missed');
+    expect(await text('vdp_a')).not.toContain('missed');
+  });
+
+  it('warns, and does not refuse, when the vehicle already leaves at that time', async () => {
+    const departureAt = new Date(Date.now() + 5 * 3_600_000).toISOString();
+    mockRows([
+      { ...departure, departureAt },
+      { ...departure, id: 'vdp_2', departureAt, targetEnergyKwh: 20 },
+    ]);
+    wrap();
+    const row = await screen.findByTestId('departure-row-vdp_1');
+    fireEvent.click(within(row).getByLabelText('fleets.departures.editDeparture'));
+    const dialog = await screen.findByRole('dialog');
+    expect(await within(dialog).findByText(/fleets\.departures\.sameDeparture/)).toBeDefined();
+    const urls = getMock.mock.calls.map(([url]) => String(url));
+    expect(urls.some((u) => u.includes('vehicleId=veh_1') && u.includes('status=scheduled'))).toBe(
+      true,
+    );
   });
 });

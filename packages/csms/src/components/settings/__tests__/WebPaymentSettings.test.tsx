@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -10,7 +10,10 @@ const { putMock } = vi.hoisted(() => ({ putMock: vi.fn() }));
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
 }));
-vi.mock('@/lib/api', () => ({ api: { put: putMock } }));
+vi.mock('@/lib/api', () => ({
+  api: { get: () => Promise.resolve(undefined), put: putMock },
+  ApiError: class extends Error {},
+}));
 
 // The viewer holds settings.system:write at every site.
 vi.mock('@/lib/auth', async () => {

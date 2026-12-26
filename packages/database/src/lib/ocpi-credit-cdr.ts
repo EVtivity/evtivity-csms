@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The only writer of credit CDRs, used by the API (operator credit) and the
@@ -8,7 +8,7 @@
 // total_cost field SHALL contain the negative amounts of the original CDR."
 
 import crypto from 'node:crypto';
-import { eq, and, isNotNull, isNull, sql } from 'drizzle-orm';
+import { eq, and, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import { db } from '../config.js';
 import { ocpiCdrs, ocpiRoamingSessions } from '../schema/ocpi.js';
 
@@ -253,35 +253,56 @@ export async function supersedeCreditedSessionCdrs(cdrId: string): Promise<Reiss
 }
 
 export type RetryCdrPushResult =
-  | { status: 'claimed'; chargingSessionId: string; partnerId: string; retry: string }
+  | {
+      status: 'claimed';
+      chargingSessionId: string;
+      partnerId: string;
+      retry: string;
+      held: boolean;
+    }
   | { status: 'not_found' }
-  /** Only a failed push can be retried. */
+  /** Only a failed push can be retried, or a held credit sent. */
   | { status: 'not_failed'; pushStatus: string };
 
 /**
- * Moves a failed CDR of ours back to pending so the OCPI server pushes it
- * again. A compare-and-set on `failed`, so of two clicks only one wins (one
- * push job); `retry` (the time of the claim) makes the job id of this retry.
+ * Moves a failed CDR of ours, or a held credit, to pending so the OCPI server
+ * pushes it. A compare-and-set on that state, so of two clicks only one wins (one
+ * request); `retry` (the time of the claim) tells the OCPI server that an
+ * operator asked: the push takes the place of an attempt that waits.
  */
 export async function claimCdrPushRetry(cdrId: string): Promise<RetryCdrPushResult> {
   const now = new Date();
-  const [claimed] = await db
-    .update(ocpiCdrs)
-    .set({ pushStatus: 'pending', updatedAt: now })
-    .where(
-      and(
-        eq(ocpiCdrs.ocpiCdrId, cdrId),
-        isNotNull(ocpiCdrs.chargingSessionId),
-        eq(ocpiCdrs.pushStatus, 'failed'),
-      ),
-    )
-    .returning({ chargingSessionId: ocpiCdrs.chargingSessionId, partnerId: ocpiCdrs.partnerId });
+  const claimed = await db.transaction(async (tx) => {
+    const [open] = await tx
+      .select({ id: ocpiCdrs.id, heldAt: ocpiCdrs.heldAt })
+      .from(ocpiCdrs)
+      .where(
+        and(
+          eq(ocpiCdrs.ocpiCdrId, cdrId),
+          isNotNull(ocpiCdrs.chargingSessionId),
+          or(
+            eq(ocpiCdrs.pushStatus, 'failed'),
+            and(eq(ocpiCdrs.pushStatus, 'pending'), isNotNull(ocpiCdrs.heldAt)),
+          ),
+        ),
+      )
+      .limit(1)
+      .for('update');
+    if (open == null) return null;
+    const [row] = await tx
+      .update(ocpiCdrs)
+      .set({ pushStatus: 'pending', heldAt: null, updatedAt: now })
+      .where(eq(ocpiCdrs.id, open.id))
+      .returning({ chargingSessionId: ocpiCdrs.chargingSessionId, partnerId: ocpiCdrs.partnerId });
+    return row == null ? null : { ...row, held: open.heldAt != null };
+  });
   if (claimed?.chargingSessionId != null) {
     return {
       status: 'claimed',
       chargingSessionId: claimed.chargingSessionId,
       partnerId: claimed.partnerId,
       retry: String(now.getTime()),
+      held: claimed.held,
     };
   }
   const [row] = await db

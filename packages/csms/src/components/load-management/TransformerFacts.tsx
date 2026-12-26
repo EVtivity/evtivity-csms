@@ -1,13 +1,13 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
 import { Badge } from '@/components/ui/badge';
 import { formatNumber } from '@/lib/formatting';
 import { formatKva, type TransformerItem } from './load-management-types';
-import { AllocationBar } from './AllocationBar';
 import { FactPair } from './FactPair';
 import { FactRow } from './FactRow';
+import { MarginFacts } from './MarginFacts';
 import { NodeAssets } from './NodeAssets';
 import { NodeLoadBars } from './NodeLoadBars';
 import { type DetailNode } from './infrastructure-detail-tree';
@@ -55,7 +55,7 @@ export function TransformerFacts({
           <FactRow label={t('loadManagement.capacity')} tip={capacityTip}>
             <span className="tabular-nums">{`${formatNumber(node.maxContinuousKw, 1)} kW`}</span>
           </FactRow>
-          <AllocationBar value={node.currentDrawKw} limit={node.maxContinuousKw} />
+          <MarginFacts node={node} />
           <NodeLoadBars node={node} />
           <NodeAssets assets={node.energyAssets ?? []} />
         </>

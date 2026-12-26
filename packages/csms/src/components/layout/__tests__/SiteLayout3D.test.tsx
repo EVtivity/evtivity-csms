@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
@@ -29,7 +29,6 @@ const { getMock, permissions, scene, createScene, setThemeMock, mockLanguage } =
     links: { segments: [] as unknown[], labels: [] as Array<{ id: string }> },
     california: false as boolean | undefined,
     logo: undefined as string | null | undefined,
-    editing: false,
     fits: 0,
     active: true,
     throwOnCreate: false,
@@ -99,7 +98,9 @@ import {
   placePowerEquipment,
   type PlacedLayoutSettings,
 } from '@evtivity/lib/site-layout';
-import SiteLayout3D, { linkLabelText, stationBays } from '../SiteLayout3D';
+import SiteLayout3D from '../SiteLayout3D';
+import { linkLabelText } from '../site-layout-overhead';
+import { stationBays } from '../site-layout-placement';
 import {
   resolveCssColor,
   stationStateColor,
@@ -173,11 +174,6 @@ const SETTINGS: PlacedLayoutSettings = placePowerEquipment(effectiveLayoutSettin
 function renderView(
   stations: LayoutStation[],
   props: Partial<{
-    editing: boolean;
-    onMove: () => void;
-    onTransformerMove: () => void;
-    onFreeMove: (...args: unknown[]) => void;
-    onSolarMove: (...args: unknown[]) => void;
     onUnavailable: () => void;
     settings: PlacedLayoutSettings;
     terminals: Map<string, LayoutTerminal[]>;
@@ -190,13 +186,12 @@ function renderView(
     fullScreenFooter: React.ReactNode;
     onFullScreenChange: (on: boolean) => void;
     california: boolean;
+    region: 'us' | 'de' | 'eu';
     liveOcppSiteId: string;
     loadStations: LoadManagementStation[];
   }> = {},
 ) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const onMove = props.onMove ?? vi.fn();
-  const onTransformerMove = props.onTransformerMove ?? vi.fn();
   const onUnavailable = props.onUnavailable ?? vi.fn();
   const element = () => (
     <QueryClientProvider client={queryClient}>
@@ -209,7 +204,7 @@ function renderView(
           loadManaged={props.loadManaged ?? true}
           logoUrl={props.logoUrl ?? null}
           {...(props.california != null ? { california: props.california } : {})}
-          editing={props.editing ?? false}
+          {...(props.region != null ? { region: props.region } : {})}
           fitKey={0}
           currentDrawKw={props.drawKw ?? (() => 96.5)}
           allocatedLimitKw={() => 120}
@@ -219,24 +214,19 @@ function renderView(
           onFullScreenChange={props.onFullScreenChange}
           liveOcppSiteId={props.liveOcppSiteId}
           loadStations={props.loadStations}
-          onMove={onMove}
-          onTransformerMove={onTransformerMove}
-          onFreeMove={props.onFreeMove}
-          onSolarMove={props.onSolarMove}
           onUnavailable={onUnavailable}
         />
       </MemoryRouter>
     </QueryClientProvider>
   );
   const utils = render(element());
-  return { ...utils, element, onMove, onTransformerMove, onUnavailable };
+  return { ...utils, element, onUnavailable };
 }
 
 beforeEach(() => {
   mockLanguage.current = 'en';
   scene.callbacks = null;
   scene.stations = [];
-  scene.editing = false;
   scene.fits = 0;
   scene.flow = new Map();
   scene.focused = [];
@@ -299,11 +289,7 @@ beforeEach(() => {
         visible: true,
       }),
       setTheme: setThemeMock,
-      setEditing: (e: boolean) => {
-        scene.editing = e;
-      },
       setSelected: vi.fn(),
-      setSelectedSolar: vi.fn(),
       fit: () => {
         scene.fits += 1;
       },
@@ -380,6 +366,11 @@ describe('SiteLayout3D', () => {
           reserved: 'sites.layoutSigns.reserved',
           maintenance: 'sites.layoutSigns.maintenance',
           rfidTap: 'sites.layoutSigns.rfidTap',
+          chargingPanel: 'sites.layoutSigns.chargingPanel',
+          roadEntrance: 'sites.layoutSigns.roadEntrance',
+          roadExit: 'sites.layoutSigns.roadExit',
+          roadReserved: 'sites.layoutSigns.roadReserved',
+          roadStaff: 'sites.layoutSigns.roadStaff',
         },
       }),
     );
@@ -517,6 +508,8 @@ describe('SiteLayout3D', () => {
     expect(screen.queryByTestId('site-layout-3d-tooltip')).toBeNull();
     fireEvent.pointerEnter(marker, { pointerType: 'mouse' });
     const tip = screen.getByTestId('site-layout-3d-tooltip');
+    // At once: a still scene draws no other frame.
+    expect(tip.style.visibility).toBe('visible');
     expect(tip.textContent).toContain('CS-1·sites.layoutState.reserved');
     const badge = tip.querySelector('[data-testid="connection-badge"]');
     expect(badge?.getAttribute('data-connection')).toBe('cellular');
@@ -644,48 +637,6 @@ describe('SiteLayout3D', () => {
     expect(within(popup).queryByTestId('layout-signal')).toBeNull();
   });
 
-  it('shows the edit hint in edit mode and drops a dragged station on the nearest free bay', () => {
-    const onMove = vi.fn();
-    renderView(
-      [station({ positionX: 620 }), station({ id: 'sta_2', stationId: 'CS-2', positionX: 220 })],
-      { editing: true, onMove },
-    );
-    expect(scene.editing).toBe(true);
-    expect(screen.getByText('sites.layoutView.hintEdit')).toBeDefined();
-    // The bay of the other station is taken: the nearest free bay, (0, 0), wins.
-    expect(scene.callbacks?.isBayTaken({ col: 1, row: 0 }, 'sta_1')).toBe(true);
-    act(() => {
-      scene.callbacks?.onDrop('sta_1', { col: 1, row: 0 });
-    });
-    expect(onMove).toHaveBeenLastCalledWith('sta_1', 20, 20);
-    act(() => {
-      scene.callbacks?.onDrop('sta_1', { col: 3, row: 1 });
-    });
-    expect(onMove).toHaveBeenLastCalledWith('sta_1', 620, 160);
-    // A drop past the lot lands on its last spot.
-    act(() => {
-      scene.callbacks?.onDrop('sta_1', { col: 40, row: 30 });
-    });
-    expect(onMove).toHaveBeenLastCalledWith('sta_1', 1820, 160);
-    // Clicks open no popup in edit mode.
-    act(() => {
-      scene.callbacks?.onPick('sta_1');
-    });
-    expect(screen.queryByTestId('station-layout-popup')).toBeNull();
-  });
-
-  it('keeps a dragged transformer on the grass and reports where it was dropped', () => {
-    const onTransformerMove = vi.fn();
-    renderView([station()], { editing: true, onTransformerMove });
-    // A point in the middle of the lot moves to the nearest lot side.
-    const snapped = scene.callbacks?.snapTransformer({ x: 16, z: 1 });
-    expect(snapped).toEqual({ x: 16, z: -2.5 });
-    act(() => {
-      scene.callbacks?.onTransformerDrop('tx-1', { x: 40, z: 3 });
-    });
-    expect(onTransformerMove).toHaveBeenCalledWith('tx-1', 40, 3);
-  });
-
   it('labels a transformer with its name and rated kVA', () => {
     renderView([station()], {
       settings: {
@@ -780,6 +731,70 @@ describe('SiteLayout3D', () => {
     cleanup();
     renderView([station()], { california: true });
     expect(scene.california).toBe(true);
+  });
+
+  it('draws a step-down transformer in the US only: Germany and the EU take 230/400 V throughout', () => {
+    const hierarchy: LinkPanel[] = [
+      {
+        type: 'transformer',
+        id: 'tfm_svc',
+        name: 'Service',
+        breakerRatingAmps: 0,
+        maxContinuousKw: 712.5,
+        circuits: [],
+        childPanels: [
+          {
+            id: 'main',
+            name: 'Main',
+            type: 'panel',
+            breakerRatingAmps: 800,
+            maxContinuousKw: 400,
+            circuits: [],
+            childPanels: [
+              {
+                type: 'transformer',
+                transformerKind: 'step_down',
+                id: 'tfm_sd',
+                name: 'Step-Down',
+                breakerRatingAmps: 0,
+                maxContinuousKw: 106.9,
+                circuits: [],
+                childPanels: [
+                  {
+                    id: 'lp',
+                    name: 'Panelboard',
+                    type: 'panel',
+                    breakerRatingAmps: 225,
+                    maxContinuousKw: 60,
+                    childPanels: [],
+                    circuits: [
+                      {
+                        id: 'c1',
+                        name: 'Circuit 1',
+                        breakerRatingAmps: 40,
+                        maxContinuousKw: 7.7,
+                        stations: [{ id: 'sta_1', allocatedLimitKw: 7 }],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ] as unknown as LinkPanel[];
+    const models = (region: 'us' | 'de' | 'eu'): string[] => {
+      renderView([station()], { hierarchy, region });
+      const out = (scene.panels as unknown as Array<{ id: string; model: string }>).map(
+        (p) => p.model,
+      );
+      cleanup();
+      return out;
+    };
+    expect(models('us')).toContain('dry_transformer');
+    expect(models('de')).not.toContain('dry_transformer');
+    expect(models('eu')).not.toContain('dry_transformer');
   });
 
   it('draws load management links with labels only while the site is load managed', () => {
@@ -1025,8 +1040,9 @@ describe('SiteLayout3D', () => {
       terminals,
     });
     expect(scene.stations[0]?.terminals).toEqual([
-      { id: 'pt_1', side: -1, hasDisplay: true, online: true },
-      { id: 'pt_2', side: 0, hasDisplay: false, online: false },
+      // The EVSE number too: a split system's reader stands on that EVSE's satellite.
+      { id: 'pt_1', side: -1, evse: 1, hasDisplay: true, online: true },
+      { id: 'pt_2', side: 0, evse: null, hasDisplay: false, online: false },
     ]);
     expect(scene.stations[1]?.terminals).toEqual([]);
     act(() => {
@@ -1190,7 +1206,7 @@ describe('SiteLayout3D', () => {
     expect(within(panel).getByTestId('layout-load-station-CS-2')).toBeTruthy();
   });
 
-  it('shows no load management button while load management is off, editing or replaying', () => {
+  it('shows no load management button while load management is off or replaying', () => {
     const loadStations: LoadManagementStation[] = [];
     renderView([station()], {
       liveOcppSiteId: 'sit_aaaaaaaaaaaa',
@@ -1199,22 +1215,16 @@ describe('SiteLayout3D', () => {
     });
     expect(screen.queryByTestId('layout-load-toggle')).toBeNull();
     cleanup();
-    renderView([station()], { liveOcppSiteId: 'sit_aaaaaaaaaaaa', loadStations, editing: true });
-    expect(screen.queryByTestId('layout-load-toggle')).toBeNull();
-    cleanup();
     renderView([station()], { liveOcppSiteId: 'sit_aaaaaaaaaaaa' });
     expect(screen.queryByTestId('layout-load-toggle')).toBeNull();
   });
 
-  it('shows no Live OCPP Commands button without stations:read, while editing or without a site', () => {
+  it('shows no Live OCPP Commands button without stations:read or without a site', () => {
     renderView([station()], { liveOcppSiteId: 'sit_aaaaaaaaaaaa' });
     expect(screen.queryByTestId('live-ocpp-toggle')).toBeNull();
     cleanup();
     permissions.add('stations:read');
     renderView([station()]);
-    expect(screen.queryByTestId('live-ocpp-toggle')).toBeNull();
-    cleanup();
-    renderView([station()], { liveOcppSiteId: 'sit_aaaaaaaaaaaa', editing: true });
     expect(screen.queryByTestId('live-ocpp-toggle')).toBeNull();
     permissions.delete('stations:read');
   });
@@ -1697,67 +1707,10 @@ describe('SiteLayout3D', () => {
       });
     });
 
-    it("refuses a move onto another station's spots with a notice and saves a free one", () => {
-      const onFreeMove = vi.fn();
-      renderView(
-        [
-          twoEvses('a', { x: 0, z: 0, rotationDeg: 0 }),
-          twoEvses('b', { x: 10, z: 0, rotationDeg: 0 }),
-        ],
-        { settings: CUSTOM, editing: true, onFreeMove },
-      );
-      expect(screen.getByText('sites.layoutView.hintEditCustom')).toBeDefined();
-      const state = scene.callbacks?.freeDropState?.('a', { x: 8, z: 0, rotationDeg: 0 });
-      expect(state?.blocked).toBe(true);
-      // Level with b: an alignment guide along z.
-      expect(state?.guides).toEqual([{ axis: 'z', from: { x: 10, z: 0 }, to: { x: 8, z: 0 } }]);
-      act(() => {
-        scene.callbacks?.onFreeDrop?.('a', { x: 8, z: 0, rotationDeg: 0 });
-      });
-      expect(onFreeMove).not.toHaveBeenCalled();
-      expect(screen.getByTestId('site-layout-3d-notice').textContent).toBe(
-        'sites.layoutView.spotsOverlap:CS-a',
-      );
-      act(() => {
-        scene.callbacks?.onFreeDrop?.('a', { x: -3.2, z: 4.1, rotationDeg: 30.04 });
-      });
-      expect(onFreeMove).toHaveBeenCalledWith('a', { x: -3, z: 4, rotationDeg: 30 });
-    });
-
-    it('moves the selected station with the arrow keys and turns it with R', () => {
-      const onFreeMove = vi.fn();
-      renderView([twoEvses('a', { x: 0, z: 0, rotationDeg: 0 })], {
-        settings: CUSTOM,
-        editing: true,
-        onFreeMove,
-      });
-      act(() => {
-        scene.callbacks?.onFrame();
-      });
-      // In Edit Layout the chip selects the station (keyboard access).
-      const chip = screen.getByRole('button', {
-        name: 'sites.layoutView.stateDetailsLabel:CS-a:sites.layoutState.charging',
-      });
-      fireEvent.focus(chip);
-      fireEvent.keyDown(chip, { key: 'ArrowRight' });
-      expect(onFreeMove).toHaveBeenLastCalledWith('a', { x: 0.5, z: 0, rotationDeg: 0 });
-      fireEvent.keyDown(chip, { key: 'r' });
-      expect(onFreeMove).toHaveBeenLastCalledWith('a', { x: 0, z: 0, rotationDeg: 15 });
-      fireEvent.keyDown(chip, { key: 'R', shiftKey: true });
-      expect(onFreeMove).toHaveBeenLastCalledWith('a', { x: 0, z: 0, rotationDeg: 1 });
-      // No popup in edit mode.
-      expect(screen.queryByTestId('station-layout-popup')).toBeNull();
-      // The arrows and R stay with the station; W and F still move the camera.
-      expect(scene.nudges).toHaveLength(0);
-    });
-
     it('keeps W, F and the zoom keys on the camera while a station is selected', () => {
       vi.stubGlobal('matchMedia', () => ({ matches: true }));
-      const onFreeMove = vi.fn();
       renderView([twoEvses('a', { x: 0, z: 0, rotationDeg: 0 })], {
         settings: CUSTOM,
-        editing: true,
-        onFreeMove,
       });
       act(() => {
         scene.callbacks?.onFrame();
@@ -1766,9 +1719,6 @@ describe('SiteLayout3D', () => {
         name: 'sites.layoutView.stateDetailsLabel:CS-a:sites.layoutState.charging',
       });
       fireEvent.focus(chip);
-      fireEvent.keyDown(chip, { key: 'ArrowUp' });
-      fireEvent.keyDown(chip, { key: 'r', code: 'KeyR' });
-      expect(scene.nudges).toHaveLength(0);
       fireEvent.keyDown(chip, { key: 'w', code: 'KeyW' });
       fireEvent.keyDown(chip, { key: 'f', code: 'KeyF' });
       fireEvent.keyDown(chip, { key: 'PageUp' });
@@ -1777,24 +1727,6 @@ describe('SiteLayout3D', () => {
         [false, true, false],
         [false, false, true],
       ]);
-    });
-
-    it('moves and turns a selected solar canopy', () => {
-      const onSolarMove = vi.fn();
-      renderView([twoEvses('a', { x: 0, z: 0, rotationDeg: 0 })], {
-        settings: CUSTOM,
-        editing: true,
-        onSolarMove,
-      });
-      act(() => {
-        scene.callbacks?.onSolarDrop?.('pv-1', { x: -22.3, z: 1.2 });
-      });
-      expect(onSolarMove).toHaveBeenLastCalledWith('pv-1', { x: -22.5, z: 1, rotationDeg: 0 });
-      act(() => {
-        scene.callbacks?.onSolarPick?.('pv-1');
-      });
-      fireEvent.keyDown(screen.getByTestId('site-layout-3d'), { key: 'r' });
-      expect(onSolarMove).toHaveBeenLastCalledWith('pv-1', { x: -20, z: 0, rotationDeg: 15 });
     });
 
     it('shows the screen text of the layout reply on the charger screen', () => {
@@ -1826,6 +1758,29 @@ describe('SiteLayout3D', () => {
       expect(first?.message).toBe('<b>Idle fees</b> apply after 15 minutes');
       expect(second?.message).toBeNull();
       expect(third?.message).toBe('Welcome to Acme');
+    });
+
+    it("puts the station's tariff on its price display, dashes without one", () => {
+      renderView(
+        [
+          station({
+            freePosition: { x: 0, z: 0, rotationDeg: 0 },
+            priceDisplay: { currency: 'EUR', pricePerKwh: 0.59, pricePerMinute: null },
+          }),
+          station({
+            id: 'sta_2',
+            stationId: 'CS-2',
+            freePosition: { x: 10, z: 0, rotationDeg: 0 },
+          }),
+        ],
+        { settings: CUSTOM },
+      );
+      const [priced, unpriced] = scene.stations as unknown as Array<{
+        priceTexts?: { perKwh: string | null; perMinute: string | null };
+      }>;
+      expect(priced?.priceTexts?.perKwh?.replace(/\s/gu, ' ')).toBe('€0.59');
+      expect(priced?.priceTexts?.perMinute).toBeNull();
+      expect(unpriced?.priceTexts).toBeUndefined();
     });
 
     it('shows the magnified screen while a charger screen is hovered', () => {
@@ -1938,20 +1893,6 @@ describe('SiteLayout3D', () => {
         car: { bodyType: 'box_truck' },
       });
     });
-
-    it('moves a depot station by slot, not freely', () => {
-      const onMove = vi.fn();
-      renderView([station({ id: 'bus', positionX: 20, positionY: 20 })], {
-        settings: DEPOT,
-        editing: true,
-        onMove,
-      });
-      // The truck lane (row 1) is free: a drop there moves the station to slot (0, 1).
-      act(() => {
-        scene.callbacks?.onDrop('bus', { col: 0, row: 1 });
-      });
-      expect(onMove).toHaveBeenCalledWith('bus', 20, 160);
-    });
   });
 });
 
@@ -2049,6 +1990,17 @@ describe('SiteLayout3D stations with units', () => {
     expect(drawn[0]?.lightColor).toBe(resolveCssColor(stationStateColor('available')));
   });
 
+  it('gives a German site sign hover labels with the meaning, and other regions none', () => {
+    renderView([station({ id: 'sta_a' })], { region: 'de' });
+    const label = screen.getByTestId('site-layout-3d-parking-sign-sta_a');
+    expect(label.textContent).toBe('sites.layoutSigns.de.parkingWhileCharging');
+    expect(label.getAttribute('role')).toBe('tooltip');
+    expect(label.style.visibility).toBe('hidden');
+    cleanup();
+    renderView([station({ id: 'sta_a' })], { region: 'eu' });
+    expect(screen.queryByTestId('site-layout-3d-parking-sign-sta_a')).toBeNull();
+  });
+
   it('opens the popup of a unit with only its EVSEs and links to the station', () => {
     permissions.add('stations:read');
     renderView([em4()]);
@@ -2062,21 +2014,6 @@ describe('SiteLayout3D stations with units', () => {
     expect(popup.textContent).not.toContain('sites.layoutView.evse:1');
     const link = screen.getByRole('link', { name: 'sites.layoutView.openStation' });
     expect(link.getAttribute('href')).toBe('/stations/sta_em4');
-  });
-
-  it('moves the whole station when one unit charger is dropped', () => {
-    const onMove = vi.fn();
-    renderView([em4(), station({ id: 'sta_2', stationId: 'CS-2', positionX: 1820 })], {
-      editing: true,
-      onMove,
-    });
-    // The run of the station is its own: its spots are not taken for its units.
-    expect(scene.callbacks?.isBayTaken({ col: 3, row: 0 }, 'sta_em4#u2')).toBe(false);
-    act(() => {
-      // Box 2 dropped on spot 4 of row 1: the run starts two spots before it.
-      scene.callbacks?.onDrop('sta_em4#u2', { col: 4, row: 1 });
-    });
-    expect(onMove).toHaveBeenLastCalledWith('sta_em4', 420, 160);
   });
 
   it('puts a paired reader only on the unit of its EVSE, at that port', () => {
@@ -2223,7 +2160,7 @@ describe('SiteLayout3D stations with units', () => {
 });
 
 describe('SiteLayout3D car at its session EVSE', () => {
-  // Owner decision 2026-11-12: each charging car, its driver avatar and its cable go to
+  // Each charging car, its driver avatar and its cable go to
   // the stall of its own session's EVSE; the first plugged stall only when it is unknown.
   const RED = '#b3262e';
   const BLUE = '#2f5d9e';
@@ -2304,7 +2241,7 @@ describe('SiteLayout3D car at its session EVSE', () => {
 });
 
 describe('SiteLayout3D dual-outlet depot bus charger', () => {
-  // Owner decision 2026-11-12: a plug-in bus station of two EVSEs draws one dispenser
+  // A plug-in bus station of two EVSEs draws one dispenser
   // between two adjacent bays, a bus per outlet; a pantograph keeps one bay.
   const depotSettings = () =>
     placePowerEquipment(
@@ -2401,7 +2338,7 @@ describe('SiteLayout3D dual-outlet depot bus charger', () => {
 });
 
 describe('SiteLayout3D two-port curb post', () => {
-  // Owner decision 2026-11-12: an AC station of two EVSEs at a street stands on the line
+  // An AC station of two EVSEs at a street stands on the line
   // between two parallel spots, EVSE 1's car on its left, EVSE 2's on its right.
   const streetSettings = () =>
     placePowerEquipment(
@@ -2479,8 +2416,8 @@ describe('SiteLayout3D two-port curb post', () => {
       positionY: 20,
       session: null,
       units: [
-        { id: 'unt_1', name: 'Box 1', evseIds: [1, 2], boardPosition: null },
-        { id: 'unt_2', name: 'Box 2', evseIds: [3, 4], boardPosition: null },
+        { id: 'unt_1', name: 'Box 1', evseIds: [1, 2] },
+        { id: 'unt_2', name: 'Box 2', evseIds: [3, 4] },
       ],
       evses: [1, 2, 3, 4].map((evseId) => ({
         evseId,

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import {
@@ -13,7 +13,6 @@ import {
   smallint,
   boolean,
   timestamp,
-  jsonb,
   index,
   uniqueIndex,
   check,
@@ -21,6 +20,7 @@ import {
   pgEnum,
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
+import { jsonb } from './jsonb.js';
 import { sql } from 'drizzle-orm';
 import { TRANSFORMER_KINDS } from '@evtivity/load-rules/load-allocation';
 import {
@@ -366,6 +366,8 @@ export const siteEnergyAssets = pgTable(
     maxDischargeKw: numeric('max_discharge_kw'),
     maxChargeKw: numeric('max_charge_kw'),
     phases: integer('phases').notNull().default(3),
+    // Solar on a parking lot: the lot row its carport covers (0-based); null: the first free one.
+    carportRow: integer('carport_row'),
     connectionTransformerId: text('connection_transformer_id').references(() => transformers.id, {
       onDelete: 'set null',
     }),
@@ -392,6 +394,10 @@ export const siteEnergyAssets = pgTable(
     check(
       'site_energy_assets_ratings_check',
       sql`(${table.capacityKwh} IS NULL OR ${table.capacityKwh} BETWEEN 1 AND 100000) AND (${table.peakKwp} IS NULL OR ${table.peakKwp} BETWEEN 1 AND 100000) AND (${table.inverterKw} IS NULL OR (${table.inverterKw} > 0 AND ${table.inverterKw} <= 100000)) AND (${table.maxDischargeKw} IS NULL OR (${table.maxDischargeKw} > 0 AND ${table.maxDischargeKw} <= 100000)) AND (${table.maxChargeKw} IS NULL OR (${table.maxChargeKw} > 0 AND ${table.maxChargeKw} <= 100000))`,
+    ),
+    check(
+      'site_energy_assets_carport_row_check',
+      sql`${table.carportRow} IS NULL OR (${table.type} = 'solar' AND ${table.carportRow} BETWEEN 0 AND 100)`,
     ),
     check('site_energy_assets_phases_check', sql`${table.phases} IN (1, 3)`),
     check('site_energy_assets_reserve_check', sql`${table.reservePercent} BETWEEN 0 AND 100`),

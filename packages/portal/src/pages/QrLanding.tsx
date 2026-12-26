@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useEffect, useState } from 'react';
@@ -39,7 +39,7 @@ export function QrLanding(): React.JSX.Element {
         });
         if (controller.signal.aborted) return;
         if (result.valid && result.stationId != null && result.evseId != null) {
-          // The guest start at a dynamic QR station needs this scan token.
+          // The scan holds the EVSE: this token lets this driver start meanwhile.
           if (result.qrToken != null) {
             storeGuestQrToken(result.stationId, result.evseId, result.qrToken);
           }

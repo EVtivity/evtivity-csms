@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -32,6 +32,7 @@ import {
   PAYMENT_TERMINALS_KEY,
   VOIDABLE_TXN_STATES,
   paymentTerminalKey,
+  txnReasonLabel,
   txnStateLabel,
   txnStateVariant,
   type PaymentTerminal,
@@ -159,7 +160,7 @@ export function PaymentTerminalPaymentsTab({
                     </Badge>
                     {txn.failureReason != null && (
                       <span className="text-xs text-muted-foreground wrap-anywhere">
-                        {txn.failureReason}
+                        {txnReasonLabel(t, txn.failureReason)}
                       </span>
                     )}
                   </span>

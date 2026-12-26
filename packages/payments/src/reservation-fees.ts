@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { and, eq, inArray, isNotNull, isNull, lt } from 'drizzle-orm';
@@ -14,23 +14,33 @@ import {
   writeReservationAudit,
 } from '@evtivity/database';
 import type { PaymentChargeType } from '@evtivity/database';
-import { priceFee, priceTimedFee, reservationHoldingMinutes } from '@evtivity/lib';
+import {
+  centsToMajorInput,
+  priceFee,
+  priceTimedFee,
+  reservationHoldingMinutes,
+} from '@evtivity/lib';
 import type { PricedAmount, TaxBasis } from '@evtivity/lib';
 import type { PaymentContext } from './context.js';
 import { errorMessage } from './context.js';
 import { PaymentDeclinedError, PaymentProviderNotConfiguredError } from './errors.js';
-import { reservationFeeKey } from './idempotency-keys.js';
+import { keyKeptHours, reservationFeeKey } from './idempotency-keys.js';
+import { LOOKUP_MARGIN_MS } from './open-calls.js';
 import { pinnedProvider } from './pinning.js';
+import { Outages } from './outages.js';
+import { callErrorOutcome, isNoAnswer } from './provider-failure.js';
 import {
+  findRecord,
   findReservationCharge,
   markChargeCaptured,
   markChargeFailed,
   recordPendingCharge,
   reservationFeeRequest,
+  touchRecord,
 } from './payment-records.js';
 import { PAYOUT_NOT_READY_FAILURE, sitePayoutReadiness } from './payout-accounts.js';
 import { getSitePaymentConfig } from './settings.js';
-import type { PaymentProvider } from './types.js';
+import type { FoundCharge, PaymentProvider } from './types.js';
 
 /**
  * Reservation cancellation and no-show fees. The fee is entered in the
@@ -65,6 +75,11 @@ export interface ReservationFeeInput {
   basis: TaxBasis;
   /** Tax rate as a fraction (0.19); null for none. */
   taxRate: string | number | null;
+  /**
+   * False: the driver was told that nothing is charged without a default payment method. One
+   * saved since is not charged; the fee is recorded as not collected.
+   */
+  hasPaymentMethod?: false;
 }
 
 /** The fee of a charge, net, tax, and gross, from the pricing engine. */
@@ -95,7 +110,15 @@ export type ReservationFeeResult =
   | { status: 'skipped'; reason: 'no_amount' | 'no_payment_method' | 'payments_not_configured' }
   /** The fee for this reservation and type was already recorded (a retry). */
   | { status: 'duplicate'; paymentRecordId: number }
-  | { status: 'failed'; paymentRecordId: number; reason: string };
+  | { status: 'failed'; paymentRecordId: number; reason: string }
+  /** The provider did not answer: the record stays `pending` and the settlement job asks again. */
+  | {
+      status: 'unconfirmed';
+      paymentRecordId: number;
+      reason: string;
+      /** The provider did not answer at all (`isNoAnswer`). */
+      noAnswer: boolean;
+    };
 
 const DESCRIPTION: Record<ReservationFeeType, string> = {
   reservation_cancellation: 'Reservation cancellation fee',
@@ -127,7 +150,7 @@ async function auditFee(
           reservationId: input.reservationId,
           action: 'fee_charged',
           actor: 'system',
-          notes: `${label} ${String(outcome.grossCents)} ${outcome.currency}, payment record ${String(outcome.paymentRecordId)}`,
+          notes: `${label} ${centsToMajorInput(outcome.grossCents)} ${outcome.currency}, payment record ${String(outcome.paymentRecordId)}`,
         }
       : {
           reservationId: input.reservationId,
@@ -148,11 +171,24 @@ async function auditFee(
   );
 }
 
+/** Whether a reservation fee could be charged to the driver: without a default method it never is. */
+export async function driverHasDefaultPaymentMethod(driverId: string): Promise<boolean> {
+  const rows = await db
+    .select({ id: driverPaymentMethods.id })
+    .from(driverPaymentMethods)
+    .where(
+      and(eq(driverPaymentMethods.driverId, driverId), eq(driverPaymentMethods.isDefault, true)),
+    )
+    .limit(1);
+  return rows.length > 0;
+}
+
 /**
  * Charges a reservation fee once. The payment record is inserted as `pending`
  * before the card is charged (unique per reservation and fee type, so a retry
- * or a concurrent call charges nothing), then marked `captured` or `failed`.
- * A crash between the two leaves the `pending` record for reconciliation.
+ * or a concurrent call charges nothing), then marked `captured`, or `failed`
+ * when the provider refused it. A crash or a call without an answer leaves the
+ * `pending` record for the settlement job.
  * The idempotency key derives from the reservation id
  * (`cancellation-fee-<id>`, `no-show-fee-<id>`).
  */
@@ -178,7 +214,7 @@ export async function chargeReservationFee(
       ),
     )
     .limit(1);
-  if (method == null) {
+  if (method == null || input.hasPaymentMethod === false) {
     await auditFee(input, ctx, {
       kind: 'failed',
       reason: 'no_payment_method',
@@ -256,9 +292,10 @@ interface RecordedFeeTarget {
 /**
  * Charges a recorded `pending` fee once on the provider with the reservation
  * key (`cancellation-fee-<id>`, `no-show-fee-<id>`), then marks the record
- * `captured` or `failed` and audits the outcome. Shared by the first charge
- * and the reconciliation resume of a record whose charge never answered: the
- * same key makes the provider replay the first answer (P7).
+ * `captured` or `failed` (a refusal) and audits the outcome. Shared by the
+ * first charge and the resume of a record whose charge never answered: the
+ * same key makes the provider replay the first answer (P7). A resume does not
+ * check the payout account again: the first call may have charged already.
  */
 async function chargeRecordedFee(
   recordId: number,
@@ -266,13 +303,14 @@ async function chargeRecordedFee(
   charge: PricedAmount,
   target: RecordedFeeTarget,
   ctx: PaymentContext,
+  resumed = false,
 ): Promise<ReservationFeeResult> {
   const { provider, customerId, methodId, currency } = target;
   const taxRate = charge.taxRate;
   // O5, fail closed: a payout account that is not ready gets no charge, and
   // the charge is not moved to the platform either.
   const readiness =
-    input.siteId != null && target.payoutAccountId != null
+    !resumed && input.siteId != null && target.payoutAccountId != null
       ? await sitePayoutReadiness(input.siteId, ctx)
       : 'none';
   if (readiness === 'not_ready') {
@@ -307,6 +345,18 @@ async function chargeRecordedFee(
     paymentId = result.paymentId;
   } catch (err) {
     const reason = errorMessage(err, 'Unknown payment error');
+    if (callErrorOutcome(err) === 'unknown') {
+      ctx.logger.warn(
+        { err, paymentRecordId: recordId, reservationId: input.reservationId },
+        'Reservation fee outcome not known; asked again with the same key',
+      );
+      return {
+        status: 'unconfirmed',
+        paymentRecordId: recordId,
+        reason,
+        noAnswer: isNoAnswer(err),
+      };
+    }
     await markChargeFailed(recordId, reason, ctx);
     await auditFee(input, ctx, {
       kind: 'failed',
@@ -326,7 +376,9 @@ async function chargeRecordedFee(
         amountCents: charge.grossCents,
       },
       ctx,
-    ))
+    )) &&
+    // The provider's webhook can record the charge first.
+    (await findRecord(recordId))?.providerPaymentId !== paymentId
   ) {
     ctx.logger.error(
       { paymentRecordId: recordId, paymentId },
@@ -351,25 +403,42 @@ async function chargeRecordedFee(
 }
 
 /**
- * A reservation fee record whose charge has not answered for this long is
- * resumed by reconciliation (a crash after `recordPendingCharge`, G11). Fee
- * charges answer in seconds, so an hour leaves a running charge alone.
+ * A reservation fee record whose charge has not answered for this long is asked
+ * again by the settlement job (G11). A call and its repeats take little more
+ * than a minute, so a running charge is left alone.
  */
-export const RESERVATION_FEE_RESUME_AFTER_MINUTES = 60;
-/**
- * Inside this window the provider still replays the key (Stripe keeps keys
- * 24 hours), so a resume charges once. An older record is marked `failed`.
- */
-export const RESERVATION_FEE_RESUME_MAX_HOURS = 23;
+export const RESERVATION_FEE_RESUME_AFTER_MINUTES = 10;
 const RESERVATION_FEE_RESUME_LIMIT = 200;
 
 export interface ReservationFeeResumeResult {
-  /** Records charged again with their key. */
+  /** Records asked again with their key. */
   resumed: number;
-  /** Records past the key window, marked failed for an operator to check. */
+  /** Records the provider no longer answers and cannot look up: marked failed for an operator to check. */
   expired: number;
+  /** Their record ids. */
+  expiredIds: number[];
+  /** Cancellation fees charged now: the caller stores them on the reservation. */
+  cancellationFees: LateCancellationFee[];
   /** Records that could not be resumed (reservation missing, provider lookup failed). */
   errors: string[];
+}
+
+/** A cancellation fee whose charge was confirmed after the cancellation. */
+export interface LateCancellationFee {
+  reservationId: string;
+  grossCents: number;
+}
+
+function noteLateFee(
+  result: ReservationFeeResumeResult,
+  type: ReservationFeeType,
+  reservationId: string,
+  grossCents: number,
+): void {
+  // The no-show fee state follows the payment record on its next settle run.
+  if (type === 'reservation_cancellation') {
+    result.cancellationFees.push({ reservationId, grossCents });
+  }
 }
 
 /** The `ReservationFeeInput` of a recorded fee, rebuilt from the reservation's terms. */
@@ -418,31 +487,139 @@ async function feeInputOfRecord(
   };
 }
 
+type FeeRecord = Pick<
+  typeof paymentRecords.$inferSelect,
+  | 'id'
+  | 'chargeType'
+  | 'reservationId'
+  | 'driverId'
+  | 'provider'
+  | 'providerCustomerId'
+  | 'providerPaymentMethodId'
+  | 'currency'
+  | 'metadata'
+  | 'createdAt'
+>;
+
 /**
- * Resumes reservation fee records left `pending` without a provider payment
- * (G11): the process crashed after `recordPendingCharge`. Inside
- * RESERVATION_FEE_RESUME_MAX_HOURS the charge runs again with the same key and
- * the amount rebuilt from the reservation's terms, so the provider replays a
- * charge that went through and makes one that did not. An older record is
- * marked `failed` with a reason naming the key and audited `fee_failed`, the
- * `addStaleRebillCharges` pattern. Fail-open per record.
+ * Looks a fee charge up that the provider no longer replays. Null when the
+ * provider cannot be asked.
+ */
+export async function findFeeCharge(
+  provider: PaymentProvider,
+  record: Omit<FeeRecord, 'providerPaymentMethodId' | 'driverId'>,
+): Promise<FoundCharge | null> {
+  const grossCents = reservationFeeRequest(record.metadata)?.grossCents;
+  if (provider.findCharge == null || record.providerCustomerId == null || grossCents == null) {
+    return null;
+  }
+  return provider.findCharge({
+    customerId: record.providerCustomerId,
+    amountCents: grossCents,
+    currency: record.currency,
+    createdAfter: new Date(record.createdAt.getTime() - LOOKUP_MARGIN_MS),
+    metadata: {
+      reservationId: record.reservationId ?? '',
+      type: `${record.chargeType}_fee`,
+    },
+  });
+}
+
+/** A fee past its key window: what the provider says, else failed with a reason that names the key. */
+async function settleExpiredFee(
+  record: FeeRecord,
+  provider: PaymentProvider,
+  key: string,
+  result: ReservationFeeResumeResult,
+  ctx: PaymentContext,
+): Promise<void> {
+  const reservationId = record.reservationId as string;
+  const type = record.chargeType as ReservationFeeType;
+  const amountCents = reservationFeeRequest(record.metadata)?.grossCents ?? 0;
+  const found = await findFeeCharge(provider, record);
+  if (found?.state === 'open') return;
+  const input: ReservationFeeInput = {
+    type,
+    reservationId,
+    driverId: record.driverId ?? '',
+    siteId: null,
+    fee: { amountCents: 0 },
+    basis: 'net',
+    taxRate: null,
+  };
+  if (found?.state === 'charged') {
+    const { paymentId } = found;
+    if (
+      await markChargeCaptured(record.id, { provider: provider.id, paymentId, amountCents }, ctx)
+    ) {
+      noteLateFee(result, type, reservationId, amountCents);
+      await auditFee(input, ctx, {
+        kind: 'charged',
+        paymentRecordId: record.id,
+        grossCents: amountCents,
+        currency: record.currency,
+      });
+      result.resumed++;
+    }
+    return;
+  }
+  const reason =
+    found != null
+      ? 'The payment provider did not charge the fee'
+      : `No provider answer within ${String(keyKeptHours(record.provider))} hours; check the provider for a payment with the key ${key}`;
+  // Nobody can answer for it any more: it stays open for an operator (`settleStoppedCall`).
+  if (!(await markChargeFailed(record.id, reason, ctx, found == null ? key : null))) return;
+  if (found == null) {
+    result.expired++;
+    result.expiredIds.push(record.id);
+  }
+  await auditFee(input, ctx, {
+    kind: 'failed',
+    reason: 'provider_error',
+    paymentRecordId: record.id,
+    detail: reason,
+  });
+  ctx.logger.warn(
+    { paymentRecordId: record.id, reservationId, key },
+    'Reservation fee without a provider answer past the key window; marked failed',
+  );
+}
+
+/**
+ * Asks reservation fees again that are `pending` without a provider payment
+ * (G11): the process crashed after `recordPendingCharge`, or the provider did
+ * not answer. While the provider keeps the key (`keyKeptHours`) the stored
+ * request is sent again with it, so the provider replays a charge that went
+ * through and makes one that did not. After that the charge is looked up; a
+ * provider that cannot be asked leaves the record `failed` with a reason
+ * naming the key, audited `fee_failed`. Fail-open per record: one that cannot be
+ * resumed (its provider is not configured, its reservation is gone) goes to the
+ * back, and operators are told after a day (payment-watch.ts).
  */
 export async function resumeStaleReservationFees(
   ctx: PaymentContext,
   now: Date = new Date(),
+  outages: Outages = new Outages(),
+  /** The run of the caller is over: the rest waits for the next one. */
+  isOver: () => boolean = () => false,
 ): Promise<ReservationFeeResumeResult> {
-  const result: ReservationFeeResumeResult = { resumed: 0, expired: 0, errors: [] };
+  const result: ReservationFeeResumeResult = {
+    resumed: 0,
+    expired: 0,
+    expiredIds: [],
+    cancellationFees: [],
+    errors: [],
+  };
   const staleBefore = new Date(now.getTime() - RESERVATION_FEE_RESUME_AFTER_MINUTES * 60_000);
-  const keyWindowStart = new Date(now.getTime() - RESERVATION_FEE_RESUME_MAX_HOURS * 3_600_000);
-  const records = await db
+  const records: FeeRecord[] = await db
     .select({
       id: paymentRecords.id,
       chargeType: paymentRecords.chargeType,
       reservationId: paymentRecords.reservationId,
       driverId: paymentRecords.driverId,
       provider: paymentRecords.provider,
-      customerId: paymentRecords.providerCustomerId,
-      methodId: paymentRecords.providerPaymentMethodId,
+      providerCustomerId: paymentRecords.providerCustomerId,
+      providerPaymentMethodId: paymentRecords.providerPaymentMethodId,
       currency: paymentRecords.currency,
       metadata: paymentRecords.metadata,
       createdAt: paymentRecords.createdAt,
@@ -457,49 +634,28 @@ export async function resumeStaleReservationFees(
         lt(paymentRecords.createdAt, staleBefore),
       ),
     )
-    .orderBy(paymentRecords.id)
+    .orderBy(paymentRecords.updatedAt, paymentRecords.id)
     .limit(RESERVATION_FEE_RESUME_LIMIT);
 
   for (const record of records) {
+    if (isOver()) break;
+    if (outages.isDown(record.provider)) continue;
+    // Behind the others, whatever this try brings.
+    await touchRecord(record.id);
     const reservationId = record.reservationId as string;
     const type = record.chargeType as ReservationFeeType;
     const key = reservationFeeKey(type, reservationId);
     try {
-      if (record.createdAt < keyWindowStart) {
-        const reason = `No provider answer within ${String(RESERVATION_FEE_RESUME_MAX_HOURS)} hours; check the provider for a payment with the key ${key}`;
-        if (await markChargeFailed(record.id, reason, ctx)) {
-          result.expired++;
-          await auditFee(
-            {
-              type,
-              reservationId,
-              driverId: record.driverId ?? '',
-              siteId: null,
-              fee: { amountCents: 0 },
-              basis: 'net',
-              taxRate: null,
-            },
-            ctx,
-            {
-              kind: 'failed',
-              reason: 'provider_error',
-              paymentRecordId: record.id,
-              detail: reason,
-            },
-          );
-          ctx.logger.warn(
-            { paymentRecordId: record.id, reservationId, key },
-            'Reservation fee without a provider answer past the key window; marked failed',
-          );
-        }
+      const provider = await pinnedProvider(ctx.registry, record.provider);
+      const ageHours = (now.getTime() - record.createdAt.getTime()) / 3_600_000;
+      if (ageHours >= keyKeptHours(record.provider)) {
+        await settleExpiredFee(record, provider, key, result, ctx);
+        outages.record(record.provider, true);
         continue;
       }
-      if (
-        record.driverId == null ||
-        record.provider == null ||
-        record.customerId == null ||
-        record.methodId == null
-      ) {
+      const customerId = record.providerCustomerId;
+      const methodId = record.providerPaymentMethodId;
+      if (record.driverId == null || customerId == null || methodId == null) {
         result.errors.push(`Reservation fee record ${String(record.id)} misses its payment ids`);
         continue;
       }
@@ -510,7 +666,6 @@ export async function resumeStaleReservationFees(
         );
         continue;
       }
-      const provider = await pinnedProvider(ctx.registry, record.provider);
       // The stored request keeps the parameters the key was first sent with:
       // a provider refuses a reused key with other parameters. A record from
       // before the request was stored is repriced on the reservation's terms.
@@ -518,14 +673,14 @@ export async function resumeStaleReservationFees(
       const priced = priceReservationFee(input);
       const site =
         stored == null && input.siteId != null ? await getSitePaymentConfig(input.siteId) : null;
-      await chargeRecordedFee(
+      const charged = await chargeRecordedFee(
         record.id,
         input,
         stored != null ? { ...priced, grossCents: stored.grossCents } : priced,
         {
           provider,
-          customerId: record.customerId,
-          methodId: record.methodId,
+          customerId,
+          methodId,
           currency: record.currency,
           payoutAccountId:
             stored != null ? stored.payoutAccountId : (site?.payoutAccountId ?? null),
@@ -533,9 +688,16 @@ export async function resumeStaleReservationFees(
             stored != null ? stored.platformFeePercent : await getPlatformFeePercent(input.siteId),
         },
         ctx,
+        true,
       );
+      outages.record(record.provider, !(charged.status === 'unconfirmed' && charged.noAnswer));
+      if (charged.status === 'unconfirmed') continue;
+      if (charged.status === 'charged') {
+        noteLateFee(result, type, reservationId, charged.grossCents);
+      }
       result.resumed++;
     } catch (err) {
+      if (isNoAnswer(err)) outages.record(record.provider, false);
       ctx.logger.warn(
         { err, paymentRecordId: record.id, reservationId },
         'Resuming a stale reservation fee failed',

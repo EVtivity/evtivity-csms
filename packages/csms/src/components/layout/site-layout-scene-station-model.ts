@@ -1,41 +1,55 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // One station's model in the 3D site scene: charger, holsters, cables, readers, props.
 
-import { freeSpotRects, freeSpotTypeOf, freeSpotsExtent } from '@evtivity/lib/site-layout';
+import { hasOwnBody } from './site-layout-charger-styles';
+import { satelliteReaderMount } from './site-layout-satellite-reader';
+import { freeSpotRects, freeSpotTypeOf } from '@evtivity/lib/site-layout';
 import * as THREE from 'three';
-import { isLargeBodyType, sceneCar } from './site-layout-car';
+import { sceneCar, type SceneCar } from './site-layout-car';
 import { SCENE_COLORS } from './site-layout-colors';
-import { holsterPose, holsterSlots } from './site-layout-connectors';
+import { stateLight } from './site-layout-daylight';
+import { holsterSlots } from './site-layout-connectors';
 import { curbPairPortOf, curbPortOf, type CurbSpot } from './site-layout-curb-cable';
 import {
   CURB_POST_BACK_M,
   FACADE_BASE_PROUD_M,
   FACADE_SIGN_STANDOFF_M,
-  dispenserHolsters,
   isSpot,
   readerMount,
-  rotationHandleZ,
+  type ReaderMountPoint,
+  stallHeadMount,
   wallBoxOffset,
   wheelStopCenterZ,
   wheelStopMount,
   type Point,
 } from './site-layout-grid';
-import { chargerPadRects, freeStationRaisedRects, stationGround } from './site-layout-ground';
-import { acGlandX } from './site-layout-model-ac-pedestal';
-import { READER_SCENE_SCALE } from './site-layout-model-reader-parts';
-import { stallSignPostXs, stationSignMount } from './site-layout-signs';
+import {
+  chargerPadRects,
+  chargerPadSize,
+  freeStationRaisedRects,
+  stationGround,
+} from './site-layout-ground';
+import { acGlandX } from './regions/generic/site-layout-model-ac-pedestal';
+import { READER_SCENE_SCALE } from './regions/generic/site-layout-model-reader-parts';
+import { stationSignMount } from './site-layout-signs';
+import { chargerGroundObstacles, pierInStation, stationSignPostXs } from './site-layout-sign-posts';
+import { dcGuardParts } from './site-layout-dc-guards';
+import { regionProfile } from './regions';
+import { SURFACE_M } from './site-layout-cable-surface';
+import { withNearestHolster, withNearestSatelliteHolsters } from './site-layout-nearest-holster';
 
 import type { SceneSlice } from './site-layout-scene-context';
 import {
-  carFrontAtStop,
+  carFrontInStall,
   carFrontWithoutStop,
   carLookPort,
   dcDispenserCableOf,
   pluggedHolster,
-  satelliteHolsterMount,
+  satelliteHolsters,
   slotKind,
+  socketPorts,
   withAcGland,
   withVehicleInlet,
 } from './site-layout-scene-station-slots';
@@ -53,7 +67,6 @@ type StationModelCtx = SceneSlice<
   | 'addFreeSpots'
   | 'box'
   | 'chargerBody'
-  | 'freeHandle'
   | 'layout'
   | 'logoPanel'
   | 'lotPoint'
@@ -62,8 +75,11 @@ type StationModelCtx = SceneSlice<
   | 'theme'
   | 'track'
   | 'virtualSignSprite',
-  'buildModel' | 'cableGround' | 'signPosts' | 'siteRaisedRects'
+  'buildModel' | 'cableGround' | 'sharedSignPosts' | 'signPosts' | 'siteRaisedRects' | 'solarPiers'
 >;
+
+/** The ring round the selected station draws after the plan symbols (`plan-symbols.ts`). */
+const RING_ORDER = 8;
 
 export function installStationModel(scn: StationModelCtx): void {
   // Sign posts placed so far in this build, in lot meters: two dual-port
@@ -71,6 +87,10 @@ export function installStationModel(scn: StationModelCtx): void {
   // (its sign stands adjacent to both stalls).
   const signPosts: Point[] = [];
   scn.signPosts = signPosts;
+  const sharedSignPosts: Point[] = [];
+  scn.sharedSignPosts = sharedSignPosts;
+  // The carport piers the sign posts keep clear of (the rebuild sets them before the stations).
+  scn.solarPiers = [];
 
   // The ground under the station being built (site-layout-ground.ts): every
   // cable built for it rests on it (`cable`), none sunk into a pad, curb or island.
@@ -85,7 +105,9 @@ export function installStationModel(scn: StationModelCtx): void {
       ...(s.free != null && scn.layout.lot.depot == null
         ? freeStationRaisedRects(s.spots ?? 1, freeSpotTypeOf(s.free))
         : []),
-      ...(large ? [] : chargerPadRects(wall ? 'wall' : dc ? 'dc' : 'ac')),
+      ...(large
+        ? []
+        : chargerPadRects(wall ? 'wall' : dc ? 'dc' : 'ac', scn.layout.lot.dims.dcBehindStallHead)),
     ];
     scn.cableGround = stationGround(
       scn.layout.lot,
@@ -108,9 +130,61 @@ export function installStationModel(scn: StationModelCtx): void {
     const c = roof.getCenter(new THREE.Vector3());
     return new THREE.Vector3(c.x, roof.max.y + AVATAR_ABOVE_ROOF_M, c.z);
   }
-  function buildStationModel(s: SceneStation, palette: Palette, t: Templates): StationObject {
+  // The stall head and the wheel stop of a station's spots, by its region.
+  function stallMountsOf(s: SceneStation): {
+    stopMount: ReturnType<typeof wheelStopMount>;
+    headMount: ReturnType<typeof stallHeadMount> | null;
+    largeSpot: boolean;
+  } {
+    const dims = scn.layout.lot.dims;
+    const largeSpot = s.free != null && freeSpotTypeOf(s.free) !== 'car';
+    const stallInput = {
+      siteType: scn.layout.lot.siteType,
+      kind: s.kind,
+      wall: s.wall && s.kind !== 'dc',
+      onSpot: isSpot(s.bay, scn.layout.lot),
+      largeSpot,
+      dcBehindStallHead: dims.dcBehindStallHead,
+    };
+    return {
+      stopMount: wheelStopMount({ ...stallInput, wheelStops: dims.wheelStops }),
+      headMount: dims.wheelStops ? null : stallHeadMount(stallInput),
+      largeSpot,
+    };
+  }
+  // A DC charger behind the stall head: the region's guard beside it (dcGuardParts).
+  function behindGuardsOf(s: SceneStation): ReturnType<typeof dcGuardParts> | null {
+    const large = s.charger != null && s.charger !== 'standard';
+    return s.kind === 'dc' && !large && scn.layout.lot.dims.dcBehindStallHead
+      ? dcGuardParts(s.dispensers, regionProfile(scn.layout.region).guard)
+      : null;
+  }
+  function buildStationModel(station: SceneStation, palette: Palette, t: Templates): StationObject {
+    // A one-EVSE DC dispenser plugs through the holster nearest the car's port, so its cable
+    // never runs past its length.
+    const { stopMount, headMount, largeSpot } = stallMountsOf(station);
+    const behindGuards = behindGuardsOf(station);
+    const ground = scn.cableGround;
+    const dispenserCableM = dcDispenserCableOf(station);
+    const frontZ = (look: SceneCar): number =>
+      carFrontInStall(look, stopMount, headMount) ?? carFrontWithoutStop(station, look) ?? 0;
+    const surface = ground ?? ((): number => SURFACE_M.paving);
+    const s =
+      scn.layout.lot.siteType === 'curbside'
+        ? station
+        : withNearestSatelliteHolsters(
+            withNearestHolster(station, {
+              car: station.car ?? sceneCar(null),
+              frontZ,
+              surface,
+              ...(dispenserCableM != null ? { lengthM: dispenserCableM } : {}),
+              guards: behindGuards,
+            }),
+            { frontZ, surface, guards: behindGuards },
+          );
     const g = new THREE.Group();
-    if (s.free != null) scn.addFreeSpots(g, s, palette);
+    // A designed floor draws its own spaces: no custom site apron under the station.
+    if (s.free != null && scn.layout.designed == null) scn.addFreeSpots(g, s, palette);
     const shell = scn.M(palette.shell, { roughness: 0.35, metalness: 0.25 });
     const dark = scn.M(SCENE_COLORS.dark1, { roughness: 0.6 });
     const rubber = scn.M(SCENE_COLORS.rubber, { roughness: 0.9 });
@@ -120,21 +194,21 @@ export function installStationModel(scn: StationModelCtx): void {
       emissive: s.lit ? SCENE_COLORS.screenGlow : '#000000',
       emissiveIntensity: s.lit ? 0.55 : 0,
     });
-    const light = scn.M(s.lightColor, {
-      emissive: s.lightColor,
-      emissiveIntensity: s.lit ? 0.9 : 0.05,
-    });
+    const light = scn.track(stateLight(s.lightColor, s.lit ? 1 : 0));
     // The front plate in the company's AC or DC charger color.
     const accent = scn.M(scn.theme.plateColors[s.kind === 'dc' ? 'dc' : 'ac'], { roughness: 0.4 });
     const dc = s.kind === 'dc';
     const wall = s.wall && !dc;
     const large = s.charger != null && s.charger !== 'standard' ? s.charger : null;
+    // A German or EU AC charger with Type 2 socket-outlets (`socketPorts`).
+    const sockets = socketPorts(s, scn.layout.region);
     if (!wall && large == null) {
+      const size = chargerPadSize(dc ? 'dc' : 'ac', scn.layout.lot.dims.dcBehindStallHead);
       const pad = scn.box(
-        dc ? 1.6 : 1.0,
+        size.w,
         0.08,
-        dc ? 1.2 : 0.9,
-        scn.M(palette.concrete, { roughness: 0.95 }),
+        size.d,
+        scn.M(palette.concrete, { roughness: 0.95, surface: 'concrete' }),
       );
       pad.position.y = 0.04;
       g.add(pad);
@@ -150,23 +224,46 @@ export function installStationModel(scn: StationModelCtx): void {
     });
     // The wall box hangs on the facade behind its spot (its card readers beside it).
     const w = wallBoxOffset();
-    // The logo on the back of a dispenser or pedestal; none on a wall box (owner
-    // decision 2026-11-02); the large models carry theirs on their cabinet.
-    if (!wall && large == null) g.add(scn.logoPanel(dc ? 'dc' : 'ac', palette));
+    // The logo on the back of a dispenser or pedestal; none on a wall box; the large models
+    // carry theirs on their cabinet.
+    if (!wall && large == null && !hasOwnBody(s.style)) {
+      g.add(
+        sockets != null
+          ? scn.logoPanel('ac_socket', palette)
+          : scn.logoPanel(dc ? 'dc' : 'ac', palette),
+      );
+    }
+    // A split system's readers: on the front of the satellite of their EVSE, below its screen (`satelliteReaderMount`).
+    const dispensers = s.dispensers;
+    const split =
+      dc && dispensers != null && dispensers.length > 0
+        ? (terminal: SceneStation['terminals'][number]): ReaderMountPoint => {
+            const i = Math.min(dispensers.length - 1, Math.max(0, (terminal.evse ?? 1) - 1));
+            const at = satelliteReaderMount();
+            return { ...at, x: at.x + (dispensers[i] ?? 0) };
+          }
+        : null;
     // Payment terminals on the front: on the side of their connector, or centered for the station.
     s.terminals.forEach((terminal, i) => {
       const reader = t.terminal(terminal.hasDisplay, terminal.online);
-      // Where real installs mount it, its card interface within reach (`readerMount`).
-      const at = readerMount(
-        dc ? 'dc' : 'ac',
-        wall,
-        terminal.side,
-        i,
-        w,
-        wall && (s.evseConnectors?.length ?? 1) >= 2 ? 2 : 1,
-        s.terminals.filter((o) => o.side === 0).length,
-      );
+      // Where real installs mount it, its card interface within reach (`readerMount`);
+      // on a split system, on its EVSE's satellite (the first for the whole station).
+      const at =
+        split != null
+          ? split(terminal)
+          : readerMount(
+              dc ? 'dc' : sockets != null && !wall ? 'ac-socket' : 'ac',
+              wall,
+              terminal.side,
+              i,
+              w,
+              wall && (s.evseConnectors?.length ?? 1) >= 2 ? 2 : 1,
+              s.terminals.filter((o) => o.side === 0).length,
+              regionProfile(scn.layout.region).readerReachM,
+              wall ? SURFACE_M.sidewalk : 0,
+            );
       reader.position.set(at.x, at.y, at.z);
+      reader.rotation.y = at.turnY;
       // A little larger than life, so the reader reads at site scale.
       reader.scale.setScalar(READER_SCENE_SCALE);
       reader.userData['terminalId'] = terminal.id;
@@ -178,9 +275,14 @@ export function installStationModel(scn: StationModelCtx): void {
         transparent: true,
         opacity: 0,
         side: THREE.DoubleSide,
+        toneMapped: false,
+        depthTest: false,
+        depthWrite: false,
       }),
     );
-    const ring = new THREE.Mesh(scn.track(new THREE.RingGeometry(1.0, 1.12, 48)), ringMaterial);
+    const ring = new THREE.Mesh(scn.track(new THREE.RingGeometry(1.0, 1.15, 48)), ringMaterial);
+    // Over the island it stands on and, in the 2D plan view, over the charger's symbol.
+    ring.renderOrder = RING_ORDER;
     ring.rotation.x = -Math.PI / 2;
     // Under a wall box, on the sidewalk in front of it.
     ring.position.set(0, wall ? 0.14 : 0.09, wall ? w + 0.7 : 0);
@@ -194,14 +296,14 @@ export function installStationModel(scn: StationModelCtx): void {
     const curbside = scn.layout.lot.siteType === 'curbside' && isSpot(s.bay, scn.layout.lot);
     // A DC dispenser's cable length (a two-EVSE dispenser's 6 m, `dcDispenserCableOf`).
     const cableM = dcDispenserCableOf(s);
-    const largeSpot = s.free != null && freeSpotTypeOf(s.free) !== 'car';
-    // A concrete wheel stop in front of each AC spot (WHEEL_STOP, wheelStopMount).
-    const stopMount = wheelStopMount({
-      siteType: scn.layout.lot.siteType,
+    const dims = scn.layout.lot.dims;
+    const ownObstacles = chargerGroundObstacles({
       kind: s.kind,
       wall,
-      onSpot: isSpot(s.bay, scn.layout.lot),
-      largeSpot,
+      large: large != null,
+      dispensers: s.dispensers,
+      dcBehindStallHead: dims.dcBehindStallHead,
+      guard: regionProfile(scn.layout.region).guard,
     });
     // The EV charging signs of the stall (site-layout-signs.ts).
     const signMount = stationSignMount({
@@ -215,27 +317,36 @@ export function installStationModel(scn: StationModelCtx): void {
       wallZ: wallBoxOffset() - FACADE_BASE_PROUD_M + FACADE_SIGN_STANDOFF_M,
       wallPorts: wall && (s.evseConnectors?.length ?? 1) >= 2 ? 2 : 1,
       curbPorts: s.curbPair === true ? 2 : 1,
+      spotWidthM: scn.layout.lot.spotW,
+      signs: regionProfile(scn.layout.region).signs,
     });
     if (signMount != null) {
       // One R7-113 per stall: a pedestal's two stalls put their posts at the
       // outer side lines (clear of the pedestal on the line between them),
       // the accessible space at the side line of its vehicle space.
-      const stalls = s.free == null && !wall ? s.stalls : undefined;
-      const postXs =
-        stalls == null || scn.layout.lot.siteType === 'curbside'
-          ? [signMount.x]
-          : stallSignPostXs(stalls, s.dispensers != null && s.dispensers.length > 1);
       const pose = scn.poseOf(s);
+      // Clear of the charger's pad and guards and the carport piers (stationSignPostXs).
+      const postXs = stationSignPostXs({
+        mount: signMount,
+        siteType: scn.layout.lot.siteType,
+        spotWidthM: scn.layout.lot.spotW,
+        freeSpots: s.free != null ? (s.spots ?? 1) : null,
+        stalls: s.free == null && !wall ? s.stalls : undefined,
+        dispenserPerStall: s.dispensers != null && s.dispensers.length > 1,
+        obstacles: [...ownObstacles, ...scn.solarPiers.map((p) => pierInStation(p, pose))],
+      });
       for (const x of postXs) {
         // The post in lot meters (the station turns by 0 or a half turn on a grid site).
         const at = {
           x: pose.point.x + x * Math.cos(pose.turn),
           z: pose.point.z - x * Math.sin(pose.turn),
         };
-        if (
-          s.free == null &&
-          signPosts.some((o) => Math.abs(o.x - at.x) < 0.5 && Math.abs(o.z - at.z) < 0.5)
-        ) {
+        const other =
+          s.free == null
+            ? signPosts.find((o) => Math.abs(o.x - at.x) < 0.5 && Math.abs(o.z - at.z) < 0.5)
+            : undefined;
+        if (other != null) {
+          sharedSignPosts.push(other);
           continue;
         }
         signPosts.push(at);
@@ -299,11 +410,8 @@ export function installStationModel(scn: StationModelCtx): void {
           stationKinds,
         );
         const noseZ =
-          stopMount != null && !isLargeBodyType(look.bodyType)
-            ? carFrontAtStop(stopMount, look)
-            : wall
-              ? undefined
-              : carFrontWithoutStop(s, look);
+          carFrontInStall(look, stopMount, headMount) ??
+          (wall ? undefined : carFrontWithoutStop(s, look));
         const car = t.car(look, noseZ);
         car.position.x += stall.x;
         if (wall) {
@@ -313,6 +421,8 @@ export function installStationModel(scn: StationModelCtx): void {
               connector: slotKind(s, i, s.stallPlugged?.[i] ?? 0),
               side: i === 0 ? -1 : 1,
               wallPorts: 2,
+              // A socket wall box: the driver's cable from this EVSE's socket.
+              ...(sockets === 2 ? { socket: { ports: 2 as const, evse: i } } : {}),
             }),
           );
           // The driver avatar floats over the station session's car (`pluggedSlot`).
@@ -326,7 +436,7 @@ export function installStationModel(scn: StationModelCtx): void {
         // split system's on the side wall of the satellite in that stall.
         const satellite =
           s.dispensers != null && s.dispensers.length > 1 ? s.dispensers[i] : undefined;
-        const slot = dispenserHolsters(s.cables?.[i] ?? 1)[connector];
+        const slot = satelliteHolsters(s, i)[connector];
         // A dual-outlet DC dispenser on the line between its stalls: EVSE i's own holster.
         const dcSlot =
           satellite == null && s.kind === 'dc'
@@ -334,25 +444,23 @@ export function installStationModel(scn: StationModelCtx): void {
                 (h) => h.evse === i && h.connector === connector,
               )
             : undefined;
-        const mouth =
-          satellite != null && slot != null
-            ? holsterPose(satelliteHolsterMount(satellite, slot.side, slot.backM), {
-                x: slot.side,
-                z: 0,
-              }).mouth
-            : undefined;
         g.add(
           car,
           t.cable(s.kind, look, stall.x, noseZ, s.stallFlows?.[i] ?? true, {
             connector: slotKind(s, i, connector),
-            side: dcSlot?.side ?? (i === 0 ? -1 : 1),
+            side:
+              dcSlot?.side ?? (satellite != null ? slot?.side : undefined) ?? (i === 0 ? -1 : 1),
             ...(dcSlot != null ? { backM: dcSlot.backM } : {}),
             // A two-EVSE dispenser's 6 m cable reaches every port in either stall.
             ...(dcSlot != null && cableM != null ? { lengthM: cableM } : {}),
+            ...(behindGuards != null ? { guards: behindGuards } : {}),
             glandX: acGlandX(2, i === 0 ? -1 : 1),
             // Each stall's cable keeps to its own stall, clear of the other stall and its car.
             bounds: { minX: stall.x - stall.width / 2, maxX: stall.x + stall.width / 2 },
-            ...(mouth != null ? { mouth } : {}),
+            // A socket pedestal: the driver's cable from this EVSE's socket.
+            ...(sockets === 2 ? { socket: { ports: 2 as const, evse: i } } : {}),
+            // A split system's cable from its own satellite's gland and hook.
+            ...(satellite != null && slot != null ? { satelliteX: satellite } : {}),
           }),
         );
         const anchor = roofAnchor(car);
@@ -360,8 +468,8 @@ export function installStationModel(scn: StationModelCtx): void {
         if (avatarAnchor == null || i === s.pluggedSlot?.evse) avatarAnchor = anchor;
       });
     } else if (s.stallCars != null && curbside && s.curbPair === true) {
-      // A two-port curb post on the line between its two parallel spots (owner decision
-      // 2026-11-12): EVSE 1's car in the left spot, EVSE 2's in the right, each on its
+      // A two-port curb post on the line between its two parallel spots: EVSE 1's car in the
+      // left spot, EVSE 2's in the right, each on its
       // own port's cable over the sidewalk and the curb top, its port at the post end
       // of its spot (`curbPairPortOf`).
       s.stallCars.forEach((stallLook, i) => {
@@ -378,6 +486,8 @@ export function installStationModel(scn: StationModelCtx): void {
             connector: kind,
             glandX: acGlandX(2, i === 0 ? -1 : 1),
             curbSpot: spot,
+            // A socket pedestal: the driver's cable from this EVSE's socket.
+            ...(sockets === 2 ? { socket: { ports: 2 as const, evse: i } } : {}),
           }),
         );
         const anchor = roofAnchor(car);
@@ -389,7 +499,19 @@ export function installStationModel(scn: StationModelCtx): void {
       // box its tail to the building). A curb car parks parallel, never backed in,
       // its port mirrored to the curb side (`curbPortOf`).
       const own0 = withAcGland(s, pluggedHolster(s));
-      const plugged = !curbside && cableM != null ? { ...own0, lengthM: cableM } : own0;
+      const sized = !curbside && cableM != null ? { ...own0, lengthM: cableM } : own0;
+      const guarded = behindGuards != null ? { ...sized, guards: behindGuards } : sized;
+      // A socket charger: the driver's cable from the socket of the plugged EVSE.
+      const plugged =
+        sockets != null
+          ? {
+              ...guarded,
+              socket: {
+                ports: sockets,
+                evse: Math.min(sockets - 1, s.pluggedSlot?.evse ?? 0),
+              },
+            }
+          : guarded;
       const own = withVehicleInlet(
         s.car ?? sceneCar(null),
         plugged.connector,
@@ -398,11 +520,8 @@ export function installStationModel(scn: StationModelCtx): void {
       const look = curbside ? { ...own, port: curbPortOf(carLookPort(own)) } : own;
       // Against the wheel stop where the spot has one (AC spots), else nose (or tail) to the charger.
       const noseZ =
-        stopMount != null && !isLargeBodyType(look.bodyType)
-          ? carFrontAtStop(stopMount, look)
-          : curbside || wall
-            ? undefined
-            : carFrontWithoutStop(s, look);
+        carFrontInStall(look, stopMount, headMount) ??
+        (curbside || wall ? undefined : carFrontWithoutStop(s, look));
       const car = curbside ? t.carParallel(look) : t.car(look, noseZ);
       const offsetX = curbside || wall ? 0 : (s.carOffsetX ?? 0);
       car.position.x += offsetX;
@@ -461,16 +580,8 @@ export function installStationModel(scn: StationModelCtx): void {
     g.traverse((o) => {
       o.userData['stationId'] = s.id;
     });
-    // The rotation handle is picked apart from the station (its own userData).
-    const rotateHandle =
-      s.free != null && scn.layout.lot.siteType === 'custom'
-        ? scn.freeHandle(
-            s.id,
-            rotationHandleZ(s.spots ?? 1, freeSpotTypeOf(s.free)),
-            freeSpotsExtent(s.spots ?? 1, freeSpotTypeOf(s.free)).back,
-          )
-        : null;
-    if (rotateHandle != null) g.add(rotateHandle);
+    // The 2D plan symbol draws the station in its state color (`designer/plan-symbols.ts`).
+    g.userData['stateColor'] = s.lightColor;
     // A turned row faces the lane before it, a free station turns by its own
     // turn: the charger, its props, card readers and back panel all turn with the group.
     const pose = scn.poseOf(s);
@@ -486,7 +597,6 @@ export function installStationModel(scn: StationModelCtx): void {
       avatarAnchor,
       stallAvatarAnchors,
       virtualSign,
-      handle: rotateHandle,
       station: s,
     };
   }

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { TFunction } from 'i18next';
@@ -295,7 +295,7 @@ describe('load management panels', () => {
     expect(at.get('bus')).toEqual({ x: -4 - PANEL_FROM_TRANSFORMER_M, z: 2.75 });
     expect(at.get('extra')?.z).toBe(10);
     // Each switchboard of a pad row names the transformer it stands at, so
-    // Edit Layout drags that transformer when the switchboard is grabbed.
+    // The switchboard names the transformer it moves with.
     const atTransformer = new Map(placed.map((p) => [p.id, p.atTransformerId]));
     expect(atTransformer.get('truck')).toBe('tfm_right');
     expect(atTransformer.get('bus')).toBe('tfm_left');

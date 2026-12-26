@@ -1,69 +1,50 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-// The lot row a solar carport covers on a parking lot (owner decision
-// 2026-11-04): picked in the Load Management solar form, stored as the
-// canopy's layout position through the layout route (PUT
-// /v1/sites/{id}/layout), the one writer of the layout settings. The 3D
-// layout places the other power equipment by drag.
+// The lot row a solar carport covers on a parking lot: picked in the Load Management solar form
+// and stored on the
+// asset (`carportRow`). A site with a saved layout design has its carports
+// where the site layout designer put them, so the form offers no row there.
 
 import { useCallback, useMemo } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import {
   effectiveLayoutSettings,
-  energyAssetsOf,
   newSolarCanopyPlace,
   NO_POWER_EQUIPMENT,
   placePowerEquipment,
   positionToBay,
-  siteTypeOf,
   type LayoutPowerEquipment,
   type SiteLayoutSettings,
+  type SiteType,
 } from '@evtivity/lib/site-layout';
+import { siteRegion } from '@evtivity/lib/site-region';
 import { api } from '@/lib/api';
-import { useHasPermission } from '@/lib/auth';
 import type { LayoutStation } from '@/components/layout/StationCard';
 import { layoutStationCountsOf } from '@/components/layout/site-layout-free';
+import { lotDimensions } from '@/components/layout/regions';
 
 interface SolarCarportRow {
-  /** A parking lot whose layout the user may change (sites:write), loaded. */
+  /** A parking lot without a saved layout design, loaded. */
   available: boolean;
   /** The lot's rows (row numbers 0 to rows - 1). */
   rows: number;
   /** The row the canopy covers now (its stored row, else its default one). */
   rowOf: (assetId: string | undefined) => number;
-  /** Stores the canopy's row when it differs from the stored one. */
-  save: (assetId: string, row: number) => Promise<void>;
-}
-
-/**
- * The settings with one canopy over `row`: its stored position keeps its
- * other fields, a canopy without one gets `{ id, row }`.
- */
-function withSolarRow(
-  settings: SiteLayoutSettings,
-  assetId: string,
-  row: number,
-): SiteLayoutSettings {
-  const positions = energyAssetsOf(settings);
-  return {
-    ...settings,
-    energyAssets: positions.some((a) => a.id === assetId)
-      ? positions.map((a) => (a.id === assetId ? { ...a, row } : a))
-      : [...positions, { id: assetId, row }],
-  };
 }
 
 export function useSolarCarportRow(siteId: string, enabled = true): SolarCarportRow {
-  const queryClient = useQueryClient();
-  const canWriteLayout = useHasPermission('sites:write');
   // The same queries (keys and requests) as the Layout tab, so the two share them.
   const { data: site } = useQuery({
     queryKey: ['sites', siteId],
     queryFn: () =>
       api.get<{
+        siteType: SiteType;
+        layoutDesignType: string | null;
         layoutSettings: SiteLayoutSettings | null;
         powerEquipment?: LayoutPowerEquipment;
+        country?: string | null;
+        state?: string | null;
       }>(`/v1/sites/${siteId}`),
     enabled,
   });
@@ -73,6 +54,9 @@ export function useSolarCarportRow(siteId: string, enabled = true): SolarCarport
     enabled,
   });
 
+  // The lot of the site's region, as the Layout tab places the equipment on it.
+  const region = site != null ? siteRegion(site) : 'us';
+  const dims = useMemo(() => lotDimensions(region), [region]);
   const settings = useMemo(
     () =>
       site == null || !Array.isArray(stations)
@@ -81,15 +65,21 @@ export function useSolarCarportRow(siteId: string, enabled = true): SolarCarport
             site.layoutSettings,
             stations.map((s) => positionToBay({ x: s.positionX, y: s.positionY })),
             layoutStationCountsOf(stations),
+            dims,
           ),
-    [site, stations],
+    [site, stations, dims],
   );
   const placed = useMemo(
     () =>
       settings == null
         ? null
-        : placePowerEquipment(settings, site?.powerEquipment ?? NO_POWER_EQUIPMENT),
-    [settings, site],
+        : placePowerEquipment(
+            settings,
+            site?.powerEquipment ?? NO_POWER_EQUIPMENT,
+            undefined,
+            dims,
+          ),
+    [settings, site, dims],
   );
 
   const rowOf = useCallback(
@@ -103,24 +93,10 @@ export function useSolarCarportRow(siteId: string, enabled = true): SolarCarport
     [placed],
   );
 
-  const save = useCallback(
-    async (assetId: string, row: number): Promise<void> => {
-      if (settings == null) return;
-      const stored = energyAssetsOf(settings).find((a) => a.id === assetId);
-      if (stored?.row === row) return;
-      await api.put(`/v1/sites/${siteId}/layout`, {
-        positions: [],
-        settings: withSolarRow(settings, assetId, row),
-      });
-      await queryClient.invalidateQueries({ queryKey: ['sites', siteId] });
-    },
-    [settings, siteId, queryClient],
-  );
-
   return {
-    available: canWriteLayout && settings != null && siteTypeOf(settings) === 'parking_lot',
+    available:
+      settings != null && site?.siteType === 'parking_lot' && site.layoutDesignType == null,
     rows: settings?.rows ?? 0,
     rowOf,
-    save,
   };
 }

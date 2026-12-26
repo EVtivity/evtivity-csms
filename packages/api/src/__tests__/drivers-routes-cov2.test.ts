@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { AppError } from '@evtivity/lib';
@@ -55,6 +55,12 @@ function makeChain(kind: string): Chain {
 function pgError(code: string): Error {
   return Object.assign(new Error('pg error'), { cause: { code } });
 }
+
+vi.mock('../services/mfa-factor.service.js', () => ({
+  mfaFactorCounts: () => Promise.resolve({ recoveryCodesRemaining: 0, passkeyCount: 0 }),
+  deleteRecoveryCodes: vi.fn(),
+  deleteWebauthnCredentials: vi.fn(),
+}));
 
 vi.mock('@evtivity/database', async () => ({
   evses: {},
@@ -198,9 +204,9 @@ vi.mock('../services/driver-portal-access.service.js', () => ({
   inviteDriverToPortal: vi.fn(),
 }));
 
-const { applyDriverDeactivationMock, revokeDriverEmailLinksMock } = vi.hoisted(() => ({
+const { applyDriverDeactivationMock, reactivateDriverTokensMock } = vi.hoisted(() => ({
   applyDriverDeactivationMock: vi.fn(),
-  revokeDriverEmailLinksMock: vi.fn(),
+  reactivateDriverTokensMock: vi.fn(),
 }));
 const { eraseDriverMock } = vi.hoisted(() => ({ eraseDriverMock: vi.fn() }));
 vi.mock('../services/driver-erasure.service.js', () => ({ eraseDriver: eraseDriverMock }));
@@ -214,9 +220,14 @@ vi.mock('../lib/driver-email-verification.js', () => ({
 
 vi.mock('../services/driver-status.service.js', () => ({
   applyDriverDeactivation: applyDriverDeactivationMock,
-  revokeDriverEmailLinks: revokeDriverEmailLinksMock,
+  reactivateDriverTokens: reactivateDriverTokensMock,
 }));
+vi.mock(
+  '../services/driver-email.service.js',
+  async () => (await import('./helpers/driver-email-mock.js')).driverEmailMock,
+);
 
+import { driverEmailMock } from './helpers/driver-email-mock.js';
 import { inOperatorStation, writeAudit } from '@evtivity/database';
 import { resetSiteAccessMock, setMockUserSiteIds } from './helpers/site-access-mock.js';
 import { registerAuth } from '../plugins/auth.js';
@@ -288,7 +299,7 @@ describe('Driver routes (operator), uncovered paths', () => {
     publishPricingChangedMock.mockResolvedValue(undefined);
     bulkSetActiveMock.mockResolvedValue(undefined);
     applyDriverDeactivationMock.mockResolvedValue({ tokensDeactivated: 0 });
-    revokeDriverEmailLinksMock.mockResolvedValue(undefined);
+    driverEmailMock.writeDriverEmail.mockClear();
   });
 
   describe('GET /drivers status filter', () => {
@@ -500,7 +511,7 @@ describe('Driver routes (operator), uncovered paths', () => {
           actor: expect.objectContaining({ actorUserId: 'usr_000000000001' }),
         }),
       );
-      expect(revokeDriverEmailLinksMock).not.toHaveBeenCalled();
+      expect(driverEmailMock.writeDriverEmail).not.toHaveBeenCalled();
     });
 
     it('applies the deactivation again for a driver already inactive, without an audit row', async () => {
@@ -539,13 +550,11 @@ describe('Driver routes (operator), uncovered paths', () => {
         payload: { email: 'New@Example.com' },
       });
       expect(res.statusCode).toBe(200);
-      expect(lastChain('update')?.['set']).toHaveBeenCalledWith(
-        expect.objectContaining({ email: 'new@example.com' }),
-      );
-      expect(lastChain('update')?.['set']).toHaveBeenCalledWith(
-        expect.objectContaining({ emailVerified: false }),
-      );
-      expect(revokeDriverEmailLinksMock).toHaveBeenCalledWith(DRIVER_ID);
+      expect(driverEmailMock.writeDriverEmail).toHaveBeenCalledWith(expect.anything(), DRIVER_ID, {
+        email: 'new@example.com',
+        verified: false,
+        setByOperator: true,
+      });
       // No portal access: the invitation verifies the address, no link is sent now.
       expect(sendDriverEmailVerificationMock).not.toHaveBeenCalled();
       expect(writeAudit).toHaveBeenCalledWith(
@@ -597,7 +606,7 @@ describe('Driver routes (operator), uncovered paths', () => {
         payload: { email: 'A@Example.com' },
       });
       expect(res.statusCode).toBe(200);
-      expect(revokeDriverEmailLinksMock).not.toHaveBeenCalled();
+      expect(driverEmailMock.writeDriverEmail).not.toHaveBeenCalled();
       expect(lastChain('update')?.['set']).not.toHaveBeenCalledWith(
         expect.objectContaining({ emailVerified: false }),
       );
@@ -640,10 +649,11 @@ describe('Driver routes (operator), uncovered paths', () => {
         payload: { email: null },
       });
       expect(res.statusCode).toBe(200);
-      expect(lastChain('update')?.['set']).toHaveBeenCalledWith(
-        expect.objectContaining({ email: null }),
-      );
-      expect(revokeDriverEmailLinksMock).toHaveBeenCalledWith(DRIVER_ID);
+      expect(driverEmailMock.writeDriverEmail).toHaveBeenCalledWith(expect.anything(), DRIVER_ID, {
+        email: null,
+        verified: false,
+        setByOperator: false,
+      });
     });
 
     it('refuses to remove the phone of a driver signing in with SMS codes', async () => {
@@ -667,6 +677,31 @@ describe('Driver routes (operator), uncovered paths', () => {
       });
       expect(res.statusCode).toBe(400);
     });
+
+    it.each([
+      [true, reactivateDriverTokensMock, 'activated'],
+      [false, applyDriverDeactivationMock, 'deactivated'],
+    ])(
+      'keeps the change in the history when the token step after it fails (isActive %s)',
+      async (isActive, tokenStep, action) => {
+        tokenStep.mockRejectedValueOnce(new Error('database down'));
+        const updated = { ...BEFORE_ROW, isActive };
+        setupDbResults([{ ...BEFORE_ROW, isActive: !isActive }], [updated]);
+        const res = await app.inject({
+          method: 'PATCH',
+          url: `/drivers/${DRIVER_ID}`,
+          headers: auth,
+          payload: { isActive },
+        });
+        expect(res.statusCode).toBe(500);
+        expect(writeAudit).toHaveBeenCalledWith(
+          expect.anything(),
+          expect.objectContaining({ action }),
+          expect.anything(),
+          expect.anything(),
+        );
+      },
+    );
 
     it('audits an activation of an inactive driver', async () => {
       const updated = {
@@ -1130,6 +1165,8 @@ describe('Driver routes (operator), uncovered paths', () => {
         unitName: null,
         connectorId: null,
         connectorType: null,
+        idleStartedAt: null,
+        co2AvoidedKg: '0.74',
         driverId: DRIVER_ID,
         driverName: 'A B',
         transactionId: 'tx-1',

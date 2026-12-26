@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // @evtivity/load-rules is published to GitHub Packages for the Local
@@ -25,7 +25,7 @@ describe('@evtivity/load-rules has no runtime dependency', () => {
   });
 
   it('exports every source module', () => {
-    expect(exportEntries(PKG_DIR).length).toBe(26);
+    expect(exportEntries(PKG_DIR).length).toBe(27);
   });
 
   it('its bundle reads no file outside its src folder', async () => {

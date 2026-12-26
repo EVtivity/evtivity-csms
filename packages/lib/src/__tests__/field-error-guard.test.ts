@@ -1,8 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-// One field error, save error and field row per app (owner decision 5 of the
-// UI consolidation). This scans the CSMS and portal source outside
+// One field error, save error and field row per app. This scans the CSMS and portal source outside
 // `components/ui` and fails on:
 // - error-text: a `<p>` with `text-destructive` (use `FieldError` under a
 //   field, `SaveError` for a failed save or action);
@@ -45,6 +44,10 @@ const ALLOWED: Record<string, { checks: Check[]; reason: string }> = {
     checks: ['error-text'],
     reason: 'the reserved connector status line, not an error',
   },
+  'csms/src/components/layout/designer/SelectionOverlay.tsx': {
+    checks: ['error-text'],
+    reason: 'the narrow aisle measurement label drawn on the layout designer canvas, not a field',
+  },
   'csms/src/components/ai/AttachmentPicker.tsx': {
     checks: ['invalid-border'],
     reason: 'an attachment tile that failed to upload, not a field',
@@ -56,14 +59,6 @@ const ALLOWED: Record<string, { checks: Check[]; reason: string }> = {
   'csms/src/components/layout/LiveOcppCommands.tsx': {
     checks: ['error-text'],
     reason: 'the live OCPP log panel states in its text-xs log type',
-  },
-  'csms/src/components/layout/SiteLayout3D.tsx': {
-    checks: ['error-text', 'invalid-border'],
-    reason: 'a notice floating on the 3D canvas',
-  },
-  'csms/src/components/layout/StationCard.tsx': {
-    checks: ['invalid-border'],
-    reason: 'the faulted tone border of a station card, not an invalid field',
   },
   'csms/src/components/site-multi-picker.tsx': {
     checks: ['invalid-border'],

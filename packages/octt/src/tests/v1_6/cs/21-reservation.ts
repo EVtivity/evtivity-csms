@@ -1,6 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { waitForConnectorStatus } from '../../../cs-test-helpers.js';
 import type { CsTestCase, StepResult } from '../../../cs-types.js';
 
 const HANDLER = async (action: string) => {
@@ -101,13 +102,13 @@ export const TC_046_1_CS: CsTestCase = {
       expected: 'status = Accepted',
       actual: `status = ${String(resp['status'])}`,
     });
-    const sn1 = await ctx.server.waitForMessage('StatusNotification', 10_000);
+    const sn1Status = await waitForConnectorStatus(ctx.server, 'Reserved');
     steps.push({
       step: 3,
       description: 'StatusNotification Reserved',
-      status: (sn1['status'] as string) === 'Reserved' ? 'passed' : 'failed',
+      status: sn1Status === 'Reserved' ? 'passed' : 'failed',
       expected: 'status = Reserved',
-      actual: `status = ${String(sn1['status'])}`,
+      actual: `status = ${String(sn1Status)}`,
     });
     await ctx.station.authorize(1, 'OCTT_TAG_001');
     await ctx.station.plugIn(1);
@@ -155,21 +156,21 @@ export const TC_047_CS: CsTestCase = {
       expected: 'status = Accepted',
       actual: `status = ${String(resp['status'])}`,
     });
-    const sn1 = await ctx.server.waitForMessage('StatusNotification', 10_000);
+    const sn1Status = await waitForConnectorStatus(ctx.server, 'Reserved');
     steps.push({
       step: 3,
       description: 'StatusNotification Reserved',
-      status: (sn1['status'] as string) === 'Reserved' ? 'passed' : 'failed',
+      status: sn1Status === 'Reserved' ? 'passed' : 'failed',
       expected: 'status = Reserved',
-      actual: `status = ${String(sn1['status'])}`,
+      actual: `status = ${String(sn1Status)}`,
     });
-    const sn2 = await ctx.server.waitForMessage('StatusNotification', 60_000);
+    const sn2Status = await waitForConnectorStatus(ctx.server, 'Available', 60_000);
     steps.push({
       step: 5,
       description: 'StatusNotification Available after expiry',
-      status: (sn2['status'] as string) === 'Available' ? 'passed' : 'failed',
+      status: sn2Status === 'Available' ? 'passed' : 'failed',
       expected: 'status = Available',
-      actual: `status = ${String(sn2['status'])}`,
+      actual: `status = ${String(sn2Status)}`,
     });
     const allPassed = steps.every((s) => s.status === 'passed');
     return { status: allPassed ? 'passed' : 'failed', durationMs: 0, steps };
@@ -257,13 +258,13 @@ export const TC_051_CS: CsTestCase = {
       expected: 'status = Accepted',
       actual: `status = ${String(cancelResp['status'])}`,
     });
-    const sn = await ctx.server.waitForMessage('StatusNotification', 10_000);
+    const snStatus = await waitForConnectorStatus(ctx.server, 'Available');
     steps.push({
       step: 3,
       description: 'StatusNotification Available',
-      status: (sn['status'] as string) === 'Available' ? 'passed' : 'failed',
+      status: snStatus === 'Available' ? 'passed' : 'failed',
       expected: 'status = Available',
-      actual: `status = ${String(sn['status'])}`,
+      actual: `status = ${String(snStatus)}`,
     });
     const allPassed = steps.every((s) => s.status === 'passed');
     return { status: allPassed ? 'passed' : 'failed', durationMs: 0, steps };
@@ -327,13 +328,13 @@ export const TC_053_1_CS: CsTestCase = {
       expected: 'status = Accepted',
       actual: `status = ${String(resp['status'])}`,
     });
-    const sn = await ctx.server.waitForMessage('StatusNotification', 10_000);
+    const snStatus = await waitForConnectorStatus(ctx.server, 'Reserved');
     steps.push({
       step: 3,
       description: 'StatusNotification Reserved',
-      status: (sn['status'] as string) === 'Reserved' ? 'passed' : 'failed',
+      status: snStatus === 'Reserved' ? 'passed' : 'failed',
       expected: 'status = Reserved',
-      actual: `status = ${String(sn['status'])}`,
+      actual: `status = ${String(snStatus)}`,
     });
     const allPassed = steps.every((s) => s.status === 'passed');
     return { status: allPassed ? 'passed' : 'failed', durationMs: 0, steps };
@@ -365,13 +366,13 @@ export const TC_053_2_CS: CsTestCase = {
       expected: 'status = Accepted',
       actual: `status = ${String(resp['status'])}`,
     });
-    const sn = await ctx.server.waitForMessage('StatusNotification', 10_000);
+    const snStatus = await waitForConnectorStatus(ctx.server, 'Reserved');
     steps.push({
       step: 3,
       description: 'StatusNotification Reserved',
-      status: (sn['status'] as string) === 'Reserved' ? 'passed' : 'failed',
+      status: snStatus === 'Reserved' ? 'passed' : 'failed',
       expected: 'status = Reserved',
-      actual: `status = ${String(sn['status'])}`,
+      actual: `status = ${String(snStatus)}`,
     });
     const allPassed = steps.every((s) => s.status === 'passed');
     return { status: allPassed ? 'passed' : 'failed', durationMs: 0, steps };

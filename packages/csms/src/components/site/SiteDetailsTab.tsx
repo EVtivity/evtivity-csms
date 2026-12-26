@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useMemo, useState } from 'react';
@@ -30,7 +30,10 @@ import {
   type SiteLayoutSettings,
   type SiteType,
 } from '@evtivity/lib/site-layout';
+import { siteRegion } from '@evtivity/lib/site-region';
+import type { DesignerSiteType } from '@evtivity/lib/site-layout-design';
 import { SiteTypeField } from '@/components/site/SiteTypeField';
+import { lotDimensions } from '@/components/layout/regions';
 import type { LayoutStation } from '@/components/layout/StationCard';
 import { layoutStationCountsOf } from '@/components/layout/site-layout-free';
 import {
@@ -50,6 +53,8 @@ import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
 
 interface Site extends SiteAiInsightsState {
+  /** The site type of the saved layout design, null without one. */
+  layoutDesignType?: DesignerSiteType | null;
   id: string;
   name: string;
   address: string | null;
@@ -71,7 +76,9 @@ interface Site extends SiteAiInsightsState {
   freeVendTemplateId16: string | null;
   stationMessageLanguage: string | null;
   stationCount: number;
-  /** Stored layout settings, null when never saved (the default parking lot shows). */
+  siteType?: SiteType;
+  chargerPlacement?: ChargerPlacement;
+  /** What the layout is drawn from; null: the default parking lot. */
   layoutSettings?: SiteLayoutSettings | null;
   /** The site's transformers and energy assets (GET /v1/sites/{id}). */
   powerEquipment?: LayoutPowerEquipment;
@@ -121,29 +128,33 @@ export function SiteDetailsTab({
   const [siteType, setSiteType] = useState<SiteType>('parking_lot');
   const [placement, setPlacement] = useState<ChargerPlacement>('islands');
 
-  // A site that never saved a layout shows the default lot grown to hold its
-  // stations, so its summary reads the station positions (the Layout tab's
-  // query); a depot reads its stations' connectors (bus bays and truck lanes
-  // follow them until a layout Save stores the counts).
+  // Without a saved layout the lot, the bays and the chargers follow the stations, so
+  // the summary reads them (the Layout tab's query).
   const storedLayout = site.layoutSettings ?? null;
-  const readsStations = storedLayout == null || siteTypeOf(storedLayout) === 'depot';
+  // The site type of the saved layout: changed in the layout designer only.
+  const designType = site.layoutDesignType ?? null;
+  const readsStations = designType == null;
   const { data: layoutStations } = useQuery({
     queryKey: ['sites', siteId, 'layout'],
     queryFn: () => api.get<LayoutStation[]>(`/v1/sites/${siteId}/layout`),
     enabled: readsStations && site.stationCount > 0,
   });
-  const layout = useMemo(
-    () =>
-      placePowerEquipment(
-        effectiveLayoutSettings(
-          storedLayout,
-          (layoutStations ?? []).map((s) => positionToBay({ x: s.positionX, y: s.positionY })),
-          layoutStations != null ? layoutStationCountsOf(layoutStations) : site.stationCount,
-        ),
-        site.powerEquipment ?? NO_POWER_EQUIPMENT,
+  // The lot of the site's region, as the Layout tab places the equipment on it.
+  const region = siteRegion(site);
+  const layout = useMemo(() => {
+    const dims = lotDimensions(region);
+    return placePowerEquipment(
+      effectiveLayoutSettings(
+        storedLayout,
+        (layoutStations ?? []).map((s) => positionToBay({ x: s.positionX, y: s.positionY })),
+        layoutStations != null ? layoutStationCountsOf(layoutStations) : site.stationCount,
+        dims,
       ),
-    [storedLayout, layoutStations, site.stationCount, site.powerEquipment],
-  );
+      site.powerEquipment ?? NO_POWER_EQUIPMENT,
+      undefined,
+      dims,
+    );
+  }, [storedLayout, layoutStations, site.stationCount, site.powerEquipment, region]);
 
   const stationMessageLanguageMutation = useMutation({
     mutationFn: (language: string | null) =>
@@ -217,9 +228,14 @@ export function SiteDetailsTab({
       hoursOfOperation: orNull(hoursOfOperation),
     };
     if (editTimezone !== '') body['timezone'] = editTimezone;
-    if (siteType !== siteTypeOf(layout)) body['siteType'] = siteType;
+    // A saved layout sets the type: the form only shows it.
+    if (designType == null && siteType !== siteTypeOf(layout)) body['siteType'] = siteType;
     // A parking lot also sends a changed charger placement.
-    if (siteType === 'parking_lot' && placement !== chargerPlacementOf(layout)) {
+    if (
+      designType == null &&
+      siteType === 'parking_lot' &&
+      placement !== chargerPlacementOf(layout)
+    ) {
       body['chargerPlacement'] = placement;
     }
     updateMutation.mutate(body);
@@ -316,6 +332,7 @@ export function SiteDetailsTab({
               <FormField id="edit-latitude" label={t('sites.latitude')}>
                 <DecimalInput
                   id="edit-latitude"
+                  grouping={false}
                   placeholder="e.g. 40.7128"
                   value={latitude}
                   onChange={setLatitude}
@@ -325,6 +342,7 @@ export function SiteDetailsTab({
               <FormField id="edit-longitude" label={t('sites.longitude')}>
                 <DecimalInput
                   id="edit-longitude"
+                  grouping={false}
                   placeholder="e.g. -74.0060"
                   value={longitude}
                   onChange={setLongitude}
@@ -360,13 +378,29 @@ export function SiteDetailsTab({
               value={hoursOfOperation}
               onChange={setHoursOfOperation}
             />
-            <SiteTypeField
-              id="edit-site-type"
-              value={siteType}
-              onChange={setSiteType}
-              placement={placement}
-              onPlacementChange={setPlacement}
-            />
+            {designType != null ? (
+              <DescriptionList>
+                <DescriptionItem label={t('sites.layoutSettings.siteType')}>
+                  <span className="flex flex-wrap items-center gap-x-3">
+                    {t(`layoutDesigner.siteTypes.${designType}`)}
+                    <EntityLink
+                      to={`/sites/${siteId}?tab=layout`}
+                      className="text-link underline-offset-4 hover:underline"
+                    >
+                      {t('sites.layoutSettings.changeInDesigner')}
+                    </EntityLink>
+                  </span>
+                </DescriptionItem>
+              </DescriptionList>
+            ) : (
+              <SiteTypeField
+                id="edit-site-type"
+                value={siteType}
+                onChange={setSiteType}
+                placement={placement}
+                onPlacementChange={setPlacement}
+              />
+            )}
             <div className="border-t pt-4 space-y-4">
               <div>
                 <p className="text-sm font-medium">{t('sites.contact')}</p>
@@ -440,15 +474,17 @@ export function SiteDetailsTab({
               label={t('sites.hoursOfOperation')}
               valueClassName="whitespace-pre-line"
             >
-              {site.hoursOfOperation ?? 'n/a'}
+              {site.hoursOfOperation ?? '-'}
             </DescriptionItem>
             <DescriptionItem
               label={t('sites.layoutSettings.siteType')}
               valueTestId="site-type-value"
             >
-              {t(SITE_TYPE_LABEL[siteTypeOf(layout)])}
+              {designType != null
+                ? t(`layoutDesigner.siteTypes.${designType}`)
+                : t(SITE_TYPE_LABEL[siteTypeOf(layout)])}
             </DescriptionItem>
-            {siteTypeOf(layout) === 'parking_lot' && (
+            {designType == null && siteTypeOf(layout) === 'parking_lot' && (
               <DescriptionItem
                 label={t('sites.layoutSettings.chargerPlacement')}
                 valueTestId="charger-placement-value"
@@ -462,7 +498,7 @@ export function SiteDetailsTab({
                 className="text-link underline-offset-4 hover:underline"
                 data-testid="site-layout-summary"
               >
-                {layoutSummary(t, layout)}
+                {designType != null ? t('sites.layoutSummary.designed') : layoutSummary(t, layout)}
               </EntityLink>
             </DescriptionItem>
             <DescriptionItem label={t('common.created')}>
@@ -479,13 +515,13 @@ export function SiteDetailsTab({
         <TabPanel title={t('sites.contact')} description={t('sites.contactPublicNote')}>
           <DescriptionList layout="grid">
             <DescriptionItem label={t('sites.contactName')}>
-              {site.contactName ?? 'n/a'}
+              {site.contactName ?? '-'}
             </DescriptionItem>
             <DescriptionItem label={t('sites.contactEmail')}>
-              {site.contactEmail ?? 'n/a'}
+              {site.contactEmail ?? '-'}
             </DescriptionItem>
             <DescriptionItem label={t('sites.contactPhone')}>
-              {site.contactPhone ?? 'n/a'}
+              {site.contactPhone ?? '-'}
             </DescriptionItem>
             <DescriptionItem label={t('sites.contactIsPublic')}>
               {site.contactIsPublic ? t('common.yes') : t('common.no')}
@@ -529,7 +565,6 @@ export function SiteDetailsTab({
               height="400"
               style={{ border: 0 }}
               loading="lazy"
-              referrerPolicy="no-referrer-when-downgrade"
               src={`https://www.google.com/maps/embed/v1/place?key=${encodeURIComponent(googleMapsApiKey)}&q=${encodeURIComponent(site.latitude)},${encodeURIComponent(site.longitude)}&zoom=15`}
             />
           </div>

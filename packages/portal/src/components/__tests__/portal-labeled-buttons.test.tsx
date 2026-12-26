@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -63,12 +63,13 @@ describe('portal labeled buttons', () => {
   it('draws the outline Remove with a red icon and the default one destructive', () => {
     render(
       <>
-        <RemoveButton label="Outline" variant="outline" size="sm" onClick={() => {}} />
+        <RemoveButton label="Outline" variant="outline" onClick={() => {}} />
         <RemoveButton label="Delete Account" onClick={() => {}} aria-describedby="why" />
       </>,
     );
     const outline = screen.getByRole('button', { name: 'Outline' });
     expect(outline.className).toContain('border-control');
+    expect(outline.className).toContain('h-10');
     expect(outline.querySelector('svg')?.getAttribute('class')).toContain('text-destructive');
     const destructive = screen.getByRole('button', { name: 'Delete Account' });
     expect(destructive.className).toContain('bg-destructive');

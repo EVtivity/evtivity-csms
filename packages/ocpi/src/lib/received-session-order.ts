@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Ordering guard for Sessions a CPO partner pushes to our eMSP receiver.
@@ -9,13 +9,9 @@
 //   back to PENDING, ACTIVE or RESERVATION, and INVALID ("will not be
 //   billed") is never replaced by COMPLETED (design principle P5).
 
-const TERMINAL = new Set(['COMPLETED', 'INVALID']);
+import { isOlderThanStored } from './received-order.js';
 
-function timeOf(value: unknown): number | null {
-  if (typeof value !== 'string') return null;
-  const ms = Date.parse(value);
-  return Number.isNaN(ms) ? null : ms;
-}
+const TERMINAL = new Set(['COMPLETED', 'INVALID']);
 
 /**
  * True when `incoming` may replace the stored session `current`. Both are the
@@ -25,11 +21,7 @@ export function receivedSessionUpdateAllowed(
   current: Readonly<Record<string, unknown>>,
   incoming: Readonly<Record<string, unknown>>,
 ): boolean {
-  const currentTime = timeOf(current['last_updated']);
-  const incomingTime = timeOf(incoming['last_updated']);
-  if (currentTime != null && incomingTime != null && incomingTime < currentTime) {
-    return false;
-  }
+  if (isOlderThanStored(current, incoming)) return false;
 
   const currentStatus = current['status'];
   const incomingStatus = incoming['status'];

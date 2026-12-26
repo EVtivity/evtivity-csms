@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
@@ -27,6 +27,7 @@ function makeChain() {
     'groupBy',
     'values',
     'returning',
+    'for',
     'set',
     'onConflictDoUpdate',
     'delete',
@@ -149,6 +150,7 @@ vi.mock('@evtivity/database', async () => ({
 }));
 
 vi.mock('drizzle-orm', () => ({
+  ne: vi.fn(),
   eq: vi.fn(),
   and: vi.fn(),
   or: vi.fn(),
@@ -193,11 +195,14 @@ vi.mock('@evtivity/lib', () => ({
   matchTotpStep: vi.fn().mockReturnValue(1),
 }));
 
+vi.mock('../services/session-renewal.service.js', () => ({
+  renewableTokenOwner: vi.fn().mockResolvedValue(null),
+  renewSession: vi.fn().mockResolvedValue({ status: 'refused' }),
+}));
 vi.mock('../services/refresh-token.service.js', () => ({
   createRefreshToken: vi
     .fn()
     .mockResolvedValue({ rawToken: 'mock-refresh-token', expiresAt: new Date() }),
-  validateAndRotateRefreshToken: vi.fn().mockResolvedValue(null),
   revokeRefreshToken: vi.fn().mockResolvedValue(undefined),
   endDriverSessions: vi.fn().mockResolvedValue(undefined),
   bumpDriverSessionVersion: vi.fn().mockResolvedValue(1),
@@ -226,6 +231,11 @@ const signupLimits = vi.hoisted(() => ({
 
 vi.mock('../lib/signup-limits.js', () => signupLimits);
 
+vi.mock(
+  '../services/driver-email.service.js',
+  async () => (await import('./helpers/driver-email-mock.js')).driverEmailMock,
+);
+
 const { activateDriverPortalMock } = vi.hoisted(() => ({
   activateDriverPortalMock: vi.fn(),
 }));
@@ -234,6 +244,7 @@ vi.mock('../services/driver-portal-access.service.js', () => ({
   activateDriverPortal: activateDriverPortalMock,
 }));
 
+import { driverEmailMock, lockedDriver } from './helpers/driver-email-mock.js';
 import { eq, isNotNull } from 'drizzle-orm';
 import { AppError, dispatchSystemNotification } from '@evtivity/lib';
 import { db, resolveAccountBilling, writeAudit, driverAuditLog } from '@evtivity/database';
@@ -756,7 +767,7 @@ describe('Portal auth routes - handler logic', () => {
       expect(response.json()).toEqual({ success: true });
       expect(isNotNull).toHaveBeenCalledWith('drivers.password_hash');
       // The origin only widens the reset to an unverified self-registered
-      // address (security review AU-M1); it never replaces the password check.
+      // address; it never replaces the password check.
       expect(sourceFilter()).toEqual([['drivers.source', 'portal']]);
       expect(db.insert).not.toHaveBeenCalled();
     });
@@ -781,7 +792,7 @@ describe('Portal auth routes - handler logic', () => {
         payload: { email: 'john@example.com' },
       });
       expect(response.statusCode).toBe(200);
-      expect(db.insert).toHaveBeenCalledTimes(1);
+      expect(driverEmailMock.storeDriverEmailLink).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -1112,11 +1123,13 @@ describe('Portal auth routes - handler logic', () => {
     });
 
     it('verifies email with valid token', async () => {
-      setupDbResults(
-        [{ driverId: DRIVER_ID }], // consume the token
-        [], // update drivers
-        [{ id: DRIVER_ID, firstName: 'John', lastName: 'Doe', email: 'john@example.com' }],
-      );
+      driverEmailMock.useDriverEmailLink.mockResolvedValueOnce({
+        driver: lockedDriver({ id: DRIVER_ID, emailVerified: false }),
+        email: 'john@example.com',
+      });
+      setupDbResults([
+        { id: DRIVER_ID, firstName: 'John', lastName: 'Doe', email: 'john@example.com' },
+      ]);
       const response = await app.inject({
         method: 'POST',
         url: '/portal/auth/verify-email',
@@ -1149,17 +1162,9 @@ describe('Portal auth routes - handler logic', () => {
     });
 
     it('returns 400 when already verified', async () => {
-      setupDbResults([
-        {
-          id: DRIVER_ID,
-          firstName: 'John',
-          lastName: 'Doe',
-          email: 'john@example.com',
-          phone: null,
-          language: 'en',
-          emailVerified: true,
-        },
-      ]);
+      driverEmailMock.lockDriverEmail.mockResolvedValueOnce(
+        lockedDriver({ id: DRIVER_ID, emailVerified: true }),
+      );
       const response = await app.inject({
         method: 'POST',
         url: '/portal/auth/resend-verification',
@@ -1171,21 +1176,10 @@ describe('Portal auth routes - handler logic', () => {
     });
 
     it('resends verification for unverified driver', async () => {
-      setupDbResults(
-        [
-          {
-            id: DRIVER_ID,
-            firstName: 'John',
-            lastName: 'Doe',
-            email: 'john@example.com',
-            phone: null,
-            language: 'en',
-            emailVerified: false,
-          },
-        ],
-        [], // revoke old tokens
-        [], // insert new token
+      driverEmailMock.lockDriverEmail.mockResolvedValueOnce(
+        lockedDriver({ id: DRIVER_ID, emailVerified: false }),
       );
+      setupDbResults([{ firstName: 'John', lastName: 'Doe', language: 'en' }], []);
       const response = await app.inject({
         method: 'POST',
         url: '/portal/auth/resend-verification',
@@ -1202,16 +1196,9 @@ describe('Portal auth routes - handler logic', () => {
     it('refuses a resend over the per-driver cap with 429 and Retry-After', async () => {
       signupLimits.verificationResendRetryAfter.mockResolvedValueOnce(42);
       vi.mocked(dispatchSystemNotification).mockClear();
-      setupDbResults([
-        {
-          id: DRIVER_ID,
-          firstName: 'John',
-          lastName: 'Doe',
-          email: 'john@example.com',
-          language: 'en',
-          emailVerified: false,
-        },
-      ]);
+      driverEmailMock.lockDriverEmail.mockResolvedValueOnce(
+        lockedDriver({ id: DRIVER_ID, emailVerified: false }),
+      );
       const response = await app.inject({
         method: 'POST',
         url: '/portal/auth/resend-verification',
@@ -1224,7 +1211,11 @@ describe('Portal auth routes - handler logic', () => {
         code: 'VERIFICATION_RESEND_LIMITED',
         retryAfterSeconds: 42,
       });
-      expect(signupLimits.verificationResendRetryAfter).toHaveBeenCalledWith(DRIVER_ID);
+      expect(signupLimits.verificationResendRetryAfter).toHaveBeenCalledWith(
+        DRIVER_ID,
+        expect.any(Date),
+        expect.anything(),
+      );
       expect(dispatchSystemNotification).not.toHaveBeenCalled();
     });
   });

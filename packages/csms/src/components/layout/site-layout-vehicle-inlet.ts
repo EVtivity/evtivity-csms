@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The charge inlet of a 3D layout vehicle, without three.js: which inlet a
@@ -21,8 +21,8 @@ import {
 } from './site-layout-connectors';
 
 /**
- * The inlet kinds a vehicle carries. A car takes the plug of its inlet family
- * (owner decision 2026-11-03, after how cars are built):
+ * The inlet kinds a vehicle carries. A car takes the plug of its inlet family:
+ *
  * - `ccs1`: the CCS Combo 1 inlet, the J1772 AC opening over the two DC pin
  *   openings (SAE J1772 sheets C-2 and C-3). A Type 1 AC plug fills the upper
  *   part and leaves the DC openings bare; a CCS1 plug fills both. Most North

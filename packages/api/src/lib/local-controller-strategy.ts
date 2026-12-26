@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { and, count, eq, isNotNull } from 'drizzle-orm';
@@ -24,7 +24,7 @@ export type StrategyTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
  * leaves take) and refuses a strategy a delegated panel cannot run (D6). The
  * site strategy route calls it inside the transaction that writes the
  * strategy, so a delegation and a strategy change cannot pass each other's
- * check (CSMS review M2).
+ * check.
  */
 export async function lockSiteAndAssertStrategy(
   tx: StrategyTx,

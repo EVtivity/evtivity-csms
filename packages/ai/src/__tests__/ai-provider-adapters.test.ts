@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -277,7 +277,9 @@ describe('gemini request mapping', () => {
       name: 'get_station_status',
       response: { error: 'boom' },
     });
-    expect(server.lastRequest().url).toContain('/models/gemini-3.8-flash:streamGenerateContent');
+    expect(server.lastRequest().url).toContain(
+      '/v1beta/models/gemini-3.8-flash:streamGenerateContent',
+    );
     expect(server.lastRequest().headers['x-goog-api-key']).toBe(CONTRACT_TEST_API_KEY);
   });
 });

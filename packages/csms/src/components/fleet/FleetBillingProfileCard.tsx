@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { Textarea } from '@/components/ui/textarea';
@@ -18,6 +18,7 @@ import { useToast } from '@/components/ui/toast';
 import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
+import { focusFirstInvalid } from '@/lib/focus-invalid';
 import { formatCents } from '@/lib/formatting';
 import { useCompanyCurrency } from '@/hooks/use-company-currency';
 import { discountFormFrom, discountRuleFromForm, storedDiscountRule } from '@/lib/invoice-discount';
@@ -221,7 +222,10 @@ export function FleetBillingProfileCard({
   function handleSave(e: React.SyntheticEvent): void {
     e.preventDefault();
     setHasSubmitted(true);
-    if (Object.keys(errors).length > 0 || discountInvalid) return;
+    if (Object.keys(errors).length > 0 || discountInvalid) {
+      focusFirstInvalid(e.currentTarget as HTMLElement);
+      return;
+    }
     const profile = {
       billingContactEmails: contacts,
       billingLegalName: textOrNull(form.legalName),

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
@@ -12,7 +12,8 @@
  *
  * The hold charge is `provider_payment_id` with
  * captured = captured_amount_cents - sum(topUps.amountCents) and
- * refunded = refunded_amount_cents - sum(topUps.refundedCents).
+ * refunded = refunded_amount_cents - sum(topUps.refundedCents). The refunded
+ * amounts follow from the list of refunds (`refund-list.ts`).
  *
  * A webhook finds the record of a top-up payment through the GIN index
  * `idx_payment_records_top_ups` on `metadata -> 'topUps'`. Records of writers
@@ -91,6 +92,25 @@ export function paymentCharges(record: ChargeRecord): PaymentCharge[] {
 }
 
 /**
+ * What a payment holds without one of its charges: the captured amount is the sum of the charges
+ * that remain. Null when that charge took nothing, or was left out before.
+ */
+export function chargesWithout(
+  record: ChargeRecord,
+  paymentId: string | null,
+): { capturedCents: number; removedCents: number; topUps: TopUpCharge[] } | null {
+  const charges = paymentCharges(record);
+  const removedCents = charges.find((c) => c.paymentId === paymentId)?.capturedCents ?? 0;
+  if (removedCents === 0) return null;
+  const left = charges.filter((c) => c.paymentId !== paymentId);
+  return {
+    capturedCents: left.reduce((sum, c) => sum + c.capturedCents, 0),
+    removedCents,
+    topUps: topUpCharges(record).filter((t) => t.paymentId !== paymentId),
+  };
+}
+
+/**
  * Cents captured above the hold that no listed top-up accounts for. A hold
  * captures at most its authorized amount (`pre_auth_amount_cents`), so this
  * is a top-up whose payment id was never stored: a retry top-up made before
@@ -125,15 +145,4 @@ export function allocateRefund(charges: PaymentCharge[], amountCents: number): R
     left -= take;
   }
   return pieces;
-}
-
-/** The top-ups with each charge's refunded total raised to `refundedCents` (never lowered). */
-export function withTopUpRefunds(
-  topUps: TopUpCharge[],
-  refunded: ReadonlyMap<string, number>,
-): TopUpCharge[] {
-  return topUps.map((t) => ({
-    ...t,
-    refundedCents: Math.max(t.refundedCents, refunded.get(t.paymentId) ?? 0),
-  }));
 }

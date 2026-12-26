@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -38,7 +38,10 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { api, ApiError } from '@/lib/api';
+import { fromZonedInput, toZonedInput, zonedInputToIso } from '@evtivity/lib/timezone';
+import { SiteTimeZone } from '@/lib/site-timezone';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
+import { EntityLink } from '@/components/entity-link';
 import { fleetReservationStatusVariant } from '@/lib/status-variants';
 import { InfoNote } from '@/components/ui/info-note';
 import {
@@ -80,6 +83,15 @@ interface FleetReservation {
   createdAt: string;
   updatedAt: string;
   reservationCount: number;
+  /** The slots whose own times differ from the booking's (one was moved by itself). */
+  movedSlots?: Array<{
+    id: string;
+    stationOcppId: string;
+    evseId: number | null;
+    siteTimezone: string | null;
+    startsAt: string | null;
+    expiresAt: string;
+  }>;
 }
 
 interface CreateResult {
@@ -101,9 +113,14 @@ interface FleetReservationsTabProps {
   fleetId: string;
 }
 
+/** The tidy start a new booking opens with, as an instant. */
+function defaultStartInstant(timezone: string): Date {
+  return fromZonedInput(getDefaultStartsAt(timezone), timezone);
+}
+
 export function FleetReservationsTab({ fleetId }: FleetReservationsTabProps): React.JSX.Element {
   const { t } = useTranslation();
-  const timezone = useUserTimezone();
+  const userTimezone = useUserTimezone();
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const canWrite = useHasPermission('reservations:write');
@@ -118,9 +135,22 @@ export function FleetReservationsTab({ fleetId }: FleetReservationsTabProps): Re
   // and expiresAt = startsAt + 1h, mirroring the single-reservation create
   // form. Operators almost never want "now"; they want a tidy near-future slot.
   const [name, setName] = useState('');
-  const [startsAt, setStartsAt] = useState(getDefaultStartsAt);
-  const [expiresAt, setExpiresAt] = useState(() => getDefaultExpiresAt(getDefaultStartsAt()));
+  // Null: the default moment, which stays the same moment when the zone changes;
+  // a time the operator entered stays as entered.
+  const [defaultStart, setDefaultStart] = useState(() => defaultStartInstant(userTimezone));
+  const [startsAtPick, setStartsAt] = useState<string | null>(null);
+  const [expiresAtPick, setExpiresAt] = useState<string | null>(null);
   const [slots, setSlots] = useState<BulkReservationSlotState[]>([emptyBulkReservationSlot()]);
+  // The times are in the zone of the sites when all chosen stations share one,
+  // else in the user's; the form always names it.
+  const slotZones = new Set(
+    slots.flatMap((s) => (s.station != null ? [s.station.siteTimezone ?? userTimezone] : [])),
+  );
+  const [sharedZone] = slotZones;
+  const formTimezone = slotZones.size === 1 && sharedZone != null ? sharedZone : userTimezone;
+  const startsAt = startsAtPick ?? toZonedInput(defaultStart, formTimezone);
+  const expiresAt =
+    expiresAtPick ?? getDefaultExpiresAt(toZonedInput(defaultStart, formTimezone), formTimezone);
   const [hasSubmitted, setHasSubmitted] = useState(false);
 
   // System reservation policy (max-hours cap). Same source as the single
@@ -135,6 +165,7 @@ export function FleetReservationsTab({ fleetId }: FleetReservationsTabProps): Re
   const dateValidation = validateReservationDateRange({
     startsAt,
     expiresAt,
+    timezone: formTimezone,
     maxHours,
     startsAtRequired: false,
   });
@@ -231,9 +262,9 @@ export function FleetReservationsTab({ fleetId }: FleetReservationsTabProps): Re
 
   function resetForm(): void {
     setName('');
-    const start = getDefaultStartsAt();
-    setStartsAt(start);
-    setExpiresAt(getDefaultExpiresAt(start));
+    setDefaultStart(defaultStartInstant(userTimezone));
+    setStartsAt(null);
+    setExpiresAt(null);
     setSlots([emptyBulkReservationSlot()]);
     setHasSubmitted(false);
   }
@@ -280,10 +311,10 @@ export function FleetReservationsTab({ fleetId }: FleetReservationsTabProps): Re
 
     const body: Record<string, unknown> = {
       slots: slotPayload,
-      expiresAt: new Date(expiresAt).toISOString(),
+      expiresAt: zonedInputToIso(expiresAt, formTimezone),
     };
     if (name !== '') body['name'] = name;
-    if (startsAt !== '') body['startsAt'] = new Date(startsAt).toISOString();
+    if (startsAt !== '') body['startsAt'] = zonedInputToIso(startsAt, formTimezone);
 
     createMutation.mutate(body);
   }
@@ -371,6 +402,26 @@ export function FleetReservationsTab({ fleetId }: FleetReservationsTabProps): Re
                 <TableRow key={fr.id}>
                   <TableCell className="whitespace-nowrap">
                     {fr.name != null && fr.name !== '' ? fr.name : t('common.unnamedReservation')}
+                    {fr.movedSlots != null && fr.movedSlots.length > 0 && (
+                      <ul className="mt-1 space-y-1 text-xs text-muted-foreground">
+                        {fr.movedSlots.map((slot) => (
+                          <li key={slot.id}>
+                            <EntityLink
+                              to={`/reservations/${slot.id}`}
+                              className="text-link hover:underline"
+                            >
+                              {slot.evseId != null
+                                ? `${slot.stationOcppId}, ${t('reservations.evse')} ${String(slot.evseId)}`
+                                : slot.stationOcppId}
+                            </EntityLink>
+                            {`: ${[slot.startsAt, slot.expiresAt]
+                              .filter((at) => at != null)
+                              .map((at) => formatDateTime(at, slot.siteTimezone ?? userTimezone))
+                              .join(' - ')}`}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
                   </TableCell>
                   <TableCell>
                     <Badge variant={fleetReservationStatusVariant(fr.status)}>
@@ -380,13 +431,13 @@ export function FleetReservationsTab({ fleetId }: FleetReservationsTabProps): Re
                   <TableCell>{fr.reservationCount}</TableCell>
                   <TableCell>
                     {fr.startsAt != null ? (
-                      formatDateTime(fr.startsAt, timezone)
+                      formatDateTime(fr.startsAt, userTimezone)
                     ) : (
                       <span className="text-muted-foreground">{t('common.na')}</span>
                     )}
                   </TableCell>
-                  <TableCell>{formatDateTime(fr.expiresAt, timezone)}</TableCell>
-                  <TableCell>{formatDateTime(fr.createdAt, timezone)}</TableCell>
+                  <TableCell>{formatDateTime(fr.expiresAt, userTimezone)}</TableCell>
+                  <TableCell>{formatDateTime(fr.createdAt, userTimezone)}</TableCell>
                   <TableCell className="text-right">
                     {canWrite && canCancel(fr.status) && (
                       <RemoveIconButton
@@ -442,27 +493,30 @@ export function FleetReservationsTab({ fleetId }: FleetReservationsTabProps): Re
               />
             </FormField>
 
-            <DateTimeRangeControl
-              id="fleet-reservation"
-              from={startsAt}
-              to={expiresAt}
-              onFromChange={setStartsAt}
-              onToChange={setExpiresAt}
-              labels={{
-                from: t('reservations.startsAt'),
-                to: `${t('reservations.expiresAt')} *`,
-              }}
-              errors={{
-                from:
-                  hasSubmitted && dateValidation.startsAtError != null
-                    ? dateErrorLabel[dateValidation.startsAtError]
-                    : undefined,
-                to:
-                  hasSubmitted && dateValidation.expiresAtError != null
-                    ? dateErrorLabel[dateValidation.expiresAtError]
-                    : undefined,
-              }}
-            />
+            <SiteTimeZone timezone={formTimezone}>
+              <DateTimeRangeControl
+                id="fleet-reservation"
+                from={startsAt}
+                to={expiresAt}
+                onFromChange={setStartsAt}
+                onToChange={setExpiresAt}
+                alwaysNameZone
+                labels={{
+                  from: t('reservations.startsAt'),
+                  to: `${t('reservations.expiresAt')} *`,
+                }}
+                errors={{
+                  from:
+                    hasSubmitted && dateValidation.startsAtError != null
+                      ? dateErrorLabel[dateValidation.startsAtError]
+                      : undefined,
+                  to:
+                    hasSubmitted && dateValidation.expiresAtError != null
+                      ? dateErrorLabel[dateValidation.expiresAtError]
+                      : undefined,
+                }}
+              />
+            </SiteTimeZone>
 
             {maxHours > 0 && (
               <InfoNote>{t('reservations.maxHoursHint', { hours: maxHours })}</InfoNote>

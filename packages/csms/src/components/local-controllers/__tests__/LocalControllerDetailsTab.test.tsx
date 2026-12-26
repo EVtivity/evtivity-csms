@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -53,7 +53,7 @@ function controller(overrides: Partial<LocalControllerDetail> = {}): LocalContro
     lastHeartbeat: null,
     firmwareVersion: '0.1.0',
     versionCompatible: true,
-    compatibleRange: '>=0.0.0 <0.2.0',
+    minimumVersion: '0.1.57',
     memberCount: 1,
     createdAt: '2026-12-15T00:00:00.000Z',
     lcUrl: 'wss://lc01.site.example:8443/ocpp',
@@ -66,6 +66,12 @@ function controller(overrides: Partial<LocalControllerDetail> = {}): LocalContro
     heldMessagesAt: null,
     otherCertificateEnabled: true,
     extension: 'evtivity',
+    installKind: null,
+    platform: null,
+    packageVersion: null,
+    setupCodeExpiresAt: null,
+    setupProblem: null,
+    releaseVersion: '0.1.57',
     reportedAt: null,
     memberListCurrent: true,
     memberListAcceptedAt: null,
@@ -113,6 +119,12 @@ beforeEach(() => {
 });
 
 describe('Local controller server certificate', () => {
+  it('shows the package version beside the running one', () => {
+    setup(controller({ packageVersion: '0.1.56' }));
+    // The updater and the release keys are of the package.
+    expect(screen.getByText('0.1.56')).toBeTruthy();
+  });
+
   it('without a CA asks for the signed chain and sends it', async () => {
     apiMock.post.mockResolvedValue({ success: true });
     setup(controller());
@@ -392,5 +404,37 @@ describe('Local controller extension (standard members)', () => {
     expect(screen.getByText('localControllers.memberList.notApplicable')).toBeTruthy();
     expect(screen.queryByText('localControllers.memberList.current')).toBeNull();
     expect(screen.queryByText('localControllers.memberList.send')).toBeNull();
+  });
+});
+
+describe('Local controller version', () => {
+  it('says which version it needs', () => {
+    setup(controller({ versionCompatible: false }));
+    expect(screen.getByText('localControllers.detail.updateVersion')).toBeTruthy();
+    cleanup();
+    setup(controller());
+    expect(screen.queryByText('localControllers.detail.updateVersion')).toBeNull();
+  });
+});
+
+describe('chargers that do not report their highest stack level', () => {
+  it('are named with a link, and only those', () => {
+    const [member] = controller().members;
+    if (member == null) throw new Error('no member');
+    setup(
+      controller({
+        members: [
+          { ...member, stackLevelUnknown: true },
+          { ...member, id: 'sta_member00002', stationId: 'CS-02', stackLevelUnknown: false },
+        ],
+      }),
+    );
+    const text = screen.getByTestId('lc-stack-level').textContent;
+    expect(text).toContain('localControllers.stackLevelUnknown');
+    expect(text).toContain('CS-01');
+    expect(text).not.toContain('CS-02');
+    cleanup();
+    setup(controller());
+    expect(screen.queryByTestId('lc-stack-level')).toBeNull();
   });
 });

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { cn } from '@/lib/utils';
@@ -17,7 +17,7 @@ const TONE: Record<StatusDotTone, string> = {
 const SIZE = { xs: 'h-1.5 w-1.5', sm: 'h-2 w-2', md: 'h-2.5 w-2.5' } as const;
 
 interface StatusDotProps {
-  /** `success` online or on, `muted` offline (grey, never red: owner decision 2026-12-12), `faint` off, `warning` waiting, `primary` charging or default, `destructive` a fault. */
+  /** `success` online or on, `muted` offline (grey, never red), `faint` off, `warning` waiting, `primary` charging or default, `destructive` a fault. */
   tone: StatusDotTone;
   /** An animated ping ring around the dot (live: online, charging). */
   ping?: boolean;

@@ -1,9 +1,12 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { ParseKeys, TFunction } from 'i18next';
+import { apiFieldErrors, fieldRefusal } from '@evtivity/lib/api-field-errors';
 import { ApiError } from './api';
-import { formatNumberUpTo } from './formatting';
+import { RecaptchaError } from './recaptcha';
+import { auditFieldLabel } from './audit-diff';
+import { formatNumberUpTo, uiLocale } from './formatting';
 
 // Never show ApiError.message ("API error 400") or a fetch TypeError ("Failed to fetch").
 // Other Errors keep their message because callers throw them with translated text.
@@ -12,6 +15,7 @@ export function getErrorMessage(
   t: TFunction,
   fallbackKey: ParseKeys = 'errors.unknown',
 ): string {
+  if (error instanceof RecaptchaError) return t('auth.recaptchaUnavailable');
   if (error instanceof ApiError) {
     const body = error.body;
     if (body != null && typeof body === 'object' && !Array.isArray(body)) {
@@ -25,6 +29,10 @@ export function getErrorMessage(
         details?: unknown;
       };
       if (typeof code === 'string' && code !== '') {
+        if (code === 'VALIDATION_ERROR') {
+          const refusal = validationRefusal(error, message, t);
+          if (refusal != null) return refusal;
+        }
         const key = `errors.${code}` as 'errors.unknown';
         const translated: string = t(key);
         if (translated !== key) {
@@ -47,6 +55,29 @@ export function getErrorMessage(
     return t('errors.networkError');
   }
   return t(fallbackKey);
+}
+
+// What a refused request names: every field with its reason, else the server's
+// own sentence in the English dashboard (the server writes English only).
+function validationRefusal(error: ApiError, message: unknown, t: TFunction): string | null {
+  const fields = Object.entries(apiFieldErrors(error.body)).map(([path, reason]) => {
+    const [field = path] = path.split('/');
+    return `${auditFieldLabel(t, field)}: ${serverFieldMessage(reason, t)}`;
+  });
+  if (fields.length > 0)
+    return t('errors.checkFields', { fields: [...new Set(fields)].join('; ') });
+  const generic = message === 'Validation error' || message === 'Validation failed';
+  return typeof message === 'string' && message !== '' && !generic && uiLocale().startsWith('en')
+    ? message
+    : null;
+}
+
+/** The server's reason at a field in the UI language: a schema rule, or its own words in English. */
+export function serverFieldMessage(message: string, t: TFunction): string {
+  const refusal = fieldRefusal(message);
+  if (refusal != null) return t(`validation.${refusal.key}`, refusal.values);
+  if (message !== '' && uiLocale().startsWith('en')) return message;
+  return t('validation.invalidValue');
 }
 
 const GATEWAY_STATUSES = new Set([502, 503, 504]);

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect } from 'vitest';
@@ -69,6 +69,13 @@ describe('sanitizeLegalHtml', () => {
     expect(once).toBe('<p>x<br>y</p><hr>');
     expect(sanitizeLegalHtml(once)).toBe(once);
     expect(sanitizeLegalHtml(PHISHING)).toBe(sanitizeLegalHtml(sanitizeLegalHtml(PHISHING)));
+  });
+
+  it('is idempotent when the element between two links is left out', () => {
+    const link = '<a href="https://example.com">';
+    const once = sanitizeLegalHtml(`${link}a<form>${link}b</a></form></a>`);
+    expect(once).toBe(`${link}a</a>${link}b</a>`);
+    expect(sanitizeLegalHtml(once)).toBe(once);
   });
 
   it('keeps numeric table and list attributes only where they belong', () => {

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -10,12 +10,14 @@ const { execute, readSessionVehicles, readLayoutDrivers } = vi.hoisted(() => ({
 }));
 
 vi.mock('@evtivity/database', () => ({
-  db: { execute },
+  db: { execute, select: () => ({ from: () => ({ where: () => Promise.resolve([]) }) }) },
+  settings: { key: 'settings.key', value: 'settings.value' },
   operatorStationSql: () => 'true',
+  toDate: (value: string | Date) => new Date(value),
 }));
 vi.mock('../lib/site-layout-sessions.js', () => ({ readSessionVehicles, readLayoutDrivers }));
 
-import { readSiteLayoutReplay, readStationSiteWindows } from '../lib/site-layout-replay.js';
+import { readSiteLayoutReplay } from '../lib/site-layout-replay.js';
 
 const day = { from: new Date('2026-10-30T00:00:00Z'), to: new Date('2026-10-31T00:00:00Z') };
 
@@ -23,39 +25,6 @@ beforeEach(() => {
   execute.mockReset();
   readSessionVehicles.mockResolvedValue(new Map());
   readLayoutDrivers.mockResolvedValue(new Map());
-});
-
-describe('readStationSiteWindows', () => {
-  it('returns an empty map for no stations without a query', async () => {
-    expect((await readStationSiteWindows('sit_1', [])).size).toBe(0);
-    expect(execute).not.toHaveBeenCalled();
-  });
-
-  it('maps each history row through the site window rule', async () => {
-    execute.mockResolvedValueOnce([
-      { id: 'a', placed_at: null, move_at: null, move_site_id: null, foreign_until: null },
-      {
-        id: 'b',
-        placed_at: '2026-10-01T00:00:00Z',
-        move_at: new Date('2026-10-10T00:00:00Z'),
-        move_site_id: 'sit_1',
-        foreign_until: '2026-10-05T00:00:00Z',
-      },
-      {
-        id: 'c',
-        placed_at: null,
-        move_at: '2026-10-10T00:00:00Z',
-        move_site_id: 'sit_2',
-        foreign_until: null,
-      },
-      { id: 'd', placed_at: null, move_at: null, move_site_id: null, foreign_until: '2026-10-07' },
-    ]);
-    const out = await readStationSiteWindows('sit_1', ['a', 'b', 'c', 'd']);
-    expect(out.get('a')).toBeNull();
-    expect(out.get('b')).toEqual(new Date('2026-10-10T00:00:00Z'));
-    expect(out.get('c')).toBe('closed');
-    expect(out.get('d')).toEqual(new Date('2026-10-07'));
-  });
 });
 
 /** Queue the eight queries of a replay in their call order. */

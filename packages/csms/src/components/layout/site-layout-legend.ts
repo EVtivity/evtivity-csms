@@ -1,8 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The entries of the site layout legend (shared by the 2D and 3D views): only
-// what the view draws at this site (owner decision 2026-11-01). Station kinds
+// what the view draws at this site. Station kinds
 // (AC, DC) and power equipment show in 3D only, as only the 3D view draws
 // them; the station states list the states a station of this site shows now
 // plus the states every station can reach; the connection types list those
@@ -36,7 +36,7 @@ export const LAYOUT_CONNECTION_TYPES: readonly LayoutConnectionType[] = [
 
 /**
  * States every station can reach at any time, so the legend always explains
- * them: available, charging, faulted, unavailable (an operator or the station
+ * them: available, charging, EV connected, faulted, unavailable (an operator or the station
  * turns it off) and offline. Maintenance, reserved and the unknown online
  * state show only when a station of the site shows them, reserved also while
  * the site takes reservations.
@@ -46,6 +46,7 @@ const ALWAYS_POSSIBLE: ReadonlySet<StationDisplayState> = new Set([
   'unavailable',
   'offline',
   'charging',
+  'ev_connected',
   'available',
 ]);
 

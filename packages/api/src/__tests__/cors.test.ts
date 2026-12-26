@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -143,7 +143,7 @@ describe('registerCors', () => {
       expect(res.statusCode).toBe(200);
     });
 
-    it('lets a private origin read the 429 wait and the invoice preview problems', async () => {
+    it('lets a private origin read the 429 wait, the invoice preview problems and the export limits', async () => {
       const server = await buildCorsApp('local');
       const res = await server.inject({
         method: 'GET',
@@ -151,7 +151,7 @@ describe('registerCors', () => {
         headers: { origin: 'http://192.168.1.20:5173', host: 'api.example.com' },
       });
       expect(res.headers['access-control-expose-headers']).toBe(
-        'Retry-After, x-invoice-template-problems',
+        'Retry-After, x-invoice-template-problems, X-Export-Limited',
       );
     });
 
@@ -178,7 +178,7 @@ describe('registerCors', () => {
       expect(res.headers['access-control-allow-origin']).toBe('https://portal.example.com');
     });
 
-    it('lets a listed origin read the 429 wait and the invoice preview problems', async () => {
+    it('lets a listed origin read the 429 wait, the invoice preview problems and the export limits', async () => {
       const server = await buildCorsApp(list);
       const res = await server.inject({
         method: 'GET',
@@ -186,7 +186,7 @@ describe('registerCors', () => {
         headers: { origin: 'https://csms.example.com' },
       });
       expect(res.headers['access-control-expose-headers']).toBe(
-        'Retry-After, x-invoice-template-problems',
+        'Retry-After, x-invoice-template-problems, X-Export-Limited',
       );
     });
 

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -42,6 +42,19 @@ function renderPage(): void {
       </QueryClientProvider>
     </MemoryRouter>,
   );
+}
+
+/** Types a card into the form; the expiration date is always in the future. */
+async function typeCard(number = '4242424242424242'): Promise<void> {
+  await screen.findByLabelText('paymentProviders.simulated.cardNumber');
+  const type = (label: string, value: string): void => {
+    fireEvent.change(screen.getByLabelText(`paymentProviders.simulated.${label}`), {
+      target: { value },
+    });
+  };
+  type('cardNumber', number);
+  type('expiry', '1299');
+  type('cvc', '123');
 }
 
 afterEach(() => {
@@ -95,7 +108,7 @@ describe('PaymentMethods', () => {
     renderPage();
 
     fireEvent.click(await screen.findByRole('button', { name: 'payments.addCard' }));
-    expect(await screen.findByText('paymentProviders.simulated.testMode')).toBeTruthy();
+    await typeCard();
     fireEvent.click(screen.getByRole('button', { name: 'payments.saveCard' }));
 
     await waitFor(() => {
@@ -133,9 +146,7 @@ describe('PaymentMethods', () => {
     renderPage();
 
     fireEvent.click(await screen.findByRole('button', { name: 'payments.addCard' }));
-    fireEvent.change(await screen.findByLabelText('paymentProviders.simulated.testCard'), {
-      target: { value: '4000002500003155' },
-    });
+    await typeCard('4000002500003155');
     fireEvent.click(screen.getByRole('button', { name: 'payments.saveCard' }));
     fireEvent.click(
       await screen.findByRole('button', { name: 'paymentProviders.simulated.challengeApprove' }),

@@ -1,11 +1,11 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect } from 'vitest';
 
 /**
- * Status marks come from the shared components of each app (owner decisions
- * 2026-12-12: offline is grey everywhere, one count badge style per meaning):
+ * Status marks come from the shared components of each app (offline is grey everywhere, one
+ * count badge style per meaning):
  * `StatusDot` (`components/ui/status-dot.tsx`), `CountBadge`
  * (`components/ui/count-badge.tsx`) and, in the CSMS, `StationOnlineBadge` and
  * `StationStatusBadge`. This guard scans both apps and fails on:

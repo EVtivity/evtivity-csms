@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -7,12 +7,19 @@ import type postgres from 'postgres';
 const graceMock = vi.fn();
 vi.mock('../lib/idling-setting.js', () => ({ getIdlingGracePeriodMinutes: graceMock }));
 const periodsMock = vi.fn();
-vi.mock('../lib/electricity-rate.js', () => ({ getElectricityRatePeriodsForSite: periodsMock }));
+vi.mock('../lib/electricity-rate.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/electricity-rate.js')>()),
+  getElectricityRatePeriodsForSite: periodsMock,
+}));
+
+const billableMock = vi.fn();
+vi.mock('../lib/running-session-limits.js', () => ({ readBillableCents: billableMock }));
 
 const {
   SESSION_REBILL_LEASE_SECONDS,
   claimSessionRebill,
   releaseSessionRebill,
+  previewRebill,
   priceRebill,
   completeRebilledSession,
   rebillElectricityCostCents,
@@ -201,6 +208,36 @@ describe('priceRebill', () => {
     const close = calls.find((c) => c.text.includes('UPDATE session_tariff_segments'));
     // The idle period opened after the billed end adds nothing: 4 minutes.
     expect(close?.values[3]).toBe(4);
+  });
+
+  it('previews the same amount without writing, and says when it passes a limit', async () => {
+    const answers: Parameters<typeof makeSql>[0] = [
+      ['FROM charging_sessions s\n    LEFT JOIN', [pricingRow]],
+      [
+        'last_reading_at',
+        [
+          {
+            ended_at: '2026-06-04T02:00:00Z',
+            energy_delivered_wh: '10000',
+            last_reading_at: '2026-06-04T01:00:00Z',
+          },
+        ],
+      ],
+    ];
+    for (const [leaves, passesLimit] of [
+      [null, false],
+      [400, false],
+      [399, true],
+    ] as const) {
+      const { sql, calls } = makeSql(answers);
+      billableMock.mockResolvedValueOnce(leaves);
+      expect(await previewRebill(sql, 'ses_1')).toEqual({ amountCents: 400, passesLimit });
+      expect(calls.some((c) => /UPDATE|DELETE|INSERT/.test(c.text))).toBe(false);
+    }
+    // The re-bill itself never asks a limit.
+    billableMock.mockClear();
+    expect((await priceRebill(makeSql(answers).sql, 'ses_1'))?.breakdown.grossCents).toBe(400);
+    expect(billableMock).not.toHaveBeenCalled();
   });
 
   it('returns null for a session without a tariff snapshot', async () => {

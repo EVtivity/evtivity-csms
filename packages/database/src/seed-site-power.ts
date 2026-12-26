@@ -1,11 +1,11 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The power equipment of every demo site outside the site layout demo (the
 // base seed's sites, such as Airport Terminal with its 82 to 127 stations):
 // a load management tree sized to the stations' connected load and as many
-// transformers on the layout as the tree has groups (seed-site-power-plan.ts,
-// owner decision 2026-11-01). The site layout demo sites keep their own plan
+// transformers on the layout as the tree has groups (seed-site-power-plan.ts). The site layout
+// demo sites keep their own plan
 // (seed-demo-layout-plan.ts).
 //
 // Rerun-safe and guarded (P7): a site gets the tree only while it has no
@@ -19,20 +19,15 @@
 import type postgres from 'postgres';
 import {
   effectiveLayoutSettings,
-  freeSlotsFor,
   layoutStationCountsOfKinds,
   layoutStationKind,
-  lotExtentM,
   positionToBay,
   spotCenterM,
-  TRANSFORMER_CLEARANCE_M,
-  type LayoutPoint,
   type LayoutStationKind,
-  type LayoutTransformer,
 } from '@evtivity/lib/site-layout';
 import { db } from './config.js';
 import { writeAudit } from './lib/audit.js';
-import { siteAuditLog, stationAuditLog } from './schema/audit.js';
+import { stationAuditLog } from './schema/audit.js';
 import {
   createCircuit,
   createPanel,
@@ -44,11 +39,7 @@ import { layoutEquipmentRowId } from './lib/layout-equipment-id.js';
 import type { PanelRow } from './lib/load-management-tree.js';
 import { panels, transformers } from './schema/load-management.js';
 import { and, eq, isNull } from 'drizzle-orm';
-import {
-  readSiteLayoutPositions,
-  readStoredLayoutSettings,
-  saveSiteLayout,
-} from './lib/station-layout.js';
+import { readSiteLayout } from './lib/station-layout.js';
 import { LAYOUT_DEMO } from './seed-demo-layout-plan.js';
 import { EUROPE_DEMO } from './seed-demo-europe.js';
 import {
@@ -56,7 +47,6 @@ import {
   panelOversubscription,
   V208,
   V480,
-  groupTransformerPoints,
   planSitePower,
   type PlannedGroup,
   type PowerStation,
@@ -544,7 +534,6 @@ export interface SitePowerSummary {
   switchboards: number;
   panelboards: number;
   treeWritten: boolean;
-  layoutWritten: boolean;
   /** Panels whose stations need more oversubscription than the panel routes allow (kept at 3). */
   panelsAboveMaxRatio: number;
 }
@@ -592,34 +581,20 @@ export async function seedSitePower(
       powerStationOf(id, byStation.get(id) ?? [], simulatorKw.get(id) ?? []),
     );
 
-    // The spots: stored positions, else the slots automatic placement gives
-    // them (the API's order, `freeSlotsFor`), on the stored or default lot.
-    const stored = await readStoredLayoutSettings(site.id);
-    const storedPositions = await readSiteLayoutPositions(site.id);
-    const counts = layoutStationCountsOfKinds(parsed.map((p) => p.kind));
+    // The spots: where the site's layout puts each station.
+    const layout = await readSiteLayout(site.id);
+    if (layout == null) continue;
+    const { dims } = layout;
     const settings = effectiveLayoutSettings(
-      stored,
-      storedPositions.map((p) => positionToBay({ x: p.positionX, y: p.positionY })),
-      counts,
+      layout.settings,
+      [...layout.places.values()].map((p) => positionToBay(p)),
+      layoutStationCountsOfKinds(parsed.map((p) => p.kind)),
+      dims,
     );
-    const storedAt = new Map(
-      storedPositions.map((p) => [p.stationId, { x: p.positionX, y: p.positionY }]),
-    );
-    const unplaced = order.filter((id) => !storedAt.has(id));
-    const slots = freeSlotsFor(
-      unplaced.map((id) => parsed[order.indexOf(id)]?.kind),
-      storedPositions.map((p) => ({ x: p.positionX, y: p.positionY })),
-      settings,
-    );
-    const positionOf = new Map<string, LayoutPoint>(storedAt);
-    unplaced.forEach((id, i) => {
-      const slot = slots[i];
-      if (slot != null) positionOf.set(id, slot);
-    });
     const spots = new Map(
       order.map((id) => [
         id,
-        spotCenterM(positionToBay(positionOf.get(id) ?? { x: 20, y: 20 }), settings),
+        spotCenterM(positionToBay(layout.places.get(id) ?? { x: 20, y: 20 }), settings, dims),
       ]),
     );
     const groups = planSitePower(
@@ -655,49 +630,16 @@ export async function seedSitePower(
       treeWritten = true;
     }
     await raiseTreeOversubscription(sql, site.id, ctx);
-    // The transformers and their links, while the tree is this plan's (and
-    // the transformers the layout below places).
-    const writesLayout =
-      stored == null && storedPositions.length === 0 && settings.siteType === 'parking_lot';
-    await writeSupply(site.id, groups, ctx, writesLayout);
+    // The transformers and their links, while the tree is this plan's. The
+    // layout stands each transformer next to the stations it feeds
+    // (`groupTransformerPoint`), so the site stays automatic.
+    await writeSupply(
+      site.id,
+      groups,
+      ctx,
+      layout.base == null && settings.siteType === 'parking_lot',
+    );
 
-    // The layout: one transformer per group next to its stations, while the
-    // site has no stored settings or positions.
-    let layoutWritten = false;
-    if (writesLayout) {
-      const lot = lotExtentM(settings);
-      const points = groupTransformerPoints(groups, spots, lot, TRANSFORMER_CLEARANCE_M);
-      // Each group's service transformer row (`writeSupply`) at its position, by id.
-      const layoutTransformers: LayoutTransformer[] = groups.map((_g, i) => ({
-        id: groupTransformerId(site.id, i),
-        x: points[i]?.x ?? lot.width + TRANSFORMER_CLEARANCE_M,
-        z: points[i]?.z ?? 0,
-      }));
-      const positions = order.map((id) => {
-        const p = positionOf.get(id) ?? { x: 20, y: 20 };
-        return { stationId: id, positionX: p.x, positionY: p.y };
-      });
-      const saved = await db.transaction((tx) =>
-        saveSiteLayout(tx, site.id, positions, {
-          ...settings,
-          transformers: layoutTransformers,
-          energyAssets: [],
-        }),
-      );
-      await writeAudit(
-        { table: siteAuditLog, idColumn: 'site_id' },
-        {
-          entityId: site.id,
-          entityIdSnapshot: site.id,
-          action: 'updated',
-          ...auditActor(ctx),
-          before: { layoutSettings: null },
-          after: { layoutPositions: positions, layoutSettings: saved.settingsAfter },
-          notes: 'Demo site power equipment: one transformer per group of stations',
-        },
-      );
-      layoutWritten = true;
-    }
     out.push({
       siteId: site.id,
       name: site.name,
@@ -707,7 +649,6 @@ export async function seedSitePower(
       switchboards: groups.length,
       panelboards: groups.reduce((n, g) => n + g.panelboards.length, 0),
       treeWritten,
-      layoutWritten,
       panelsAboveMaxRatio: groups.reduce(
         (n, g) =>
           n +

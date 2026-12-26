@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { tryParseJson } from '@evtivity/lib/safe-json';
@@ -107,7 +107,7 @@ export class HologramClient {
         method: req.method,
         headers,
         ...(req.body === undefined ? {} : { body: JSON.stringify(req.body) }),
-        // A redirect is refused, as for 1NCE (security review OO-I2).
+        // A redirect is refused, as for 1NCE.
         redirect: 'error',
         signal: AbortSignal.timeout(this.timeoutMs),
       });

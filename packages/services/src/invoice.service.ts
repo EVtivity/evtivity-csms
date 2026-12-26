@@ -1,8 +1,9 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { eq, and, sql, isNull, isNotNull, between, asc, ne, inArray } from 'drizzle-orm';
-import type { SQL } from 'drizzle-orm';
+import { standingPaymentSql } from '@evtivity/database';
+import { eq, and, sql, isNull, isNotNull, gte, lt, lte, asc, ne, inArray } from 'drizzle-orm';
+import type { AnyColumn, SQL } from 'drizzle-orm';
 import {
   db,
   invoices,
@@ -13,6 +14,8 @@ import {
   paymentRecords,
   getCompanyCurrency,
   getInvoicePaymentTermsDays,
+  getSystemTimezone,
+  invoiceSnapshots,
   allocateInvoiceNumber,
   invoiceNumberTakenError,
   raiseInvoiceIssueAlert,
@@ -26,8 +29,10 @@ import {
   taxTotals,
   taxBreakdownWithGross,
   AppError,
+  addZonedDays,
   createLogger,
   storedCostBreakdown,
+  zonedDay,
 } from '@evtivity/lib';
 import type {
   CostDimension,
@@ -40,6 +45,7 @@ import type {
 } from '@evtivity/lib';
 import { claimFeeRecordsForInvoice, releaseInvoiceFeeRecords } from '@evtivity/payments';
 import { inCompanyCurrency, sessionCurrencySql } from './company-currency.js';
+import { paymentUnansweredSql } from './payment-owed.js';
 import { assertInvoiceRulesMet } from './invoice-rules-guard.js';
 import { reverseChargeAtIssue } from './invoice-reverse-charge.js';
 import { loadInvoiceSnapshot, writeIssueSnapshot } from './invoice-snapshot.js';
@@ -63,8 +69,6 @@ import type { ReceivedPaymentMethod } from '@evtivity/lib/invoice-payment-state'
 
 const logger = createLogger('invoice-service');
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-
 type Invoice = typeof invoices.$inferSelect;
 
 export interface InvoiceDriver {
@@ -86,6 +90,8 @@ export interface InvoiceReference {
   id: string;
   invoiceNumber: string;
   issuedAt: Date | null;
+  /** The credited invoice's printed timezone (`InvoiceSnapshotData.timeZone`). */
+  timeZone?: string | null;
   /** When the credited invoice was paid; a refund of that money is made outside EVtivity. */
   paidAt: Date | null;
 }
@@ -132,11 +138,11 @@ export interface InvoiceLineMetadata {
   kind: InvoiceLineKind;
   /** 1-based tariff segment of a split session. */
   segment?: number;
-  /** Session end date (YYYY-MM-DD, UTC) on 'session' lines. */
+  /** Session end date (YYYY-MM-DD, company timezone) on 'session' lines. */
   sessionDate?: string;
   /** Energy delivered in Wh on 'session' lines. */
   energyWh?: number;
-  /** Charge date (YYYY-MM-DD, UTC) on reservation fee lines. */
+  /** Charge date (YYYY-MM-DD, company timezone) on reservation fee lines. */
   chargeDate?: string;
   /** Fleet invoice 'session' lines: the driver who charged (the PDF groups by it). */
   driverId?: string;
@@ -158,6 +164,8 @@ export interface LineDraft {
   sessionId: string | null;
   /** The reservation fee payment record a fee line invoices. */
   paymentRecordId?: number | null;
+  /** When that fee was charged, for the service period (never stored). */
+  chargedAt?: Date;
   description: string;
   metadata: InvoiceLineMetadata;
   taxRate: number;
@@ -334,10 +342,14 @@ function linesFromComponents(sessionId: string, breakdown: SessionCostBreakdown)
  * One 'session' line per tax rate, describing the session as a whole. A
  * session charged nothing still gets one zero line, so it counts as invoiced.
  */
-export function sessionSummaryLines(session: SessionForInvoice, taxLines: TaxLine[]): LineDraft[] {
+export function sessionSummaryLines(
+  session: SessionForInvoice,
+  taxLines: TaxLine[],
+  timeZone: string,
+): LineDraft[] {
   const lines = taxLines.length > 0 ? taxLines : [splitGrossByTaxRate(0, snapshotTaxRate(session))];
   const energyWh = session.energyDeliveredWh != null ? Number(session.energyDeliveredWh) : 0;
-  const sessionDate = session.endedAt?.toISOString().split('T')[0] ?? 'unknown';
+  const sessionDate = session.endedAt != null ? zonedDay(session.endedAt, timeZone) : 'unknown';
   const description = `Charging session ${sessionDate} (${(energyWh / 1000).toFixed(2)} kWh)`;
   return lines.map((line) => ({
     sessionId: session.id,
@@ -359,6 +371,7 @@ function feeLine(
   grossCents: number,
   taxRate: number,
   chargedAt: Date,
+  timeZone: string,
 ): LineDraft {
   const noShow = chargeType === 'reservation_no_show';
   const split = splitGrossByTaxRate(grossCents, taxRate);
@@ -368,8 +381,9 @@ function feeLine(
     description: noShow ? 'Reservation no-show fee' : 'Reservation cancellation fee',
     metadata: {
       kind: noShow ? 'noShowFee' : 'cancellationFee',
-      chargeDate: chargedAt.toISOString().slice(0, 10),
+      chargeDate: zonedDay(chargedAt, timeZone),
     },
+    chargedAt,
     taxRate: split.taxRate,
     netCents: split.netCents,
     taxCents: split.taxCents,
@@ -385,11 +399,11 @@ function grossOf(lines: LineDraft[]): number {
  * tariff segment for split sessions) when the stored breakdown has its
  * components, otherwise one line per tax rate.
  */
-function singleSessionLines(session: SessionForInvoice): LineDraft[] {
+function singleSessionLines(session: SessionForInvoice, timeZone: string): LineDraft[] {
   const breakdown = sessionCostBreakdown(session);
   const lines = linesFromComponents(session.id, breakdown);
   if (lines.length > 0 && grossOf(lines) === session.finalCostCents) return lines;
-  return sessionSummaryLines(session, breakdown.taxLines);
+  return sessionSummaryLines(session, breakdown.taxLines, timeZone);
 }
 
 // Account sessions (charge on account) without a payment record are billed
@@ -397,11 +411,28 @@ function singleSessionLines(session: SessionForInvoice): LineDraft[] {
 // query and the claim). One with a payment record (an operator hold) was paid
 // by card: the fleet invoice skips it, so a driver invoice may bill it.
 const sessionNotOnAccount = sql`NOT (${chargingSessions.billingMode} IS NOT DISTINCT FROM 'account'
-  AND NOT EXISTS (SELECT 1 FROM payment_records apr WHERE apr.session_id = ${chargingSessions.id}))`;
+  AND NOT EXISTS (SELECT 1 FROM payment_records apr WHERE apr.session_id = ${chargingSessions.id} AND ${sql.raw(standingPaymentSql('apr'))}))`;
+
+// A session whose payment the provider has not answered for may be paid already: no driver
+// invoice bills it until the answer is known, or it would be paid twice.
+const sessionPaymentAnswered = sql`NOT EXISTS (SELECT 1 FROM payment_records wpr
+  WHERE wpr.session_id = ${chargingSessions.id} AND ${sql.raw(paymentUnansweredSql('wpr'))})`;
+
+/** Which sessions a driver invoice may take. */
+const driverInvoiceMayTake = sql`(${sessionNotOnAccount} AND ${sessionPaymentAnswered})`;
 
 /** Thrown when a session of the invoice is already on another invoice. */
 export function alreadyInvoicedError(): Error {
   return new AppError('Session is already invoiced', 409, 'SESSION_ALREADY_INVOICED');
+}
+
+/** Thrown while the payment provider has not said whether a session of the invoice was paid. */
+function paymentNotConfirmedError(): Error {
+  return new AppError(
+    'The payment provider has not said yet whether this session was paid',
+    409,
+    'SESSION_PAYMENT_NOT_CONFIRMED',
+  );
 }
 
 /** Thrown when a reservation fee charge of the invoice is already on another invoice. */
@@ -439,6 +470,82 @@ export interface FleetInvoiceHeader {
 /** The transaction an invoice is inserted in. */
 export type InvoiceTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
+/** The invoice would be issued over another total than the one the caller was shown. */
+export class InvoiceTotalChangedError extends AppError {
+  readonly totalCents: number;
+  readonly currency: string;
+  constructor(totalCents: number, currency: string) {
+    super(
+      'The total of the invoice changed since you were shown it. Check the new total, then issue the invoice.',
+      409,
+      'INVOICE_TOTAL_CHANGED',
+    );
+    this.name = 'InvoiceTotalChangedError';
+    this.totalCents = totalCents;
+    this.currency = currency;
+  }
+}
+
+/** The payment of a session as an invoice read it. */
+interface SessionPaymentRead {
+  id: string;
+  paymentStatus?: string | null;
+  paymentCapturedCents?: number | null;
+}
+
+/** A payment went through (or was refused) while the invoice was built: it is built again. */
+class PaymentsChangedError extends AppError {
+  constructor() {
+    super(
+      'The payments of these sessions just changed. Try again.',
+      409,
+      'INVOICE_PAYMENTS_CHANGED',
+    );
+    this.name = 'PaymentsChangedError';
+  }
+}
+
+/** Compares the payments of locked sessions with what the invoice was built from. */
+async function assertPaymentsUnchanged(
+  tx: InvoiceTx,
+  read: ReadonlyArray<SessionPaymentRead>,
+): Promise<void> {
+  const now = await tx
+    .select({
+      sessionId: paymentRecords.sessionId,
+      status: paymentRecords.status,
+      capturedCents: paymentRecords.capturedAmountCents,
+    })
+    .from(paymentRecords)
+    .where(
+      inArray(
+        paymentRecords.sessionId,
+        read.map((s) => s.id),
+      ),
+    );
+  const bySession = new Map(now.map((row) => [row.sessionId, row]));
+  for (const { id, paymentStatus, paymentCapturedCents } of read) {
+    const row = bySession.get(id);
+    const same =
+      (row?.status ?? null) === (paymentStatus ?? null) &&
+      (row?.capturedCents ?? null) === (paymentCapturedCents ?? null);
+    if (!same) throw new PaymentsChangedError();
+  }
+}
+
+/** Builds and inserts a driver invoice, again when a payment of its sessions changed meanwhile. */
+async function insertDriverInvoice(
+  build: () => Promise<InsertInvoiceInput>,
+): Promise<InvoiceWithLineItems> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await insertInvoice(await build());
+    } catch (err) {
+      if (!(err instanceof PaymentsChangedError) || attempt === 3) throw err;
+    }
+  }
+}
+
 export interface InsertInvoiceInput {
   driverId: string | null;
   currency: string;
@@ -461,6 +568,13 @@ export interface InsertInvoiceInput {
    * line-item guard. Default: sessions not billed on account (driver invoices).
    */
   sessionClaimGuard?: SQL;
+  /**
+   * What the payments of the sessions said when the invoice was built (paid or not, and so
+   * `status`). Another one at the claim refuses the invoice (`PaymentsChangedError`).
+   */
+  payments?: ReadonlyArray<SessionPaymentRead>;
+  /** The total the caller was shown: another one refuses the invoice (InvoiceTotalChangedError). */
+  expectedTotalCents?: number | undefined;
 }
 
 /**
@@ -551,17 +665,21 @@ async function insertInvoiceWithSnapshot(
   const reverseCharge = reverseChargeDecision.applies;
   const lines = reverseCharge ? reverseChargeLines(input.lines) : input.lines;
   const totals = taxTotals(lines);
+  // Before a number is taken.
+  if (input.expectedTotalCents != null && input.expectedTotalCents !== totals.grossCents) {
+    throw new InvoiceTotalChangedError(totals.grossCents, currency);
+  }
 
   const now = input.issuedAt ?? new Date();
   const termsDays = input.paymentTermsDays ?? (await getInvoicePaymentTermsDays());
-  const dueAt = new Date(now.getTime() + termsDays * DAY_MS);
+  const dueAt = addZonedDays(now, termsDays, await getSystemTimezone());
   const sessionIds = [
     ...new Set(lines.map((line) => line.sessionId).filter((id): id is string => id != null)),
   ];
   const feeRecordIds = [
     ...new Set(lines.map((line) => line.paymentRecordId).filter((id): id is number => id != null)),
   ];
-  const claimGuard = input.sessionClaimGuard ?? sessionNotOnAccount;
+  const claimGuard = input.sessionClaimGuard ?? driverInvoiceMayTake;
 
   // One read of the template revision: its numbering names the number and the snapshot names it.
   const revision = await resolveTemplateRevision(
@@ -632,6 +750,14 @@ async function insertInvoiceWithSnapshot(
   }
 
   if (sessionIds.length > 0) {
+    // Before the open charges are looked for: a charge locks the session too (I10), so either
+    // it is seen here, or it sees this invoice.
+    await tx
+      .select({ id: chargingSessions.id })
+      .from(chargingSessions)
+      .where(inArray(chargingSessions.id, sessionIds))
+      .orderBy(asc(chargingSessions.id))
+      .for('update');
     const claimed = await tx
       .update(chargingSessions)
       .set({ invoiceId: invoice.id })
@@ -643,7 +769,17 @@ async function insertInvoiceWithSnapshot(
         ),
       )
       .returning({ id: chargingSessions.id });
-    if (claimed.length !== sessionIds.length) throw alreadyInvoicedError();
+    if (claimed.length !== sessionIds.length) {
+      const [waits] = await tx
+        .select({ id: chargingSessions.id })
+        .from(chargingSessions)
+        .where(and(inArray(chargingSessions.id, sessionIds), sql`NOT ${sessionPaymentAnswered}`))
+        .limit(1);
+      throw waits == null ? alreadyInvoicedError() : paymentNotConfirmedError();
+    }
+    // After the claim: it found no open charge, and none can start while the session is locked,
+    // so what the payments say now is final.
+    if (input.payments != null) await assertPaymentsUnchanged(tx, input.payments);
   }
   const claimedFees = await claimFeeRecordsForInvoice(tx, feeRecordIds, invoice.id);
   if (claimedFees.length !== feeRecordIds.length) throw feeAlreadyInvoicedError();
@@ -694,9 +830,7 @@ async function insertInvoiceWithSnapshot(
     status,
     paymentTermsDays: termsDays,
     sessionIds,
-    feeDates: lines
-      .filter((line) => line.paymentRecordId != null)
-      .map((line) => new Date(`${line.metadata.chargeDate ?? ''}T00:00:00Z`)),
+    feeDates: lines.map((line) => line.chargedAt).filter((at): at is Date => at != null),
   });
   assertInvoiceRulesMet({
     invoiceId: invoice.id,
@@ -771,7 +905,11 @@ export function lineDiscountColumns(discount: LineDiscount | null | undefined): 
   };
 }
 
-export async function createSessionInvoice(sessionId: string): Promise<InvoiceWithLineItems> {
+export function createSessionInvoice(sessionId: string): Promise<InvoiceWithLineItems> {
+  return insertDriverInvoice(() => sessionInvoiceInput(sessionId));
+}
+
+async function sessionInvoiceInput(sessionId: string): Promise<InsertInvoiceInput> {
   const [row] = await db
     .select({
       ...sessionColumns,
@@ -780,6 +918,7 @@ export async function createSessionInvoice(sessionId: string): Promise<InvoiceWi
       currency: sessionCurrencySql(),
       status: chargingSessions.status,
       billingMode: chargingSessions.billingMode,
+      paymentUnanswered: sql<boolean>`${sql.raw(paymentUnansweredSql('payment_records'))}`,
     })
     .from(chargingSessions)
     .leftJoin(paymentRecords, eq(paymentRecords.sessionId, chargingSessions.id))
@@ -814,22 +953,138 @@ export async function createSessionInvoice(sessionId: string): Promise<InvoiceWi
     throw alreadyInvoicedError();
   }
 
+  if (row.paymentUnanswered) throw paymentNotConfirmedError();
+
   const session: SessionForInvoice = { ...row, finalCostCents: row.finalCostCents };
-  const lines = singleSessionLines(session);
-  return insertInvoice({
+  const lines = singleSessionLines(session, await getSystemTimezone());
+  return {
     driverId: session.driverId,
     currency: row.currency,
     lines,
     chargedCents: session.finalCostCents,
     status: invoiceStatusFor([session]),
-  });
+    payments: [session],
+  };
+}
+
+/**
+ * The billed time of an aggregated invoice: whole company days end at the
+ * midnight after the last one (`zonedDayRange`), a range given as instants
+ * includes its last instant.
+ */
+export type InvoiceRange = { startsAt: Date; endsAt: Date } | { startsAt: Date; lastInstant: Date };
+
+/** What the driver invoice of a range would bill, and its total before it is issued. */
+export interface AggregatedInvoicePreview {
+  currency: string;
+  sessionCount: number;
+  feeCount: number;
+  totalCents: number;
+  /** Sessions of the range left out because the payment provider has not said whether they are paid. */
+  waitingSessionCount: number;
+  /** The first and the last day they ended on (YYYY-MM-DD, company time zone), null without one. */
+  waitingFrom: string | null;
+  waitingTo: string | null;
+}
+
+/** What createAggregatedInvoice would bill now. Reads only, the same refusal without sessions. */
+export async function previewAggregatedInvoice(
+  driverId: string,
+  range: InvoiceRange,
+): Promise<AggregatedInvoicePreview> {
+  const waiting = await waitingSessions(driverId, range);
+  let draft: AggregatedInvoiceDraft;
+  try {
+    draft = await aggregatedInvoiceDraft(driverId, range);
+  } catch (err) {
+    // Nothing to bill yet, and the reason is known: the preview says it.
+    const none = err instanceof AppError && err.code === 'INVOICE_NO_SESSIONS';
+    if (!none || waiting.waitingSessionCount === 0) throw err;
+    const currency = await getCompanyCurrency();
+    return { ...waiting, currency, sessionCount: 0, feeCount: 0, totalCents: 0 };
+  }
+  return {
+    ...waiting,
+    currency: draft.currency,
+    sessionCount: draft.sessions.length,
+    feeCount: draft.feeCount,
+    totalCents: taxTotals(draft.lines).grossCents,
+  };
 }
 
 export async function createAggregatedInvoice(
   driverId: string,
-  startDate: Date,
-  endDate: Date,
+  range: InvoiceRange,
+  options: { expectedTotalCents?: number | undefined } = {},
 ): Promise<InvoiceWithLineItems> {
+  return insertDriverInvoice(async () => {
+    const draft = await aggregatedInvoiceDraft(driverId, range);
+    return {
+      driverId,
+      currency: draft.currency,
+      lines: draft.lines,
+      chargedCents: draft.chargedCents,
+      status: invoiceStatusFor(draft.sessions),
+      payments: draft.sessions,
+      expectedTotalCents: options.expectedTotalCents,
+    };
+  });
+}
+
+/** The sessions of the range that wait for the payment provider, and their days. */
+async function waitingSessions(
+  driverId: string,
+  range: InvoiceRange,
+): Promise<Pick<AggregatedInvoicePreview, 'waitingSessionCount' | 'waitingFrom' | 'waitingTo'>> {
+  const [row] = await db
+    .select({
+      count: sql<number>`count(*)::int`,
+      first: sql<Date | string | null>`min(${chargingSessions.endedAt})`,
+      last: sql<Date | string | null>`max(${chargingSessions.endedAt})`,
+    })
+    .from(chargingSessions)
+    .where(
+      and(
+        eq(chargingSessions.driverId, driverId),
+        eq(chargingSessions.status, 'completed'),
+        inRangeOf(range)(chargingSessions.endedAt),
+        isNull(chargingSessions.invoiceId),
+        sessionNotOnAccount,
+        sql`NOT ${sessionPaymentAnswered}`,
+      ),
+    );
+  const timeZone = await getSystemTimezone();
+  const day = (at: Date | string | null | undefined): string | null =>
+    at == null ? null : zonedDay(new Date(at), timeZone);
+  return {
+    waitingSessionCount: row?.count ?? 0,
+    waitingFrom: day(row?.first),
+    waitingTo: day(row?.last),
+  };
+}
+
+/** Whether an instant lies in the billed time. */
+function inRangeOf(range: InvoiceRange): (column: AnyColumn) => SQL | undefined {
+  return (column) =>
+    'lastInstant' in range
+      ? and(gte(column, range.startsAt), lte(column, range.lastInstant))
+      : and(gte(column, range.startsAt), lt(column, range.endsAt));
+}
+
+interface AggregatedInvoiceDraft {
+  currency: string;
+  lines: LineDraft[];
+  sessions: SessionForInvoice[];
+  feeCount: number;
+  chargedCents: number;
+}
+
+async function aggregatedInvoiceDraft(
+  driverId: string,
+  range: InvoiceRange,
+): Promise<AggregatedInvoiceDraft> {
+  const timeZone = await getSystemTimezone();
+  const inRange = inRangeOf(range);
   // Sessions billed in another currency stay uninvoiced here; they can still be invoiced one by one.
   const currency = await getCompanyCurrency();
   const rows = await db
@@ -850,9 +1105,9 @@ export async function createAggregatedInvoice(
         // hide the problem. Operators noticing fewer sessions than expected
         // can investigate the unbilled ones individually.
         isNotNull(chargingSessions.finalCostCents),
-        between(chargingSessions.endedAt, startDate, endDate),
+        inRange(chargingSessions.endedAt),
         isNull(chargingSessions.invoiceId),
-        sessionNotOnAccount,
+        driverInvoiceMayTake,
         inCompanyCurrency(chargingSessions.currency, currency),
       ),
     )
@@ -875,7 +1130,7 @@ export async function createAggregatedInvoice(
         ne(paymentRecords.chargeType, 'session'),
         inArray(paymentRecords.status, ['captured', 'partially_refunded', 'refunded']),
         isNotNull(paymentRecords.capturedAmountCents),
-        between(paymentRecords.createdAt, startDate, endDate),
+        inRange(paymentRecords.createdAt),
         isNull(paymentRecords.invoiceId),
         inCompanyCurrency(paymentRecords.currency, currency),
       ),
@@ -897,21 +1152,17 @@ export async function createAggregatedInvoice(
     const session: SessionForInvoice = { ...row, finalCostCents: row.finalCostCents ?? 0 };
     sessions.push(session);
     chargedCents += session.finalCostCents;
-    lines.push(...sessionSummaryLines(session, sessionCostBreakdown(session).taxLines));
+    lines.push(...sessionSummaryLines(session, sessionCostBreakdown(session).taxLines, timeZone));
   }
   for (const fee of fees) {
     const gross = fee.capturedAmountCents ?? 0;
     chargedCents += gross;
-    lines.push(feeLine(fee.id, fee.chargeType, gross, Number(fee.taxRate ?? 0), fee.createdAt));
+    lines.push(
+      feeLine(fee.id, fee.chargeType, gross, Number(fee.taxRate ?? 0), fee.createdAt, timeZone),
+    );
   }
 
-  return insertInvoice({
-    driverId,
-    currency,
-    lines,
-    chargedCents,
-    status: invoiceStatusFor(sessions),
-  });
+  return { currency, lines, sessions, feeCount: fees.length, chargedCents };
 }
 
 export async function getInvoice(invoiceId: string): Promise<InvoiceDetail | null> {
@@ -962,8 +1213,9 @@ export async function getInvoice(invoiceId: string): Promise<InvoiceDetail | nul
   let creditedInvoice: InvoiceReference | null = null;
   if (invoice.creditedInvoiceId != null) {
     const [row] = await db
-      .select(referenceColumns)
+      .select({ ...referenceColumns, timeZone: invoiceSnapshots.timeZone })
       .from(invoices)
+      .leftJoin(invoiceSnapshots, eq(invoiceSnapshots.invoiceId, invoices.id))
       .where(eq(invoices.id, invoice.creditedInvoiceId));
     creditedInvoice = row ?? null;
   }

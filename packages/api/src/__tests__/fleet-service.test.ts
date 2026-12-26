@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -71,6 +71,13 @@ const {
 }));
 
 vi.mock('../lib/provider-switch.js', () => ({ providerSwitchStore: () => 'watchStore' }));
+vi.mock('../lib/session-cost-detail.js', () => ({
+  sessionCostDetail: () =>
+    Promise.resolve({ totalCents: 900, tariffs: [{ id: 'trf_1', name: 'Internal' }] }),
+}));
+vi.mock('../lib/session-prices.js', () => ({
+  sessionPrices: () => Promise.resolve([{ pricePerKwh: '0.2' }]),
+}));
 vi.mock('../lib/fleet-tax-id-notice.js', () => ({ notifyFleetTaxIdChanged: mockNotifyTaxId }));
 vi.mock('@evtivity/services/invoice-template.service', () => ({
   assertAssignableTemplate: vi.fn(() => Promise.resolve()),
@@ -81,7 +88,12 @@ vi.mock('@evtivity/services/fleet-billing-notice', () => ({
   enqueueFleetBillingFanout: mockPublishFanout,
 }));
 
+const { applyLimitsToRunningSessions } = vi.hoisted(() => ({
+  applyLimitsToRunningSessions: vi.fn(() => Promise.resolve([])),
+}));
 vi.mock('@evtivity/database', () => ({
+  applyLimitsToRunningSessions,
+  getSystemTimezone: () => Promise.resolve('UTC'),
   stationUnits: {},
   client: 'client',
   isOperatorStation: () => ({ conformancePredicate: 'isOperatorStation' }),
@@ -156,6 +168,9 @@ vi.mock('drizzle-orm', () => ({
   desc: vi.fn(),
   asc: vi.fn(),
   gte: vi.fn(),
+  lte: vi.fn(),
+  lt: vi.fn(),
+  isNull: vi.fn(),
   count: vi.fn(),
   ne: vi.fn(),
   inArray: vi.fn(),
@@ -885,7 +900,6 @@ describe('fleet billing profile', () => {
     expect(result).not.toMatchObject({ code: 'VALIDATION_ERROR' });
   });
 
-  // Security review PP-M1 and AZ-M1 (owner decision 2026-12-04).
   describe('reverse charge inputs are operator-only', () => {
     const rcFleet = {
       ...fleetRow,
@@ -1394,6 +1408,8 @@ describe('getFleetMetrics', () => {
       totalSessions: 10,
       completedSessions: 8,
       faultedSessions: 1,
+      // Two sessions still charge: neither a success nor a failure (fleet test E6).
+      endedSessions: 8,
       totalEnergyWh: 50000,
       avgDurationMinutes: 45,
       activeDrivers: 3,
@@ -1408,7 +1424,8 @@ describe('getFleetMetrics', () => {
       totalSessions: 10,
       completedSessions: 8,
       faultedSessions: 1,
-      sessionSuccessPercent: 80,
+      endedSessions: 8,
+      sessionSuccessPercent: 100,
       totalEnergyWh: 50000,
       avgSessionDurationMinutes: 45,
       activeDrivers: 3,
@@ -1618,6 +1635,10 @@ describe('fleet credit limit', () => {
     expect(fake.sets).toEqual([
       { creditLimitCents: 8000, creditLimitWarningPercent: 90, updatedAt: expect.any(Date) },
     ]);
+    // The sessions that charge now are held to it, in the same transaction.
+    expect(applyLimitsToRunningSessions).toHaveBeenCalledExactlyOnceWith(expect.anything(), [
+      { kind: 'fleet_credit', fleetId: 'f1', cents: 8000, before: null },
+    ]);
     expect(mockWriteAudit).toHaveBeenCalledWith(
       { table: 'fleetAuditLog', idColumn: 'fleet_id' },
       expect.objectContaining({
@@ -1636,6 +1657,8 @@ describe('fleet credit limit', () => {
     setupDbResults([{ creditLimitCents: 8000, warningPercent: 70 }]);
 
     await setFleetCreditLimit('f1', { warningPercent: 70 }, { actor, log });
+
+    expect(applyLimitsToRunningSessions).not.toHaveBeenCalled();
 
     expect(fake.sets).toEqual([{ creditLimitWarningPercent: 70, updatedAt: expect.any(Date) }]);
     expect(mockWriteAudit).toHaveBeenCalledWith(
@@ -1791,8 +1814,10 @@ describe('fleet readers', () => {
     await getFleetSessions('f1', 1, 10, { kind: 'sites', siteIds: null });
     expect(drizzleOr).toHaveBeenCalled();
     const texts = sqlTexts();
-    expect(texts.some((t) => t.includes('from fleet_drivers where fleet_id'))).toBe(true);
-    expect(texts.some((t) => t.includes('from driver_tokens where fleet_id'))).toBe(true);
+    expect(texts.some((t) => t.includes('FROM fleet_drivers fm'))).toBe(true);
+    // A member's sessions count from the time the driver joined.
+    expect(texts.some((t) => t.includes('>= fm.created_at'))).toBe(true);
+    expect(texts.some((t) => t.includes('FROM driver_tokens'))).toBe(true);
   });
 
   it("reads a fleet user's sessions as the fleet-paid sessions of the fleet", async () => {
@@ -1800,8 +1825,8 @@ describe('fleet readers', () => {
     await getFleetSessions('f1', 1, 10, FLEET_READER);
     expect(drizzleInArray).toHaveBeenCalledWith('charging_sessions.billing_fleet_id', ['f1']);
     const texts = sqlTexts();
-    expect(texts.some((t) => t.includes('from fleet_drivers'))).toBe(false);
-    expect(texts.some((t) => t.includes('from driver_tokens'))).toBe(false);
+    expect(texts.some((t) => t.includes('FROM fleet_drivers'))).toBe(false);
+    expect(texts.some((t) => t.includes('FROM driver_tokens'))).toBe(false);
   });
 
   it('scopes the metrics and energy history of a fleet user the same way', async () => {
@@ -1895,7 +1920,12 @@ describe('fleet user fields', () => {
       cardLabel: 'Van 12',
     });
     setupDbResults([row]);
-    expect(await getFleetSession('f1', 's1', READER, true)).toEqual(row);
+    // The parts of the cost and its prices, never the tariff behind them.
+    expect(await getFleetSession('f1', 's1', READER, true)).toEqual({
+      ...row,
+      cost: { totalCents: 900 },
+      prices: [{ pricePerKwh: '0.2' }],
+    });
     setupDbResults([]);
     expect(await getFleetSession('f1', 's9', READER, true)).toBeNull();
   });
@@ -1952,20 +1982,32 @@ describe('fleet session filters', () => {
 
   it('drops the RFID card value and the transaction id from a fleet user export', async () => {
     const row = { id: 'ses_1', idToken: 'AB12', transactionId: 'TX-1', driverName: 'Ana' };
-    setupDbResults([row]);
+    const range = {
+      from: new Date('2026-01-01T00:00:00Z'),
+      to: new Date('2026-12-01T00:00:00Z'),
+      defaultFrom: true,
+      undated: true,
+    };
+    // The rows, then the check for older sessions.
+    setupDbResults([row], []);
     const fleetRows = await listFleetSessionsForExport(
       'f1',
       { kind: 'fleets', fleetIds: ['f1'], paymentsRead: true },
+      range,
       {},
     );
-    expect(fleetRows).toEqual([{ ...row, idToken: null, transactionId: null }]);
-    setupDbResults([row]);
+    expect(fleetRows).toEqual({
+      rows: [{ ...row, idToken: null, transactionId: null }],
+      limited: null,
+    });
+    setupDbResults([row], [{ id: 'ses_0' }]);
     const operatorRows = await listFleetSessionsForExport(
       'f1',
       { kind: 'sites', siteIds: null },
+      range,
       {},
     );
-    expect(operatorRows).toEqual([row]);
+    expect(operatorRows).toEqual({ rows: [row], limited: 'days' });
   });
 
   it('applies the filters to the list and its count', async () => {

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vitest';
@@ -50,12 +50,48 @@ const { mockFindEvseByUid, putMock, patchMock, mockTariffIds, mockAudience, mock
     mockRemoved: vi.fn(),
   }));
 
+vi.mock('../services/site-voltage.js', () => ({ siteLineToNeutral: vi.fn(async () => new Map()) }));
 vi.mock('@evtivity/database', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@evtivity/database')>()),
   db: { select: vi.fn(() => makeChain()), insert: vi.fn(() => makeInsertChain()) },
   ocpiLocationAudience: mockAudience,
   removedOcpiEvses: mockRemoved,
 }));
+vi.mock('../services/partner-objects.js', () => ({
+  // The site of the audience the test set, under its location id.
+  publishedLocationSite: async (partnerId: string, ocpiLocationId: string) => {
+    const audience = (await mockAudience('')) as {
+      ocpiLocationId: string;
+      partnerIds: string[];
+    } | null;
+    return audience?.ocpiLocationId === ocpiLocationId && audience.partnerIds.includes(partnerId)
+      ? 'sit_000000000001'
+      : null;
+  },
+  rememberPartnerObject: vi.fn(async () => undefined),
+  partnerHasObject: vi.fn(async () => undefined),
+  partnerMissesObject: vi.fn(async () => undefined),
+  startPartnerObjectRemoval: vi.fn(async (_object: unknown, site: unknown) => ({
+    deletedSite: site ?? null,
+  })),
+  forgetPartnerObject: vi.fn(async () => undefined),
+  heldTariffs: vi.fn(async () => []),
+  claimDueObjects: vi.fn(async () => []),
+}));
+vi.mock('../services/refused-tokens.js', () => ({
+  BLOCKED_TOKENS_REFUSED: 'PARTNER_REFUSED_BLOCKED_TOKENS',
+  claimDueRefusals: vi.fn(async () => []),
+  dropUnknownRefusals: vi.fn(async () => undefined),
+  recordTokenOutcomes: vi.fn(async () => undefined),
+  refusedTokenIds: vi.fn(async () => []),
+}));
+vi.mock('../services/missed-tokens.js', () => ({
+  claimDueTokens: vi.fn(async () => []),
+  partnerHasTokens: vi.fn(async () => undefined),
+  partnerMissesTokens: vi.fn(async () => undefined),
+  partnersWaitingForTokens: vi.fn(async () => []),
+}));
+vi.mock('../services/missing-roles.js', () => ({ noteMissingRoles: vi.fn(async () => undefined) }));
 vi.mock('../services/connector-tariffs.js', () => ({ connectorTariffIds: mockTariffIds }));
 vi.mock('../middleware/ocpi-auth.js', () => ({
   ocpiAuthenticate: async (request: { ocpiPartner?: unknown }) => {
@@ -225,7 +261,10 @@ describe('GET /cpo/locations', () => {
     ];
     mockTariffIds.mockResolvedValue(new Map([['sta_000000000002', ['T-GROUP']]]));
 
-    const res = await app.inject({ method: 'GET', url: '/ocpi/2.2.1/cpo/locations' });
+    const res = await app.inject({
+      method: 'GET',
+      url: '/ocpi/2.2.1/cpo/locations?date_from=2020-01-01T00:00:00Z',
+    });
 
     const evses = res.json<{
       data: Array<{
@@ -396,6 +435,9 @@ describe('GET /cpo/locations/:location_id/:evse_uid/:connector_id', () => {
   });
 });
 
+/** The operator approved the partner's role: it may be sent locations. */
+const APPROVED = { status: 'connected', approvedRoles: ['EMSP'] };
+
 describe('location push', () => {
   it('pushes the EVSEs of a station-level unavailable station as INOPERATIVE', async () => {
     mockAudience.mockResolvedValue({ ocpiLocationId: 'LOC-1', partnerIds: ['opr_000000000001'] });
@@ -433,7 +475,7 @@ describe('location push', () => {
       [], // maintenance events
       [], // publish row
       [{ url: 'http://127.0.0.1/locations' }], // partner endpoint
-      [{ countryCode: 'DE', partyId: 'ABC', version: '2.2.1' }], // partner
+      [{ countryCode: 'DE', partyId: 'ABC', version: '2.2.1', ...APPROVED }], // partner
     ];
     let handler: ((payload: string) => void) | undefined;
     const pubsub = {
@@ -497,7 +539,7 @@ describe('location push', () => {
       [], // maintenance events
       [], // publish row
       [{ url: 'http://127.0.0.1/locations' }], // partner endpoint
-      [{ countryCode: 'DE', partyId: 'ABC', version: '2.3.0' }], // partner
+      [{ countryCode: 'DE', partyId: 'ABC', version: '2.3.0', ...APPROVED }], // partner
     ];
     const send = await startListener();
 
@@ -531,7 +573,7 @@ describe('location push', () => {
       [], // maintenance events
       [], // publish row
       [{ url: 'http://127.0.0.1/locations' }], // partner endpoint
-      [{ countryCode: 'DE', partyId: 'ABC', version: '2.2.1' }], // partner
+      [{ countryCode: 'DE', partyId: 'ABC', version: '2.2.1', ...APPROVED }], // partner
     ];
     const send = await startListener();
 
@@ -559,7 +601,7 @@ describe('location push', () => {
     dbResults = [
       [], // the site is gone
       [{ url: 'http://127.0.0.1/locations' }], // partner endpoint
-      [{ countryCode: 'DE', partyId: 'ABC', version: '2.2.1' }], // partner
+      [{ countryCode: 'DE', partyId: 'ABC', version: '2.2.1', ...APPROVED }], // partner
     ];
     const send = await startListener();
 

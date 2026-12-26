@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
@@ -12,7 +12,11 @@
  */
 
 import type postgres from 'postgres';
-import { findAutochargeVehicle, isAutochargeEnabledForStation } from '@evtivity/database';
+import {
+  findAutochargeVehicle,
+  findBlockedVehicle,
+  isAutochargeEnabledForStation,
+} from '@evtivity/database';
 import { portalUrl as resolvedPortalUrl } from '../../lib/portal-url.js';
 import {
   VEHICLE_ID_SOURCES,
@@ -64,6 +68,18 @@ export async function resolveAutochargeVehicle(
   if (match == null || match.blocked || !match.driverIsActive) return null;
   if (!(await isAutochargeEnabledForStation(stationOcppId))) return null;
   return { vehicleId: match.vehicleId, driverId: match.driverId };
+}
+
+/**
+ * Whether Authorize decides the token as a vehicle of ours, before it looks at
+ * partner tokens: the token itself is the vehicle id, and a vehicle holds it
+ * with Autocharge on or blocked. Such a start is never a partner's.
+ */
+export async function ownVehicleDecides(capture: VehicleIdCapture | null): Promise<boolean> {
+  if (capture == null || capture.source === 'additional_info') return false;
+  return (
+    (await findAutochargeVehicle(capture)) != null || (await findBlockedVehicle(capture)) != null
+  );
 }
 
 /**

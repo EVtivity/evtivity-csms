@@ -1,7 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
+import { DecimalInput } from '@/components/ui/decimal-input';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { formatCents } from '@/lib/formatting';
@@ -77,12 +78,12 @@ export function FleetDiscountFields({
                 : undefined
             }
           >
-            <Input
+            <DecimalInput
               id="billing-discount-percent"
-              inputMode="decimal"
+              decimalScale={2}
               value={value.percent}
-              onChange={(e) => {
-                set({ percent: e.target.value });
+              onChange={(percent) => {
+                set({ percent });
               }}
             />
           </FormField>
@@ -101,12 +102,12 @@ export function FleetDiscountFields({
                 : undefined
             }
           >
-            <Input
+            <DecimalInput
               id="billing-discount-amount"
-              inputMode="decimal"
+              decimalScale={2}
               value={value.amount}
-              onChange={(e) => {
-                set({ amount: e.target.value });
+              onChange={(amount) => {
+                set({ amount });
               }}
             />
           </FormField>

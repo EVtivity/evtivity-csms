@@ -1,8 +1,9 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useCallback, useState } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
+import { useUnsavedChanges } from '@/lib/unsaved-changes';
 
 /**
  * Form values loaded from the settings. A settings refetch (another card's
@@ -22,6 +23,8 @@ import type { Dispatch, SetStateAction } from 'react';
  * edited in this session of the form, so the save leaves it out
  * (`withoutUntouchedSecrets`): a dirty form keeps the secret it loaded
  * earlier, and sending it would put back a secret another user rotated since.
+ *
+ * The form reports its edits (`useUnsavedChanges`), so leaving the page asks first.
  */
 export function useLoadedValues<T extends object>(
   loaded: T,
@@ -44,6 +47,8 @@ export function useLoadedValues<T extends object>(
       setBase(loaded);
     }
   }
+  const valuesKey = JSON.stringify(values);
+  useUnsavedChanges(valuesKey !== loadedKey && valuesKey !== savedKey);
   const takeNextLoad = useCallback((saved: T) => {
     setSavedKey(JSON.stringify(saved));
   }, []);

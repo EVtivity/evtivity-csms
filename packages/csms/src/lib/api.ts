@@ -1,10 +1,14 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { apiFieldErrors } from '@evtivity/lib/api-field-errors';
 import { hasPermission } from '@evtivity/lib/permissions';
+import { PAGE_ACCOUNT_HEADER, SESSION_ACCOUNT_CHANGED } from '@evtivity/lib/page-account';
 import { API_BASE_URL } from './config';
+import { pageAccount } from './page-account';
 import { actionLogPermissions } from './action-log-permissions';
 import { loginPathFor } from './return-to';
+import { UNREADABLE_NUMBER } from './typed-decimal';
 
 const BASE_URL = API_BASE_URL;
 
@@ -44,22 +48,11 @@ export function getApiErrorCode(err: unknown): string | null {
   return typeof code === 'string' ? code : null;
 }
 
-// Safely extract `details` (field -> message map) from an ApiError body. The
-// global error handler attaches this on VALIDATION_ERROR responses so forms
-// can show server-rejected fields next to the offending input. Returns an
-// empty object when the error doesn't carry field details — callers can safely
-// spread it without first checking for null.
+// The fields the API refused with its reason (`apiFieldErrors`). A form shows
+// them through `useFormErrors`, never merged into its own checks before a
+// submit: an old refusal would then block every new one.
 export function getApiErrorFieldDetails(err: unknown): Record<string, string> {
-  if (!(err instanceof ApiError)) return {};
-  const body = err.body;
-  if (body == null || typeof body !== 'object' || Array.isArray(body)) return {};
-  const details = (body as Record<string, unknown>).details;
-  if (details == null || typeof details !== 'object' || Array.isArray(details)) return {};
-  const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(details as Record<string, unknown>)) {
-    if (typeof v === 'string') out[k] = v;
-  }
-  return out;
+  return err instanceof ApiError ? apiFieldErrors(err.body) : {};
 }
 
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
@@ -100,6 +93,59 @@ function isSignInStep(path: string): boolean {
   );
 }
 
+/** Another person signed in on this browser: this page shows the wrong account. */
+function isAccountChanged(body: unknown): boolean {
+  return (body as { code?: unknown } | null)?.code === SESSION_ACCOUNT_CHANGED;
+}
+
+/**
+ * The headers every write with the session cookie carries: the CSRF token and the account
+ * this page was loaded for. The only place that sets them (page-write-headers-guard.test.ts).
+ */
+export function writeHeaders(): Record<string, string> {
+  const headers: Record<string, string> = {};
+  const csrf = getCsrfToken();
+  if (csrf != null) headers['X-CSRF-Token'] = csrf;
+  const account = pageAccount.id();
+  if (account != null) headers[PAGE_ACCOUNT_HEADER] = account;
+  return headers;
+}
+
+/** The error of a refused write; a page of another account loads again. */
+export async function refusedWrite(res: Response): Promise<ApiError> {
+  const body: unknown = await (res.json() as Promise<unknown>).catch(() => null);
+  if (isAccountChanged(body)) pageAccount.reload();
+  return new ApiError(res.status, body);
+}
+
+/**
+ * A write with a JSON body. A number field whose text is not a clear number never leaves the
+ * page: JSON would turn NaN into null, which clears a stored amount without a word.
+ */
+async function send<T>(method: string, path: string, body: unknown): Promise<T> {
+  const json = JSON.stringify(body, (_key, value: unknown) => {
+    if (value === UNREADABLE_NUMBER || (typeof value === 'number' && !Number.isFinite(value))) {
+      throw new ApiError(400, { code: 'NUMBER_NOT_CLEAR' });
+    }
+    return value;
+  });
+  return request<T>(path, { method, body: json });
+}
+
+/** A write the browser could not send, because it has no network: nothing was saved. */
+export const OFFLINE = 'OFFLINE';
+
+async function sendRequest(path: string, init: RequestInit, isWrite: boolean): Promise<Response> {
+  // Read before the request: a connection lost later says nothing about what was saved.
+  const offline = isWrite && !navigator.onLine;
+  try {
+    return await fetch(`${BASE_URL}${path}`, init);
+  } catch (err) {
+    if (offline) throw new ApiError(0, { code: OFFLINE });
+    throw err;
+  }
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const headers: Record<string, string> = {
     ...(init?.body != null ? { 'Content-Type': 'application/json' } : {}),
@@ -107,18 +153,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   };
 
   const method = init?.method ?? 'GET';
-  if (MUTATING_METHODS.has(method)) {
-    const csrf = getCsrfToken();
-    if (csrf != null) {
-      headers['X-CSRF-Token'] = csrf;
-    }
-  }
+  const isWrite = MUTATING_METHODS.has(method);
+  if (isWrite) Object.assign(headers, writeHeaders());
 
-  const res = await fetch(`${BASE_URL}${path}`, {
-    ...init,
-    headers,
-    credentials: 'include',
-  });
+  const res = await sendRequest(path, { ...init, headers, credentials: 'include' }, isWrite);
 
   if (res.status === 401 && !isSignInStep(path)) {
     const refreshed = await refreshOnce();
@@ -137,6 +175,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       // validation error): report that answer, not a lost session.
       if (retryRes.status !== 401) {
         const retryBody: unknown = await (retryRes.json() as Promise<unknown>).catch(() => null);
+        if (isAccountChanged(retryBody)) pageAccount.reload();
         throw new ApiError(retryRes.status, retryBody);
       }
     }
@@ -154,6 +193,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
   if (!res.ok) {
     const body: unknown = await (res.json() as Promise<unknown>).catch(() => null);
+    if (isAccountChanged(body)) pageAccount.reload();
     throw new ApiError(res.status, body);
   }
 
@@ -211,8 +251,8 @@ function sanitizeBody(body: unknown): Record<string, unknown> | undefined {
 }
 
 function logAction(method: string, path: string, body?: unknown): void {
-  // POST /v1/access-logs needs logs:write: without it the post is only a 403
-  // (security review AUTH-3). The API access log still records every call.
+  // POST /v1/access-logs needs logs:write: without it the post is only a 403.
+  // The API access log still records every call.
   if (!hasPermission([...actionLogPermissions()], 'logs:write')) return;
   const action = deriveAction(method, path);
   if (action == null) return;
@@ -223,14 +263,9 @@ function logAction(method: string, path: string, body?: unknown): void {
   }
   // Use raw fetch instead of request() to avoid 401 redirect logic.
   // Access logging is fire-and-forget and should never trigger navigation.
-  const logHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
-  const csrf = getCsrfToken();
-  if (csrf != null) {
-    logHeaders['X-CSRF-Token'] = csrf;
-  }
   fetch(`${BASE_URL}/v1/access-logs`, {
     method: 'POST',
-    headers: logHeaders,
+    headers: { 'Content-Type': 'application/json', ...writeHeaders() },
     body: JSON.stringify({ action, metadata }),
     credentials: 'include',
   }).catch(() => {});
@@ -241,7 +276,7 @@ export const api = {
     return request<T>(path);
   },
   post<T>(path: string, body: unknown): Promise<T> {
-    const result = request<T>(path, { method: 'POST', body: JSON.stringify(body) });
+    const result = send<T>('POST', path, body);
     result
       .then(() => {
         logAction('POST', path, body);
@@ -250,7 +285,7 @@ export const api = {
     return result;
   },
   patch<T>(path: string, body: unknown): Promise<T> {
-    const result = request<T>(path, { method: 'PATCH', body: JSON.stringify(body) });
+    const result = send<T>('PATCH', path, body);
     result
       .then(() => {
         logAction('PATCH', path, body);
@@ -259,7 +294,7 @@ export const api = {
     return result;
   },
   put<T>(path: string, body: unknown): Promise<T> {
-    const result = request<T>(path, { method: 'PUT', body: JSON.stringify(body) });
+    const result = send<T>('PUT', path, body);
     result
       .then(() => {
         logAction('PUT', path, body);
@@ -295,9 +330,8 @@ export async function postStream(
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     Accept: 'text/event-stream',
+    ...writeHeaders(),
   };
-  const csrf = getCsrfToken();
-  if (csrf != null) headers['X-CSRF-Token'] = csrf;
   const init: RequestInit = {
     method: 'POST',
     headers,
@@ -309,10 +343,7 @@ export async function postStream(
   if (res.status === 401 && (await refreshOnce())) {
     res = await fetch(`${BASE_URL}${path}`, init);
   }
-  if (!res.ok) {
-    const errorBody: unknown = await (res.json() as Promise<unknown>).catch(() => null);
-    throw new ApiError(res.status, errorBody);
-  }
+  if (!res.ok) throw await refusedWrite(res);
   if (res.body == null) throw new ApiError(res.status, null);
   return res.body;
 }

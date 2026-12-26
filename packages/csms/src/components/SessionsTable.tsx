@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { memo } from 'react';
@@ -6,6 +6,7 @@ import { useNavigate } from 'react-router';
 import { useCanOpenPath } from '@/navigation/route-access';
 import { EntityLink } from '@/components/entity-link';
 import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import { Badge } from '@/components/ui/badge';
 import {
   Table,
@@ -27,11 +28,18 @@ import { sessionDisplayCostCents } from '@evtivity/lib/session-cost';
 import { useChargingPointPath } from '@/hooks/use-charging-point-path';
 import { Tooltip } from '@/components/ui/tooltip';
 
+/** The state, energy and cost of a session first: they show at 1440 px without scrolling. */
 export const SESSIONS_COLUMNS: ColumnMeta[] = [
-  // Session rows have no name, so the session ID is their first column (owner decision 2026-11-11).
   {
     key: 'sessionId',
     label: 'sessions.sessionId',
+    defaultVisible: true,
+    defaultVisibleMobile: true,
+    alwaysVisible: true,
+  },
+  {
+    key: 'status',
+    label: 'common.status',
     defaultVisible: true,
     defaultVisibleMobile: true,
     alwaysVisible: true,
@@ -49,25 +57,8 @@ export const SESSIONS_COLUMNS: ColumnMeta[] = [
     defaultVisible: true,
     defaultVisibleMobile: true,
   },
-  {
-    key: 'vehicle',
-    label: 'vehicles.vehicle',
-    defaultVisible: true,
-    defaultVisibleMobile: false,
-  },
-  {
-    key: 'guestSession',
-    label: 'sessions.guestSession',
-    defaultVisible: true,
-    defaultVisibleMobile: false,
-  },
-  {
-    key: 'status',
-    label: 'common.status',
-    defaultVisible: true,
-    defaultVisibleMobile: true,
-    alwaysVisible: true,
-  },
+  { key: 'energy', label: 'sessions.energy', defaultVisible: true, defaultVisibleMobile: true },
+  { key: 'cost', label: 'payments.cost', defaultVisible: true, defaultVisibleMobile: true },
   { key: 'started', label: 'sessions.started', defaultVisible: true, defaultVisibleMobile: false },
   {
     key: 'duration',
@@ -75,14 +66,24 @@ export const SESSIONS_COLUMNS: ColumnMeta[] = [
     defaultVisible: true,
     defaultVisibleMobile: false,
   },
-  { key: 'energy', label: 'sessions.energy', defaultVisible: true, defaultVisibleMobile: false },
+  {
+    key: 'vehicle',
+    label: 'vehicles.vehicle',
+    defaultVisible: false,
+    defaultVisibleMobile: false,
+  },
+  {
+    key: 'guestSession',
+    label: 'sessions.guestSession',
+    defaultVisible: false,
+    defaultVisibleMobile: false,
+  },
   {
     key: 'co2Avoided',
     label: 'sessions.co2Avoided',
-    defaultVisible: true,
+    defaultVisible: false,
     defaultVisibleMobile: false,
   },
-  { key: 'cost', label: 'payments.cost', defaultVisible: true, defaultVisibleMobile: true },
 ];
 
 /**
@@ -132,6 +133,8 @@ export interface Session {
   stationId: string;
   stationName: string | null;
   siteName: string | null;
+  /** IANA time zone of the site. */
+  siteTimezone?: string | null;
   /** The unit (physical box) the session's EVSE belongs to, null when it has none. */
   unitName?: string | null;
   /** OCPP EVSE and connector numbers and the connector type, null when unknown. */
@@ -154,6 +157,8 @@ export interface Session {
   co2AvoidedKg: number | null;
   /** Operator re-bill of a session the CSMS could not end; 'manual' waits for billing outside the platform. */
   rebillStatus?: 'in_progress' | 'billed' | 'manual' | null;
+  /** The station sent values that cannot be right, and nobody checked the billing yet. */
+  checkBilling?: boolean;
   vehicleId?: string | null;
   vehicleName?: string | null;
   vehicleCapture?: { value: string; type: string; source: string } | null;
@@ -233,7 +238,8 @@ function SessionChargingPointCell({
   );
 }
 
-function formatCost(session: Session): string {
+function formatCost(session: Session, t: TFunction): string {
+  if (session.freeVend === true) return t('sessions.free');
   const cents = sessionDisplayCostCents(session);
   if (cents == null) return '-';
   return formatCents(cents, session.currency);
@@ -304,6 +310,11 @@ export const SessionsTable = memo(function SessionsTable({
                   {t('sessions.sessionId')}
                 </SortableTableHead>
               )}
+              {isVisible('status') && (
+                <SortableTableHead sortKey="status" sort={sortOf('status')}>
+                  {t('common.status')}
+                </SortableTableHead>
+              )}
               {isVisible('stationName') &&
                 (hideStationName ? (
                   <TableHead>{t('sessions.chargingPoint')}</TableHead>
@@ -317,15 +328,14 @@ export const SessionsTable = memo(function SessionsTable({
                   {t('sessions.driverName')}
                 </SortableTableHead>
               )}
-              {isVisible('vehicle') && (
-                <SortableTableHead sortKey="vehicle" sort={sortOf('vehicle')}>
-                  {t('vehicles.vehicle')}
+              {isVisible('energy') && (
+                <SortableTableHead sortKey="energy" sort={sortOf('energy')} className="text-right">
+                  {t('sessions.energy')}
                 </SortableTableHead>
               )}
-              {isVisible('guestSession') && <TableHead>{t('sessions.guestSession')}</TableHead>}
-              {isVisible('status') && (
-                <SortableTableHead sortKey="status" sort={sortOf('status')}>
-                  {t('common.status')}
+              {isVisible('cost') && (
+                <SortableTableHead sortKey="cost" sort={sortOf('cost')} className="text-right">
+                  {t('payments.cost')}
                 </SortableTableHead>
               )}
               {isVisible('started') && (
@@ -338,11 +348,12 @@ export const SessionsTable = memo(function SessionsTable({
                   {t('sessions.duration')}
                 </SortableTableHead>
               )}
-              {isVisible('energy') && (
-                <SortableTableHead sortKey="energy" sort={sortOf('energy')} className="text-right">
-                  {t('sessions.energy')}
+              {isVisible('vehicle') && (
+                <SortableTableHead sortKey="vehicle" sort={sortOf('vehicle')}>
+                  {t('vehicles.vehicle')}
                 </SortableTableHead>
               )}
+              {isVisible('guestSession') && <TableHead>{t('sessions.guestSession')}</TableHead>}
               {isVisible('co2Avoided') && (
                 <SortableTableHead
                   sortKey="co2Avoided"
@@ -350,11 +361,6 @@ export const SessionsTable = memo(function SessionsTable({
                   className="text-right"
                 >
                   {t('sessions.co2Avoided')}
-                </SortableTableHead>
-              )}
-              {isVisible('cost') && (
-                <SortableTableHead sortKey="cost" sort={sortOf('cost')} className="text-right">
-                  {t('payments.cost')}
                 </SortableTableHead>
               )}
             </TableRow>
@@ -390,51 +396,6 @@ export const SessionsTable = memo(function SessionsTable({
                     {session.id}
                   </TableCell>
                 )}
-                {isVisible('stationName') && (
-                  <TableCell className="whitespace-nowrap">
-                    <SessionChargingPointCell
-                      session={session}
-                      hideSiteName={hideSiteName}
-                      hideStationName={hideStationName}
-                      linkStation={linkEntities}
-                    />
-                  </TableCell>
-                )}
-                {!hideDriverName && isVisible('driverName') && (
-                  <TableCell className="whitespace-nowrap">
-                    {session.freeVend === true ? (
-                      <span className="text-muted-foreground">{t('sessions.freeVend')}</span>
-                    ) : session.driverName != null && !linkEntities ? (
-                      session.driverName
-                    ) : session.driverName != null ? (
-                      <EntityLink
-                        to={`/drivers/${session.driverId ?? ''}`}
-                        className="text-link hover:underline"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                        }}
-                      >
-                        {session.driverName}
-                      </EntityLink>
-                    ) : (
-                      t('common.na')
-                    )}
-                  </TableCell>
-                )}
-                {isVisible('vehicle') && (
-                  <TableCell className="whitespace-nowrap">
-                    <SessionVehicleCell session={session} />
-                  </TableCell>
-                )}
-                {isVisible('guestSession') && (
-                  <TableCell>
-                    {session.isGuestSession === true ? (
-                      <Badge variant="info">{t('common.yes')}</Badge>
-                    ) : (
-                      <span className="text-muted-foreground">{t('common.no')}</span>
-                    )}
-                  </TableCell>
-                )}
                 {isVisible('status') && (
                   <TableCell data-testid="row-click-target">
                     <Badge
@@ -452,15 +413,44 @@ export const SessionsTable = memo(function SessionsTable({
                         {t('sessions.manualBilling')}
                       </Badge>
                     )}
+                    {session.checkBilling === true && (
+                      <Badge variant="warning" className="ml-2">
+                        {t('sessions.checkBilling.badge')}
+                      </Badge>
+                    )}
                   </TableCell>
                 )}
-                {isVisible('started') && (
-                  <TableCell>
-                    {session.startedAt != null ? formatDateTime(session.startedAt, timezone) : '-'}
+                {isVisible('stationName') && (
+                  <TableCell className="whitespace-nowrap">
+                    <SessionChargingPointCell
+                      session={session}
+                      hideSiteName={hideSiteName}
+                      hideStationName={hideStationName}
+                      linkStation={linkEntities}
+                    />
                   </TableCell>
                 )}
-                {isVisible('duration') && (
-                  <TableCell>{formatDuration(session.startedAt, session.endedAt)}</TableCell>
+                {!hideDriverName && isVisible('driverName') && (
+                  <TableCell className="whitespace-nowrap">
+                    {session.freeVend === true ? (
+                      <span className="text-muted-foreground">{t('sessions.freeVend')}</span>
+                    ) : session.driverName != null &&
+                      (!linkEntities || session.driverId == null) ? (
+                      session.driverName
+                    ) : session.driverName != null ? (
+                      <EntityLink
+                        to={`/drivers/${session.driverId ?? ''}`}
+                        className="text-link hover:underline"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                        }}
+                      >
+                        {session.driverName}
+                      </EntityLink>
+                    ) : (
+                      t('common.na')
+                    )}
+                  </TableCell>
                 )}
                 {isVisible('energy') && (
                   <TableCell className="text-right">
@@ -469,6 +459,33 @@ export const SessionsTable = memo(function SessionsTable({
                           value: formatNumber(session.energyDeliveredWh / 1000, 2),
                         })
                       : '-'}
+                  </TableCell>
+                )}
+                {isVisible('cost') && (
+                  <TableCell className="text-right">{formatCost(session, t)}</TableCell>
+                )}
+                {isVisible('started') && (
+                  <TableCell>
+                    {session.startedAt != null
+                      ? formatDateTime(session.startedAt, session.siteTimezone ?? timezone)
+                      : '-'}
+                  </TableCell>
+                )}
+                {isVisible('duration') && (
+                  <TableCell>{formatDuration(session.startedAt, session.endedAt)}</TableCell>
+                )}
+                {isVisible('vehicle') && (
+                  <TableCell className="whitespace-nowrap">
+                    <SessionVehicleCell session={session} />
+                  </TableCell>
+                )}
+                {isVisible('guestSession') && (
+                  <TableCell>
+                    {session.isGuestSession === true ? (
+                      <Badge variant="info">{t('common.yes')}</Badge>
+                    ) : (
+                      <span className="text-muted-foreground">{t('common.no')}</span>
+                    )}
                   </TableCell>
                 )}
                 {isVisible('co2Avoided') && (
@@ -483,9 +500,6 @@ export const SessionsTable = memo(function SessionsTable({
                       t('common.na')
                     )}
                   </TableCell>
-                )}
-                {isVisible('cost') && (
-                  <TableCell className="text-right">{formatCost(session)}</TableCell>
                 )}
               </TableRow>
             ))}

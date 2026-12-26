@@ -1,6 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { stateText } from '@/lib/state-text';
 import { useParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -170,10 +171,10 @@ export function SmartChargingPushDetail(): React.JSX.Element {
                         <TableCell className="font-medium">{station.stationName}</TableCell>
                         <TableCell>
                           <Badge variant={STATION_STATUS_VARIANT[station.status] ?? 'outline'}>
-                            {station.status}
+                            {stateText(t, station.status)}
                           </Badge>
                         </TableCell>
-                        <TableCell className="text-xs">{station.errorInfo ?? 'n/a'}</TableCell>
+                        <TableCell className="text-xs">{station.errorInfo ?? '-'}</TableCell>
                         <TableCell className="text-xs">
                           {formatDateTime(station.updatedAt, timezone)}
                         </TableCell>

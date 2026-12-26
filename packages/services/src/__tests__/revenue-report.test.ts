@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -70,12 +70,8 @@ beforeEach(() => {
 
 describe('generateRevenueReport', () => {
   it('shows unpaid account sessions as billed on account, apart from revenue', async () => {
-    // Day costs, site rows, payment breakdown.
-    selectResults.push(
-      [{ date: '2026-10-01', electricityCostCents: 100 }],
-      [{ siteId: 'sit_1', siteName: 'Main', electricityCostCents: 100, energyKwh: 12 }],
-      [],
-    );
+    // Site rows, payment breakdown.
+    selectResults.push([{ siteId: 'sit_1', siteName: 'Main', energyKwh: 12 }], []);
     const revenue = {
       ...EMPTY_REVENUE,
       grossCents: 1190,
@@ -84,6 +80,7 @@ describe('generateRevenueReport', () => {
       sessionCount: 1,
       sessionGrossCents: 1190,
       itemCount: 1,
+      sessionElectricityCostCents: 100,
       billedOnAccountCents: 2380,
       billedOnAccountCount: 2,
     };
@@ -92,19 +89,17 @@ describe('generateRevenueReport', () => {
       .mockResolvedValueOnce(new Map([['sit_1', revenue]]));
 
     const { data } = await generateRevenueReport({}, 'csv', 'en', null);
+    // The report says what the profit leaves out, in the words of the Dashboard.
+    expect(data.toString('utf-8')).toContain('Profit: Total revenue excluding tax minus');
     const lines = data.toString('utf-8').trim().split('\n');
 
     expect(lines[0]).toContain('Billed on Account (unpaid)');
     // Revenue 11.90, tax 1.90, net 10.00, electricity 1.00, profit 9.00, billed on account 23.80.
-    expect(lines[1]).toContain('11.90,1.90,10.00,1.00,9.00,23.80,1');
+    expect(lines[1]).toContain('11.90,1.90,10.00,1.00,9.00,23.80,0.00,1');
   });
 
   it('leaves sessions without an electricity cost out of profit and counts them', async () => {
-    selectResults.push(
-      [{ date: '2026-10-01', electricityCostCents: 100 }],
-      [{ siteId: 'sit_1', siteName: 'Main', electricityCostCents: 100, energyKwh: 12 }],
-      [],
-    );
+    selectResults.push([{ siteId: 'sit_1', siteName: 'Main', energyKwh: 12 }], []);
     // Two sessions: one with a cost (net 10.00), one without (net 5.00).
     const revenue = {
       ...EMPTY_REVENUE,
@@ -113,6 +108,7 @@ describe('generateRevenueReport', () => {
       sessionCount: 2,
       sessionGrossCents: 1500,
       itemCount: 2,
+      sessionElectricityCostCents: 100,
       costMissingCount: 1,
       costMissingGrossCents: 500,
       costMissingNetCents: 500,
@@ -125,13 +121,9 @@ describe('generateRevenueReport', () => {
     const lines = csv.trim().split('\n');
     expect(lines[0]).toContain('Sessions without Electricity Cost (not in profit)');
     // Revenue 15.00, tax 0, net 15.00, electricity 1.00, profit 10.00 - 1.00 = 9.00, 2 sessions, 1 without cost.
-    expect(lines[1]).toContain('15.00,0.00,15.00,1.00,9.00,0.00,2,1');
+    expect(lines[1]).toContain('15.00,0.00,15.00,1.00,9.00,0.00,0.00,2,1');
 
-    selectResults.push(
-      [{ date: '2026-10-01', electricityCostCents: 100 }],
-      [{ siteId: 'sit_1', siteName: 'Main', electricityCostCents: 100, energyKwh: 12 }],
-      [],
-    );
+    selectResults.push([{ siteId: 'sit_1', siteName: 'Main', energyKwh: 12 }], []);
     queryRevenue
       .mockResolvedValueOnce(new Map([['2026-10-01', revenue]]))
       .mockResolvedValueOnce(new Map([['sit_1', revenue]]));
@@ -140,11 +132,11 @@ describe('generateRevenueReport', () => {
   });
 
   it('leaves sessions of conformance test stations out of every session query', async () => {
-    selectResults.push([], [], []);
+    selectResults.push([], []);
     queryRevenue.mockResolvedValue(new Map());
     await generateRevenueReport({}, 'csv', 'en', null);
-    // Day costs, site rows and payment breakdown each filter on an operator station.
-    expect(whereArgs).toHaveLength(3);
+    // Site rows and payment breakdown each filter on an operator station.
+    expect(whereArgs).toHaveLength(2);
     for (const arg of whereArgs) {
       expect(JSON.stringify(arg)).toContain('"operatorStation":"station_id"');
     }

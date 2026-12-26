@@ -1,0 +1,11 @@
+<p style='color:#4b5563;line-height:1.6;margin:0 0 16px 0;'>{{#if firstName}}{{firstName}}，您好：{{else}}您好：{{/if}}</p>
+<p style='color:#4b5563;line-height:1.6;margin:0 0 16px 0;'>有付款需要您處理。</p>
+{{#if unknownCount}}<p style='color:#4b5563;line-height:1.6;margin:0 0 16px 0;'><strong>結果未知（{{unknownCount}}）。</strong>支付服務商沒有告知這些付款是否已完成。在服務商保留請求期間，EVtivity 會自動再次詢問，不會重複扣款。請在支付服務商後台核對：{{unknownPayments}}</p>{{/if}}
+{{#if leftCount}}<p style='color:#4b5563;line-height:1.6;margin:0 0 16px 0;'><strong>需要您決定（{{leftCount}}）。</strong>充電工作階段結束後，這些預授權仍未處理。EVtivity 不會扣款，也不會釋放，原因是該工作階段已在發票上、預授權是在工作階段結束後建立的，或支付服務商拒絕了對它的要求。請逐一開啟，扣款或釋放預授權：{{leftPayments}}</p>{{/if}}
+{{#if failedCount}}<p style='color:#4b5563;line-height:1.6;margin:0 0 16px 0;'><strong>遭拒絕（{{failedCount}}）。</strong>支付服務商拒絕了這些付款：{{failedPayments}}</p>{{/if}}
+{{#if foundCount}}<p style='color:#4b5563;line-height:1.6;margin:0 0 16px 0;'><strong>已找到並記錄（{{foundCount}}）。</strong>支付服務商已完成這些付款，但 EVtivity 先前沒有記錄。現已記錄：{{foundPayments}}。如果工作階段已在發票上，可能重複付款。</p>{{/if}}
+{{#if invoicedCount}}<p style='color:#4b5563;line-height:1.6;margin:0 0 16px 0;'><strong>已付款且已開票（{{invoicedCount}}）。</strong>這些工作階段的費用已付清，但一張未付發票也對其計費。請退還付款，或用貸項通知單沖銷發票：{{invoicedPayments}}</p>{{/if}}
+{{#if returnedCount}}<p style='color:#4b5563;line-height:1.6;margin:0 0 16px 0;'><strong>遭退回的退款（{{returnedCount}}）。</strong>這些退款在完成後失敗，例如銀行退回了款項。駕駛員沒有收到這筆錢，該金額可以再次退款：{{returnedRefunds}}</p>{{/if}}
+{{#if differenceCount}}<p style='color:#4b5563;line-height:1.6;margin:0 0 16px 0;'><strong>差異（{{differenceCount}}）。</strong>每日對帳發現 EVtivity 與支付服務商之間不一致的付款，或無人收取的付款。</p>{{/if}}
+<p style='color:#6b7280;line-height:1.6;margin:0;font-size:14px;'>每一項顯示付款 ID、充電工作階段或預約、金額，以及可以進行處理的頁面網址。</p>
+<table cellpadding='0' cellspacing='0' border='0' width='100%' style='border-collapse:collapse;border-spacing:0;'><tr><td align='center' style='padding:24px 0;'><a href='{{paymentsUrl}}' style='display:inline-block;background-color:#2563eb;color:#ffffff;padding:12px 24px;border-radius:6px;text-decoration:none;font-weight:600;font-size:16px;'>開啟需要處理的付款</a></td></tr></table>

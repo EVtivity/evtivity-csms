@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { randomUUID } from 'node:crypto';
@@ -481,8 +481,7 @@ export function storedSimStatus(status: SimStatus): StoredSimStatus {
 /**
  * The history window that bounds a Refresh: the window of the SIM's own
  * provider once the lookup stored it (`sims.provider`) and that provider is
- * enabled, else the shortest of the enabled providers (owner decision
- * 2026-12-15).
+ * enabled, else the shortest of the enabled providers.
  */
 export async function simHistoryDays(
   registry: SimProviderRegistry,

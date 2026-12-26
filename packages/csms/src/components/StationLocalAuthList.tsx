@@ -1,6 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { stateText } from '@/lib/state-text';
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -167,6 +168,7 @@ export function StationLocalAuthList({
   });
 
   const addMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: (tokenIds: string[]) =>
       api.post<{ status: string; count: number }>(`/v1/stations/${stationId}/local-auth-list/add`, {
         tokenIds,
@@ -183,6 +185,7 @@ export function StationLocalAuthList({
   });
 
   const removeMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: (entryIds: number[]) =>
       api.post<{ status: string; count: number }>(
         `/v1/stations/${stationId}/local-auth-list/remove`,
@@ -248,7 +251,7 @@ export function StationLocalAuthList({
             {String(localVersion)}
           </DescriptionItem>
           <DescriptionItem label={t('stations.lastSync')}>
-            {lastSyncAt != null ? formatDateTime(lastSyncAt, timezone) : 'n/a'}
+            {lastSyncAt != null ? formatDateTime(lastSyncAt, timezone) : '-'}
           </DescriptionItem>
         </DescriptionList>
 
@@ -292,11 +295,11 @@ export function StationLocalAuthList({
                     <TableRow key={entry.id}>
                       <TableCell>{entry.idToken}</TableCell>
                       <TableCell>{entry.tokenType}</TableCell>
-                      <TableCell>{entry.driverName ?? 'n/a'}</TableCell>
+                      <TableCell>{entry.driverName ?? '-'}</TableCell>
                       <TableCell>
                         <div className="flex items-center gap-1.5">
                           <Badge variant={entry.authStatus === 'Accepted' ? 'default' : 'outline'}>
-                            {entry.authStatus}
+                            {stateText(t, entry.authStatus)}
                           </Badge>
                           {entry.pushedAt == null && (
                             <Badge variant="warning">{t('stations.pending')}</Badge>

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { resolvePortalUrl } from '@evtivity/database';
@@ -8,7 +8,7 @@ import { config } from './config.js';
  * The driver portal address for portal links the API builds: Settings >
  * Company > Portal URL when set (https only in production, a loopback host
  * excepted), else PORTAL_URL. No trailing slash. Links that carry a one-time
- * token stay on PORTAL_URL (owner decision 2026-12-17).
+ * token stay on PORTAL_URL.
  */
 export function portalUrl(): Promise<string> {
   return resolvePortalUrl(config.PORTAL_URL, { httpsOnly: config.NODE_ENV === 'production' });
@@ -17,7 +17,7 @@ export function portalUrl(): Promise<string> {
 /**
  * The deployment portal address (PORTAL_URL, no trailing slash) for links that
  * carry a token: one-time tokens and the guest session token of the payment
- * terminal receipt link (owner decision 2026-12-17). Never the Company Portal
+ * terminal receipt link. Never the Company Portal
  * URL, so a settings change cannot send a token to another host.
  */
 export function deploymentPortalUrl(): Promise<string> {

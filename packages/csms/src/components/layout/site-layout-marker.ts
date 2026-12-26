@@ -1,13 +1,13 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Where a station's status marker floats: a small fixed gap above the top of
-// its own charger model (owner decision 2026-11-02), not at one shared height.
+// its own charger model, not at one shared height.
 
 import { SPLIT_SYSTEM } from '@evtivity/lib/site-layout';
-import { AC_PEDESTAL } from './site-layout-model-ac-pedestal';
-import { DC_DISPENSER } from './site-layout-model-dc-dispenser';
-import { AC_WALL_BOX } from './site-layout-model-wall-box';
+import { AC_PEDESTAL } from './regions/generic/site-layout-model-ac-pedestal';
+import { DC_DISPENSER } from './regions/generic/site-layout-model-dc-dispenser';
+import { AC_WALL_BOX } from './regions/generic/site-layout-model-wall-box';
 
 /** The gap between a charger model's top and its status marker. */
 export const MARKER_GAP_M = 0.25;
@@ -16,7 +16,7 @@ export const MARKER_GAP_M = 0.25;
  * The wall box bottom above the sidewalk (the scene's mounting height,
  * `AC_WALL_BOX.bottomM`): 0.68 m, under 27 in (0.686 m), so the box (125 mm
  * deep, more than 4 in) meets the protrusion limit of the 2010 ADA Standards
- * 307.2 over the sidewalk (owner decision 2026-11-10), as the facade
+ * 307.2 over the sidewalk, as the facade
  * panelboard does.
  */
 export const WALL_BOX_BOTTOM_M = AC_WALL_BOX.bottomM;

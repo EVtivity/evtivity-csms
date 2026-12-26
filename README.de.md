@@ -279,21 +279,23 @@ Alle Hostnamen teilen sich eine einzige Load-Balancer-IP. DNS-Einträge für jed
 
 [EVtivity Agent Skills](https://github.com/EVtivity/evtivity-skills) bringen Ihrem KI-Coding-Agenten bei, mit EVtivity zu arbeiten. Sie folgen dem offenen Standard [Agent Skills](https://agentskills.io), daher funktionieren dieselben Skills in Claude Code, Codex, GitHub Copilot, Gemini CLI, Cursor und weiteren Agenten.
 
-| Skill                      | Hilft Ihnen                                                                               |
-| -------------------------- | ----------------------------------------------------------------------------------------- |
-| `evtivity-getting-started` | EVtivity lokal mit Docker installieren, starten und sich anmelden                         |
-| `evtivity-deployment`      | Mit Docker Compose, Helm oder AWS CDK bereitstellen und aktualisieren                     |
-| `evtivity-configuration`   | Umgebungsvariablen, Secrets, Anmeldung, Datenbank und Stationssicherheit einstellen       |
-| `evtivity-csms`            | Das Dashboard bedienen: Standorte, Stationen, Sitzungen, Fahrer, Preise, Berichte         |
-| `evtivity-portal`          | Das Fahrerportal nutzen: Station finden, laden, bezahlen, Karten verwalten                |
-| `evtivity-mobile-app`      | Die mobile Fahrer-App bauen, mit eigener Marke versehen und veröffentlichen               |
-| `evtivity-guides`          | Schritt-für-Schritt-Anleitungen wie Stationseinrichtung und hängende Sitzungen            |
-| `evtivity-integrations`    | Stripe, Adyen, den Test-Zahlungsanbieter und Auszahlungen einrichten                      |
-| `evtivity-api`             | Die REST-API aufrufen: API-Schlüssel, Fehlercodes, OCPP-Befehlsrouten                     |
-| `evtivity-simulator`       | Simulierte OCPP-1.6-, 2.0.1- und 2.1-Stationen und Ladevorgänge ausführen                 |
-| `evtivity-conformance`     | OCPP-Befehle senden, Nachrichtenlogs lesen und OCTT-Konformitätstests ausführen           |
-| `evtivity-troubleshoot`    | Einen fehlerhaften Dienst, eine Stationsverbindung oder eine Anmeldung finden und beheben |
-| `evtivity-report-issue`    | Version und bereinigte Logs sammeln und ein GitHub-Issue entwerfen                        |
+| Skill                       | Hilft Ihnen                                                                               |
+| --------------------------- | ----------------------------------------------------------------------------------------- |
+| `evtivity-getting-started`  | EVtivity lokal mit Docker installieren, starten und sich anmelden                         |
+| `evtivity-deployment`       | Mit Docker Compose, Helm oder AWS CDK bereitstellen und aktualisieren                     |
+| `evtivity-configuration`    | Umgebungsvariablen, Secrets, Anmeldung, Datenbank und Stationssicherheit einstellen       |
+| `evtivity-csms`             | Das Dashboard bedienen: Standorte, Stationen, Sitzungen, Fahrer, Benutzer, Berichte       |
+| `evtivity-billing`          | Preise festlegen, Stripe oder Adyen anbinden, erstatten, Rechnungen stellen               |
+| `evtivity-energy`           | Standortleistung begrenzen und verteilen, Ladeprofile, Flottenabfahrten                   |
+| `evtivity-local-controller` | Ein Standort-Gateway betreiben, das bei Ausfällen weiterladen lässt                       |
+| `evtivity-portal`           | Das Fahrerportal nutzen: Station finden, laden, bezahlen, Karten verwalten                |
+| `evtivity-mobile-app`       | Die mobile Fahrer-App bauen, mit eigener Marke versehen und veröffentlichen               |
+| `evtivity-integrations`     | Webhooks, KI-Agenten (MCP-Server) und SIM-Anbieter anbinden                               |
+| `evtivity-api`              | Die REST-API aufrufen: API-Schlüssel, Fehlercodes, OCPP-Befehlsrouten                     |
+| `evtivity-simulator`        | Simulierte OCPP-1.6-, 2.0.1- und 2.1-Stationen und Ladevorgänge ausführen                 |
+| `evtivity-conformance`      | OCPP-Befehle senden, Nachrichtenlogs lesen und OCTT-Konformitätstests ausführen           |
+| `evtivity-troubleshoot`     | Einen fehlerhaften Dienst, eine Stationsverbindung oder eine Anmeldung finden und beheben |
+| `evtivity-report-issue`     | Version und bereinigte Logs sammeln und ein GitHub-Issue entwerfen                        |
 
 Für jeden Agenten installieren:
 
@@ -305,7 +307,7 @@ Skill-Releases verwenden dieselben Tags wie EVtivity. Installieren Sie den Tag, 
 
 ## Lizenz
 
-Copyright (c) 2025-2026 EVtivity. Alle Rechte vorbehalten.
+Copyright (c) 2025-2027 EVtivity. Alle Rechte vorbehalten.
 
 Sie dürfen die Software für Ihren eigenen Betrieb herunterladen und ausführen. Sie dürfen die Software nicht kopieren, weiterverbreiten, zurückentwickeln oder als gehostetes oder SaaS-Produkt anbieten. Sie dürfen die Software nicht verkaufen oder anderen Personen den Zugriff in Rechnung stellen.
 

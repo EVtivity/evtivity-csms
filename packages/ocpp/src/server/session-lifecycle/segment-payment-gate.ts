@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { TariffPriceSnapshot } from '@evtivity/database';
@@ -45,7 +45,8 @@ export function isFreeToPaidSwitch(
 }
 
 /**
- * Runs the payment gate for a session that moved to the paid `tariff`.
+ * Runs the payment gate again for a running session that has a price now: it
+ * moved to the paid `tariff`, or a later event linked it to a reservation.
  * Roaming, free vend, prepaid and account sessions are paid without a card
  * hold whatever the tariff, so they are left alone. A card session gets the
  * hold on the driver's default card (key preauth_<sessionId>, so a hold the
@@ -57,6 +58,10 @@ export async function runSegmentPaymentGate(
   deps: ProjectionDeps,
   sessionId: string,
   tariff: TariffPriceSnapshot,
+  options: {
+    /** The station already ended the transaction: a stop sends it nothing. */
+    transactionEnded?: boolean;
+  } = {},
 ): Promise<PaymentGateDecision | null> {
   const [row] = await deps.sql<SegmentGateRow[]>`
     SELECT cs.status, cs.transaction_id, cs.driver_id, cs.station_id,
@@ -109,7 +114,9 @@ export async function runSegmentPaymentGate(
     guestEmail: row.guest_email,
     guestLanguage: row.guest_language ?? null,
     prepaidBalanceCents: null,
+    // Every caller has a price for the session (paidAhead), so this decides nothing.
     reserved: false,
+    ...(options.transactionEnded === true ? { transactionEnded: true } : {}),
     sessionTariff: tariff,
     paidAhead: true,
   });

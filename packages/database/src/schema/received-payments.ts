@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import {
@@ -40,6 +40,8 @@ export const receivedPayments = pgTable(
     note: varchar('note', { length: 500 }),
     payerDriverId: text('payer_driver_id').references(() => drivers.id, { onDelete: 'set null' }),
     payerFleetId: text('payer_fleet_id').references(() => fleets.id, { onDelete: 'restrict' }),
+    // The sum of the payment's received_payment_refunds rows (checked at commit); the day and
+    // the reference are those of the refund recorded last.
     refundedCents: integer('refunded_cents').notNull().default(0),
     refundedAt: timestamp('refunded_at', { withTimezone: true }),
     refundReference: varchar('refund_reference', { length: 200 }),
@@ -106,6 +108,30 @@ export const receivedPaymentAllocations = pgTable(
       'received_payment_allocations_release_check',
       sql`(${table.releasedAt} IS NULL) = (${table.releasedReason} IS NULL)`,
     ),
+  ],
+);
+
+// One refund of unallocated money of a recorded payment, made outside EVtivity. Never changed
+// or deleted; `recorded_by_user_id` is null for refunds stored before v0.1.57.
+export const receivedPaymentRefunds = pgTable(
+  'received_payment_refunds',
+  {
+    id: serial('id').primaryKey(),
+    paymentId: text('payment_id')
+      .notNull()
+      .references(() => receivedPayments.id, { onDelete: 'restrict' }),
+    amountCents: integer('amount_cents').notNull(),
+    refundedAt: timestamp('refunded_at', { withTimezone: true }).notNull(),
+    reference: varchar('reference', { length: 200 }),
+    recordedByUserId: text('recorded_by_user_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index('idx_received_payment_refunds_payment_id').on(table.paymentId),
+    index('idx_received_payment_refunds_refunded_at').on(table.refundedAt),
+    check('received_payment_refunds_amount_check', sql`${table.amountCents} > 0`),
   ],
 );
 

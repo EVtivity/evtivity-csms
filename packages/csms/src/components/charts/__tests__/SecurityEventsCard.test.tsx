@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The Security Events card: the donut of every severity, the station rows as
@@ -29,8 +29,8 @@ const state = vi.hoisted(
   }),
 );
 
-vi.mock('react-apexcharts', () => ({
-  default: (props: { options: ApexOptions; series: unknown }) => {
+vi.mock('@/components/ui/apex-chart', () => ({
+  ApexChart: (props: { options: ApexOptions; series: unknown }) => {
     captured.options = props.options;
     captured.series = props.series;
     return <div data-testid="apex" />;

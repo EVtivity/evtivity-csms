@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Regressions for the counterexamples the load management property test found
@@ -108,7 +108,7 @@ describe('load management property test counterexamples', () => {
     // The cut may not land (a CALLERROR), so the retry must leave s0's 21 kW.
     // A limits hold every phase, so the circuit total decides. s1's session row is active
     // while its EVSEs report Available (no car floor), so its retry is the room it is
-    // fitted to; a station with no session at all is retried at 0 (owner decision 2026-12-01).
+    // fitted to; a station with no session at all is retried at 0.
     const s0 = station({ id: 's0', rateUnit: 'A', supportedRateUnits: ['A'] });
     const s1 = station({
       id: 's1',
@@ -161,7 +161,7 @@ describe('load management property test counterexamples', () => {
   });
 
   it('counts a station in the unit it is sent after a refusal or an accepted A limit (4)', () => {
-    // A typed AC connector: a station reporting no unit takes A only with one (review M1).
+    // A typed AC connector: a station reporting no unit takes A only with one.
     const typedAc = [
       {
         evseNumber: 1,

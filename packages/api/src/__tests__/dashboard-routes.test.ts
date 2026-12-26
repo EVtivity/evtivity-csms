@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
@@ -780,7 +780,7 @@ describe('Dashboard routes', () => {
     });
     expect(response.statusCode).toBe(200);
     const body = JSON.parse(response.body);
-    expect(body.uptimePercent).toBe(100);
+    expect(body.uptimePercent).toBeNull();
     expect(body.totalPorts).toBe(0);
     expect(body.stationsBelowThreshold).toBe(0);
   });
@@ -996,7 +996,7 @@ describe('Dashboard routes', () => {
     expect(response.statusCode).toBe(200);
     const body = JSON.parse(response.body);
     expect(body.totalStations).toBe(0);
-    expect(body.uptimePercent).toBe(100);
+    expect(body.uptimePercent).toBeNull();
   });
 
   it('GET /v1/dashboard/snapshots/trend returns 401 without auth', async () => {

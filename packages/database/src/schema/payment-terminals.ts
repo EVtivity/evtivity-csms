@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { sql } from 'drizzle-orm';
@@ -141,6 +141,8 @@ export const paymentTerminalTransactions = pgTable(
     receiptEmail: varchar('receipt_email', { length: 255 }),
     pendingOperationRef: varchar('pending_operation_ref', { length: 200 }),
     pendingOperationAt: timestamp('pending_operation_at', { withTimezone: true }),
+    /** When operators were told that a capture or release has no answer. */
+    operatorToldAt: timestamp('operator_told_at', { withTimezone: true }),
     requestedAt: timestamp('requested_at', { withTimezone: true }).notNull().defaultNow(),
     authorizedAt: timestamp('authorized_at', { withTimezone: true }),
     capturedAt: timestamp('captured_at', { withTimezone: true }),

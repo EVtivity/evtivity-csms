@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { approvedRolesAfterHandshake, declaredRolesOf } from '../lib/partner-roles.js';
@@ -10,8 +10,11 @@ import {
   ocpiPartnerEndpoints,
   ocpiCredentialsTokens,
   ocpiPartnerAuditLog,
+  endsRunningRegistration,
+  registrationRefusal,
   writeAudit,
 } from '@evtivity/database';
+import type { RegistrationRefusal } from '@evtivity/database';
 import { and, eq, ne } from 'drizzle-orm';
 import { createLogger, encryptString, decryptString } from '@evtivity/lib';
 import { OcpiClient } from '../lib/ocpi-client.js';
@@ -26,6 +29,8 @@ import type {
 } from '../types/ocpi.js';
 
 const logger = createLogger('ocpi-credentials');
+
+const MAX_WEB_ADDRESS_LENGTH = 2048;
 
 function getEncryptionKey(): string {
   return config.SETTINGS_ENCRYPTION_KEY;
@@ -93,7 +98,8 @@ async function auditHeldRoles(
       actor: 'system',
       actorLabel: 'ocpi-credentials',
       before: { approvedRoles: roles.approved },
-      after: { approvedRoles: roles.approved, heldRoles: roles.held },
+      after: { approvedRoles: roles.approved },
+      facts: { heldRoles: roles.held },
       notes: `Declared roles not approved by the operator, held: ${roles.held.join(', ')}`,
     },
     database,
@@ -164,6 +170,41 @@ export class CredentialsError extends Error {
   ) {
     super(message);
     this.name = 'CredentialsError';
+  }
+}
+
+/**
+ * A registration the operator stopped, by its code: the partner page words it
+ * (`registrationReason`).
+ */
+export const REGISTRATION_STOPPED = 'PARTNER_CHANGED_DURING_REGISTRATION';
+
+/**
+ * The database refused the result of an outbound registration. The sync log
+ * shows this code, never the database error: that holds the statement and its
+ * values.
+ */
+export const REGISTRATION_NOT_STORED = 'PARTNER_REGISTRATION_NOT_STORED';
+
+/** The answer to a partner whose registration is refused (`registrationRefusal`). */
+function refusedRegistration(refusal: RegistrationRefusal): CredentialsError {
+  switch (refusal) {
+    case 'not_found':
+      return new CredentialsError(401, OcpiStatusCode.CLIENT_ERROR, 'Invalid token');
+    case 'connected':
+      return new CredentialsError(
+        405,
+        OcpiStatusCode.CLIENT_ERROR,
+        'Already registered. Use PUT to update credentials.',
+      );
+    case 'suspended':
+      return new CredentialsError(405, OcpiStatusCode.CLIENT_ERROR, 'Partner is suspended');
+    case 'changed':
+      return new CredentialsError(
+        409,
+        OcpiStatusCode.CLIENT_ERROR,
+        'The operator changed this partner during the registration',
+      );
   }
 }
 
@@ -246,14 +287,18 @@ async function replaceEndpoints(
 ): Promise<void> {
   await database.delete(ocpiPartnerEndpoints).where(eq(ocpiPartnerEndpoints.partnerId, partnerId));
   if (endpoints.length > 0) {
-    await database.insert(ocpiPartnerEndpoints).values(
-      endpoints.map((ep) => ({
-        partnerId,
-        module: ep.identifier,
-        interfaceRole: ep.role,
-        url: ep.url,
-      })),
-    );
+    // A partner that lists a module twice for one role: the first one counts.
+    await database
+      .insert(ocpiPartnerEndpoints)
+      .values(
+        endpoints.map((ep) => ({
+          partnerId,
+          module: ep.identifier,
+          interfaceRole: ep.role,
+          url: ep.url,
+        })),
+      )
+      .onConflictDoNothing();
   }
 }
 
@@ -276,6 +321,24 @@ function assertRolesMatchPartner(
       'The credentials roles do not match the registered party',
     );
   }
+}
+
+/** http or https, at most 2048 characters: the rule for a partner's versions URL too. */
+function isPartnerWebAddress(value: unknown): boolean {
+  if (typeof value !== 'string' || value.length > MAX_WEB_ADDRESS_LENGTH) return false;
+  const protocol = URL.parse(value)?.protocol;
+  return protocol === 'http:' || protocol === 'https:';
+}
+
+/** Whether an endpoint names its module and which side of it the partner serves (OCPI 6.2.3). */
+function hasModuleAndRole(endpoint: { identifier?: unknown; role?: unknown }): boolean {
+  const { identifier, role } = endpoint;
+  return (
+    typeof identifier === 'string' &&
+    identifier.length > 0 &&
+    identifier.length <= 50 &&
+    (role === 'SENDER' || role === 'RECEIVER')
+  );
 }
 
 async function fetchPartnerEndpoints(
@@ -328,6 +391,14 @@ async function fetchPartnerEndpoints(
     throw new Error('Partner returned invalid version detail');
   }
 
+  // Every push, pull and CDR goes to these addresses later.
+  if (!detail.endpoints.every((e) => isPartnerWebAddress((e as { url?: unknown } | null)?.url))) {
+    throw new Error('Partner returned an endpoint without a usable web address');
+  }
+  if (!detail.endpoints.every(hasModuleAndRole)) {
+    throw new Error('Partner returned an endpoint without a usable module or role');
+  }
+
   return {
     version: selectedVersion.version,
     endpoints: detail.endpoints,
@@ -359,21 +430,8 @@ export async function handleRegistration(
     .from(ocpiPartners)
     .where(eq(ocpiPartners.id, auth.partnerId))
     .limit(1);
-  if (partner == null) {
-    throw new CredentialsError(401, OcpiStatusCode.CLIENT_ERROR, 'Invalid token');
-  }
-  if (partner.status === 'connected') {
-    throw new CredentialsError(
-      405,
-      OcpiStatusCode.CLIENT_ERROR,
-      'Already registered. Use PUT to update credentials.',
-    );
-  }
-  // Only the operator lifts a suspension: a suspended partner
-  // holding an open registration token never registers itself back.
-  if (partner.status === 'suspended') {
-    throw new CredentialsError(405, OcpiStatusCode.CLIENT_ERROR, 'Partner is suspended');
-  }
+  const refusal = registrationRefusal(partner, null);
+  if (partner == null || refusal != null) throw refusedRegistration(refusal ?? 'not_found');
   assertRolesMatchPartner(credentials, partner);
 
   let fetched: { version: OcpiVersion; endpoints: OcpiVersionDetail['endpoints'] };
@@ -392,6 +450,20 @@ export async function handleRegistration(
   const name = credentials.roles[0]?.business_details.name ?? partner.name;
 
   const newToken = await db.transaction(async (tx) => {
+    // The partner row first, as every change of a partner and its tokens
+    // locks it, then the token.
+    const [locked] = await tx
+      .select({
+        status: ocpiPartners.status,
+        registrationEpoch: ocpiPartners.registrationEpoch,
+        approvedRoles: ocpiPartners.approvedRoles,
+      })
+      .from(ocpiPartners)
+      .where(eq(ocpiPartners.id, auth.partnerId))
+      .for('update');
+    const refused = registrationRefusal(locked, partner.registrationEpoch);
+    if (locked == null || refused != null) throw refusedRegistration(refused ?? 'not_found');
+
     // The claim: one of two concurrent registrations with the same token wins.
     const claimed = await tx
       .update(ocpiCredentialsTokens)
@@ -409,25 +481,6 @@ export async function handleRegistration(
       throw new CredentialsError(401, OcpiStatusCode.CLIENT_ERROR, 'Invalid token');
     }
 
-    const [locked] = await tx
-      .select({
-        status: ocpiPartners.status,
-        approvedRoles: ocpiPartners.approvedRoles,
-      })
-      .from(ocpiPartners)
-      .where(eq(ocpiPartners.id, auth.partnerId))
-      .for('update');
-    if (locked == null || locked.status === 'connected') {
-      throw new CredentialsError(
-        405,
-        OcpiStatusCode.CLIENT_ERROR,
-        'Already registered. Use PUT to update credentials.',
-      );
-    }
-    if (locked.status === 'suspended') {
-      throw new CredentialsError(405, OcpiStatusCode.CLIENT_ERROR, 'Partner is suspended');
-    }
-
     await tx
       .update(ocpiPartners)
       .set({
@@ -439,6 +492,7 @@ export async function handleRegistration(
         versionUrl: credentials.url,
         // The handshake is done: an operator-stored outbound token C retires.
         partnerRegistrationTokenEnc: null,
+        objectsUnsentAt: new Date(),
         updatedAt: new Date(),
       })
       .where(eq(ocpiPartners.id, auth.partnerId));
@@ -488,7 +542,7 @@ export async function handleRegistration(
  */
 export async function handleCredentialUpdate(
   credentials: OcpiCredentials,
-  partnerId: string,
+  { partnerId, tokenId }: AuthenticatedToken,
   preferredVersion: OcpiVersion = '2.2.1',
 ): Promise<OcpiCredentials> {
   logger.info({ partnerId }, 'Updating credentials');
@@ -519,23 +573,38 @@ export async function handleCredentialUpdate(
   const name = credentials.roles[0]?.business_details.name ?? current.name;
 
   const newToken = await db.transaction(async (tx) => {
-    // One credentials update per partner at a time: a parallel PUT
-    // waits here and then deactivates the token this one issued, so only one
-    // issued token stays active. The statement order below must not move
-    // the token writes ahead of this lock.
+    // One credentials update per partner at a time: a parallel PUT waits here
+    // and is refused then, since this one retired the token both came with.
+    // The token writes below stay behind this lock.
     const [locked] = await tx
       .select({
         status: ocpiPartners.status,
+        registrationEpoch: ocpiPartners.registrationEpoch,
         approvedRoles: ocpiPartners.approvedRoles,
       })
       .from(ocpiPartners)
       .where(eq(ocpiPartners.id, partnerId))
       .for('update');
-    if (locked == null) {
-      throw new CredentialsError(405, OcpiStatusCode.CLIENT_ERROR, 'Not registered');
-    }
-    // Decided on the locked row: an operator suspension that
-    // committed after the first read is never overwritten with connected.
+    // An operator action since the first read ends this update too: a partner
+    // disconnected meanwhile gets no new tokens. A connected partner updates
+    // its credentials here, and a suspended one may, but stays suspended.
+    const refused = registrationRefusal(locked, current.registrationEpoch);
+    if (locked == null || refused === 'changed') throw refusedRegistration(refused ?? 'not_found');
+    // The token the request came with, checked before the partner's versions
+    // were read: another update, a new registration or an operator retired it
+    // meanwhile, and whoever still holds it gets no new one.
+    const presented = await tx
+      .update(ocpiCredentialsTokens)
+      .set({ isActive: false })
+      .where(
+        and(
+          eq(ocpiCredentialsTokens.id, tokenId),
+          eq(ocpiCredentialsTokens.partnerId, partnerId),
+          eq(ocpiCredentialsTokens.isActive, true),
+        ),
+      )
+      .returning({ id: ocpiCredentialsTokens.id });
+    if (presented.length === 0) throw refusedRegistration('not_found');
     const completes = locked.status === 'pending';
     await tx
       .update(ocpiPartners)
@@ -544,7 +613,13 @@ export async function handleCredentialUpdate(
         roles: declaredRolesOf(credentials.roles, current),
         version,
         versionUrl: credentials.url,
-        ...(completes ? { status: 'connected' as const, partnerRegistrationTokenEnc: null } : {}),
+        ...(completes
+          ? {
+              status: 'connected' as const,
+              partnerRegistrationTokenEnc: null,
+              objectsUnsentAt: new Date(),
+            }
+          : {}),
         updatedAt: new Date(),
       })
       .where(eq(ocpiPartners.id, partnerId));
@@ -590,7 +665,7 @@ export async function handleUnregister(partnerId: string): Promise<void> {
   await db.transaction(async (tx) => {
     await tx
       .update(ocpiPartners)
-      .set({ status: 'disconnected', updatedAt: new Date() })
+      .set({ status: 'disconnected', ...endsRunningRegistration(), updatedAt: new Date() })
       .where(eq(ocpiPartners.id, partnerId));
 
     await tx
@@ -637,81 +712,120 @@ export async function initiateRegistration(
 ): Promise<OcpiCredentials> {
   logger.info({ partnerId }, 'Initiating outbound registration');
 
-  const [partner] = await db
-    .select()
-    .from(ocpiPartners)
-    .where(eq(ocpiPartners.id, partnerId))
-    .limit(1);
-
-  if (partner == null) {
-    throw new Error('Partner not found');
-  }
-
-  // A connected partner updates its credentials with PUT, not a new POST.
-  if (partner.status === 'connected') {
-    throw new Error('Partner already connected');
-  }
-
-  if (partner.versionUrl == null || partner.versionUrl === '') {
-    throw new Error('Partner versionUrl not configured');
-  }
-
-  if (partner.partnerRegistrationTokenEnc == null) {
-    throw new Error(
-      "Partner registration token not configured. Outbound registration requires the partner's OOB-shared Token C; set it via PATCH /v1/ocpi/partners/:id with partnerRegistrationToken.",
-    );
-  }
-
   const encKey = getEncryptionKey();
   if (encKey === '') {
     throw new Error('SETTINGS_ENCRYPTION_KEY not configured; cannot decrypt registration token');
   }
 
-  const tokenC = decryptString(partner.partnerRegistrationTokenEnc, encKey);
-
-  // Step 1+2: discover partner's endpoints using Token C
-  const { version, endpoints } = await fetchPartnerEndpoints(
-    partner.versionUrl,
-    tokenC,
-    preferredVersion,
-    partner.allowPrivateNetwork,
-    partner.allowRawToken,
-  );
-
-  const credentialsEndpoint = endpoints.find((ep) => ep.identifier === 'credentials');
-  if (credentialsEndpoint == null) {
-    throw new Error('Partner does not expose a credentials endpoint');
-  }
-
-  // Token A: the token the partner calls us with from now on. It is active
-  // before the POST (the partner reads our versions with it while it
+  // The start, in one transaction before any request: the partner may
+  // register, its operator actions are counted from here, and token A is
+  // stored. Token A is the token the partner calls us with from now on. It is
+  // active before the POST (the partner reads our versions with it while it
   // answers), the earlier issued tokens stay active until the partner
-  // accepted, and a failed POST retires only this new token.
+  // accepted, and a failed handshake retires only this new token.
   const tokenA = generateToken();
-  const [tokenARow] = await db
-    .insert(ocpiCredentialsTokens)
-    .values({
-      partnerId,
-      tokenHash: await argon2.hash(tokenA),
-      tokenPrefix: tokenA.slice(0, 8),
-      direction: 'issued',
-      kind: 'credentials',
-      isActive: true,
-    })
-    .returning({ id: ocpiCredentialsTokens.id });
-  if (tokenARow == null) throw new Error('Failed to store the credentials token');
+  const tokenAHash = await argon2.hash(tokenA);
+  const { partner, versionUrl, tokenC, tokenAId } = await db.transaction(async (tx) => {
+    const [row] = await tx
+      .select()
+      .from(ocpiPartners)
+      .where(eq(ocpiPartners.id, partnerId))
+      .for('update');
+    const refusal = registrationRefusal(row, null);
+    if (row == null || refusal === 'not_found') throw new Error('Partner not found');
+    if (refusal === 'suspended') throw new Error('PARTNER_SUSPENDED');
+    // A connected partner updates its credentials with PUT, not a new POST.
+    if (refusal != null) throw new Error('Partner already connected');
+    if (row.versionUrl == null || row.versionUrl === '') {
+      throw new Error('Partner versionUrl not configured');
+    }
+    if (row.partnerRegistrationTokenEnc == null) {
+      throw new Error(
+        "Partner registration token not configured. Outbound registration requires the partner's OOB-shared Token C; set it via PATCH /v1/ocpi/partners/:id with partnerRegistrationToken.",
+      );
+    }
+    // Pending while it registers: the partner may send PUT credentials while it
+    // answers our POST, and that completes a pending partner only.
+    if (row.status !== 'pending') {
+      await tx
+        .update(ocpiPartners)
+        .set({ status: 'pending', updatedAt: new Date() })
+        .where(eq(ocpiPartners.id, partnerId));
+    }
+    const [stored] = await tx
+      .insert(ocpiCredentialsTokens)
+      .values({
+        partnerId,
+        tokenHash: tokenAHash,
+        tokenPrefix: tokenA.slice(0, 8),
+        direction: 'issued',
+        kind: 'credentials',
+        isActive: true,
+      })
+      .returning({ id: ocpiCredentialsTokens.id });
+    if (stored == null) throw new Error('Failed to store the credentials token');
+    return {
+      partner: row,
+      versionUrl: row.versionUrl,
+      tokenC: decryptString(row.partnerRegistrationTokenEnc, encKey),
+      tokenAId: stored.id,
+    };
+  });
   const ourCredentials = buildOurCredentials(tokenA);
 
-  const retireTokenA = async (): Promise<void> => {
-    await db
-      .update(ocpiCredentialsTokens)
-      .set({ isActive: false })
-      .where(eq(ocpiCredentialsTokens.id, tokenARow.id));
+  /**
+   * The attempt is over: token A goes, and the partner is what it was before.
+   * Unless it is connected: then its PUT credentials, or a commit whose answer
+   * was lost, completed the handshake, and token A may be the one it uses. A
+   * failure here is logged, so the caller's own error is the one reported.
+   */
+  const withdraw = async (): Promise<void> => {
+    try {
+      await db.transaction(async (tx) => {
+        const [now] = await tx
+          .select({
+            status: ocpiPartners.status,
+            registrationEpoch: ocpiPartners.registrationEpoch,
+          })
+          .from(ocpiPartners)
+          .where(eq(ocpiPartners.id, partnerId))
+          .for('update');
+        const untouched = now?.registrationEpoch === partner.registrationEpoch;
+        if (untouched && now.status === 'connected') return;
+        if (untouched && now.status === 'pending') {
+          await tx
+            .update(ocpiPartners)
+            .set({ status: partner.status, updatedAt: new Date() })
+            .where(eq(ocpiPartners.id, partnerId));
+        }
+        await tx
+          .update(ocpiCredentialsTokens)
+          .set({ isActive: false })
+          .where(eq(ocpiCredentialsTokens.id, tokenAId));
+      });
+    } catch (err) {
+      logger.error({ partnerId, err }, 'Withdrawing a failed OCPI registration failed');
+    }
   };
 
   let theirCredentials: OcpiCredentials;
   let newEndpoints: OcpiVersionDetail['endpoints'];
+  let version: OcpiVersion;
   try {
+    // Step 1+2: discover partner's endpoints using Token C
+    const discovered = await fetchPartnerEndpoints(
+      versionUrl,
+      tokenC,
+      preferredVersion,
+      partner.allowPrivateNetwork,
+      partner.allowRawToken,
+    );
+    version = discovered.version;
+    const credentialsEndpoint = discovered.endpoints.find((ep) => ep.identifier === 'credentials');
+    if (credentialsEndpoint == null) {
+      throw new Error('Partner does not expose a credentials endpoint');
+    }
+
     // Step 3: POST our credentials using Token C as bearer
     const client = new OcpiClient({
       token: tokenC,
@@ -739,57 +853,85 @@ export async function initiateRegistration(
       partner.allowRawToken,
     ));
   } catch (err) {
-    await retireTokenA();
+    await withdraw();
     throw err;
   }
 
-  await db.transaction(async (tx) => {
-    // Step 4: store Token B (their token for our outbound calls) and retire
-    // every issued token but Token A.
-    await storeReceivedToken(partnerId, theirCredentials.token, tx);
-    await tx
-      .update(ocpiCredentialsTokens)
-      .set({ isActive: false })
-      .where(
-        and(
-          eq(ocpiCredentialsTokens.partnerId, partnerId),
-          eq(ocpiCredentialsTokens.direction, 'issued'),
-          eq(ocpiCredentialsTokens.isActive, true),
-          ne(ocpiCredentialsTokens.id, tokenARow.id),
-        ),
+  const complete = (): Promise<'completed' | 'refused'> =>
+    db.transaction(async (tx) => {
+      const [locked] = await tx
+        .select({
+          status: ocpiPartners.status,
+          registrationEpoch: ocpiPartners.registrationEpoch,
+        })
+        .from(ocpiPartners)
+        .where(eq(ocpiPartners.id, partnerId))
+        .for('update');
+      const refusal = registrationRefusal(locked, partner.registrationEpoch);
+      // The partner also sent PUT credentials while it answered our POST: that
+      // completed the handshake, with the newest tokens on both sides.
+      if (refusal === 'connected') return 'completed' as const;
+      if (refusal != null) return 'refused' as const;
+
+      // Step 4: store Token B (their token for our outbound calls) and retire
+      // every issued token but Token A.
+      await storeReceivedToken(partnerId, theirCredentials.token, tx);
+      await tx
+        .update(ocpiCredentialsTokens)
+        .set({ isActive: false })
+        .where(
+          and(
+            eq(ocpiCredentialsTokens.partnerId, partnerId),
+            eq(ocpiCredentialsTokens.direction, 'issued'),
+            eq(ocpiCredentialsTokens.isActive, true),
+            ne(ocpiCredentialsTokens.id, tokenAId),
+          ),
+        );
+      await replaceEndpoints(partnerId, newEndpoints, tx);
+
+      // Step 5: Token C is now retired; clear the stored ciphertext.
+      await tx
+        .update(ocpiPartners)
+        .set({
+          status: 'connected',
+          version,
+          versionUrl: theirCredentials.url,
+          partnerRegistrationTokenEnc: null,
+          objectsUnsentAt: new Date(),
+          // The roles its reply declares, stored as declared. The approved
+          // roles stay the operator's (none until the operator approves some):
+          // a registration never adopts a role.
+          roles: declaredRolesOf(theirCredentials.roles, partner),
+          updatedAt: new Date(),
+        })
+        .where(eq(ocpiPartners.id, partnerId));
+
+      await auditPartnerHandshake(
+        partnerId,
+        'registered',
+        { status: partner.status, version: partner.version, versionUrl: partner.versionUrl },
+        {
+          status: 'connected',
+          version,
+          versionUrl: theirCredentials.url,
+          endpointCount: newEndpoints.length,
+        },
+        'Outbound registration completed (registration token retired)',
+        tx,
       );
-    await replaceEndpoints(partnerId, newEndpoints, tx);
-
-    // Step 5: Token C is now retired; clear the stored ciphertext.
-    await tx
-      .update(ocpiPartners)
-      .set({
-        status: 'connected',
-        version,
-        versionUrl: theirCredentials.url,
-        partnerRegistrationTokenEnc: null,
-        // The roles its reply declares, stored as declared. The approved
-        // roles stay the operator's (none until the operator approves some,
-        // owner decision 2026-10-23): a registration never adopts a role.
-        roles: declaredRolesOf(theirCredentials.roles, partner),
-        updatedAt: new Date(),
-      })
-      .where(eq(ocpiPartners.id, partnerId));
-
-    await auditPartnerHandshake(
-      partnerId,
-      'registered',
-      { status: partner.status, version: partner.version, versionUrl: partner.versionUrl },
-      {
-        status: 'connected',
-        version,
-        versionUrl: theirCredentials.url,
-        endpointCount: newEndpoints.length,
-      },
-      'Outbound registration completed (registration token retired)',
-      tx,
-    );
-  });
+      return 'completed' as const;
+    });
+  let outcome: 'completed' | 'refused';
+  try {
+    outcome = await complete();
+  } catch (err) {
+    await withdraw();
+    throw new Error(REGISTRATION_NOT_STORED, { cause: err });
+  }
+  if (outcome === 'refused') {
+    await withdraw();
+    throw new Error(REGISTRATION_STOPPED);
+  }
 
   return theirCredentials;
 }

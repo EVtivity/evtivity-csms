@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The operator CA that signs Local Controller server certificates
@@ -135,7 +135,7 @@ function nameConstraintsExtension(suffix: string): x509.Extension {
 /**
  * Why a CA certificate's Name Constraints do not limit it to the suffix, or
  * null: the extension must be critical, permit at least one subtree, and every
- * permitted subtree must be the DNS name of the suffix (security review AZ-L3).
+ * permitted subtree must be the DNS name of the suffix.
  * Members install the CA as a CSMS root, so an unconstrained CA could vouch
  * for any host, the CSMS itself included.
  */
@@ -170,8 +170,8 @@ export function lcNameConstraintsProblem(
 }
 
 /**
- * Why a stored CA bundle must not sign, or null (security review AUTH-I2 and
- * PL-I4): the bundle seeded from seed.config.json skips the upload route, so
+ * Why a stored CA bundle must not sign, or null:
+ * the bundle seeded from seed.config.json skips the upload route, so
  * every read checks what the upload checks, except the remaining validity: a
  * suffix, a CA certificate with keyCertSign and Name Constraints on that
  * suffix, and a supported private key that belongs to the certificate.
@@ -266,7 +266,7 @@ export async function generateLcOperatorCa(
  * Checks an uploaded CA certificate and private key (PEM). Returns the CA to
  * store, or the reason it is refused: exactly one certificate, a CA
  * (basicConstraints CA true) with keyCertSign and a critical Name Constraints
- * extension permitting only the suffix (security review AZ-L3), valid now and for at least
+ * extension permitting only the suffix, valid now and for at least
  * another 90 days (one full LCCertificate), a private key that is not
  * encrypted, is ECDSA P-256, P-384, P-521 or RSA of 2048 bits or more, and
  * matches the certificate. The reason never quotes the key.
@@ -420,7 +420,7 @@ export async function signLcCsrWithOperatorCa(
   now: Date = new Date(),
   servedHosts: readonly string[] = servedHostsFromEnv(),
 ): Promise<string> {
-  // Checked again at signing (CSMS review I2): a host the CSMS serves, added to
+  // Checked again at signing: a host the CSMS serves, added to
   // the configuration after the name was registered, is never signed.
   if (servedHosts.includes(dnsName.toLowerCase())) {
     throw new Error('The DNS name is a host the CSMS serves');

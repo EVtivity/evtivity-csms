@@ -1,8 +1,9 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { BrowserRouter, useLocation } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 const { getMock } = vi.hoisted(() => ({ getMock: vi.fn() }));
@@ -14,6 +15,11 @@ vi.mock('@/lib/api', () => ({ api: { get: getMock } }));
 vi.mock('@/components/QrCodeCard', () => ({
   QrCodeCard: ({ stationOcppId, evseId }: { stationOcppId: string; evseId: number }) => (
     <div data-testid="qr-card">{`${stationOcppId}-${String(evseId)}`}</div>
+  ),
+}));
+vi.mock('../SiteDynamicQrPanel', () => ({
+  SiteDynamicQrPanel: ({ siteId }: { siteId: string }) => (
+    <div data-testid="dynamic-qr-panel">{siteId}</div>
   ),
 }));
 
@@ -50,14 +56,23 @@ function serve(total: number): void {
   });
 }
 
-function renderTab(): void {
+/** The query string the browser shows (`useTab` reads and writes it). */
+function Search(): React.JSX.Element {
+  return <div data-testid="search">{useLocation().search}</div>;
+}
+
+function renderTab(url = '/'): void {
+  window.history.replaceState(null, '', url);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
-    <QueryClientProvider client={client}>
-      <Tabs value="qr-codes" onValueChange={() => undefined}>
-        <SiteQrCodesTab siteId="site-1" guestChargingEnabled={false} />
-      </Tabs>
-    </QueryClientProvider>,
+    <BrowserRouter>
+      <Search />
+      <QueryClientProvider client={client}>
+        <Tabs value="qr-codes" onValueChange={() => undefined}>
+          <SiteQrCodesTab siteId="site-1" guestChargingEnabled={false} />
+        </Tabs>
+      </QueryClientProvider>
+    </BrowserRouter>,
   );
 }
 
@@ -78,6 +93,37 @@ describe('SiteQrCodesTab', () => {
     await waitFor(() => {
       expect(getMock).toHaveBeenCalledWith('/v1/sites/site-1/stations?page=2&limit=10');
     });
+  });
+
+  it('shows the printable codes whatever the dynamic QR codes do, and never asks for them', async () => {
+    serve(2);
+    renderTab();
+    expect(await screen.findByText('CS-1-1')).toBeTruthy();
+    expect(await screen.findByText('CS-2-1')).toBeTruthy();
+    expect(getMock.mock.calls.flat().filter((url) => String(url).includes('web-payments'))).toEqual(
+      [],
+    );
+  });
+
+  it('opens on Static and keeps the chosen tab in the URL', async () => {
+    serve(1);
+    renderTab();
+    const [first, second] = screen.getAllByRole('tab');
+    expect([first?.textContent, second?.textContent]).toEqual([
+      'sites.qrTabStatic',
+      'sites.qrTabDynamic',
+    ]);
+    expect(await screen.findByText('sites.staticQrCodes')).toBeTruthy();
+    expect(screen.queryByTestId('dynamic-qr-panel')).toBeNull();
+    fireEvent.click(screen.getByText('sites.qrTabDynamic'));
+    expect(screen.getByTestId('dynamic-qr-panel').textContent).toBe('site-1');
+    expect(screen.queryByText('sites.staticQrCodes')).toBeNull();
+    expect(screen.getByTestId('search').textContent).toBe('?sub=dynamic');
+    cleanup();
+    renderTab('/?sub=dynamic');
+    expect(screen.getByTestId('dynamic-qr-panel')).toBeTruthy();
+    fireEvent.click(screen.getByText('sites.qrTabStatic'));
+    expect(screen.getByTestId('search').textContent).toBe('');
   });
 
   it('shows the empty state without stations', async () => {

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
@@ -17,6 +17,7 @@ vi.mock('react-i18next', () => ({
 
 vi.mock('@/lib/api', () => ({
   api: { get, put, post: vi.fn(), delete: vi.fn() },
+  ApiError: class extends Error {},
   getApiErrorFieldDetails: () => ({}),
 }));
 
@@ -86,7 +87,7 @@ describe('Company settings charger plate colors', () => {
     expect(screen.getByText('settings.chargerColorDcDescription')).toBeTruthy();
   });
 
-  it('saves both colors with the rest of the company settings', async () => {
+  it('saves both colors and no field that did not change', async () => {
     mount({ 'company.themeColor': '#112233' });
     fireEvent.change(field('settings.chargerColorAc'), { target: { value: ' #FF8800 ' } });
     fireEvent.change(field('settings.chargerColorDcPicker'), { target: { value: '#334455' } });
@@ -95,7 +96,7 @@ describe('Company settings charger plate colors', () => {
       expect(savedValue('company.chargerColorAc')).toBe('#FF8800');
     });
     expect(savedValue('company.chargerColorDc')).toBe('#334455');
-    expect(savedValue('company.themeColor')).toBe('#112233');
+    expect(savedValue('company.themeColor')).toBeUndefined();
   });
 
   it('saves an empty field, which follows the brand color', async () => {

@@ -1,7 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-// Required MFA (Settings > Security > MFA): who gets the enrollment JWT at
+// Required MFA (Settings > Security > Two-Factor Authentication): who gets the enrollment JWT at
 // sign-in, and when the setup and confirm routes accept it.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -290,11 +290,13 @@ describe('mfaEnrollmentTokenRejection', () => {
     });
   });
 
-  it('refuses the token while recovery codes are left', async () => {
-    readMfaConfig.mockResolvedValue(read({ emailEnabled: false }));
+  it('accepts the token while only recovery codes are left, not while the method is on', async () => {
     countRecoveryCodes.mockResolvedValue(2);
     selectRows.push([{ mfaEnabled: true, mfaMethod: 'email' }]);
     expect((await mfaEnrollmentTokenRejection(payload))?.code).toBe('UNAUTHORIZED');
+    readMfaConfig.mockResolvedValue(read({ emailEnabled: false }));
+    selectRows.push([{ mfaEnabled: true, mfaMethod: 'email' }]);
+    expect(await mfaEnrollmentTokenRejection(payload)).toBeNull();
   });
 
   it('refuses the token once a passkey is registered, and while passkeys are switched off accepts it', async () => {

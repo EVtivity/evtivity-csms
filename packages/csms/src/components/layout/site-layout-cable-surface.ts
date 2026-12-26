@@ -1,7 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-// Cables rest on what is under them (owner rules 2026-11-02): every cable point
+// Cables rest on what is under them: every cable point
 // stays above the highest surface under it (paving, curb, sidewalk, pad or
 // island top) by the cable radius plus a gap, and outside every tire's contact
 // patch.
@@ -25,8 +25,21 @@ export const CABLE_SURFACE_GAP_M = 0.01;
  */
 export const SURFACE_M = { paving: 0.012, sidewalk: 0.12, curb: 0.14 } as const;
 
-/** A surface height function in a station's own frame: the top of what is at (x, z). */
-export type SurfaceAt = (x: number, z: number) => number;
+/**
+ * A surface height function in a station's own frame: the top of what is at
+ * (x, z). `key` names everything the heights depend on, so two surfaces with
+ * the same key are the same ground (`cachedCable`); a surface without a key is
+ * never cached.
+ */
+export interface SurfaceAt {
+  (x: number, z: number): number;
+  readonly key?: string;
+}
+
+/** The surface `at` with its `key`: everything its heights depend on. */
+export function keyedSurface(key: string, at: (x: number, z: number) => number): SurfaceAt {
+  return Object.assign((x: number, z: number): number => at(x, z), { key });
+}
 
 /**
  * The height a cable of radius `r` rests at over (x, z): the highest surface
@@ -179,14 +192,16 @@ export function officeRowSurface(): SurfaceAt {
   const lotEdge = -BAY_STATION_Z;
   const curbBack = lotEdge - CURB_M;
   const facade = FACADE_Z - BAY_STATION_Z;
-  return (_x, z) =>
+  // The same ground at every station: its name is the whole key.
+  return keyedSurface('office-row', (_x, z) =>
     z >= lotEdge
       ? SURFACE_M.paving
       : z >= curbBack
         ? SURFACE_M.curb
         : z >= facade
           ? SURFACE_M.sidewalk
-          : 0;
+          : 0,
+  );
 }
 
 /**
@@ -197,8 +212,9 @@ export function officeRowSurface(): SurfaceAt {
 export function curbsideSurface(): SurfaceAt {
   const curbBack = CURB_POST_BACK_M;
   const curbFace = CURB_POST_BACK_M + CURB_M;
-  return (_x, z) =>
-    z >= curbFace ? SURFACE_M.paving : z >= curbBack ? SURFACE_M.curb : SURFACE_M.sidewalk;
+  return keyedSurface('curbside', (_x, z) =>
+    z >= curbFace ? SURFACE_M.paving : z >= curbBack ? SURFACE_M.curb : SURFACE_M.sidewalk,
+  );
 }
 
 /** A round post a cable must clear (a bollard): its center, radius and height. */
@@ -209,10 +225,16 @@ export interface GroundPost {
   heightM: number;
 }
 
+/** Whether a point of a cable is blocked, with a `key` that names everything it depends on. */
+export interface CableBlocked {
+  (p: Vec3): boolean;
+  readonly key?: string;
+}
+
 /**
  * Whether a cable point of radius `r` touches the car (its plan up to its
  * height), a tire's patch (up to 0.5 m) or a post, each grown by `r` plus the
- * surface gap.
+ * surface gap. Its `key` is everything it depends on (`cachedCable`).
  */
 export function cableBlocked(o: {
   body: GroundRect;
@@ -220,9 +242,10 @@ export function cableBlocked(o: {
   tires: readonly GroundRect[];
   posts: readonly GroundPost[];
   radiusM: number;
-}): (p: Vec3) => boolean {
+}): CableBlocked {
   const g = o.radiusM + CABLE_SURFACE_GAP_M;
-  return (p) => {
+  const key = JSON.stringify([o.body, o.bodyHeightM, o.tires, o.posts, o.radiusM]);
+  const blocked = (p: Vec3): boolean => {
     const inBody =
       p[0] > o.body.minX - g &&
       p[0] < o.body.maxX + g &&
@@ -235,6 +258,7 @@ export function cableBlocked(o: {
       (q) => Math.hypot(p[0] - q.x, p[2] - q.z) < q.radiusM + g && p[1] < q.heightM + g,
     );
   };
+  return Object.assign(blocked, { key });
 }
 
 /** The car's own frame in the station frame: nose in at (x, frontZ), or backed in (turned a half turn). */

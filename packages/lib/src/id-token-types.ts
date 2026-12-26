@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
@@ -46,11 +46,18 @@ export const PORTAL_ID_TOKEN_TYPES = OCPP_ID_TOKEN_TYPES.filter(
 export type PortalIdTokenType = (typeof PORTAL_ID_TOKEN_TYPES)[number];
 
 /**
- * Types a fleet user gives a fleet RFID card: an ordinary RFID card or key fob
- * (ISO14443, the default) or another RFID card (ISO15693). Operators keep the
- * portal list; a card of another type a fleet user cannot add or import.
+ * The types that are an RFID card or key fob: an ordinary one (ISO14443, the
+ * default) or a long range one (ISO15693). The portal form offers only these.
  */
-export const FLEET_USER_CARD_TYPES = ['ISO14443', 'ISO15693'] as const;
+export const RFID_CARD_TYPES = ['ISO14443', 'ISO15693'] as const;
+
+export type RfidCardType = (typeof RFID_CARD_TYPES)[number];
+
+/**
+ * Types a fleet user gives a fleet RFID card. Operators keep the portal list;
+ * a card of another type a fleet user cannot add or import.
+ */
+export const FLEET_USER_CARD_TYPES = RFID_CARD_TYPES;
 
 export type FleetUserCardType = (typeof FLEET_USER_CARD_TYPES)[number];
 

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { MemoryRouter } from 'react-router';
@@ -145,6 +145,14 @@ describe('AssignStationDialog', () => {
     });
     expect(onClose).toHaveBeenCalled();
     expect(refusal()).toBeUndefined();
+  });
+
+  it('starts empty again after a cancelled attempt', () => {
+    const { onClose } = renderDialog();
+    pickStation();
+    fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }));
+    expect(onClose).toHaveBeenCalled();
+    expect(screen.getByLabelText('loadManagement.station')).toHaveProperty('value', '');
   });
 
   it('asks to run the Charging Limit Check and links the selected station', async () => {

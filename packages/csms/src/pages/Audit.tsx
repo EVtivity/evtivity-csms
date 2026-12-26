@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -31,8 +31,11 @@ import {
   auditActorLabel,
   auditEntityLabel,
 } from '@/lib/audit-labels';
+import { auditNote } from '@/lib/audit-notes';
 import { ListFilterBar } from '@/components/FilterBar';
 import { DateRangeControl } from '@/components/DateRangeControl';
+import { SearchInput } from '@/components/search-input';
+import { useUrlSearch } from '@/hooks/use-url-search';
 import { useUrlDateRange } from '@/hooks/use-url-date-range';
 import { AuditEntryDialog } from '@/components/audit/AuditEntryDialog';
 import { LoadingLogo } from '@/components/loading-logo';
@@ -67,6 +70,7 @@ export function Audit(): React.JSX.Element {
   const actor = searchParams.get('actor') ?? '';
   const action = searchParams.get('action') ?? '';
   const urlEntityId = searchParams.get('entityId') ?? '';
+  const listSearch = useUrlSearch();
   const range = useUrlDateRange();
   const [entityId, setEntityId] = useState(urlEntityId);
   const urlSort = useListSort(AUDIT_SORT_KEYS);
@@ -113,10 +117,21 @@ export function Audit(): React.JSX.Element {
     if (actor !== '') p.set('actor', actor);
     if (action !== '') p.set('action', action);
     if (urlEntityId !== '') p.set('entityId', urlEntityId);
+    if (listSearch.value !== '') p.set('search', listSearch.value);
     for (const [key, value] of Object.entries(range.apiParams)) p.set(key, value);
     for (const [key, value] of Object.entries(listSort.params)) p.set(key, value);
     return p.toString();
-  }, [page, limit, entityType, actor, action, urlEntityId, range.apiParams, listSort.params]);
+  }, [
+    page,
+    limit,
+    entityType,
+    actor,
+    action,
+    urlEntityId,
+    listSearch.value,
+    range.apiParams,
+    listSort.params,
+  ]);
 
   const { data, isLoading, error, refetch } = useQuery<AuditPage>({
     queryKey: ['audit-global', queryString],
@@ -227,7 +242,7 @@ export function Audit(): React.JSX.Element {
     setSearchParams(
       () => {
         const next = new URLSearchParams(window.location.search);
-        for (const key of ['entityType', 'actor', 'action', 'entityId', 'from', 'to']) {
+        for (const key of ['entityType', 'actor', 'action', 'entityId', 'search', 'from', 'to']) {
           next.delete(key);
         }
         return next;
@@ -251,6 +266,19 @@ export function Audit(): React.JSX.Element {
       <Card>
         <CardContent className="p-4">
           <ListFilterBar
+            search={
+              <SearchInput
+                value={listSearch.value}
+                onDebouncedChange={(value) => {
+                  listSearch.set(value);
+                  setPage(1);
+                }}
+                resultCount={total}
+                placeholder={t('audit.searchPlaceholder')}
+                className="w-full"
+              />
+            }
+            searchLabel={t('audit.search')}
             filters={filters}
             activeCount={activeFilterCount}
             onClearAll={clearAllFilters}
@@ -328,7 +356,7 @@ export function Audit(): React.JSX.Element {
                       </TableCell>
                       <TableCell className="text-sm">{actorDisplay(t, row)}</TableCell>
                       <TableCell className="text-xs text-muted-foreground">
-                        {row.notes ?? '--'}
+                        {row.notes != null ? auditNote(t, row.notes) : '--'}
                       </TableCell>
                     </TableRow>
                   ))}

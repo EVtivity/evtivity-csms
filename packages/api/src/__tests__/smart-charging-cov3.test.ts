@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Smart charging template routes: filter options, list counts, create, update,
@@ -189,22 +189,34 @@ describe('smart charging routes', () => {
 
   describe('GET /smart-charging/filter-options', () => {
     it('returns sites, vendors and models for an all-site user', async () => {
-      queue([{ id: 'sit_1', name: 'A' }], [{ id: 'ven_1', name: 'V' }], [{ model: 'M1' }]);
+      // The free profile ID is read first: its await runs before Promise.all's.
+      queue(
+        [{ profileId: 100 }],
+        [{ id: 'sit_1', name: 'A' }],
+        [{ id: 'ven_1', name: 'V' }],
+        [{ model: 'M1' }],
+      );
       const res = await send('GET', '/v1/smart-charging/filter-options');
       expect(res.statusCode).toBe(200);
       expect(res.json()).toEqual({
         sites: [{ id: 'sit_1', name: 'A' }],
         vendors: [{ id: 'ven_1', name: 'V' }],
         models: ['M1'],
+        nextProfileId: 101,
       });
     });
 
     it('limits the site query for a restricted user', async () => {
       siteIds.value = ['sit_1'];
-      queue([{ id: 'sit_1', name: 'A' }], [], []);
+      queue([], [{ id: 'sit_1', name: 'A' }], [], []);
       const res = await send('GET', '/v1/smart-charging/filter-options');
       expect(res.statusCode).toBe(200);
-      expect(res.json()).toEqual({ sites: [{ id: 'sit_1', name: 'A' }], vendors: [], models: [] });
+      expect(res.json()).toEqual({
+        sites: [{ id: 'sit_1', name: 'A' }],
+        vendors: [],
+        models: [],
+        nextProfileId: 100,
+      });
       // The site query gets a where clause only for a restricted user.
       expect(callsOf('select', 'where').length).toBeGreaterThanOrEqual(1);
     });
@@ -342,6 +354,7 @@ describe('smart charging routes', () => {
       expect(res.json()).toEqual({
         error: 'profileId 7 is already used by another template',
         code: 'PROFILE_ID_IN_USE',
+        details: { profileId: 7 },
       });
     });
 

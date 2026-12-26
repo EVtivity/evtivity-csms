@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -24,9 +24,15 @@ vi.mock('@/lib/api', () => {
   };
 });
 
-vi.mock('@/lib/auth', () => ({
-  useAuth: (selector: (s: { driver: null }) => unknown) => selector({ driver: null }),
+const auth = vi.hoisted(() => ({
+  driver: null as null | { email: string; emailVerified: boolean },
+  refreshDriver: vi.fn(() => Promise.resolve()),
+  logout: vi.fn(() => Promise.resolve()),
 }));
+vi.mock('@/lib/auth', () => ({
+  useAuth: (selector: (s: typeof auth) => unknown) => selector(auth),
+}));
+vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: vi.fn() }) }));
 
 const { brandingSeen } = vi.hoisted(() => ({ brandingSeen: { count: 0 } }));
 vi.mock('@/components/AuthBranding', () => ({
@@ -38,12 +44,14 @@ vi.mock('@/components/AuthBranding', () => ({
   useAuthBranding: () => ({ companyName: null, companyLogo: null, branding: undefined }),
 }));
 
+// One stable `t`, as i18next gives.
+const translation = vi.hoisted(() => ({
+  t: (key: string) => (key.startsWith('errors.') ? `translated:${key}` : key),
+  i18n: { language: 'en', changeLanguage: () => undefined },
+}));
 vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: () => undefined },
-  useTranslation: () => ({
-    t: (key: string) => (key.startsWith('errors.') ? `translated:${key}` : key),
-    i18n: { language: 'en', changeLanguage: vi.fn() },
-  }),
+  useTranslation: () => translation,
 }));
 
 import { ApiError } from '@/lib/api';
@@ -60,9 +68,45 @@ function renderPage(path = '/verify-email?token=raw-token'): void {
 afterEach(() => {
   cleanup();
   postMock.mockReset();
+  auth.refreshDriver.mockClear();
 });
 
 describe('VerifyEmail', () => {
+  it('loads the driver again before it leaves, so a signed-in driver is not sent back here', async () => {
+    postMock.mockResolvedValue({ success: true });
+    renderPage();
+    expect(await screen.findByText('auth.verifyEmailSuccess')).toBeTruthy();
+    await vi.waitFor(() => {
+      expect(auth.refreshDriver).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('loads the driver again when the link was opened on another device', async () => {
+    postMock.mockRejectedValue(new ApiError(400, { code: 'ALREADY_VERIFIED' }));
+    renderPage('/verify-email');
+    fireEvent.click(await screen.findByRole('button', { name: 'auth.resendVerification' }));
+    await vi.waitFor(() => {
+      expect(auth.refreshDriver).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('corrects a mistyped address and offers to sign out', async () => {
+    postMock.mockResolvedValue({ success: true });
+    renderPage('/verify-email');
+    fireEvent.click(await screen.findByRole('button', { name: 'auth.correctEmail' }));
+    fireEvent.change(screen.getByLabelText('auth.email'), { target: { value: 'walt@gmail.com' } });
+    fireEvent.change(screen.getByLabelText('auth.password'), { target: { value: 'secret' } });
+    fireEvent.click(screen.getByRole('button', { name: 'auth.sendLink' }));
+    await vi.waitFor(() => {
+      expect(postMock).toHaveBeenCalledWith('/v1/portal/auth/correct-email', {
+        email: 'walt@gmail.com',
+        password: 'secret',
+      });
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'profile.signOut' }));
+    expect(auth.logout).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps the verification link text for an invalid token', async () => {
     postMock.mockRejectedValue(new ApiError(400, { error: 'x', code: 'INVALID_TOKEN' }));
     renderPage();

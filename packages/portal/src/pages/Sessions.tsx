@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useQuery } from '@tanstack/react-query';
@@ -112,7 +112,9 @@ export function Sessions(): React.JSX.Element {
                   </p>
                 </div>
                 <div className="text-right space-y-1">
-                  <Badge variant={statusVariant(session.status)}>{session.status}</Badge>
+                  <Badge variant={statusVariant(session.status)}>
+                    {t(`sessionStatus.${session.status}`, { defaultValue: session.status })}
+                  </Badge>
                   <p className="text-sm font-medium">{formatEnergy(session.energyDeliveredWh)}</p>
                   <p className="text-xs text-muted-foreground">
                     {isUnchargedSession(session)

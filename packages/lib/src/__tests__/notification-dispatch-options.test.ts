@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
@@ -119,6 +119,35 @@ describe('dispatchDriverNotification options', () => {
       data: Record<string, unknown>;
     }>;
     expect(pushed[0]?.data).toEqual({ eventType: 'invoice.MemberInvoice', invoiceId: 'inv_1' });
+  });
+
+  it('never shows a whole token number, to a driver or an operator', async () => {
+    const variables = { idToken: '04A2B3C4D5E680' };
+    const sql = createSqlMock() as never;
+    await dispatchModule.dispatchDriverNotification(
+      sql,
+      'invoice.MemberInvoice',
+      'd',
+      variables,
+      [],
+    );
+    await dispatchModule.dispatchSystemNotification(
+      sql,
+      'session.EndNotConfirmed',
+      { email: 'operator@example.com', phone: '+4915112345679' },
+      variables,
+      [],
+    );
+    expect(mockSendMail).toHaveBeenCalledTimes(2);
+    // Without a template the body names every variable.
+    for (const [mail] of mockSendMail.mock.calls)
+      expect(JSON.stringify(mail)).toContain('••••E680');
+    const everything = JSON.stringify([
+      mockSendMail.mock.calls,
+      mockFetch.mock.calls,
+      calls.map((c) => c.values),
+    ]);
+    expect(everything).not.toContain('04A2B3C4D5E680');
   });
 
   it('sends the email without attachments and the SMS when no options are given', async () => {

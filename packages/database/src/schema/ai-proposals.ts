@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { sql } from 'drizzle-orm';
@@ -10,11 +10,11 @@ import {
   timestamp,
   index,
   integer,
-  jsonb,
   check,
   unique,
   uniqueIndex,
 } from 'drizzle-orm/pg-core';
+import { jsonb } from './jsonb.js';
 import { users } from './identity.js';
 import { sites, chargingStations } from './assets.js';
 import { chargingSessions } from './charging.js';

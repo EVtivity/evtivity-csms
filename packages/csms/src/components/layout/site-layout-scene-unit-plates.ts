@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The box number plates of the 3D site scene (site-layout-model-unit-plate.ts):
@@ -14,13 +14,16 @@ import {
   createUnitPlateKit,
   drawUnitNumber,
   unitNumberZ,
-} from './site-layout-model-unit-plate';
-import type { EvsePlateMount } from './site-layout-model-evse-plate';
+} from './regions/generic/site-layout-model-unit-plate';
+import type { EvsePlateMount } from './regions/generic/site-layout-model-evse-plate';
 import type { SceneSlice } from './site-layout-scene-context';
 import type { SceneStation } from './site-layout-scene-types';
 import { SIGN_FONT_FAMILY } from './site-layout-signs';
 
-type UnitPlatesCtx = SceneSlice<'M' | 'built' | 'modelKit' | 'modelOf' | 'track', 'addUnitPlate'>;
+type UnitPlatesCtx = SceneSlice<
+  'shared' | 'M' | 'built' | 'modelKit' | 'modelOf' | 'track',
+  'addUnitPlate'
+>;
 
 interface UnitPlateEntry {
   station: SceneStation;
@@ -91,22 +94,25 @@ export function installUnitPlates(scn: UnitPlatesCtx): void {
   let numbers: { built: unknown; byNumber: Map<number, THREE.Material | null> } | null = null;
   function numberMaterial(n: number): THREE.Material | null {
     if (numbers?.built !== scn.built) numbers = { built: scn.built, byNumber: new Map() };
-    const cached = numbers.byNumber.get(n);
+    const { byNumber } = numbers;
+    const cached = byNumber.get(n);
     if (cached !== undefined) return cached;
-    let material: THREE.Material | null = null;
-    const canvas = typeof document === 'undefined' ? null : document.createElement('canvas');
-    const ctx = canvas?.getContext('2d') ?? null;
-    // fail-open: without a 2D context the plate shows its plain face, no number
-    if (canvas != null && ctx != null) {
-      canvas.width = UNIT_NUMBER_CANVAS.width;
-      canvas.height = UNIT_NUMBER_CANVAS.height;
-      drawUnitNumber(ctx, n, SIGN_FONT_FAMILY);
-      const texture = scn.track(new THREE.CanvasTexture(canvas));
-      texture.colorSpace = THREE.SRGBColorSpace;
-      material = scn.track(new THREE.MeshBasicMaterial({ map: texture, toneMapped: false }));
-    }
-    numbers.byNumber.set(n, material);
-    return material;
+    return scn.shared(() => {
+      let material: THREE.Material | null = null;
+      const canvas = typeof document === 'undefined' ? null : document.createElement('canvas');
+      const ctx = canvas?.getContext('2d') ?? null;
+      // fail-open: without a 2D context the plate shows its plain face, no number
+      if (canvas != null && ctx != null) {
+        canvas.width = UNIT_NUMBER_CANVAS.width;
+        canvas.height = UNIT_NUMBER_CANVAS.height;
+        drawUnitNumber(ctx, n, SIGN_FONT_FAMILY);
+        const texture = scn.track(new THREE.CanvasTexture(canvas));
+        texture.colorSpace = THREE.SRGBColorSpace;
+        material = scn.track(new THREE.MeshBasicMaterial({ map: texture, toneMapped: false }));
+      }
+      byNumber.set(n, material);
+      return material;
+    });
   }
 
   /** The box number plate of `s` (`s.unitPlate`) at `mount` on `g`; none without a box number. */

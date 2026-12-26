@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState, useMemo } from 'react';
@@ -16,6 +16,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { ListFilterBar } from '@/components/FilterBar';
+import { formatNumberUpTo } from '@/lib/formatting';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 
 export interface MeterValueItem {
@@ -126,11 +127,16 @@ export function MeterValuesTable({
               {(meterData ?? []).map((mv) => (
                 <TableRow key={mv.id}>
                   <TableCell>{formatDateTime(mv.timestamp, timezone)}</TableCell>
-                  <TableCell>{mv.measurand ?? 'n/a'}</TableCell>
-                  <TableCell className="text-right">{mv.value}</TableCell>
-                  <TableCell>{mv.unit ?? 'n/a'}</TableCell>
-                  <TableCell>{mv.phase ?? 'n/a'}</TableCell>
-                  <TableCell>{mv.context ?? 'n/a'}</TableCell>
+                  <TableCell>{mv.measurand ?? '-'}</TableCell>
+                  <TableCell className="text-right">
+                    {/* Some stations send binary fractions (16536.899999999998). */}
+                    {Number.isFinite(Number(mv.value))
+                      ? formatNumberUpTo(Number(mv.value), 3)
+                      : mv.value}
+                  </TableCell>
+                  <TableCell>{mv.unit ?? '-'}</TableCell>
+                  <TableCell>{mv.phase ?? '-'}</TableCell>
+                  <TableCell>{mv.context ?? '-'}</TableCell>
                 </TableRow>
               ))}
             </TableBody>

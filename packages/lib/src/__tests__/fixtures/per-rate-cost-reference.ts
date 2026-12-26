@@ -1,7 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-// The split-session billing rule since audit N3 (owner decision 2026-10-04),
+// The split-session billing rule since audit N3,
 // written independently of the cost calculator: every segment's amounts are
 // those of the frozen legacy calculator, but tax is rounded once per tax rate
 // over the summed net amounts of the segments (and the reservation holding
@@ -9,7 +9,7 @@
 // Tax is computed with exact decimals (BigInt, exactTaxOnNet of the
 // independent pricing oracle), so a float rounding error in the calculator
 // (bug B12) fails the comparison. The grace is the session's first idle
-// minutes (owner decision 2026-10-09).
+// minutes.
 
 import { exactTaxOnNet } from '../../testing/pricing-oracle.js';
 import { legacySessionCostTotal } from './legacy-cost-reference.js';

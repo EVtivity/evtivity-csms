@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import {
@@ -10,7 +10,7 @@ import {
   writeReservationAudit,
 } from '@evtivity/database';
 import type { RawTimestamp } from '@evtivity/database';
-import { reservationHoldingMinutes } from '@evtivity/lib';
+import { notificationMoney, reservationHoldingMinutes } from '@evtivity/lib';
 import type { ReservationExpiryReason } from '@evtivity/lib/ai-insights';
 import type { PubSubClient, ServiceLogger } from '@evtivity/lib';
 import { chargeReservationFee } from '@evtivity/payments';
@@ -154,7 +154,7 @@ function expiryUpdate() {
 
 /**
  * The effects of an expiry, once per expired row: the `expired` audit row,
- * the driver notice, a CancelReservation for a cron expiry of an active hold
+ * the driver notice (with a fee due, `settleNoShowFee` sends it), a CancelReservation for a cron expiry of an active hold
  * (a station-reported expiry already freed the EVSE), the station-watch
  * alert, `reservation.changed` per site, then the no-show fee. Fail-open.
  */
@@ -179,17 +179,8 @@ async function afterExpiry(
       undefined,
       deps.logger,
     );
-    await notifyReservationDriver(
-      'reservation.Expired',
-      {
-        reservationDbId: row.id,
-        reservationOcppId: row.reservationOcppId,
-        stationOcppId: row.stationOcppId,
-        driverId: row.driverId,
-      },
-      {},
-      deps,
-    );
+    // With a fee due the notice waits for it and names it (settleNoShowFee).
+    if (row.noShowFeeState !== 'due') await notifyExpired(deps, row, null);
     // A scheduled hold never reached the station, so it has nothing to cancel.
     if (source === 'cron' && row.priorStatus === 'active') {
       await publishCancelReservation(
@@ -258,6 +249,8 @@ type FeeRow = {
   id: string;
   driver_id: string | null;
   station_id: string;
+  station_ocpp_id: string;
+  reservation_ocpp_id: number;
   site_id: string | null;
   starts_at: RawTimestamp;
   created_at: RawTimestamp;
@@ -272,11 +265,38 @@ type FeeRow = {
 /** A `due` fee still unsettled after this long is given up as failed. */
 export const NO_SHOW_FEE_SETTLE_MAX_HOURS = 24;
 
-async function setFeeState(id: string, state: 'none' | 'charged' | 'failed'): Promise<void> {
-  await client`
+async function setFeeState(id: string, state: 'none' | 'charged' | 'failed'): Promise<boolean> {
+  const won = await client`
     UPDATE reservations SET no_show_fee_state = ${state}, updated_at = now()
     WHERE id = ${id} AND no_show_fee_state = 'due'
+    RETURNING id
   `;
+  return won.length > 0;
+}
+
+/** Tells the driver that the reservation expired, with the fee when one was charged. */
+async function notifyExpired(
+  deps: ReservationExpiryDeps,
+  row: Pick<ExpiredReservation, 'id' | 'driverId' | 'reservationOcppId' | 'stationOcppId'>,
+  fee: { grossCents: number; currency: string } | null,
+): Promise<void> {
+  await notifyReservationDriver(
+    'reservation.Expired',
+    {
+      reservationDbId: row.id,
+      reservationOcppId: row.reservationOcppId,
+      stationOcppId: row.stationOcppId,
+      driverId: row.driverId,
+    },
+    fee != null
+      ? {
+          noShowFeeFormatted: notificationMoney(fee.grossCents, fee.currency),
+          noShowFeeCents: fee.grossCents,
+          currency: fee.currency,
+        }
+      : {},
+    deps,
+  );
 }
 
 /**
@@ -293,7 +313,8 @@ async function setFeeState(id: string, state: 'none' | 'charged' | 'failed'): Pr
 export async function settleNoShowFee(deps: ReservationExpiryDeps, id: string): Promise<void> {
   try {
     const [row] = await client<FeeRow[]>`
-      SELECT r.id, r.driver_id, r.station_id, cs.site_id, r.starts_at, r.created_at,
+      SELECT r.id, r.driver_id, r.station_id, cs.station_id AS station_ocpp_id,
+             r.reservation_id AS reservation_ocpp_id, cs.site_id, r.starts_at, r.created_at,
              r.expires_at, r.updated_at, r.fee_tax_basis, r.fee_tax_rate, r.fee_per_minute,
              r.fee_cancellation_cents
       FROM reservations r
@@ -301,8 +322,25 @@ export async function settleNoShowFee(deps: ReservationExpiryDeps, id: string): 
       WHERE r.id = ${id} AND r.no_show_fee_state = 'due'
     `;
     if (row == null) return;
+    // Whoever settles the fee sends the notice, once, with the amount when it was charged.
+    const settle = async (
+      state: 'none' | 'charged' | 'failed',
+      fee: { grossCents: number; currency: string } | null = null,
+    ): Promise<void> => {
+      if (!(await setFeeState(id, state))) return;
+      await notifyExpired(
+        deps,
+        {
+          id,
+          driverId: row.driver_id,
+          reservationOcppId: row.reservation_ocpp_id,
+          stationOcppId: row.station_ocpp_id,
+        },
+        fee,
+      );
+    };
     if (row.driver_id == null) {
-      await setFeeState(id, 'none');
+      await settle('none');
       return;
     }
     const terms = await resolveReservationFeeTerms({
@@ -320,7 +358,7 @@ export async function settleNoShowFee(deps: ReservationExpiryDeps, id: string): 
       expiresAt: toDate(row.expires_at as Date | string),
     });
     if (terms.feePerMinute == null || Number(terms.feePerMinute) <= 0 || minutes <= 0) {
-      await setFeeState(id, 'none');
+      await settle('none');
       return;
     }
     const result = await chargeReservationFee(
@@ -336,26 +374,41 @@ export async function settleNoShowFee(deps: ReservationExpiryDeps, id: string): 
       deps.payments,
     );
     if (result.status === 'charged') {
-      await setFeeState(id, 'charged');
+      await settle('charged', { grossCents: result.grossCents, currency: result.currency });
       deps.logger.info(
         { reservationId: id, grossCents: result.grossCents, minutes },
         'Charged no-show reservation fee',
       );
     } else if (result.status === 'failed') {
-      await setFeeState(id, 'failed');
+      await settle('failed');
       deps.logger.warn(
         { reservationId: id, paymentRecordId: result.paymentRecordId },
         `No-show reservation fee declined: ${result.reason}`,
       );
+    } else if (result.status === 'unconfirmed') {
+      // The fee stays due; the settlement job asks again and the next run reads its record.
+      deps.logger.warn(
+        { reservationId: id, paymentRecordId: result.paymentRecordId },
+        `No-show reservation fee not confirmed yet: ${result.reason}`,
+      );
     } else if (result.status === 'skipped') {
-      await setFeeState(id, result.reason === 'no_amount' ? 'none' : 'failed');
+      await settle(result.reason === 'no_amount' ? 'none' : 'failed');
     } else {
-      const [record] = await client<Array<{ status: string }>>`
-        SELECT status FROM payment_records WHERE id = ${result.paymentRecordId}
+      const [record] = await client<
+        Array<{ status: string; captured_amount_cents: number | null; currency: string }>
+      >`
+        SELECT status, captured_amount_cents, upper(currency) AS currency
+        FROM payment_records WHERE id = ${result.paymentRecordId}
       `;
       const status = record?.status;
-      if (status === 'failed' || status === 'cancelled') await setFeeState(id, 'failed');
-      else if (status != null && status !== 'pending') await setFeeState(id, 'charged');
+      if (status === 'failed' || status === 'cancelled') {
+        await settle('failed');
+      } else if (record != null && status !== 'pending') {
+        await settle('charged', {
+          grossCents: record.captured_amount_cents ?? 0,
+          currency: record.currency,
+        });
+      }
     }
   } catch (err) {
     deps.logger.warn({ err, reservationId: id }, 'No-show fee settle failed; retried next run');
@@ -371,13 +424,38 @@ export async function settleDueNoShowFees(
   deps: ReservationExpiryDeps,
   limit = 100,
 ): Promise<number> {
-  const stale = await client<Array<{ id: string }>>`
-    UPDATE reservations SET no_show_fee_state = 'failed', updated_at = now()
-    WHERE no_show_fee_state = 'due'
-      AND updated_at < now() - make_interval(hours => ${NO_SHOW_FEE_SETTLE_MAX_HOURS})
-    RETURNING id
+  const stale = await client<
+    Array<{
+      id: string;
+      driver_id: string | null;
+      reservation_ocpp_id: number;
+      station_ocpp_id: string;
+    }>
+  >`
+    UPDATE reservations r SET no_show_fee_state = 'failed', updated_at = now()
+    FROM charging_stations cs
+    WHERE cs.id = r.station_id
+      AND r.no_show_fee_state = 'due'
+      AND r.updated_at < now() - make_interval(hours => ${NO_SHOW_FEE_SETTLE_MAX_HOURS})
+      -- A charge that was asked decides the fee, however long its answer takes:
+      -- settleNoShowFee below reads it from the payment record.
+      AND NOT EXISTS (
+        SELECT 1 FROM payment_records pr
+        WHERE pr.reservation_id = r.id AND pr.charge_type = 'reservation_no_show')
+    RETURNING r.id, r.driver_id, r.reservation_id AS reservation_ocpp_id,
+              cs.station_id AS station_ocpp_id
   `;
   for (const row of stale) {
+    await notifyExpired(
+      deps,
+      {
+        id: row.id,
+        driverId: row.driver_id,
+        reservationOcppId: row.reservation_ocpp_id,
+        stationOcppId: row.station_ocpp_id,
+      },
+      null,
+    );
     deps.logger.warn(
       { reservationId: row.id },
       'No-show fee unsettled for 24 hours; marked failed, check its payment record',
@@ -427,12 +505,12 @@ export async function cancelHoldsForStationOutage(
   const rows =
     input.evseUuid != null
       ? await client<Array<HoldRow>>`
-          SELECT id, reservation_id, driver_id, starts_at, created_at FROM reservations
+          SELECT id, reservation_id, driver_id FROM reservations
           WHERE station_id = ${input.stationUuid} AND status = 'active'
             AND evse_id = ${input.evseUuid}
         `
       : await client<Array<HoldRow>>`
-          SELECT id, reservation_id, driver_id, starts_at, created_at FROM reservations
+          SELECT id, reservation_id, driver_id FROM reservations
           WHERE station_id = ${input.stationUuid} AND status = 'active'
         `;
   let cancelled = 0;
@@ -442,8 +520,6 @@ export async function cancelHoldsForStationOutage(
         reservationDbId: row.id,
         siteId: input.siteId,
         driverId: row.driver_id,
-        startsAt: toDateOrNull(row.starts_at) ?? toDate(row.created_at as Date | string),
-        createdAt: toDate(row.created_at as Date | string),
         actor: 'system',
         reason: 'station_unavailable_during_hold',
         auditAction: 'station_faulted',
@@ -488,6 +564,4 @@ type HoldRow = {
   id: string;
   reservation_id: number;
   driver_id: string | null;
-  starts_at: RawTimestamp;
-  created_at: RawTimestamp;
 };

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { PaymentProviderNotConfiguredError } from './errors.js';
@@ -43,6 +43,14 @@ const UNBUILT_CAPABILITIES: Record<string, ProviderCapabilities> = {
   [STRIPE_PROVIDER_ID]: STRIPE_CAPABILITIES,
   [ADYEN_PROVIDER_ID]: adyenCapabilities(false),
 };
+
+/**
+ * Whether the CSMS can ask the provider what became of a payment. When it cannot, a request
+ * past its key ends only with a late webhook or an operator (`settleStoppedCall`).
+ */
+export function canBeLookedUp(providerId: string | null): boolean {
+  return UNBUILT_CAPABILITIES[providerId ?? '']?.stateLookup === true;
+}
 
 /** A provider of a plugin that cannot be built: nothing is assumed. */
 const NO_CAPABILITIES: ProviderCatalogCapabilities = {

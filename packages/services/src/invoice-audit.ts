@@ -1,7 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { and, eq } from 'drizzle-orm';
+import { and, desc, eq } from 'drizzle-orm';
 import { db, invoiceAuditLog, writeAudit } from '@evtivity/database';
 import type { WriteAuditArgs } from '@evtivity/database';
 import type { NotificationDelivery } from '@evtivity/lib';
@@ -44,6 +44,19 @@ export async function wasInvoiceSent(
     log?.warn({ err, invoiceId }, 'Invoice send history read failed; recorded as a first send');
     return false;
   }
+}
+
+/** When a provider last accepted an email of the invoice, or null (never, or not known). */
+export async function invoiceLastSentAt(invoiceId: string): Promise<Date | null> {
+  const [row] = await db
+    .select({ createdAt: invoiceAuditLog.createdAt })
+    .from(invoiceAuditLog)
+    .where(
+      and(eq(invoiceAuditLog.invoiceId, invoiceId), eq(invoiceAuditLog.action, 'invoice_sent')),
+    )
+    .orderBy(desc(invoiceAuditLog.createdAt))
+    .limit(1);
+  return row?.createdAt ?? null;
 }
 
 export interface InvoiceSentAudit {

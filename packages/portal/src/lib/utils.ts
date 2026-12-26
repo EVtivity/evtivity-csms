@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { type ClassValue, clsx } from 'clsx';
@@ -56,7 +56,7 @@ export function formatConnectorCurrentAmps(value: number): string {
 }
 
 export function formatCents(cents: number | null | undefined, currency: string): string {
-  if (cents == null) return 'n/a';
+  if (cents == null) return '-';
   return formatCurrencyAmount(cents, currency, uiLocale());
 }
 
@@ -79,7 +79,7 @@ export function formatTaxPercent(taxRate: number): string {
 }
 
 export function formatEnergy(wh: string | number | null | undefined): string {
-  if (wh == null) return 'n/a';
+  if (wh == null) return '-';
   const value = typeof wh === 'string' ? parseFloat(wh) : wh;
   return `${formatNumber(value / 1000, 2)} kWh`;
 }
@@ -89,7 +89,7 @@ export function formatEnergy(wh: string | number | null | undefined): string {
  * (en) or "05.03.2026, 09:04" (de). Without a time zone the browser's is used.
  */
 export function formatDate(date: string | Date | null | undefined, timezone?: string): string {
-  if (date == null) return 'n/a';
+  if (date == null) return '-';
   return formatDateTime(
     date,
     timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -103,13 +103,24 @@ export function formatDate(date: string | Date | null | undefined, timezone?: st
  * date ("2026-03-05", an invoice period) is shown as written, whatever the time zone.
  */
 export function formatDay(date: string | Date | null | undefined, timezone?: string): string {
-  if (date == null) return 'n/a';
+  if (date == null) return '-';
   const calendarDate = typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date);
   return formatCalendarDate(
     date,
     calendarDate ? 'UTC' : (timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone),
     undefined,
     uiLocale(),
+  );
+}
+
+/** A day of every year ("11-15", a season's start) in the UI language: "Nov 15", "15. Nov.". */
+export function formatMonthDay(monthDay: string): string {
+  const [month, day] = monthDay.split('-').map(Number);
+  if (month == null || day == null || !(month >= 1) || !(day >= 1)) return monthDay;
+  return (
+    new Intl.DateTimeFormat(uiLocale(), { month: 'short', day: 'numeric', timeZone: 'UTC' })
+      // A leap year, so February 29 exists.
+      .format(new Date(Date.UTC(2024, month - 1, day)))
   );
 }
 
@@ -127,9 +138,9 @@ export function formatDuration(
   startedAt: string | Date | null | undefined,
   endedAt: string | Date | null | undefined,
 ): string {
-  if (startedAt == null || endedAt == null) return 'n/a';
+  if (startedAt == null || endedAt == null) return '-';
   const ms = new Date(endedAt).getTime() - new Date(startedAt).getTime();
-  if (ms < 0) return 'n/a';
+  if (ms < 0) return '-';
   const totalMinutes = Math.round(ms / 60000);
   const hours = Math.floor(totalMinutes / 60);
   const minutes = totalMinutes % 60;
@@ -137,20 +148,32 @@ export function formatDuration(
   return `${String(minutes)}m`;
 }
 
+export const KM_PER_MILE = 1.60934;
+
 export function formatDistance(
   energyWh: string | number | null | undefined,
   efficiencyMiPerKwh: number,
   unit: 'miles' | 'km' = 'miles',
 ): string {
-  if (energyWh == null) return 'n/a';
+  if (energyWh == null) return '-';
   const wh = typeof energyWh === 'string' ? parseFloat(energyWh) : energyWh;
-  if (isNaN(wh)) return 'n/a';
+  if (isNaN(wh)) return '-';
   const miles = (wh / 1000) * efficiencyMiPerKwh;
-  if (unit === 'km') {
-    const km = miles * 1.60934;
-    return `${formatNumber(km, 0)} km`;
-  }
-  return `${formatNumber(miles, 0)} Miles`;
+  // The unit in the UI language: "12 miles", "12 Meilen", "12 km".
+  return new Intl.NumberFormat(resolveLocale(uiLocale()), {
+    style: 'unit',
+    unit: unit === 'km' ? 'kilometer' : 'mile',
+    unitDisplay: unit === 'km' ? 'short' : 'long',
+    maximumFractionDigits: 0,
+  }).format(unit === 'km' ? miles * KM_PER_MILE : miles);
+}
+
+/**
+ * The number of a distance to a station in the driver's unit, with up to one decimal. The
+ * caller adds the translated unit.
+ */
+export function formatStationDistance(km: number, unit: 'miles' | 'km'): string {
+  return formatNumberUpTo(unit === 'km' ? km : km / KM_PER_MILE, 1);
 }
 
 export function formatMonthYear(date: Date): string {

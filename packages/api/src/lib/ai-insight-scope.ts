@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { notInArray } from 'drizzle-orm';
@@ -13,7 +13,7 @@ import { siteInScope } from './site-scope.js';
  * neighbors route, so a row one of them hides is hidden by all of them.
  * An insight is visible when it is in the caller's sites (unsited ones for
  * all-site users only) and, for a reservation insight, while the reservation
- * feature is on (owner rule v0.1.45; the row stays stored and shows again
+ * feature is on (the row stays stored and shows again
  * once it is on).
  */
 export async function insightRowVisible(

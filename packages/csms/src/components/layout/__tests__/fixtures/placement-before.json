@@ -1,0 +1,1377 @@
+{
+  "harbor-point": {
+    "accessible": {
+      "vehicle": {
+        "minX": 23.400000000000002,
+        "maxX": 27.080000000000002,
+        "minZ": 28,
+        "maxZ": 33.5
+      },
+      "aisle": {
+        "minX": 27.080000000000002,
+        "maxX": 28.6,
+        "minZ": 28,
+        "maxZ": 33.5
+      },
+      "area": {
+        "minX": 23.400000000000002,
+        "maxX": 28.6,
+        "minZ": 28,
+        "maxZ": 33.5
+      }
+    },
+    "stations": [
+      {
+        "id": "sta_demolayout01",
+        "bay": {
+          "col": 0,
+          "row": 0
+        },
+        "stalls": [
+          {
+            "x": -1.3,
+            "width": 2.6
+          },
+          {
+            "x": 1.3000000000000003,
+            "width": 2.6
+          }
+        ],
+        "shiftX": 1.3
+      },
+      {
+        "id": "sta_demolayout02",
+        "bay": {
+          "col": 2,
+          "row": 0
+        },
+        "stalls": [
+          {
+            "x": -1.3000000000000007,
+            "width": 2.6
+          },
+          {
+            "x": 1.299999999999999,
+            "width": 2.6
+          }
+        ],
+        "shiftX": 1.3000000000000007
+      },
+      {
+        "id": "sta_demolayout03",
+        "bay": {
+          "col": 4,
+          "row": 0
+        },
+        "stalls": [
+          {
+            "x": -1.299999999999999,
+            "width": 2.6
+          },
+          {
+            "x": 1.3000000000000007,
+            "width": 2.6
+          }
+        ],
+        "shiftX": 1.299999999999999
+      },
+      {
+        "id": "sta_demolayout04",
+        "bay": {
+          "col": 6,
+          "row": 0
+        },
+        "stalls": [
+          {
+            "x": -1.2999999999999972,
+            "width": 2.6
+          },
+          {
+            "x": 1.3000000000000007,
+            "width": 2.6
+          }
+        ],
+        "shiftX": 1.2999999999999972
+      },
+      {
+        "id": "sta_demolayout05",
+        "bay": {
+          "col": 8,
+          "row": 0
+        },
+        "stalls": [
+          {
+            "x": -1.3000000000000007,
+            "width": 2.6
+          },
+          {
+            "x": 1.2999999999999972,
+            "width": 2.6
+          }
+        ],
+        "shiftX": 1.3000000000000007
+      },
+      {
+        "id": "sta_demolayout06",
+        "bay": {
+          "col": 10,
+          "row": 0
+        },
+        "stalls": [
+          {
+            "x": -1.3000000000000007,
+            "width": 2.6
+          },
+          {
+            "x": 1.3000000000000007,
+            "width": 2.6
+          }
+        ],
+        "shiftX": 1.3000000000000007
+      },
+      {
+        "id": "sta_demolayout13",
+        "bay": {
+          "col": 2,
+          "row": 2
+        },
+        "stalls": [
+          {
+            "x": -1.299999999999999,
+            "width": 2.6
+          },
+          {
+            "x": 1.3000000000000007,
+            "width": 2.6
+          }
+        ],
+        "shiftX": 1.3000000000000007
+      },
+      {
+        "id": "sta_demolayout14",
+        "bay": {
+          "col": 4,
+          "row": 2
+        },
+        "stalls": [
+          {
+            "x": -1.3000000000000007,
+            "width": 2.6
+          },
+          {
+            "x": 1.299999999999999,
+            "width": 2.6
+          }
+        ],
+        "shiftX": 1.299999999999999
+      },
+      {
+        "id": "sta_demolayout15",
+        "bay": {
+          "col": 6,
+          "row": 2
+        },
+        "stalls": [
+          {
+            "x": -1.3000000000000007,
+            "width": 2.6
+          },
+          {
+            "x": 1.2999999999999972,
+            "width": 2.6
+          }
+        ],
+        "shiftX": 1.2999999999999972
+      },
+      {
+        "id": "sta_demolayout16",
+        "bay": {
+          "col": 8,
+          "row": 2
+        },
+        "stalls": [
+          {
+            "x": -1.8399999999999999,
+            "width": 3.6799999999999997
+          },
+          {
+            "x": 1.3000000000000007,
+            "width": 2.6
+          }
+        ],
+        "shiftX": 1.3000000000000007
+      },
+      {
+        "id": "sta_demolayout21",
+        "bay": {
+          "col": 0,
+          "row": 2
+        },
+        "stalls": [
+          {
+            "x": -1.3000000000000003,
+            "width": 2.6
+          },
+          {
+            "x": 1.3,
+            "width": 2.6
+          }
+        ],
+        "shiftX": 1.3
+      }
+    ]
+  },
+  "lakeside-retail": {
+    "accessible": {
+      "vehicle": {
+        "minX": 26,
+        "maxX": 29.680000000000003,
+        "minZ": 0,
+        "maxZ": 5.5
+      },
+      "aisle": {
+        "minX": 29.680000000000003,
+        "maxX": 31.200000000000003,
+        "minZ": 0,
+        "maxZ": 5.5
+      },
+      "area": {
+        "minX": 26,
+        "maxX": 31.200000000000003,
+        "minZ": 0,
+        "maxZ": 5.5
+      }
+    },
+    "stations": [
+      {
+        "id": "sta_demolayout07",
+        "bay": {
+          "col": 0,
+          "row": 0
+        },
+        "stalls": [
+          {
+            "x": 0,
+            "width": 2.6
+          }
+        ],
+        "shiftX": 0
+      },
+      {
+        "id": "sta_demolayout08",
+        "bay": {
+          "col": 1,
+          "row": 0
+        },
+        "stalls": [
+          {
+            "x": 0,
+            "width": 2.6
+          }
+        ],
+        "shiftX": 0
+      },
+      {
+        "id": "sta_demolayout09",
+        "bay": {
+          "col": 2,
+          "row": 0
+        },
+        "stalls": [
+          {
+            "x": 0,
+            "width": 2.6
+          }
+        ],
+        "shiftX": 0
+      },
+      {
+        "id": "sta_demolayout10",
+        "bay": {
+          "col": 3,
+          "row": 0
+        },
+        "stalls": [
+          {
+            "x": 0,
+            "width": 2.6
+          }
+        ],
+        "shiftX": 0
+      },
+      {
+        "id": "sta_demolayout11",
+        "bay": {
+          "col": 4,
+          "row": 0
+        },
+        "stalls": [
+          {
+            "x": 0,
+            "width": 2.6
+          }
+        ],
+        "shiftX": 0
+      },
+      {
+        "id": "sta_demolayout12",
+        "bay": {
+          "col": 5,
+          "row": 0
+        },
+        "stalls": [
+          {
+            "x": 0,
+            "width": 2.6
+          }
+        ],
+        "shiftX": 0
+      },
+      {
+        "id": "sta_demolayout17",
+        "bay": {
+          "col": 6,
+          "row": 0
+        },
+        "stalls": [
+          {
+            "x": 0,
+            "width": 2.6
+          }
+        ],
+        "shiftX": 0
+      },
+      {
+        "id": "sta_demolayout18",
+        "bay": {
+          "col": 7,
+          "row": 0
+        },
+        "stalls": [
+          {
+            "x": 0,
+            "width": 2.6
+          }
+        ],
+        "shiftX": 0
+      },
+      {
+        "id": "sta_demolayout19",
+        "bay": {
+          "col": 8,
+          "row": 0
+        },
+        "stalls": [
+          {
+            "x": -1.3000000000000007,
+            "width": 2.6
+          },
+          {
+            "x": 1.2999999999999972,
+            "width": 2.6
+          }
+        ],
+        "shiftX": 1.3000000000000007
+      },
+      {
+        "id": "sta_demolayout20",
+        "bay": {
+          "col": 10,
+          "row": 0
+        },
+        "stalls": [
+          {
+            "x": 0.5400000000000027,
+            "width": 3.6800000000000033
+          }
+        ],
+        "shiftX": 0
+      }
+    ]
+  },
+  "maple-street": {
+    "accessible": null,
+    "stations": [
+      {
+        "id": "sta_demolayout26",
+        "bay": {
+          "col": 0,
+          "row": 0
+        }
+      },
+      {
+        "id": "sta_demolayout27",
+        "bay": {
+          "col": 1,
+          "row": 0
+        }
+      },
+      {
+        "id": "sta_demolayout28",
+        "bay": {
+          "col": 2,
+          "row": 0
+        }
+      },
+      {
+        "id": "sta_demolayout29",
+        "bay": {
+          "col": 3,
+          "row": 0
+        },
+        "stalls": [
+          {
+            "x": -3,
+            "width": 6
+          },
+          {
+            "x": 3,
+            "width": 6
+          }
+        ],
+        "shiftX": 5.4,
+        "curbPair": true
+      },
+      {
+        "id": "sta_demolayout30",
+        "bay": {
+          "col": 0,
+          "row": 1
+        }
+      },
+      {
+        "id": "sta_demolayout31",
+        "bay": {
+          "col": 1,
+          "row": 1
+        }
+      },
+      {
+        "id": "sta_demolayout32",
+        "bay": {
+          "col": 2,
+          "row": 1
+        }
+      },
+      {
+        "id": "sta_demolayout33",
+        "bay": {
+          "col": 3,
+          "row": 1
+        }
+      }
+    ]
+  },
+  "northgate-depot": {
+    "accessible": null,
+    "stations": [
+      {
+        "id": "sta_demolayout42",
+        "bay": {
+          "col": 0,
+          "row": 0
+        },
+        "free": {
+          "x": 2.15,
+          "z": 0.9,
+          "rotationDeg": 0,
+          "spotType": "bus_bay"
+        },
+        "spots": 1
+      },
+      {
+        "id": "sta_demolayout43",
+        "bay": {
+          "col": 1,
+          "row": 0
+        },
+        "free": {
+          "x": 6.45,
+          "z": 0.9,
+          "rotationDeg": 0,
+          "spotType": "bus_bay"
+        },
+        "spots": 1
+      },
+      {
+        "id": "sta_demolayout44",
+        "bay": {
+          "col": 2,
+          "row": 0
+        },
+        "free": {
+          "x": 10.75,
+          "z": 0.9,
+          "rotationDeg": 0,
+          "spotType": "bus_bay"
+        },
+        "spots": 1
+      },
+      {
+        "id": "sta_demolayout45",
+        "bay": {
+          "col": 3,
+          "row": 0
+        },
+        "free": {
+          "x": 15.05,
+          "z": 0.9,
+          "rotationDeg": 0,
+          "spotType": "bus_bay"
+        },
+        "spots": 1
+      },
+      {
+        "id": "sta_demolayout46",
+        "bay": {
+          "col": 4,
+          "row": 0
+        },
+        "free": {
+          "x": 21.5,
+          "z": 0.9,
+          "rotationDeg": 0,
+          "spotType": "bus_bay"
+        },
+        "spots": 2
+      },
+      {
+        "id": "sta_demolayout47",
+        "bay": {
+          "col": 0,
+          "row": 1
+        },
+        "free": {
+          "x": 61.5,
+          "z": 8,
+          "rotationDeg": 0,
+          "spotType": "truck_pull_through"
+        },
+        "spots": 1
+      },
+      {
+        "id": "sta_demolayout48",
+        "bay": {
+          "col": 1,
+          "row": 1
+        },
+        "free": {
+          "x": 61.5,
+          "z": 1,
+          "rotationDeg": 0,
+          "spotType": "truck_pull_through"
+        },
+        "spots": 1
+      },
+      {
+        "id": "sta_demolayout49",
+        "bay": {
+          "col": 2,
+          "row": 1
+        },
+        "free": {
+          "x": 61.5,
+          "z": -6,
+          "rotationDeg": 0,
+          "spotType": "truck_pull_through"
+        },
+        "spots": 1
+      }
+    ]
+  },
+  "parkhaus-lindenhof": {
+    "accessible": {
+      "vehicle": {
+        "minX": 39.75,
+        "maxX": 43.4,
+        "minZ": 0,
+        "maxZ": 5.2
+      },
+      "aisle": {
+        "minX": 43.4,
+        "maxX": 44.9,
+        "minZ": 0,
+        "maxZ": 5.2
+      },
+      "area": {
+        "minX": 39.75,
+        "maxX": 45.05,
+        "minZ": 0,
+        "maxZ": 5.2
+      }
+    },
+    "stations": [
+      {
+        "id": "sta_demounits001",
+        "bay": {
+          "col": 0,
+          "row": 0
+        },
+        "stalls": [
+          {
+            "x": -1.325,
+            "width": 2.65
+          },
+          {
+            "x": 1.3249999999999997,
+            "width": 2.65
+          }
+        ],
+        "shiftX": 1.325
+      },
+      {
+        "id": "sta_demounits001#u2",
+        "bay": {
+          "col": 2,
+          "row": 0
+        },
+        "stalls": [
+          {
+            "x": -1.3249999999999993,
+            "width": 2.65
+          },
+          {
+            "x": 1.325000000000001,
+            "width": 2.65
+          }
+        ],
+        "shiftX": 1.3249999999999993
+      },
+      {
+        "id": "sta_demounits001#u3",
+        "bay": {
+          "col": 4,
+          "row": 0
+        },
+        "stalls": [
+          {
+            "x": -1.325000000000001,
+            "width": 2.65
+          },
+          {
+            "x": 1.3249999999999993,
+            "width": 2.65
+          }
+        ],
+        "shiftX": 1.325000000000001
+      },
+      {
+        "id": "sta_demounits001#u4",
+        "bay": {
+          "col": 6,
+          "row": 0
+        },
+        "stalls": [
+          {
+            "x": -1.3250000000000028,
+            "width": 2.65
+          },
+          {
+            "x": 1.3249999999999993,
+            "width": 2.65
+          }
+        ],
+        "shiftX": 1.3250000000000028
+      },
+      {
+        "id": "sta_demounits001#u5",
+        "bay": {
+          "col": 8,
+          "row": 0
+        },
+        "stalls": [
+          {
+            "x": -1.3249999999999993,
+            "width": 2.65
+          },
+          {
+            "x": 1.3250000000000028,
+            "width": 2.65
+          }
+        ],
+        "shiftX": 1.3249999999999993
+      },
+      {
+        "id": "sta_demounits001#u6",
+        "bay": {
+          "col": 10,
+          "row": 0
+        },
+        "stalls": [
+          {
+            "x": -1.3249999999999993,
+            "width": 2.65
+          },
+          {
+            "x": 1.3249999999999993,
+            "width": 2.65
+          }
+        ],
+        "shiftX": 1.3249999999999993
+      },
+      {
+        "id": "sta_demounits001#u7",
+        "bay": {
+          "col": 12,
+          "row": 0
+        },
+        "stalls": [
+          {
+            "x": -1.3249999999999957,
+            "width": 2.65
+          },
+          {
+            "x": 1.3250000000000028,
+            "width": 2.65
+          }
+        ],
+        "shiftX": 1.3249999999999957
+      },
+      {
+        "id": "sta_demounits001#u8",
+        "bay": {
+          "col": 14,
+          "row": 0
+        },
+        "stalls": [
+          {
+            "x": -1.3250000000000028,
+            "width": 2.65
+          },
+          {
+            "x": 1.8250000000000028,
+            "width": 3.6499999999999986
+          }
+        ],
+        "shiftX": 1.3250000000000028
+      }
+    ]
+  },
+  "patroon-creek": {
+    "accessible": {
+      "vehicle": {
+        "minX": 4.12,
+        "maxX": 7.800000000000001,
+        "minZ": 20.700000000000003,
+        "maxZ": 26.200000000000003
+      },
+      "aisle": {
+        "minX": 2.6,
+        "maxX": 4.12,
+        "minZ": 20.700000000000003,
+        "maxZ": 26.200000000000003
+      },
+      "area": {
+        "minX": 2.6,
+        "maxX": 7.800000000000001,
+        "minZ": 20.700000000000003,
+        "maxZ": 26.200000000000003
+      }
+    },
+    "stations": [
+      {
+        "id": "sta_demolayout50",
+        "bay": {
+          "col": 0,
+          "row": 0
+        },
+        "stalls": [
+          {
+            "x": -1.3,
+            "width": 2.6
+          },
+          {
+            "x": 1.3000000000000003,
+            "width": 2.6
+          }
+        ],
+        "shiftX": 1.3
+      },
+      {
+        "id": "sta_demolayout51",
+        "bay": {
+          "col": 2,
+          "row": 0
+        },
+        "stalls": [
+          {
+            "x": -1.3000000000000007,
+            "width": 2.6
+          },
+          {
+            "x": 1.299999999999999,
+            "width": 2.6
+          }
+        ],
+        "shiftX": 1.3000000000000007
+      },
+      {
+        "id": "sta_demolayout52",
+        "bay": {
+          "col": 4,
+          "row": 0
+        },
+        "stalls": [
+          {
+            "x": -1.299999999999999,
+            "width": 2.6
+          },
+          {
+            "x": 1.3000000000000007,
+            "width": 2.6
+          }
+        ],
+        "shiftX": 1.299999999999999
+      },
+      {
+        "id": "sta_demolayout53",
+        "bay": {
+          "col": 6,
+          "row": 0
+        },
+        "stalls": [
+          {
+            "x": -1.2999999999999972,
+            "width": 2.6
+          },
+          {
+            "x": 1.3000000000000007,
+            "width": 2.6
+          }
+        ],
+        "shiftX": 1.2999999999999972
+      },
+      {
+        "id": "sta_demolayout54",
+        "bay": {
+          "col": 7,
+          "row": 3
+        },
+        "stalls": [
+          {
+            "x": -1.3000000000000007,
+            "width": 2.6
+          },
+          {
+            "x": 1.2999999999999972,
+            "width": 2.6
+          }
+        ],
+        "shiftX": -1.3000000000000007
+      },
+      {
+        "id": "sta_demolayout55",
+        "bay": {
+          "col": 5,
+          "row": 3
+        },
+        "stalls": [
+          {
+            "x": -1.3000000000000007,
+            "width": 2.6
+          },
+          {
+            "x": 1.299999999999999,
+            "width": 2.6
+          }
+        ],
+        "shiftX": -1.3000000000000007
+      },
+      {
+        "id": "sta_demolayout56",
+        "bay": {
+          "col": 3,
+          "row": 3
+        },
+        "stalls": [
+          {
+            "x": -1.299999999999999,
+            "width": 2.6
+          },
+          {
+            "x": 1.3000000000000007,
+            "width": 2.6
+          }
+        ],
+        "shiftX": -1.299999999999999
+      },
+      {
+        "id": "sta_demolayout57",
+        "bay": {
+          "col": 1,
+          "row": 3
+        },
+        "stalls": [
+          {
+            "x": -1.3000000000000003,
+            "width": 2.6
+          },
+          {
+            "x": 1.3,
+            "width": 2.6
+          }
+        ],
+        "shiftX": -1.3000000000000003
+      },
+      {
+        "id": "sta_demolayout58",
+        "bay": {
+          "col": 7,
+          "row": 2
+        },
+        "stalls": [
+          {
+            "x": -1.2999999999999972,
+            "width": 2.6
+          },
+          {
+            "x": 1.3000000000000007,
+            "width": 2.6
+          }
+        ],
+        "shiftX": -1.3000000000000007
+      },
+      {
+        "id": "sta_demolayout59",
+        "bay": {
+          "col": 5,
+          "row": 2
+        },
+        "stalls": [
+          {
+            "x": -1.299999999999999,
+            "width": 2.6
+          },
+          {
+            "x": 1.3000000000000007,
+            "width": 2.6
+          }
+        ],
+        "shiftX": -1.3000000000000007
+      },
+      {
+        "id": "sta_demolayout60",
+        "bay": {
+          "col": 7,
+          "row": 1
+        },
+        "stalls": [
+          {
+            "x": -1.3000000000000007,
+            "width": 2.6
+          },
+          {
+            "x": 1.2999999999999972,
+            "width": 2.6
+          }
+        ],
+        "shiftX": -1.3000000000000007
+      },
+      {
+        "id": "sta_demolayout61",
+        "bay": {
+          "col": 3,
+          "row": 2
+        },
+        "stalls": [
+          {
+            "x": -1.8399999999999999,
+            "width": 3.6800000000000006
+          },
+          {
+            "x": 1.299999999999999,
+            "width": 2.6
+          }
+        ],
+        "shiftX": -1.299999999999999
+      }
+    ]
+  },
+  "riverside-medical": {
+    "accessible": {
+      "vehicle": {
+        "minX": 7.800000000000001,
+        "maxX": 11.48,
+        "minZ": 0,
+        "maxZ": 5.5
+      },
+      "aisle": {
+        "minX": 11.48,
+        "maxX": 13,
+        "minZ": 0,
+        "maxZ": 5.5
+      },
+      "area": {
+        "minX": 7.800000000000001,
+        "maxX": 13,
+        "minZ": 0,
+        "maxZ": 5.5
+      }
+    },
+    "stations": [
+      {
+        "id": "sta_demolayout22",
+        "bay": {
+          "col": 0,
+          "row": 0
+        },
+        "stalls": [
+          {
+            "x": 0,
+            "width": 2.6
+          }
+        ],
+        "shiftX": 0
+      },
+      {
+        "id": "sta_demolayout23",
+        "bay": {
+          "col": 1,
+          "row": 0
+        },
+        "stalls": [
+          {
+            "x": 0,
+            "width": 2.6
+          }
+        ],
+        "shiftX": 0
+      },
+      {
+        "id": "sta_demolayout24",
+        "bay": {
+          "col": 2,
+          "row": 0
+        },
+        "stalls": [
+          {
+            "x": 0,
+            "width": 2.6
+          }
+        ],
+        "shiftX": 0
+      },
+      {
+        "id": "sta_demolayout25",
+        "bay": {
+          "col": 3,
+          "row": 0
+        },
+        "stalls": [
+          {
+            "x": 0.5400000000000009,
+            "width": 3.6799999999999997
+          }
+        ],
+        "shiftX": 0
+      }
+    ]
+  },
+  "tiefgarage-schlossberg": {
+    "accessible": {
+      "vehicle": {
+        "minX": 39.75,
+        "maxX": 43.4,
+        "minZ": 0,
+        "maxZ": 5.2
+      },
+      "aisle": {
+        "minX": 43.4,
+        "maxX": 44.9,
+        "minZ": 0,
+        "maxZ": 5.2
+      },
+      "area": {
+        "minX": 39.75,
+        "maxX": 45.05,
+        "minZ": 0,
+        "maxZ": 5.2
+      }
+    },
+    "stations": [
+      {
+        "id": "sta_demoem4sta01",
+        "bay": {
+          "col": 0,
+          "row": 0
+        },
+        "stalls": [
+          {
+            "x": -1.325,
+            "width": 2.65
+          },
+          {
+            "x": 1.3249999999999997,
+            "width": 2.65
+          }
+        ],
+        "shiftX": 1.325
+      },
+      {
+        "id": "sta_demoem4sta01#u2",
+        "bay": {
+          "col": 2,
+          "row": 0
+        },
+        "stalls": [
+          {
+            "x": -1.3249999999999993,
+            "width": 2.65
+          },
+          {
+            "x": 1.325000000000001,
+            "width": 2.65
+          }
+        ],
+        "shiftX": 1.3249999999999993
+      },
+      {
+        "id": "sta_demoem4sta01#u3",
+        "bay": {
+          "col": 4,
+          "row": 0
+        },
+        "stalls": [
+          {
+            "x": -1.325000000000001,
+            "width": 2.65
+          },
+          {
+            "x": 1.3249999999999993,
+            "width": 2.65
+          }
+        ],
+        "shiftX": 1.325000000000001
+      },
+      {
+        "id": "sta_demoem4sta01#u4",
+        "bay": {
+          "col": 6,
+          "row": 0
+        },
+        "stalls": [
+          {
+            "x": -1.3250000000000028,
+            "width": 2.65
+          },
+          {
+            "x": 1.3249999999999993,
+            "width": 2.65
+          }
+        ],
+        "shiftX": 1.3250000000000028
+      },
+      {
+        "id": "sta_demoem4sta01#u5",
+        "bay": {
+          "col": 8,
+          "row": 0
+        },
+        "stalls": [
+          {
+            "x": -1.3249999999999993,
+            "width": 2.65
+          },
+          {
+            "x": 1.3250000000000028,
+            "width": 2.65
+          }
+        ],
+        "shiftX": 1.3249999999999993
+      },
+      {
+        "id": "sta_demoem4sta01#u6",
+        "bay": {
+          "col": 10,
+          "row": 0
+        },
+        "stalls": [
+          {
+            "x": -1.3249999999999993,
+            "width": 2.65
+          },
+          {
+            "x": 1.3249999999999993,
+            "width": 2.65
+          }
+        ],
+        "shiftX": 1.3249999999999993
+      },
+      {
+        "id": "sta_demoem4sta01#u7",
+        "bay": {
+          "col": 12,
+          "row": 0
+        },
+        "stalls": [
+          {
+            "x": -1.3249999999999957,
+            "width": 2.65
+          },
+          {
+            "x": 1.3250000000000028,
+            "width": 2.65
+          }
+        ],
+        "shiftX": 1.3249999999999957
+      },
+      {
+        "id": "sta_demoem4sta01#u8",
+        "bay": {
+          "col": 14,
+          "row": 0
+        },
+        "stalls": [
+          {
+            "x": -1.3250000000000028,
+            "width": 2.65
+          },
+          {
+            "x": 1.8250000000000028,
+            "width": 3.6499999999999986
+          }
+        ],
+        "shiftX": 1.3250000000000028
+      }
+    ]
+  },
+  "willow-creek": {
+    "accessible": null,
+    "stations": [
+      {
+        "id": "sta_demolayout34",
+        "bay": {
+          "col": 0,
+          "row": 0
+        },
+        "free": {
+          "x": -21.5,
+          "z": -11,
+          "rotationDeg": 297
+        },
+        "spots": 2,
+        "stalls": [
+          {
+            "x": -1.3,
+            "width": 2.6
+          },
+          {
+            "x": 1.3,
+            "width": 2.6
+          }
+        ]
+      },
+      {
+        "id": "sta_demolayout35",
+        "bay": {
+          "col": 3,
+          "row": 0
+        },
+        "free": {
+          "x": -4,
+          "z": -24,
+          "rotationDeg": 0
+        },
+        "spots": 1
+      },
+      {
+        "id": "sta_demolayout36",
+        "bay": {
+          "col": 7,
+          "row": 0
+        },
+        "free": {
+          "x": 16,
+          "z": -19,
+          "rotationDeg": 40
+        },
+        "spots": 1
+      },
+      {
+        "id": "sta_demolayout37",
+        "bay": {
+          "col": 1,
+          "row": 0
+        },
+        "free": {
+          "x": -17.5,
+          "z": -17.5,
+          "rotationDeg": 315
+        },
+        "spots": 2,
+        "stalls": [
+          {
+            "x": -1.3,
+            "width": 2.6
+          },
+          {
+            "x": 1.3,
+            "width": 2.6
+          }
+        ]
+      },
+      {
+        "id": "sta_demolayout38",
+        "bay": {
+          "col": 4,
+          "row": 0
+        },
+        "free": {
+          "x": 1.5,
+          "z": -24,
+          "rotationDeg": 0
+        },
+        "spots": 1
+      },
+      {
+        "id": "sta_demolayout39",
+        "bay": {
+          "col": 5,
+          "row": 0
+        },
+        "free": {
+          "x": 4.5,
+          "z": -24,
+          "rotationDeg": 0
+        },
+        "spots": 1
+      },
+      {
+        "id": "sta_demolayout40",
+        "bay": {
+          "col": 6,
+          "row": 0
+        },
+        "free": {
+          "x": 7.5,
+          "z": -24,
+          "rotationDeg": 0
+        },
+        "spots": 1
+      },
+      {
+        "id": "sta_demolayout41",
+        "bay": {
+          "col": 2,
+          "row": 0
+        },
+        "free": {
+          "x": -11.5,
+          "z": -21,
+          "rotationDeg": 332
+        },
+        "spots": 2,
+        "stalls": [
+          {
+            "x": -1.3,
+            "width": 2.6
+          },
+          {
+            "x": 1.3,
+            "width": 2.6
+          }
+        ]
+      }
+    ]
+  }
+}

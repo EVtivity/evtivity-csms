@@ -1,6 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { standingPaymentSql } from '@evtivity/database';
 import { z } from 'zod';
 import { sql } from 'drizzle-orm';
 import type { SQL } from 'drizzle-orm';
@@ -90,7 +91,7 @@ export function sessionAccountBillingColumns() {
     billingInvoiceStatus: sql<
       string | null
     >`(SELECT i.status::text FROM invoices i WHERE i.id = ${chargingSessions.invoiceId})`,
-    billingHasPaymentRecord: sql<boolean>`EXISTS (SELECT 1 FROM payment_records pr WHERE pr.session_id = ${chargingSessions.id})`,
+    billingHasPaymentRecord: sql<boolean>`EXISTS (SELECT 1 FROM payment_records pr WHERE pr.session_id = ${chargingSessions.id} AND ${sql.raw(standingPaymentSql('pr'))})`,
     billingMemberBilled: chargingSessions.memberBilled,
     billingInvoiceId: chargingSessions.invoiceId,
     billingInvoiceNumber: sql<
@@ -108,7 +109,7 @@ export function billedToFleetSql(): SQL {
   return sql`(${chargingSessions.billingMode} = 'account'
     AND NOT ${chargingSessions.memberBilled}
     AND ${chargingSessions.billingFleetId} IS NOT NULL
-    AND NOT EXISTS (SELECT 1 FROM payment_records pr WHERE pr.session_id = ${chargingSessions.id}))`;
+    AND NOT EXISTS (SELECT 1 FROM payment_records pr WHERE pr.session_id = ${chargingSessions.id} AND ${sql.raw(standingPaymentSql('pr'))}))`;
 }
 
 export interface SessionAccountBillingRow {

@@ -76,6 +76,7 @@ jobs:
       - run: bash scripts/docker-build.test.sh
       - run: bash scripts/compose-ports.test.sh
       - run: bash scripts/compose-secrets.test.sh
+      - run: bash scripts/compose-secrets-env.test.sh
       # The image build context (.dockerignore) leaves local secrets out: a seed
       # config, an env file and a test certificate planted here never reach it.
       - name: Docker build context

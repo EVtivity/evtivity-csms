@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -84,11 +84,22 @@ describe('Integrations > OCPP Defaults: offline command expiry', () => {
     });
   });
 
+  it('saves only the settings the server reads', async () => {
+    setup('ocppDefaults', { 'ocpp.connectionTimeout': 120, 'ocpp.resetRetries': 3 });
+    fireEvent.change(ttlInput(), { target: { value: '72' } });
+    clickOcppDefaultsSave();
+    await waitFor(() => {
+      expect(apiMock.put.mock.calls.map(([url]) => url as string)).toEqual([
+        '/v1/settings/ocpp.offlineCommandTtlHours',
+      ]);
+    });
+  });
+
   it('refuses hours outside 1 to 8760 and sends nothing', async () => {
     setup('ocppDefaults', {});
     fireEvent.change(ttlInput(), { target: { value: '8761' } });
     clickOcppDefaultsSave();
-    expect(await screen.findByText('settings.ocppOfflineCommandTtlRange')).toBeTruthy();
+    expect(await screen.findByText('validation.wholeNumberRange')).toBeTruthy();
     expect(apiMock.put).not.toHaveBeenCalled();
   });
 

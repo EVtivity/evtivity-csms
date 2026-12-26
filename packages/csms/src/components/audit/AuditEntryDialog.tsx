@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useMemo, useState } from 'react';
@@ -16,6 +16,7 @@ import {
 import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
 import { IdText } from '@/components/ui/id-text';
 import { Badge } from '@/components/ui/badge';
+import { InfoNote } from '@/components/ui/info-note';
 import { Tooltip } from '@/components/ui/tooltip';
 import {
   Table,
@@ -28,11 +29,19 @@ import {
 import { CodeBlock } from '@/components/ai/CodeBlock';
 import { actorDisplay, AuditActorBadge, type AuditEntry } from '@/components/EntityHistoryTab';
 import { auditActionLabel, auditEntityLabel } from '@/lib/audit-labels';
+import { auditNote } from '@/lib/audit-notes';
 import { auditEntityRoute } from '@/lib/audit-entity-routes';
-import { auditFieldChanges, auditFieldLabel, isRedactedValue } from '@/lib/audit-diff';
+import {
+  auditFieldChanges,
+  auditFieldLabel,
+  isCentsField,
+  isRedactedValue,
+} from '@/lib/audit-diff';
 import { useHasPermission } from '@/lib/auth';
 import { useCanOpenPath } from '@/navigation/route-access';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
+import { formatCents } from '@/lib/formatting';
+import { useCompanyCurrency } from '@/hooks/use-company-currency';
 import { SectionHeading } from '@/components/ui/section-heading';
 
 interface AuditEntryDialogProps {
@@ -45,13 +54,35 @@ function formatTimestamp(iso: string, timezone: string): string {
   return Number.isNaN(d.getTime()) ? iso : formatDateTime(d, timezone);
 }
 
-function FieldValue({ value }: { value: unknown }): React.JSX.Element {
+/** A stored point in time, as JSON writes it (`2026-12-25T15:15:00.000Z`). */
+const STORED_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
+
+function FieldValue({
+  value,
+  moneyCurrency = null,
+  notRecorded = false,
+}: {
+  value: unknown;
+  /** The currency of an amount in cents; null for any other field. */
+  moneyCurrency?: string | null;
+  notRecorded?: boolean;
+}): React.JSX.Element {
   const { t } = useTranslation();
+  const timezone = useUserTimezone();
+  if (notRecorded) {
+    return <span className="italic text-muted-foreground">{t('audit.notRecorded')}</span>;
+  }
   if (value == null) return <span className="text-muted-foreground">--</span>;
   if (isRedactedValue(value)) {
     return <span className="italic text-muted-foreground">{t('audit.redacted')}</span>;
   }
-  if (typeof value === 'string') return <span className="wrap-anywhere">{value}</span>;
+  if (typeof value === 'number' && moneyCurrency != null) {
+    return <span>{formatCents(value, moneyCurrency)}</span>;
+  }
+  if (typeof value === 'string') {
+    const text = STORED_TIME.test(value) ? formatTimestamp(value, timezone) : value;
+    return <span className="wrap-anywhere">{text}</span>;
+  }
   if (typeof value === 'number' || typeof value === 'boolean') {
     return <span>{String(value)}</span>;
   }
@@ -89,15 +120,23 @@ function AuditEntryDialogBody({
   const canOpenPath = useCanOpenPath();
 
   const changes = useMemo(
-    () => auditFieldChanges(entry.before, entry.after),
+    // The request id only keeps a repeated request from running twice.
+    () => auditFieldChanges(entry.before, entry.after).filter((c) => c.key !== 'requestId'),
     [entry.before, entry.after],
   );
+  const { currency: companyCurrency } = useCompanyCurrency();
+  // The currency the entry recorded, else the company's.
+  const recorded = changes.find((c) => c.key === 'currency');
+  const entryCurrency = recorded?.after ?? recorded?.before ?? companyCurrency;
+  const currencyOf = (key: string): string | null =>
+    isCentsField(key) && typeof entryCurrency === 'string' ? entryCurrency : null;
   const hasBefore = entry.before != null;
   const hasAfter = entry.after != null;
   const changedCount = changes.filter((c) => c.changed).length;
   const visible =
     showUnchanged || !hasBefore || !hasAfter ? changes : changes.filter((c) => c.changed);
   const unchangedCount = changes.length - changedCount;
+  const partial = changes.some((c) => c.notRecorded === 'after');
   const deleted = entry.entityId == null;
   const entityId = entry.entityId ?? entry.entityIdSnapshot;
   const entityPath = route?.path(
@@ -157,7 +196,7 @@ function AuditEntryDialogBody({
             </DescriptionItem>
           )}
           {entry.notes != null && entry.notes !== '' && (
-            <DescriptionItem label={t('audit.notes')}>{entry.notes}</DescriptionItem>
+            <DescriptionItem label={t('audit.notes')}>{auditNote(t, entry.notes)}</DescriptionItem>
           )}
         </DescriptionList>
 
@@ -179,6 +218,7 @@ function AuditEntryDialogBody({
               ) : undefined
             }
           />
+          {partial && <InfoNote>{t('audit.partialEntry')}</InfoNote>}
           {visible.length === 0 ? (
             <p className="text-sm text-muted-foreground" data-testid="audit-no-changes">
               {t('audit.noChanges')}
@@ -204,12 +244,20 @@ function AuditEntryDialogBody({
                       </TableCell>
                       {hasBefore && (
                         <TableCell className="min-w-0 align-top text-sm whitespace-normal wrap-anywhere">
-                          <FieldValue value={change.before} />
+                          <FieldValue
+                            value={change.before}
+                            moneyCurrency={currencyOf(change.key)}
+                            notRecorded={change.notRecorded === 'before'}
+                          />
                         </TableCell>
                       )}
                       {hasAfter && (
                         <TableCell className="min-w-0 align-top text-sm whitespace-normal wrap-anywhere">
-                          <FieldValue value={change.after} />
+                          <FieldValue
+                            value={change.after}
+                            moneyCurrency={currencyOf(change.key)}
+                            notRecorded={change.notRecorded === 'after'}
+                          />
                         </TableCell>
                       )}
                     </TableRow>

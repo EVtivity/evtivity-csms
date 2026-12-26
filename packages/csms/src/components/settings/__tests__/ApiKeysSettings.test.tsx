@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -35,6 +35,7 @@ vi.mock('react-i18next', () => ({
 }));
 
 vi.mock('@/lib/auth', () => ({
+  useIsFleetUser: () => false,
   useAuth: (select: (s: { permissions: string[] }) => unknown) =>
     select({ permissions: ['stations:read', 'stations:write', 'settings.apiKeys:write'] }),
 }));
@@ -136,6 +137,21 @@ describe('ApiKeysSettings create form', () => {
     });
     expect(screen.getByText('validation.maxLength')).toBeTruthy();
     expect(postMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('ApiKeysSettings list and presets', () => {
+  it('presets 90 days for a new key and shows the rights of each key', async () => {
+    renderPage([
+      { ...NARROW_KEY, id: '1', permissions: null },
+      { ...NARROW_KEY, id: '2' },
+      { ...NARROW_KEY, id: '3', permissions: ['stations:write'] },
+    ]);
+    expect(await screen.findByText('settings.apiKeyAllRights')).toBeTruthy();
+    expect(screen.getByText('users.readOnlyRights')).toBeTruthy();
+    expect(screen.getByText('settings.apiKeyRightsCount')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /settings.createApiKey/ }));
+    expect(screen.getByDisplayValue('settings.apiKeyDays')).toBeTruthy();
   });
 });
 

@@ -1,12 +1,13 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import crypto from 'node:crypto';
 import type { FastifyBaseLogger, FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { eq, and, count, inArray, sql as dsql } from 'drizzle-orm';
+import { eq, and, count, getTableColumns, inArray, sql as dsql } from 'drizzle-orm';
 import type { AnyColumn, SQL } from 'drizzle-orm';
 import {
+  client,
   db,
   pkiCaCertificates,
   pkiCsrRequests,
@@ -22,12 +23,8 @@ import { zodSchema } from '../lib/zod-schema.js';
 import { ID_PARAMS } from '../lib/id-validation.js';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
 import { LC_CERTIFICATE_TYPE } from '@evtivity/lib/local-controller';
-import {
-  awaitPubSubReply,
-  PNC_COMMANDS_CHANNEL,
-  PNC_COMMAND_RESULTS_CHANNEL,
-  publishOcppCommand,
-} from '@evtivity/lib';
+import { awaitPubSubReply, PNC_COMMANDS_CHANNEL, PNC_COMMAND_RESULTS_CHANNEL } from '@evtivity/lib';
+import { csrSubject, sendSignedCertificate } from '@evtivity/ocpp';
 import type { PncCommand, PncCommandResult } from '@evtivity/lib';
 import { paginationQuery } from '../lib/pagination.js';
 import {
@@ -105,6 +102,8 @@ const csrItem = z
   .object({
     id: z.number().int().min(1).describe('CSR request ID'),
     stationId: z.string().nullable().describe('Charging station ID associated with this CSR'),
+    stationOcppId: z.string().nullable().describe('OCPP station ID of the station that asked'),
+    subject: z.string().nullable().describe('Subject the station asks the certificate for'),
     csr: z.string().max(20000).describe('PEM-encoded certificate signing request'),
     certificateType: z.enum(PKI_CERTIFICATE_TYPES).describe('Certificate type requested'),
     requestId: z.number().int().min(0).nullable().describe('OCPP request ID from the station'),
@@ -122,6 +121,16 @@ const csrItem = z
       .nullable()
       .describe('Reference ID from the PKI provider'),
     errorMessage: z.string().max(1000).nullable().describe('Error message if signing failed'),
+    stationStatus: z
+      .enum(['sent', 'installed', 'refused'])
+      .nullable()
+      .describe(
+        'What the station said to the signed certificate: sent (no answer yet), installed or refused; null while none was sent, and for requests signed before v0.1.57',
+      ),
+    stationStatusReason: z
+      .string()
+      .nullable()
+      .describe('The reason the station gave for refusing the certificate'),
     submittedAt: z
       .string()
       .nullable()
@@ -139,6 +148,7 @@ const stationCertItem = z
   .object({
     id: z.number().int().min(1).describe('Station certificate ID'),
     stationId: z.string().describe('Charging station ID'),
+    stationOcppId: z.string().nullable().describe('OCPP station ID of the station'),
     certificateType: z.enum(PKI_CERTIFICATE_TYPES).describe('Certificate type'),
     certificate: z.string().max(20000).describe('PEM-encoded certificate'),
     serialNumber: z.string().max(255).nullable().describe('Certificate serial number'),
@@ -162,6 +172,15 @@ const stationCertItem = z
       .nullable()
       .describe('Certificate source'),
     status: z.enum(['active', 'expired', 'revoked']).describe('Certificate status'),
+    confirmedAt: z
+      .string()
+      .nullable()
+      .describe(
+        'When the station accepted the certificate or signed in with it; null while it was only sent',
+      ),
+    refusedByStation: z
+      .boolean()
+      .describe('Revoked because the station refused it, not by a person'),
     createdAt: z.string().describe('Created timestamp (ISO 8601)'),
     updatedAt: z.string().describe('Updated timestamp (ISO 8601)'),
   })
@@ -272,6 +291,15 @@ function stationInSites(stationIdColumn: AnyColumn, siteIds: string[]): SQL {
   );
 }
 
+function sameCertificate(pem: string, certificate: crypto.X509Certificate): boolean {
+  try {
+    return new crypto.X509Certificate(pem).fingerprint256 === certificate.fingerprint256;
+  } catch {
+    // fail-open: a stored text that does not parse is no duplicate
+    return false;
+  }
+}
+
 /** A CSR the user may act on: it has a station and the station is in scope. */
 async function csrInScope(stationId: string | null, userId: string): Promise<boolean> {
   if ((await getUserSiteIds(userId)) == null) return true;
@@ -357,8 +385,12 @@ export function pncCertificateRoutes(app: FastifyInstance): void {
         body: zodSchema(uploadCaCertBody),
         response: {
           200: itemResponse(caCertItem),
-          400: errorWith('Invalid certificate', [ERROR_CODES.VALIDATION_ERROR]),
+          400: errorWith('Invalid certificate', [
+            ERROR_CODES.CERTIFICATE_EXPIRED,
+            ERROR_CODES.VALIDATION_ERROR,
+          ]),
           404: errorWith('CA certificate not found', [ERROR_CODES.CA_CERT_NOT_FOUND]),
+          409: errorWith('The certificate is stored already', [ERROR_CODES.CA_CERTIFICATE_EXISTS]),
         },
       },
     },
@@ -386,25 +418,57 @@ export function pncCertificateRoutes(app: FastifyInstance): void {
       const validFrom = new Date(parsed.validFrom);
       const validTo = new Date(parsed.validTo);
 
-      const [row] = await db
-        .insert(pkiCaCertificates)
-        .values({
-          certificateType: body.certificateType,
-          certificate: body.certificate,
-          source: body.source ?? 'manual_upload',
-          serialNumber: parsed.serialNumber,
-          issuer: parsed.issuer,
-          subject: parsed.subject,
-          validFrom: Number.isNaN(validFrom.getTime()) ? null : validFrom,
-          validTo: Number.isNaN(validTo.getTime()) ? null : validTo,
-          // OCSP-spec hashes (issuer Name DER hash, issuer SPKI hash) are
-          // not derivable from the X509Certificate API without ASN.1
-          // re-encoding, and they're not consulted by the OCSP flow on our
-          // side anyway — stations include their own hashes in the
-          // GetCertificateStatus OcspRequestData. Leave null rather than
-          // populate with a wrong-shape hash.
-        })
-        .returning();
+      if (validTo <= new Date()) {
+        await reply
+          .status(400)
+          .send({ error: 'The certificate is expired', code: 'CERTIFICATE_EXPIRED' });
+        return;
+      }
+
+      // The same certificate is stored once per type. The lock holds back a
+      // second upload of it until this one is stored.
+      const row = await db.transaction(async (tx) => {
+        await tx.execute(
+          dsql`SELECT pg_advisory_xact_lock(hashtext(${`ca-certificate-${parsed.fingerprint256}`}))`,
+        );
+        const stored = await tx
+          .select({ certificate: pkiCaCertificates.certificate })
+          .from(pkiCaCertificates)
+          .where(
+            and(
+              eq(pkiCaCertificates.certificateType, body.certificateType),
+              eq(pkiCaCertificates.serialNumber, parsed.serialNumber),
+            ),
+          );
+        if (stored.some((c) => sameCertificate(c.certificate, parsed))) return null;
+        const [inserted] = await tx
+          .insert(pkiCaCertificates)
+          .values({
+            certificateType: body.certificateType,
+            certificate: body.certificate,
+            source: body.source ?? 'manual_upload',
+            serialNumber: parsed.serialNumber,
+            issuer: parsed.issuer,
+            subject: parsed.subject,
+            validFrom: Number.isNaN(validFrom.getTime()) ? null : validFrom,
+            validTo: Number.isNaN(validTo.getTime()) ? null : validTo,
+            // OCSP-spec hashes (issuer Name DER hash, issuer SPKI hash) are
+            // not derivable from the X509Certificate API without ASN.1
+            // re-encoding, and they're not consulted by the OCSP flow on our
+            // side anyway — stations include their own hashes in the
+            // GetCertificateStatus OcspRequestData. Leave null rather than
+            // populate with a wrong-shape hash.
+          })
+          .returning();
+        return inserted;
+      });
+      if (row === null) {
+        await reply.status(409).send({
+          error: 'This CA certificate is stored already',
+          code: 'CA_CERTIFICATE_EXISTS',
+        });
+        return;
+      }
 
       if (row != null) {
         const actor = getAuditActor(request);
@@ -518,8 +582,12 @@ export function pncCertificateRoutes(app: FastifyInstance): void {
 
       const [rows, [countResult]] = await Promise.all([
         db
-          .select()
+          .select({
+            ...getTableColumns(pkiCsrRequests),
+            stationOcppId: chargingStations.stationId,
+          })
           .from(pkiCsrRequests)
+          .leftJoin(chargingStations, eq(chargingStations.id, pkiCsrRequests.stationId))
           .where(where)
           .orderBy(...csrRequestListSort.orderBy(query))
           .limit(query.limit)
@@ -527,9 +595,10 @@ export function pncCertificateRoutes(app: FastifyInstance): void {
         db.select({ count: count() }).from(pkiCsrRequests).where(where),
       ]);
 
-      return { data: rows, total: countResult?.count ?? 0 } satisfies PaginatedResponse<
-        (typeof rows)[number]
-      >;
+      return {
+        data: rows.map((row) => ({ ...row, subject: csrSubject(row.csr) })),
+        total: countResult?.count ?? 0,
+      } satisfies PaginatedResponse<(typeof rows)[number]>;
     },
   );
 
@@ -539,16 +608,23 @@ export function pncCertificateRoutes(app: FastifyInstance): void {
       onRequest: [authorize('certificates:write')],
       schema: {
         tags: ['PnC'],
-        summary: 'Sign a pending CSR request',
+        summary: 'Sign a CSR request',
         description:
-          'Marks the CSR signed with the operator-supplied PEM certificate and dispatches CertificateSigned to the station, with the requestId of its SignCertificate request. The station_certificates mirror gets the certificate when the station answers Accepted. Returns 404 if the CSR is not pending.',
+          'Sends the operator-supplied PEM certificate to the station (CertificateSigned with the requestId of its SignCertificate request). The certificate must carry the public key of the request and be valid now. It is stored before it is sent, so the station can sign in with it even when its answer is lost; the answer shows in stationStatus. A request already signed can be signed again until the station installed its certificate. Returns 404 for any other request.',
         operationId: 'signPncCsrRequest',
         security: [{ bearerAuth: [] }],
         params: zodSchema(idParams),
         body: zodSchema(signCsrBody),
         response: {
           200: successResponse,
-          400: errorWith('Invalid signed certificate', [ERROR_CODES.VALIDATION_ERROR]),
+          400: errorWith('Invalid signed certificate', [
+            ERROR_CODES.CERTIFICATE_EXPIRED,
+            ERROR_CODES.CERTIFICATE_NOT_YET_VALID,
+            ERROR_CODES.CERTIFICATE_CHAIN_ORDER,
+            ERROR_CODES.CERTIFICATE_NOT_FOR_REQUEST,
+            ERROR_CODES.VALIDATION_ERROR,
+          ]),
+          409: errorWith('The certificate was revoked', [ERROR_CODES.CERTIFICATE_REVOKED]),
           404: errorWith('Csr not found', [ERROR_CODES.CSR_NOT_FOUND]),
         },
       },
@@ -557,30 +633,13 @@ export function pncCertificateRoutes(app: FastifyInstance): void {
       const { id } = request.params as z.infer<typeof idParams>;
       const body = request.body as z.infer<typeof signCsrBody>;
 
-      // Validate the operator-supplied PEM before storing it or pushing it
-      // to the station. Without this guard a malformed paste lands in
-      // pki_csr_requests, status flips to 'signed', and we publish a
-      // CertificateSigned OCPP command with garbage that the station
-      // either silently rejects or treats as a fault.
-      try {
-        const firstPemBlock = body.signedCertificateChain.split('-----END CERTIFICATE-----')[0];
-        if (firstPemBlock == null || !firstPemBlock.includes('-----BEGIN CERTIFICATE-----')) {
-          throw new Error('No PEM certificate block found');
-        }
-        new crypto.X509Certificate(firstPemBlock + '-----END CERTIFICATE-----');
-      } catch (err) {
-        request.log.debug({ err }, 'Signed certificate chain did not parse, refusing it');
-        await reply.status(400).send({
-          error: 'signedCertificateChain is not a valid PEM-encoded certificate',
-          code: 'VALIDATION_ERROR',
-        });
-        return;
-      }
-
       const [csrRow] = await db
-        .select()
+        .select({
+          stationId: pkiCsrRequests.stationId,
+          certificateType: pkiCsrRequests.certificateType,
+        })
         .from(pkiCsrRequests)
-        .where(and(eq(pkiCsrRequests.id, id), eq(pkiCsrRequests.status, 'pending')));
+        .where(eq(pkiCsrRequests.id, id));
 
       const { userId } = request.user as JwtPayload;
       if (csrRow == null || !(await csrInScope(csrRow.stationId, userId))) {
@@ -597,42 +656,50 @@ export function pncCertificateRoutes(app: FastifyInstance): void {
         return;
       }
 
-      // Only the request that moves the CSR out of pending signs it: a second
-      // concurrent sign finds it signed and sends no second CertificateSigned.
-      const [signed] = await db
-        .update(pkiCsrRequests)
-        .set({
-          status: 'signed',
-          signedCertificateChain: body.signedCertificateChain,
-          completedAt: new Date(),
-          updatedAt: new Date(),
-        })
-        .where(and(eq(pkiCsrRequests.id, id), eq(pkiCsrRequests.status, 'pending')))
-        .returning({ id: pkiCsrRequests.id });
-      if (signed == null) {
-        await reply.status(404).send({ error: 'Pending CSR not found', code: 'CSR_NOT_FOUND' });
-        return;
-      }
-
-      // If station is associated, dispatch CertificateSigned command
-      if (csrRow.stationId != null) {
-        // Look up station's OCPP ID
-        const stationRows = await db.execute(
-          dsql`SELECT station_id FROM charging_stations WHERE id = ${csrRow.stationId}`,
-        );
-        const stationRow = stationRows[0];
-        if (stationRow != null) {
-          await publishOcppCommand(getPubSub(), {
-            stationId: stationRow.station_id as string,
-            action: 'CertificateSigned',
-            payload: {
-              certificateChain: body.signedCertificateChain,
-              certificateType: csrRow.certificateType,
-              // The station matches the answer to its SignCertificateRequest (A02.FR.25).
-              ...(csrRow.requestId != null ? { requestId: csrRow.requestId } : {}),
-            },
+      const result = await sendSignedCertificate(client, getPubSub(), {
+        csrId: id,
+        certificateChain: body.signedCertificateChain,
+        repeat: true,
+      });
+      switch (result) {
+        case 'not_open':
+          await reply.status(404).send({ error: 'Pending CSR not found', code: 'CSR_NOT_FOUND' });
+          return;
+        case 'not_a_certificate':
+          await reply.status(400).send({
+            error: 'signedCertificateChain is not a valid PEM-encoded certificate',
+            code: 'VALIDATION_ERROR',
           });
-        }
+          return;
+        case 'other_key':
+          await reply.status(400).send({
+            error: 'The certificate does not belong to this request: its public key differs',
+            code: 'CERTIFICATE_NOT_FOR_REQUEST',
+          });
+          return;
+        case 'expired':
+          await reply
+            .status(400)
+            .send({ error: 'The certificate is expired', code: 'CERTIFICATE_EXPIRED' });
+          return;
+        case 'wrong_order':
+          await reply.status(400).send({
+            error: "The station's certificate must come first in the chain",
+            code: 'CERTIFICATE_CHAIN_ORDER',
+          });
+          return;
+        case 'not_yet_valid':
+          await reply
+            .status(400)
+            .send({ error: 'The certificate is not valid yet', code: 'CERTIFICATE_NOT_YET_VALID' });
+          return;
+        case 'revoked':
+          await reply
+            .status(409)
+            .send({ error: 'The certificate was revoked', code: 'CERTIFICATE_REVOKED' });
+          return;
+        case 'sent':
+          break;
       }
 
       const actor = getAuditActor(request);
@@ -758,8 +825,12 @@ export function pncCertificateRoutes(app: FastifyInstance): void {
 
       const [rows, [countResult]] = await Promise.all([
         db
-          .select()
+          .select({
+            ...getTableColumns(stationCertificates),
+            stationOcppId: chargingStations.stationId,
+          })
           .from(stationCertificates)
+          .leftJoin(chargingStations, eq(chargingStations.id, stationCertificates.stationId))
           .where(where)
           .orderBy(...stationCertificateListSort.orderBy(query))
           .limit(query.limit)

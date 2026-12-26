@@ -1,9 +1,9 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
- * The api and ocpp services of docker-compose.yml name the same served hosts
- * (security review PL-L1): the API checks controller names and the Local
+ * The api and ocpp services of docker-compose.yml name the same served hosts:
+ * the API checks controller names and the Local
  * Controller CA suffix against them, the OCPP server checks automatic signing.
  * A host only one of them knows lets the other sign a certificate for it.
  */

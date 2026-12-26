@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -60,6 +60,7 @@ async function execute(query: SQL): Promise<unknown[]> {
 }
 
 vi.mock('@evtivity/database', () => ({
+  standingPaymentSql: (alias: string) => `STANDING(${alias})`,
   db: {
     execute: vi.fn((q: SQL) => execute(q)),
     transaction: vi.fn((work: (tx: unknown) => Promise<unknown>) =>
@@ -488,7 +489,7 @@ describe('createFleetInvoice', () => {
     expect(text).toContain("cs.status = 'completed'");
     expect(text).toContain('cs.invoice_id IS NULL');
     expect(text).toContain(
-      'NOT EXISTS (SELECT 1 FROM payment_records pr WHERE pr.session_id = cs.id)',
+      'NOT EXISTS (SELECT 1 FROM payment_records pr WHERE pr.session_id = cs.id AND STANDING(pr))',
     );
     // The invoice_id claim is the only guard: no line-item lookup.
     expect(text).not.toContain('invoice_line_items');
@@ -507,10 +508,14 @@ describe('createFleetInvoice', () => {
     const text = h.state.statements[index] ?? '';
     expect(text).toContain('cs.ended_at < $2::timestamptz');
     expect(text).toContain('cs.ended_at >= $3::timestamptz');
+    // Finding 7: or a late one of a month whose invoice was issued without it.
+    expect(text).toContain('OR EXISTS ( SELECT 1 FROM invoices li');
     expect(h.state.params[index]).toEqual([
       'flt_1',
       '2026-10-01T00:00:00.000Z',
       '2026-09-01T00:00:00.000Z',
+      false,
+      'UTC',
     ]);
   });
 
@@ -977,7 +982,7 @@ describe('fleetSessionLines', () => {
 
   it('shows the idle fee as its own line with the billed minutes, totals unchanged', () => {
     // 55 idle minutes, grace 30: 25 billed = 2.50 net. Session 1.00 + 2.50.
-    const lines = fleetSessionLines(session(55));
+    const lines = fleetSessionLines(session(55), 'UTC');
     expect(lines.map((l) => [l.metadata.kind, l.netCents, l.taxCents])).toEqual([
       ['session', 350, 35],
       ['idleFee', 250, 25],
@@ -989,13 +994,13 @@ describe('fleetSessionLines', () => {
 
   it('keeps net plus tax of the lines equal to the gross on the gross basis', () => {
     const s = session(55, 'gross');
-    const lines = fleetSessionLines(s);
+    const lines = fleetSessionLines(s, 'UTC');
     expect(lines.map((l) => l.metadata.kind)).toEqual(['session', 'idleFee']);
     expect(taxTotals(lines).grossCents).toBe(s.finalCostCents);
   });
 
   it('bills one session line when no idle fee was charged', () => {
-    const lines = fleetSessionLines(session(20));
+    const lines = fleetSessionLines(session(20), 'UTC');
     expect(lines.map((l) => l.metadata.kind)).toEqual(['session']);
   });
 
@@ -1004,7 +1009,7 @@ describe('fleetSessionLines', () => {
     for (const group of s.costBreakdown.components ?? []) {
       delete (group as { billableIdleMinutes?: number | null }).billableIdleMinutes;
     }
-    const lines = fleetSessionLines(s);
+    const lines = fleetSessionLines(s, 'UTC');
     expect(lines[1]?.description).toBe('Idle fee');
     expect(lines[1]?.metadata).toEqual({ kind: 'idleFee' });
     expect(taxTotals(lines).grossCents).toBe(s.finalCostCents);
@@ -1015,11 +1020,10 @@ describe('fleetSessionLines', () => {
     const breakdown = toSessionCostBreakdown(
       calculateSessionCost(idleOnly, 10000, 90, 55, 30, 0, 'net'),
     );
-    const lines = fleetSessionLines({
-      ...session(55),
-      finalCostCents: breakdown.grossCents,
-      costBreakdown: breakdown,
-    });
+    const lines = fleetSessionLines(
+      { ...session(55), finalCostCents: breakdown.grossCents, costBreakdown: breakdown },
+      'UTC',
+    );
     expect(lines.map((l) => [l.metadata.kind, l.netCents, l.taxCents])).toEqual([
       ['session', 0, 0],
       ['idleFee', 250, 25],

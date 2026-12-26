@@ -18,6 +18,41 @@ function isEmpty(value) {
   return value === '' || value === null || value === undefined;
 }
 
+// The deployment settings the CSMS reads as a boolean, a number or a list (the plain settings of
+// setting-value-types.ts in @evtivity/lib; apply-config-settings.test.ts compares both).
+const TYPED_DEPLOYMENT_SETTINGS = Object.freeze({
+  'guest.declinesPerIpPerHour': 'number',
+  'guest.startsPerIpPerHour': 'number',
+  'mobile.app.androidAppLinks': 'list',
+  'mobile.app.androidPackageNames': 'list',
+  'mobile.app.iosAppIds': 'list',
+  'mobile.app.urlSchemes': 'list',
+  'mobile.attestation.enabled': 'boolean',
+  'notifications.webhookAllowedPrivateHosts': 'list',
+  's3.allowedPrivateHosts': 'list',
+  's3.forcePathStyle': 'boolean',
+  'system.updateCheckEnabled': 'boolean',
+});
+
+export function typedDeploymentSettingKeys() {
+  return Object.entries(TYPED_DEPLOYMENT_SETTINGS);
+}
+
+/** `helm --set-string` and quoted values arrive as text: "true" is stored as true, "30" as 30. */
+function typedValue(key, value) {
+  const type = TYPED_DEPLOYMENT_SETTINGS[key];
+  // Every other deployment setting is text: an unquoted 12345 is stored as its text.
+  if (type === undefined && typeof value === 'number') return String(value);
+  if (type === undefined || typeof value !== 'string') return value;
+  try {
+    const parsed = JSON.parse(value);
+    return (type === 'list' ? Array.isArray(parsed) : typeof parsed === type) ? parsed : value;
+  } catch {
+    // fail-open: a text that spells no value is stored as given, its reader takes the default.
+    return value;
+  }
+}
+
 /** Splits deployment values into the keys to write and the keys to ignore. */
 export function classifyConfigSettings(settings) {
   const apply = [];
@@ -69,7 +104,8 @@ function storedDecrypts(stored, plaintext, encryptionKey) {
 /**
  * Applies deployment values and records the run in system.deploymentValues. `ignoredNames` adds the
  * names of settings the values set that the caller left out of `settings`. Returns the keys written
- * or already current (`appliedKeys`), the keys left alone (`ignoredKeys`) and how many rows changed.
+ * or already current (`appliedKeys`), the keys left alone (`ignoredKeys`), how many rows changed, and
+ * whether a new reCAPTCHA Secret Key switched reCAPTCHA off (`recaptchaSwitchedOff`).
  */
 export async function applyConfigSettings(
   sql,
@@ -98,9 +134,14 @@ export async function applyConfigSettings(
   }
 
   let changed = 0;
+  let recaptchaSwitchedOff = false;
   await sql.begin(async (tx) => {
+    // The same lock as a save of the settings page, which checks its keys with Google first.
+    if (apply.some(([key]) => key.startsWith('security.recaptcha.'))) {
+      await tx`SELECT pg_advisory_xact_lock(hashtext('security.recaptcha'))`;
+    }
     for (const [key, value] of apply) {
-      let stored = value;
+      let stored = typedValue(key, value);
       if (key.endsWith('Enc')) {
         const [row] = await tx`SELECT value FROM settings WHERE key = ${key}`;
         if (storedDecrypts(row?.value, value, encryptionKey)) continue;
@@ -114,6 +155,27 @@ export async function applyConfigSettings(
         RETURNING key
       `;
       changed += rows.length;
+      // Nobody checked the new Secret Key: a wrong one would refuse every sign-in.
+      if (key === 'security.recaptcha.secretKeyEnc' && rows.length > 0) {
+        const off = await tx`
+          UPDATE settings SET value = 'false'::jsonb, updated_at = now()
+          WHERE key = 'security.recaptcha.enabled' AND value = 'true'::jsonb
+          RETURNING key
+        `;
+        recaptchaSwitchedOff = off.length > 0;
+        if (recaptchaSwitchedOff) {
+          await tx`
+            INSERT INTO setting_audit_log
+              (setting_key, setting_key_snapshot, action, actor, before, after, notes)
+            VALUES (
+              'security.recaptcha.enabled', 'security.recaptcha.enabled', 'updated', 'system',
+              ${tx.json({ key: 'security.recaptcha.enabled', value: true })},
+              ${tx.json({ key: 'security.recaptcha.enabled', value: false })},
+              'Switched off by the deployment values: they brought another Secret Key, which nobody has checked'
+            )
+          `;
+        }
+      }
     }
     // Key names only, never a value: the System Information dialog shows it.
     const record = {
@@ -128,5 +190,10 @@ export async function applyConfigSettings(
     `;
   });
 
-  return { appliedKeys: apply.map(([key]) => key), ignoredKeys: ignored, changed };
+  return {
+    appliedKeys: apply.map(([key]) => key),
+    ignoredKeys: ignored,
+    changed,
+    recaptchaSwitchedOff,
+  };
 }

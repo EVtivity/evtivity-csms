@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
@@ -12,6 +12,14 @@ vi.mock('react-i18next', () => ({
 const api = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn() }));
 vi.mock('@/lib/api', () => ({
   api,
+  getApiErrorFieldDetails: (err: unknown) =>
+    (
+      (err as { body?: { details?: { field?: string; message?: string }[] } } | null)?.body
+        ?.details ?? []
+    ).reduce<Record<string, string>>(
+      (all, d) => ({ ...all, [d.field ?? '']: d.message ?? '' }),
+      {},
+    ),
   ApiError: class ApiError extends Error {
     constructor(
       public status: number,
@@ -219,5 +227,77 @@ describe('SecuritySsoSettings settings reload', () => {
     expect(await screen.findByDisplayValue('a.example, b.example')).toBeTruthy();
     await reload(client, { ...STORED, 'sso.allowedDomains': ['c.example'] });
     expect(await screen.findByDisplayValue('c.example')).toBeTruthy();
+  });
+});
+
+// Values an older version stored: they never stop the save that switches single sign-on off.
+describe('SecuritySsoSettings values of an older version', () => {
+  const toggle = (): HTMLElement => screen.getByRole('switch', { name: 'settings.ssoEnabled' });
+  const switchOff = async (): Promise<void> => {
+    fireEvent.click(toggle());
+    fireEvent.click(await screen.findByRole('button', { name: 'common.toggleOff.confirm' }));
+  };
+  const save = async (): Promise<void> => {
+    fireEvent.click(await screen.findByText('give-proof'));
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+  };
+
+  it.each([
+    ['address', { 'sso.entryPoint': 'not a url' }],
+    ['domain', { 'sso.allowedDomains': ['@@'] }],
+    ['empty default role', { 'sso.autoProvision': true }],
+  ])('switches off with a stored bad %s', async (_name, old) => {
+    stored = { ...STORED, ...old };
+    renderForm();
+    await screen.findByDisplayValue('evtivity-csms');
+    await switchOff();
+    await save();
+    await waitFor(() => {
+      expect(api.put).toHaveBeenCalledWith(
+        '/v1/sso/settings',
+        expect.objectContaining({ enabled: false }),
+      );
+    });
+  });
+
+  it('keeps a running http address with a warning, and refuses another http address', async () => {
+    stored = { ...STORED, 'sso.entryPoint': 'http://idp.example.com/sso' };
+    renderForm();
+    const address = await screen.findByDisplayValue('http://idp.example.com/sso');
+    expect(screen.getByText('settings.ssoEntryPointInsecure')).toBeTruthy();
+    fireEvent.change(screen.getByDisplayValue('evtivity-csms'), { target: { value: 'csms-2' } });
+    await save();
+    await waitFor(() => {
+      expect(api.put).toHaveBeenCalledTimes(1);
+    });
+    await waitFor(() => {
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: /save/i }).disabled).toBe(false);
+    });
+    fireEvent.change(address, { target: { value: 'http://other.example.com/sso' } });
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+    expect(await screen.findByText('settings.ssoEntryPointInvalid')).toBeTruthy();
+    expect(api.put).toHaveBeenCalledTimes(1);
+  });
+
+  it('checks everything again when it is switched on', async () => {
+    stored = { ...STORED, 'sso.enabled': false, 'sso.entryPoint': 'http://idp.example.com/sso' };
+    renderForm();
+    await waitFor(() => {
+      expect(api.get).toHaveBeenCalledWith('/v1/sso/settings');
+    });
+    fireEvent.click(toggle());
+    fireEvent.click(await screen.findByRole('button', { name: /save/i }));
+    expect(await screen.findByText('settings.ssoEntryPointInvalid')).toBeTruthy();
+    expect(api.put).not.toHaveBeenCalled();
+  });
+
+  it('shows the field of a bad value typed just before switching off', async () => {
+    renderForm();
+    const address = await screen.findByDisplayValue('https://idp.example.com/sso');
+    fireEvent.change(address, { target: { value: 'nonsense' } });
+    await switchOff();
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+    expect(await screen.findByText('settings.ssoEntryPointInvalid')).toBeTruthy();
+    expect(api.put).not.toHaveBeenCalled();
   });
 });

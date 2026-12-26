@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The large vehicles of the 3D site layout, built in code to the real
@@ -30,15 +30,19 @@ import {
 } from './site-layout-car-geometry';
 import { plugYaw, type ConnectorKind } from './site-layout-connectors';
 import type { ModelKit } from './site-layout-model-kit';
-import { createVehicleInletKit } from './site-layout-model-vehicle-inlet';
+import { softNormals } from './site-layout-soft-normals';
+import { createVehicleInletKit } from './regions/generic/site-layout-model-vehicle-inlet';
 import { INLET, defaultPlugOf, type VehicleInletKind } from './site-layout-vehicle-inlet';
-import { createBusDestinationSignKit } from './site-layout-model-bus-destination-sign';
-import { createBusDoorKit } from './site-layout-model-bus-door';
-import { createBusBatteryPodKit, createBusHvacKit } from './site-layout-model-bus-roof-pods';
-import { createBoxRearDoorKit } from './site-layout-model-box-rear-door';
-import { createTrailerRearDoorsKit } from './site-layout-model-trailer-rear-doors';
-import { createTruckBatteryFairingKit } from './site-layout-model-truck-battery-fairing';
-import { createTruckCabDoorKit } from './site-layout-model-truck-cab-door';
+import { createBusDestinationSignKit } from './regions/generic/site-layout-model-bus-destination-sign';
+import { createBusDoorKit } from './regions/generic/site-layout-model-bus-door';
+import {
+  createBusBatteryPodKit,
+  createBusHvacKit,
+} from './regions/generic/site-layout-model-bus-roof-pods';
+import { createBoxRearDoorKit } from './regions/generic/site-layout-model-box-rear-door';
+import { createTrailerRearDoorsKit } from './regions/generic/site-layout-model-trailer-rear-doors';
+import { createTruckBatteryFairingKit } from './regions/generic/site-layout-model-truck-battery-fairing';
+import { createTruckCabDoorKit } from './regions/generic/site-layout-model-truck-cab-door';
 import {
   BUS_MIRROR,
   TRUCK_MIRROR_TUBE_RADIUS_M,
@@ -46,7 +50,7 @@ import {
   busMirrorHead,
   mirrorTubeGeometry,
   truckMirror,
-} from './site-layout-model-vehicle-mirror';
+} from './regions/generic/site-layout-model-vehicle-mirror';
 
 const TRUCK_TIRE_WIDTH_M = 0.3;
 
@@ -114,11 +118,106 @@ function sideShape(
   return shape;
 }
 
+/**
+ * The bowed front of a cab or a bus: the corners sweep back from the middle by
+ * `sweepM`, fading out by `endM` behind the nose, so everything mounted on the
+ * front (glass, lamps, bumper) follows one curve. No drawing gives a radius:
+ * derived from the 4 to 6 m front radius a bowed windshield of the class shows
+ * (a sweep of 0.15 to 0.2 m over a half width of 1.25 m).
+ */
+export const FRONT_BOW = {
+  bus: { sweepM: 0.17, endM: 1.35 },
+  truck: { sweepM: 0.26, endM: 1.6 },
+} as const;
+
+/** How far a point `x` across a body `half` wide sits back on the bow, `z` behind the nose. */
+export function bowAt(
+  bow: { sweepM: number; endM: number },
+  half: number,
+  x: number,
+  z: number,
+): number {
+  const fade = Math.max(0, Math.min(1, 1 - z / bow.endM));
+  return bow.sweepM * Math.min(1.1, (x / half) ** 2) * fade * fade;
+}
+
+/** How wide a triangle of the front may be before it is cut, in meters. */
+const FRONT_STRIP_M = 0.62;
+
+/** The triangles of a geometry with those of the front cut into strips narrow enough to bend. */
+function cutFront(geometry: THREE.BufferGeometry, endM: number): THREE.BufferGeometry {
+  const P = geometry.getAttribute('position');
+  const N = geometry.getAttribute('normal');
+  const position: number[] = [];
+  const normal: number[] = [];
+  type Vertex = readonly number[];
+  const at = (i: number): Vertex => [
+    P.getX(i),
+    P.getY(i),
+    P.getZ(i),
+    N.getX(i),
+    N.getY(i),
+    N.getZ(i),
+  ];
+  const cut = (a: Vertex, b: Vertex, c: Vertex, depth: number): void => {
+    const xs = [a, b, c].map((v) => v[0] ?? 0);
+    // Faces looking back are hidden: they bend coarsely.
+    const hidden = [a, b, c].every((v) => (v[5] ?? 0) > 0.7);
+    const front = !hidden && Math.min(a[2] ?? 0, b[2] ?? 0, c[2] ?? 0) < endM;
+    if (!front || depth > 12 || Math.max(...xs) - Math.min(...xs) <= FRONT_STRIP_M) {
+      for (const v of [a, b, c]) {
+        position.push(v[0] ?? 0, v[1] ?? 0, v[2] ?? 0);
+        normal.push(v[3] ?? 0, v[4] ?? 0, v[5] ?? 0);
+      }
+      return;
+    }
+    // Across the widest edge, keeping the winding.
+    const wide = (p: Vertex, q: Vertex): number => Math.abs((p[0] ?? 0) - (q[0] ?? 0));
+    const [ab, bc, ca] = [wide(a, b), wide(b, c), wide(c, a)];
+    const [p, q, r] = ab >= bc && ab >= ca ? [a, b, c] : bc >= ca ? [b, c, a] : [c, a, b];
+    const m = p.map((v, i) => (v + (q[i] ?? 0)) / 2);
+    cut(p, m, r, depth + 1);
+    cut(m, q, r, depth + 1);
+  };
+  for (let i = 0; i < P.count; i += 3) cut(at(i), at(i + 1), at(i + 2), 0);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3));
+  return g;
+}
+
+/** Bends a geometry onto the bow, its normals turned with it. */
+function bowFront(
+  bow: { sweepM: number; endM: number },
+  half: number,
+): (geometry: THREE.BufferGeometry) => THREE.BufferGeometry {
+  return (source) => {
+    const geometry = cutFront(source, bow.endM);
+    source.dispose();
+    const pos = geometry.getAttribute('position');
+    const nor = geometry.getAttribute('normal');
+    const n = new THREE.Vector3();
+    const e = 1e-3;
+    for (let i = 0; i < pos.count; i += 1) {
+      const [x, z] = [pos.getX(i), pos.getZ(i)];
+      if (z >= bow.endM) continue;
+      const at = bowAt(bow, half, x, z);
+      const dx = (bowAt(bow, half, x + e, z) - bowAt(bow, half, x - e, z)) / (2 * e);
+      const dz = (bowAt(bow, half, x, z + e) - bowAt(bow, half, x, z - e)) / (2 * e);
+      // The inverse transpose of the bend's Jacobian (z moves by bow(x, z)).
+      n.set(nor.getX(i), nor.getY(i), nor.getZ(i));
+      const nz = n.z / (1 + dz);
+      n.set(n.x - dx * nz, n.y, nz).normalize();
+      nor.setXYZ(i, n.x, n.y, n.z);
+      pos.setZ(i, z + at);
+    }
+    return geometry;
+  };
+}
+
 /** A painted body extruded across its width from a side outline. */
 function body(shape: THREE.Shape, width: number, bevel: number): THREE.BufferGeometry {
-  const g = extrudeProfile(shape, width, bevel, 4, 2);
-  g.computeVertexNormals();
-  return g;
+  return softNormals(extrudeProfile(shape, width, bevel, 4, 2));
 }
 
 interface Parts {
@@ -147,10 +246,13 @@ function wheelParts(p: Parts, r: number) {
   return {
     tire: p.add(tireGeometry(r, TRUCK_TIRE_WIDTH_M, 18)),
     rim: p.add(new THREE.CylinderGeometry(rimR, rimR, 0.03, 18).rotateZ(Math.PI / 2)),
-    rimLip: p.add(new THREE.TorusGeometry(rimR, 0.03, 6, 18).rotateY(Math.PI / 2)),
+    rimLip: p.add(new THREE.TorusGeometry(rimR, 0.03, 5, 14).rotateY(Math.PI / 2)),
     hub: p.add(new THREE.CylinderGeometry(rimR * 0.38, rimR * 0.45, 0.12, 12).rotateZ(Math.PI / 2)),
-    nut: p.add(new THREE.CylinderGeometry(0.018, 0.018, 0.05, 6).rotateZ(Math.PI / 2)),
-    drum: p.add(new THREE.CylinderGeometry(rimR * 0.8, rimR * 0.8, 0.16, 14).rotateZ(Math.PI / 2)),
+    // The inner tire of a dual wheel shows only its tread.
+    innerTire: p.add(tireGeometry(r, TRUCK_TIRE_WIDTH_M, 10)),
+    // Nut covers: open cones pointing out on the +x side.
+    nut: p.add(new THREE.ConeGeometry(0.02, 0.05, 5, 1, true).rotateZ(-Math.PI / 2)),
+    drum: p.add(new THREE.CylinderGeometry(rimR * 0.8, rimR * 0.8, 0.16, 8).rotateZ(Math.PI / 2)),
     rimR,
   };
 }
@@ -171,7 +273,7 @@ function addWheels(
       const outerX = side * (trackWidth / 2 - TRUCK_TIRE_WIDTH_M / 2);
       for (let i = 0; i < tires; i++) {
         const x = outerX - side * i * (TRUCK_TIRE_WIDTH_M + DUAL_GAP_M);
-        const t = new THREE.Mesh(w.tire, m.tire);
+        const t = new THREE.Mesh(i === 0 ? w.tire : w.innerTire, m.tire);
         t.position.set(x, r, axle.z);
         g.add(t);
       }
@@ -195,6 +297,7 @@ function addWheels(
           r + Math.cos(a) * w.rimR * 0.3,
           axle.z + Math.sin(a) * w.rimR * 0.3,
         );
+        if (side < 0) nut.rotation.y = Math.PI;
         g.add(nut);
       }
     }
@@ -282,7 +385,7 @@ function buildBus(inlet: VehicleInletKind, plug: ConnectorKind | null): CarKit {
   );
   // Glass: the windscreen across the front, a window band down each side,
   // the rear window; all just proud of the body.
-  const windscreen = p.add(roundedBox(W - 0.16, 1.75, 0.02, 0.06));
+  const windscreen = p.add(roundedBox(W - 0.14, 1.85, 0.02, 0.06));
   const sideBand = p.add(new THREE.BoxGeometry(0.02, 1.3, L - 2.2));
   const rearWindow = p.add(roundedBox(W - 0.5, 0.75, 0.02, 0.05));
   // Black window pillars over the side band, every 1.45 m.
@@ -303,9 +406,19 @@ function buildBus(inlet: VehicleInletKind, plug: ConnectorKind | null): CarKit {
   const rail = railParts.add(new THREE.BoxGeometry(0.06, 0.04, 1.2));
   const railFoot = railParts.add(new THREE.BoxGeometry(0.08, 0.26, 0.08));
   // Lights, the destination display, bumpers, mirrors on arms.
-  const lamp = p.add(roundedBox(0.34, 0.14, 0.06, 0.04));
-  const tailLamp = p.add(roundedBox(0.14, 0.6, 0.05, 0.04));
-  const bumper = p.add(roundedBox(W + 0.02, 0.3, 0.16, 0.06));
+  // Headlamps: a dark housing with two round projectors and a light line over them.
+  const lampHousing = p.add(roundedBox(0.52, 0.2, 0.05, 0.05));
+  const projector = p.add(new THREE.CylinderGeometry(0.055, 0.055, 0.03, 14).rotateX(Math.PI / 2));
+  const lightLine = p.add(roundedBox(0.46, 0.02, 0.03, 0.008));
+  // Tail lamps: three round lamps stacked in a dark strip on each corner.
+  const tailHousing = p.add(roundedBox(0.17, 0.62, 0.03, 0.04));
+  const tailLamp = p.add(new THREE.CylinderGeometry(0.06, 0.06, 0.03, 16).rotateX(Math.PI / 2));
+  // The bumpers: a dark lower lip under the painted front and back.
+  const bumper = p.add(roundedBox(W - 0.02, 0.12, 0.1, 0.03));
+  const seam = p.add(new THREE.BoxGeometry(0.004, 0.55, 0.012));
+  const skirtLine = p.add(new THREE.BoxGeometry(0.004, 0.012, L - 1.6));
+  const rearSeam = p.add(new THREE.BoxGeometry(W - 0.55, 0.012, 0.006));
+  const louver = p.add(new THREE.BoxGeometry(W - 1.1, 0.022, 0.014));
   // Mirrors on curved arms from the front corners (site-layout-model-vehicle-mirror.ts).
   const mirrorArms = ([-1, 1] as const).map((side) => p.add(busMirrorArmGeometry(side, W, roofY)));
   const bh = BUS_MIRROR.head;
@@ -322,15 +435,28 @@ function buildBus(inlet: VehicleInletKind, plug: ConnectorKind | null): CarKit {
   function assemble(m: CarMaterials): THREE.Group {
     const g = new THREE.Group();
     put(g, shell, m.paint, 0, 0, 0);
-    put(g, windscreen, m.glass, 0, 1.95, -0.005);
+    put(g, windscreen, m.glass, 0, 1.99, -0.005);
     g.add(signs.build(m));
     put(g, rearWindow, m.glass, 0, 2.45, L + 0.005);
     for (const side of [-1, 1]) {
       const x = side * (W / 2 + 0.006);
       put(g, sideBand, m.glass, x, 1.9, 1.1 + (L - 2.2) / 2);
       for (let z = 1.6; z < L - 0.8; z += 1.45) put(g, mullion, m.trim, x + side * 0.005, 1.9, z);
-      put(g, lamp, m.headlight, side * (W / 2 - 0.3), 0.78, -0.02);
-      put(g, tailLamp, m.taillight, side * (W / 2 - 0.12), 1.05, L + 0.01);
+      const lampX = side * (W / 2 - 0.36);
+      put(g, lampHousing, m.glass, lampX, 0.8, 0.0);
+      put(g, lightLine, m.headlight, lampX, 0.875, -0.018);
+      for (const dx of [-0.11, 0.09]) {
+        put(g, projector, m.headlight, lampX + side * dx, 0.785, -0.022);
+      }
+      put(g, tailHousing, m.trim, side * (W / 2 - 0.17), 1.05, L + 0.006);
+      for (const dy of [-0.19, 0, 0.19]) {
+        put(g, tailLamp, m.taillight, side * (W / 2 - 0.17), 1.05 + dy, L + 0.018);
+      }
+      // The panel joints of the skirt and the belt line over it.
+      put(g, skirtLine, m.trim, side * (W / 2 + 0.001), 1.12, 0.8 + (L - 1.6) / 2);
+      for (const z of [4.1, 5.4, 7.35, 10.1, 11.2]) {
+        put(g, seam, m.trim, side * (W / 2 + 0.001), 0.8, z);
+      }
       // A mirror on its curved arm from the front corner above the windshield.
       const arm = mirrorArms[side < 0 ? 0 : 1];
       if (arm != null) put(g, arm, m.trim, 0, 0, 0);
@@ -343,8 +469,11 @@ function buildBus(inlet: VehicleInletKind, plug: ConnectorKind | null): CarKit {
       d.position.set(W / 2 + 0.002, 1.55, dz);
       g.add(d);
     }
-    put(g, bumper, m.trim, 0, 0.45, 0.02);
-    put(g, bumper, m.trim, 0, 0.45, L - 0.02);
+    put(g, bumper, m.trim, 0, 0.38, 0.05);
+    put(g, bumper, m.trim, 0, 0.38, L - 0.04);
+    // The drive bay door in the back with its louvers.
+    for (const y of [0.62, 1.75]) put(g, rearSeam, m.trim, 0, y, L + 0.001);
+    for (let y = 0.95; y < 1.5; y += 0.06) put(g, louver, m.trim, 0, y, L + 0.004);
     // Roof: two battery packs behind the rails, the air conditioner at the back.
     for (const [kit, z] of [
       [pod, 5.1],
@@ -369,7 +498,7 @@ function buildBus(inlet: VehicleInletKind, plug: ConnectorKind | null): CarKit {
     }
     return g;
   }
-  const merged = mergeAssembly(assemble, p.list);
+  const merged = mergeAssembly(assemble, p.list, bowFront(FRONT_BOW.bus, W / 2));
   const rails = mergeAssembly(assembleRails, railParts.list);
   function build(m: CarMaterials): THREE.Group {
     const g = merged.build(m);
@@ -385,6 +514,91 @@ function buildBus(inlet: VehicleInletKind, plug: ConnectorKind | null): CarKit {
     roofContact,
     geometries: [...merged.geometries, ...rails.geometries],
   };
+}
+
+/** What frames the glass and the wheels of a truck cab, and its bumper's fog lamps. */
+function cabTrim(p: Parts, cabW: number, wheelR: number) {
+  return {
+    cabW,
+    // The windshield's rubber frame and its two wipers.
+    frame: p.add(roundedBox(cabW - 0.14, 0.014, 1.15, 0.06)),
+    wiper: p.add(new THREE.BoxGeometry(0.62, 0.012, 0.018)),
+    sideFrame: p.add(roundedBox(0.012, 0.74, 0.96, 0.05)),
+    arch: p.add(new THREE.TorusGeometry(wheelR + 0.1, 0.028, 5, 12, Math.PI).rotateY(Math.PI / 2)),
+    hoodSeam: p.add(new THREE.BoxGeometry(0.006, 0.75, 0.01)),
+    slot: p.add(roundedBox(0.95, 0.09, 0.03, 0.02)),
+    fog: p.add(new THREE.CylinderGeometry(0.05, 0.05, 0.03, 12).rotateX(Math.PI / 2)),
+  };
+}
+
+/** Adds the cab trim: the windshield at `glass` with its `tilt`, the side windows and the bumper. */
+function addCabTrim(
+  g: THREE.Group,
+  t: ReturnType<typeof cabTrim>,
+  m: CarMaterials,
+  at: {
+    glass: THREE.Vector3;
+    tilt: number;
+    side: { y: number; z: number };
+    axle: { y: number; z: number };
+    seamZ: number;
+    bumper: { y: number; z: number };
+  },
+): void {
+  const turn = at.tilt - Math.PI / 2;
+  const normal = new THREE.Vector3(0, Math.cos(turn), Math.sin(turn));
+  const down = new THREE.Vector3(0, Math.sin(turn), -Math.cos(turn));
+  put(g, t.frame, m.trim, 0, at.glass.y, at.glass.z).rotation.x = turn;
+  g.children[g.children.length - 1]?.position.addScaledVector(normal, -0.004);
+  for (const x of [-0.42, 0.5]) {
+    const wiper = put(g, t.wiper, m.trim, x, at.glass.y, at.glass.z);
+    wiper.rotation.set(turn, 0, 0);
+    wiper.position.addScaledVector(normal, 0.022).addScaledVector(down, 0.44);
+  }
+  for (const side of [-1, 1]) {
+    const x = side * (t.cabW / 2);
+    put(g, t.sideFrame, m.trim, x + side * 0.002, at.side.y, at.side.z);
+    put(g, t.arch, m.trim, x - side * 0.004, at.axle.y, at.axle.z);
+    put(g, t.hoodSeam, m.trim, x + side * 0.001, 1.25, at.seamZ);
+    put(g, t.fog, m.headlight, side * 0.85, at.bumper.y, at.bumper.z - 0.105);
+  }
+  put(g, t.slot, m.trim, 0, at.bumper.y, at.bumper.z - 0.1);
+}
+
+/** The parts of a truck nose: a grille of horizontal bars in its frame and the headlamps. */
+function truckNose(p: Parts, w: number, h: number) {
+  return {
+    w,
+    h,
+    back: p.add(roundedBox(w, h, 0.03, 0.05)),
+    bar: p.add(roundedBox(w - 0.1, 0.022, 0.03, 0.008)),
+    housing: p.add(roundedBox(0.44, 0.2, 0.06, 0.06)),
+    projector: p.add(new THREE.CylinderGeometry(0.055, 0.055, 0.03, 14).rotateX(Math.PI / 2)),
+    line: p.add(roundedBox(0.38, 0.02, 0.03, 0.008)),
+  };
+}
+
+/** Mounts a truck nose with its grille middle at `y`, `lampX` out to the lamps' middle. */
+function addTruckNose(
+  g: THREE.Group,
+  n: ReturnType<typeof truckNose>,
+  m: CarMaterials,
+  y: number,
+  z: number,
+  lampX: number,
+): void {
+  put(g, n.back, m.trim, 0, y, z - 0.005);
+  for (let i = 0; i < 5; i += 1) {
+    put(g, n.bar, m.rim, 0, y - n.h / 2 + ((i + 0.6) * n.h) / 5.2, z - 0.026);
+  }
+  for (const side of [-1, 1]) {
+    const x = side * lampX;
+    put(g, n.housing, m.glass, x, y + 0.06, z + 0.012);
+    put(g, n.line, m.headlight, x, y + 0.135, z - 0.012);
+    for (const dx of [-0.1, 0.08]) {
+      put(g, n.projector, m.headlight, x + side * dx, y + 0.045, z - 0.014);
+    }
+  }
 }
 
 // ---------------------------------------------------------------- box truck
@@ -441,7 +655,8 @@ function buildBoxTruck(inlet: VehicleInletKind, plug: ConnectorKind | null): Car
   const boxFront = 2.77;
   const deck = 1.2;
   const box = p.add(roundedBox(W, spec.height - deck, L - boxFront, 0.06));
-  const post = p.add(new THREE.BoxGeometry(0.03, spec.height - deck - 0.1, 0.06));
+  const post = p.add(new THREE.BoxGeometry(0.034, spec.height - deck - 0.12, 0.055));
+  const postJoint = p.add(new THREE.PlaneGeometry(0.018, spec.height - deck - 0.12));
   const rubRail = p.add(new THREE.BoxGeometry(0.04, 0.08, L - boxFront));
   // Chassis: the frame rails, the battery packs between the axles, the rear underride bar.
   const frame = p.add(new THREE.BoxGeometry(0.12, 0.25, L - cabBack));
@@ -466,9 +681,9 @@ function buildBoxTruck(inlet: VehicleInletKind, plug: ConnectorKind | null): Car
   const rearDoor = createBoxRearDoorKit({ width: W, deck, height: spec.height, rearZ: L });
   p.list.push(...batteries.geometries, ...cabDoor.geometries, ...rearDoor.geometries);
   const underride = p.add(new THREE.BoxGeometry(W - 0.3, 0.12, 0.12));
-  const bumper = p.add(roundedBox(cabW + 0.06, 0.28, 0.2, 0.06));
-  const grille = p.add(roundedBox(1.0, 0.55, 0.04, 0.04));
-  const lamp = p.add(roundedBox(0.3, 0.14, 0.06, 0.04));
+  const bumper = p.add(roundedBox(cabW + 0.02, 0.28, 0.2, 0.06));
+  const nose = truckNose(p, 1.1, 0.5);
+  const trim = cabTrim(p, cabW, r);
   const tailLamp = p.add(roundedBox(0.2, 0.12, 0.04, 0.03));
   const mirror = p.add(roundedBox(0.08, 0.45, 0.2, 0.03));
   // Mirrors on door frame brackets, 0.6 m behind the hood line: behind the
@@ -497,18 +712,32 @@ function buildBoxTruck(inlet: VehicleInletKind, plug: ConnectorKind | null): Car
     const ws = put(g, windshield, m.glass, 0, windshieldAt.y, windshieldAt.z);
     ws.rotation.x = windshieldTilt - Math.PI / 2;
     put(g, box, m.paint, 0, deck + (spec.height - deck) / 2, boxFront + (L - boxFront) / 2);
-    put(g, grille, m.trim, 0, 1.0, -0.02);
-    put(g, bumper, m.trim, 0, 0.55, 0.0);
+    addTruckNose(g, nose, m, 1.06, 0.0, 0.86);
+    put(g, bumper, m.rim, 0, 0.55, 0.0);
+    addCabTrim(g, trim, m, {
+      glass: windshieldAt,
+      tilt: windshieldTilt,
+      side: { y: 2.12, z: hoodLength + 0.85 },
+      axle: { y: r * 0.95, z: front },
+      seamZ: hoodLength - 0.05,
+      bumper: { y: 0.55, z: 0 },
+    });
     for (const side of [-1, 1]) {
-      put(g, sideWindow, m.glass, side * (cabW / 2 + 0.005), 2.12, hoodLength + 0.85);
-      put(g, lamp, m.headlight, side * (cabW / 2 - 0.3), 1.25, -0.01);
+      put(g, sideWindow, m.glass, side * (cabW / 2 + 0.002), 2.12, hoodLength + 0.85);
       put(g, tailLamp, m.taillight, side * (W / 2 - 0.2), 1.05, L + 0.01);
       const mm = mirrors[side < 0 ? 0 : 1];
       if (mm != null) put(g, mirror, m.trim, ...mm.head.center);
       put(g, frame, m.trim, side * 0.45, 0.8, cabBack + (L - cabBack) / 2);
       put(g, rubRail, m.trim, side * (W / 2 + 0.015), deck + 0.06, boxFront + (L - boxFront) / 2);
-      for (let z = boxFront + 0.6; z < L - 0.2; z += 1.1) {
-        put(g, post, m.trim, side * (W / 2 + 0.012), deck + (spec.height - deck) / 2, z);
+      // Outside posts of the van body, in its skin, every 2 ft.
+      for (let z = boxFront + 0.61; z < L - 0.2; z += 0.61) {
+        const postY = deck + (spec.height - deck) / 2;
+        put(g, post, m.panel, side * (W / 2 + 0.012), postY, z);
+        // The dark joint of the skin sheet beside each post.
+        for (const dz of [-0.036, 0.036]) {
+          put(g, postJoint, m.trim, side * (W / 2 + 0.002), postY, z + dz).rotation.y =
+            (side * Math.PI) / 2;
+        }
       }
     }
     for (const tube of mirrorTubes) put(g, tube, m.trim, 0, 0, 0);
@@ -518,7 +747,11 @@ function buildBoxTruck(inlet: VehicleInletKind, plug: ConnectorKind | null): Car
     addInlet(g, boxInlet, m);
     return g;
   }
-  const { build, geometries } = mergeAssembly(assemble, p.list);
+  const { build, geometries } = mergeAssembly(
+    assemble,
+    p.list,
+    bowFront(FRONT_BOW.truck, cabW / 2),
+  );
   return { bodyType: 'box_truck', build, port, geometries };
 }
 
@@ -608,9 +841,9 @@ function buildSemiTruck(inlet: VehicleInletKind, plug: ConnectorKind | null): Ca
   const portDrip = p.add(new THREE.BoxGeometry(0.06, 0.02, portBox.lengthM - 0.04));
   const fifthWheel = p.add(new THREE.CylinderGeometry(0.45, 0.45, 0.12, 18));
   const mudflap = p.add(new THREE.BoxGeometry(0.4, 0.6, 0.02));
-  const bumper = p.add(roundedBox(cabW + 0.04, 0.35, 0.25, 0.08));
-  const grille = p.add(roundedBox(1.1, 0.55, 0.04, 0.05));
-  const lamp = p.add(roundedBox(0.36, 0.12, 0.08, 0.04));
+  const bumper = p.add(roundedBox(cabW + 0.02, 0.35, 0.25, 0.08));
+  const nose = truckNose(p, 1.2, 0.52);
+  const trim = cabTrim(p, cabW, r);
   const mirror = p.add(roundedBox(0.08, 0.5, 0.22, 0.03));
   // Mirrors on door frame brackets, 0.5 m behind the hood line: behind the
   // windshield's rounded edge at the bracket heights (site-layout-model-vehicle-mirror.ts).
@@ -636,7 +869,8 @@ function buildSemiTruck(inlet: VehicleInletKind, plug: ConnectorKind | null): Ca
   const cornerPost = p.add(new THREE.BoxGeometry(0.08, spec.height - floor, 0.08));
   const bottomRail = p.add(new THREE.BoxGeometry(0.05, 0.16, trailerLength));
   const roofRail = p.add(new THREE.BoxGeometry(0.04, 0.06, trailerLength));
-  const logisticPost = p.add(new THREE.BoxGeometry(0.02, spec.height - floor - 0.25, 0.04));
+  const logisticPost = p.add(new THREE.BoxGeometry(0.036, spec.height - floor - 0.25, 0.055));
+  const postJoint = p.add(new THREE.PlaneGeometry(0.018, spec.height - floor - 0.25));
   const skirt = p.add(new THREE.BoxGeometry(0.03, 0.6, 7.4));
   const leg = p.add(new THREE.BoxGeometry(0.12, floor - 0.1, 0.12));
   const foot = p.add(new THREE.BoxGeometry(0.3, 0.05, 0.3));
@@ -659,8 +893,16 @@ function buildSemiTruck(inlet: VehicleInletKind, plug: ConnectorKind | null): Ca
     put(g, cab, m.paint, 0, 0, 0);
     const ws = put(g, windshield, m.glass, 0, (1.85 + 2.85) / 2 + 0.01, hoodLength + 0.23);
     ws.rotation.x = windshieldTilt - Math.PI / 2;
-    put(g, grille, m.trim, 0, 1.05, -0.02);
-    put(g, bumper, m.trim, 0, 0.62, 0.02);
+    addTruckNose(g, nose, m, 1.1, 0.02, 0.9);
+    put(g, bumper, m.rim, 0, 0.62, 0.02);
+    addCabTrim(g, trim, m, {
+      glass: new THREE.Vector3(0, (1.85 + 2.85) / 2 + 0.01, hoodLength + 0.23),
+      tilt: windshieldTilt,
+      side: { y: 2.5, z: hoodLength + 0.8 },
+      axle: { y: r * 0.95, z: steer },
+      seamZ: hoodLength - 0.05,
+      bumper: { y: 0.62, z: -0.005 },
+    });
     put(g, fifthWheel, m.trim, 0, 1.22, fifthWheelZ);
     const boxX = -(portBox.innerX + portBox.outerX) / 2;
     put(g, portBoxShell, m.paint, boxX, portBox.centerY, portBox.centerZ);
@@ -674,8 +916,7 @@ function buildSemiTruck(inlet: VehicleInletKind, plug: ConnectorKind | null): Ca
     );
     for (const tube of mirrorTubes) put(g, tube, m.trim, 0, 0, 0);
     for (const side of [-1, 1]) {
-      put(g, sideWindow, m.glass, side * (cabW / 2 + 0.005), 2.5, hoodLength + 0.8);
-      put(g, lamp, m.headlight, side * (cabW / 2 - 0.32), 1.2, 0.02);
+      put(g, sideWindow, m.glass, side * (cabW / 2 + 0.002), 2.5, hoodLength + 0.8);
       const mm = mirrors[side < 0 ? 0 : 1];
       if (mm != null) put(g, mirror, m.trim, ...mm.head.center);
       put(g, frame, m.trim, side * 0.45, 0.95, 5.35);
@@ -701,7 +942,12 @@ function buildSemiTruck(inlet: VehicleInletKind, plug: ConnectorKind | null): Ca
       put(g, bottomRail, m.trim, x + side * 0.01, floor + 0.08, trailerFront + trailerLength / 2);
       put(g, roofRail, m.trim, x, spec.height - 0.03, trailerFront + trailerLength / 2);
       for (let z = trailerFront + 1.2; z < L - 0.6; z += 1.2) {
-        put(g, logisticPost, m.panel, x, floor + (spec.height - floor) / 2, z);
+        const postY = floor + (spec.height - floor) / 2;
+        put(g, logisticPost, m.panel, x, postY, z);
+        for (const dz of [-0.036, 0.036]) {
+          put(g, postJoint, m.trim, side * (W / 2 + 0.002), postY, z + dz).rotation.y =
+            (side * Math.PI) / 2;
+        }
       }
       put(g, skirt, m.panel, side * (W / 2 - 0.05), floor - 0.3, 12.4);
       put(g, leg, m.trim, side * 0.75, (floor - 0.1) / 2 + 0.05, 8.0);
@@ -715,7 +961,11 @@ function buildSemiTruck(inlet: VehicleInletKind, plug: ConnectorKind | null): Ca
     addInlet(g, semiInlet, m);
     return g;
   }
-  const { build, geometries } = mergeAssembly(assemble, p.list);
+  const { build, geometries } = mergeAssembly(
+    assemble,
+    p.list,
+    bowFront(FRONT_BOW.truck, cabW / 2),
+  );
   return { bodyType: 'semi_truck', build, port, geometries };
 }
 

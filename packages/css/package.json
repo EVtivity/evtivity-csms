@@ -40,6 +40,12 @@
         "types": "./src/signed-meter-values.ts",
         "default": "./dist/signed-meter-values.js"
       }
+    },
+    "./site-simulation-driver": {
+      "import": {
+        "types": "./src/site-simulation-driver.ts",
+        "default": "./dist/site-simulation-driver.js"
+      }
     }
   },
   "scripts": {
@@ -51,11 +57,11 @@
     "@evtivity/ocpp": "*",
     "@evtivity/ocpp-protocol": "*",
     "@evtivity/v2g-exi": "*",
-    "@peculiar/asn1-schema": "^2.10.0",
-    "@peculiar/asn1-x509": "^2.10.0",
-    "@peculiar/x509": "^2.1.0",
-    "basic-ftp": "^6.2.6",
-    "postgres": "^4.1.1",
+    "@peculiar/asn1-schema": "^2.11.1",
+    "@peculiar/asn1-x509": "^2.11.1",
+    "@peculiar/x509": "^2.2.0",
+    "basic-ftp": "^6.2.8",
+    "postgres": "^4.3.0",
     "reflect-metadata": "^0.2.2",
     "ssh2": "^1.17.0",
     "ws": "^8.23.4",

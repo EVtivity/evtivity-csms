@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -32,6 +32,7 @@ import {
 } from '@/components/ui/dialog';
 import { Pagination } from '@/components/ui/pagination';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
+import { SaveError } from '@/components/ui/field-error';
 import { api } from '@/lib/api';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { ListFilterBar } from '@/components/FilterBar';
@@ -41,6 +42,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { RemoveIconButton } from '@/components/remove-icon-button';
 import { EmptyState } from '@/components/ui/content-state';
 import { FormField } from '@/components/ui/form-field';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 
 /** The sort keys of `GET /v1/pnc/ca-certificates` (the API list sort definition in `lib/sorts/`). */
 const CA_CERTIFICATE_SORT_KEYS = [
@@ -85,6 +87,8 @@ export function CaCertificatesTab(): React.JSX.Element {
   const [uploadCertType, setUploadCertType] = useState('V2GRootCertificate');
   const [uploadPem, setUploadPem] = useState('');
 
+  const [deleting, setDeleting] = useState<CaCertificate | null>(null);
+
   const caSort = useListSort(CA_CERTIFICATE_SORT_KEYS);
   const caParams = { ...(caStatusFilter ? { status: caStatusFilter } : {}), ...caSort.params };
 
@@ -106,6 +110,7 @@ export function CaCertificatesTab(): React.JSX.Element {
   });
 
   const deleteCaMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: (id: number) => api.delete(`/v1/pnc/ca-certificates/${String(id)}`),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['pnc-ca-certificates'] });
@@ -113,6 +118,7 @@ export function CaCertificatesTab(): React.JSX.Element {
   });
 
   const refreshRootsMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: () => api.post('/v1/pnc/refresh-root-certificates', {}),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['pnc-ca-certificates'] });
@@ -143,6 +149,7 @@ export function CaCertificatesTab(): React.JSX.Element {
                     variant="default"
                     label={t('pnc.uploadCaCert')}
                     onClick={() => {
+                      uploadMutation.reset();
                       setUploadOpen(true);
                     }}
                   />
@@ -226,7 +233,12 @@ export function CaCertificatesTab(): React.JSX.Element {
                   <TableBody>
                     {caCerts.map((cert) => (
                       <TableRow key={cert.id}>
-                        <TableCell>{cert.certificateType}</TableCell>
+                        <TableCell>
+                          {t(
+                            `pnc.certificateTypes.${cert.certificateType}` as 'pnc.certificateTypes.V2GRootCertificate',
+                            { defaultValue: cert.certificateType },
+                          )}
+                        </TableCell>
                         <TableCell className="max-w-48 truncate">{cert.subject}</TableCell>
                         <TableCell className="max-w-48 truncate">{cert.issuer}</TableCell>
                         <TableCell>
@@ -240,7 +252,9 @@ export function CaCertificatesTab(): React.JSX.Element {
                         <TableCell>
                           {
                             <Badge variant={certificateStatusVariant(cert.status)}>
-                              {cert.status}
+                              {t(`pnc.${cert.status}` as 'pnc.active', {
+                                defaultValue: cert.status,
+                              })}
                             </Badge>
                           }
                         </TableCell>
@@ -251,7 +265,7 @@ export function CaCertificatesTab(): React.JSX.Element {
                               access={canManageTrustStore}
                               title={t('common.delete')}
                               onClick={() => {
-                                deleteCaMutation.mutate(cert.id);
+                                setDeleting(cert);
                               }}
                               disabled={deleteCaMutation.isPending}
                             />
@@ -267,6 +281,21 @@ export function CaCertificatesTab(): React.JSX.Element {
           </CardContent>
         </Card>
       </TabsContent>
+
+      <ConfirmDialog
+        open={deleting != null}
+        onOpenChange={(open) => {
+          if (!open) setDeleting(null);
+        }}
+        title={t('pnc.deleteCaTitle')}
+        description={t('pnc.deleteCaConfirm', {
+          subject: deleting?.subject ?? deleting?.certificateType ?? '',
+        })}
+        confirmLabel={t('common.delete')}
+        onConfirm={() => {
+          if (deleting != null) deleteCaMutation.mutate(deleting.id);
+        }}
+      />
 
       {/* Upload CA Certificate Dialog */}
       <Dialog open={uploadOpen} onOpenChange={setUploadOpen}>
@@ -295,6 +324,9 @@ export function CaCertificatesTab(): React.JSX.Element {
                 <option value="ManufacturerRootCertificate">
                   {t('pnc.certificateTypes.ManufacturerRootCertificate')}
                 </option>
+                <option value="OEMRootCertificate">
+                  {t('pnc.certificateTypes.OEMRootCertificate')}
+                </option>
               </Select>
             </FormField>
             <FormField id="upload-pem" label="PEM">
@@ -310,6 +342,7 @@ export function CaCertificatesTab(): React.JSX.Element {
               />
             </FormField>
           </div>
+          {uploadMutation.isError && <SaveError error={uploadMutation.error} />}
           <DialogFooter>
             {canManageTrustStore && (
               <Button

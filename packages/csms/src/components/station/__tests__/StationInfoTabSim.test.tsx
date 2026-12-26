@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -72,7 +72,9 @@ let client: QueryClient;
 
 function renderTab(simEnabled: boolean, station: Record<string, unknown> = STATION): void {
   apiMock.get.mockImplementation((url: string) =>
-    Promise.resolve(url.endsWith('/images') ? [] : { data: [], total: 0 }),
+    url.endsWith('/faults')
+      ? Promise.resolve([])
+      : Promise.resolve(url.endsWith('/images') ? [] : { data: [], total: 0 }),
   );
   apiMock.patch.mockResolvedValue(STATION);
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });

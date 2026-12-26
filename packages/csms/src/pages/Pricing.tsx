@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useNavigate } from 'react-router';
@@ -126,7 +126,7 @@ export function Pricing(): React.JSX.Element {
                         {group.name}
                       </TableCell>
                       <TableCell className="text-muted-foreground">
-                        {group.description ?? 'n/a'}
+                        {group.description ?? '-'}
                       </TableCell>
                       <TableCell>
                         {group.isDefault && <Badge variant="default">{t('common.default')}</Badge>}

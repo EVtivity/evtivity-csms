@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -16,7 +16,7 @@ import { useToast } from '@/components/ui/toast';
 import { api, ApiError } from '@/lib/api';
 import { usePortalFeatures, PORTAL_FEATURES_QUERY_KEY } from '@/hooks/use-portal-features';
 import { getErrorMessage } from '@/lib/error-message';
-import { PORTAL_ID_TOKEN_TYPES, type PortalIdTokenType } from '@evtivity/lib/id-token-types';
+import { RFID_CARD_TYPES, type RfidCardType } from '@evtivity/lib/id-token-types';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-state';
 import { EditIconButton } from '@/components/edit-icon-button';
 import { FieldError, SaveError } from '@/components/ui/field-error';
@@ -50,11 +50,11 @@ function isExpired(token: DriverToken): boolean {
   return token.expiresAt != null && new Date(token.expiresAt).getTime() <= Date.now();
 }
 
-// RFID values authorize charging, so mask all but the last 4 characters
-// (matches the mobile app).
+// RFID values authorize charging, so only the last 4 characters show. At most 8 dots before
+// them, so a long number keeps its last characters on a phone.
 function maskToken(value: string): string {
   if (value.length <= 4) return value;
-  return `${'•'.repeat(Math.max(0, value.length - 4))}${value.slice(-4)}`;
+  return `${'•'.repeat(Math.min(8, value.length - 4))}${value.slice(-4)}`;
 }
 
 export function AccountRfidCards(): React.JSX.Element {
@@ -63,9 +63,20 @@ export function AccountRfidCards(): React.JSX.Element {
   const { toast } = useToast();
   const [addOpen, setAddOpen] = useState(false);
   const [newToken, setNewToken] = useState('');
-  const [newTokenType, setNewTokenType] = useState<PortalIdTokenType>('ISO14443');
+  const [newTokenType, setNewTokenType] = useState<RfidCardType>('ISO14443');
   const [newLabel, setNewLabel] = useState('');
   const [addError, setAddError] = useState('');
+  const [addSubmitted, setAddSubmitted] = useState(false);
+  // Printed numbers often come in groups ("04 A2 B3"): spaces are not part of the number.
+  const cardNumber = newToken.replace(/\s/g, '');
+  const cardNumberError =
+    cardNumber === ''
+      ? t('rfid.numberRequired')
+      : cardNumber.length < 4 || cardNumber.length > 64
+        ? t('rfid.numberLength')
+        : /^[a-zA-Z0-9-]+$/.test(cardNumber)
+          ? null
+          : t('rfid.numberCharacters');
   const [confirmDeactivate, setConfirmDeactivate] = useState<DriverToken | null>(null);
   const [renameToken, setRenameToken] = useState<DriverToken | null>(null);
   const [renameValue, setRenameValue] = useState('');
@@ -95,7 +106,7 @@ export function AccountRfidCards(): React.JSX.Element {
   }
 
   const addMutation = useMutation({
-    mutationFn: (body: { idToken: string; tokenType: PortalIdTokenType; label?: string }) =>
+    mutationFn: (body: { idToken: string; tokenType: RfidCardType; label?: string }) =>
       api.post<DriverToken>('/v1/portal/tokens', body),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ['portal-tokens'] });
@@ -103,6 +114,7 @@ export function AccountRfidCards(): React.JSX.Element {
       setNewTokenType('ISO14443');
       setNewLabel('');
       setAddError('');
+      setAddSubmitted(false);
       setAddOpen(false);
     },
     onError: (error) => {
@@ -270,9 +282,10 @@ export function AccountRfidCards(): React.JSX.Element {
         variant="default"
         isPending={addMutation.isPending}
         onConfirm={() => {
-          if (newToken.trim() === '') return false;
+          setAddSubmitted(true);
+          if (cardNumberError != null) return false;
           addMutation.mutate({
-            idToken: newToken.trim(),
+            idToken: cardNumber,
             tokenType: newTokenType,
             ...(newLabel.trim() !== '' ? { label: newLabel.trim() } : {}),
           });
@@ -287,17 +300,20 @@ export function AccountRfidCards(): React.JSX.Element {
               setAddError('');
             }}
             placeholder={t('rfid.cardNumber')}
-            maxLength={64}
+            aria-label={t('rfid.cardNumber')}
+            invalid={addSubmitted && cardNumberError != null}
+            aria-invalid={addSubmitted && cardNumberError != null ? true : undefined}
             autoFocus
           />
+          {addSubmitted && cardNumberError != null && <FieldError>{cardNumberError}</FieldError>}
           <Select
             value={newTokenType}
             onChange={(e) => {
-              setNewTokenType(e.target.value as PortalIdTokenType);
+              setNewTokenType(e.target.value as RfidCardType);
             }}
             aria-label={t('rfid.tokenType')}
           >
-            {PORTAL_ID_TOKEN_TYPES.map((tt) => (
+            {RFID_CARD_TYPES.map((tt) => (
               <option key={tt} value={tt}>
                 {tt}
               </option>

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
@@ -50,6 +50,7 @@ import {
   stationInsightsSuppressedSql,
   operatorStationSql,
 } from '@evtivity/database';
+import { SERVER_SHUTDOWN_DISCONNECT_REASON } from '@evtivity/lib';
 import type { Logger, PubSubClient } from '@evtivity/lib';
 import type { AiSettings } from '@evtivity/lib/ai-config';
 import { LOCAL_CONTROLLER_OFFLINE_GROUP_WINDOW_MS } from '@evtivity/lib/local-controller';
@@ -119,9 +120,6 @@ export interface AiInsightScanSummary {
  * a crash or a failed insert never moves a watermark past unstored rows (P4).
  */
 type Marks = (() => Promise<void>)[];
-
-/** Disconnects a stopping OCPP pod logs (graceful-shutdown.ts): not an outage. */
-export const SERVER_SHUTDOWN_DISCONNECT_REASON = 'server_shutdown';
 
 interface Candidate {
   insight: NewInsight;

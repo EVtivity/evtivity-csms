@@ -1,7 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-/** AI write tools never act on a Local Controller (security review AF-L1). */
+/** AI write tools never act on a Local Controller. */
 
 import { describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';

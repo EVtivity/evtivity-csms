@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { LegalDocumentKey, LegalRequirement } from './legal-documents.js';
@@ -28,7 +28,7 @@ export interface LegalAcceptanceFact {
 }
 
 /**
- * Whether an answer of this kind meets the requirement (owner decision OD-10):
+ * Whether an answer of this kind meets the requirement:
  * an Accept requirement needs an agreement, an acknowledgment never meets it;
  * an Acknowledge requirement takes either kind.
  */

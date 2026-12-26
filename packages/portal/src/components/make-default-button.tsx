@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { Star } from 'lucide-react';
@@ -11,7 +11,6 @@ interface MakeDefaultButtonProps {
   label: string;
   onClick: () => void;
   disabled?: boolean;
-  size?: 'default' | 'sm';
   /** Layout classes only (width, grow), never size or colors. */
   className?: string;
 }
@@ -21,7 +20,6 @@ export function MakeDefaultButton({
   label,
   onClick,
   disabled,
-  size,
   className,
   type = 'button',
 }: MakeDefaultButtonProps): React.JSX.Element {
@@ -29,7 +27,6 @@ export function MakeDefaultButton({
     <Button
       type={type}
       variant="outline"
-      size={size}
       className={cn('gap-2', className)}
       onClick={onClick}
       disabled={disabled}

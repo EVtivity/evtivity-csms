@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { AuthFailureReason } from '../plugins/metrics.js';
@@ -7,9 +7,15 @@ import { eq } from 'drizzle-orm';
 import { db, drivers, readMfaConfig, type MfaConfig } from '@evtivity/database';
 import { ALL_TEMPLATES_DIRS } from '@evtivity/services/template-dirs';
 import type { DriverJwtPayload } from '../plugins/auth.js';
-import type { MfaContact } from './mfa-contact.js';
+import { maskedMfaContact, type MfaContact } from './mfa-contact.js';
 import { sendSignInMfaCode } from './sign-in-backoff.js';
-import { hasMfa, mfaSignInFactors, usableFactors, type MfaFactor } from './mfa-factors.js';
+import {
+  hasMfa,
+  lastingFactors,
+  mfaSignInFactors,
+  usableFactors,
+  type MfaFactor,
+} from './mfa-factors.js';
 import {
   MFA_ENROLLMENT_TOKEN_TTL,
   availableMfaMethods,
@@ -39,6 +45,8 @@ export interface DriverMfaPending {
   mfaMethod: string;
   mfaToken: string;
   challengeId: number | undefined;
+  /** Where the code went, masked (`a***@example.com`); unset when none was sent. */
+  sentTo?: string;
   /** The factors the challenge may use: the method while it is usable, recovery codes while any are left, and passkeys. */
   factors: MfaFactor[];
   /** Set when an admin switched the method off and another factor remains: no code was sent. */
@@ -143,7 +151,7 @@ async function requiredDriverMfaEnrollment(
  * or a passkey) it signs the 3-minute MFA pending JWT and sends the email or SMS code. A driver
  * without MFA whom required MFA covers gets the enrollment reply, or a refusal when no method
  * can be set up or no MFA settings could be read. Null when the driver signs in without MFA.
- * A method switched off in Settings > Security > MFA gets no code while the driver has another
+ * A method switched off in Settings > Security > Two-Factor Authentication gets no code while the driver has another
  * factor: POST /v1/portal/auth/mfa/verify refuses it with MFA_METHOD_DISABLED.
  */
 export async function beginDriverMfa(
@@ -196,12 +204,14 @@ export async function beginDriverMfa(
     );
   }
 
+  const sentTo = challengeId != null ? maskedMfaContact(driver.mfaMethod ?? '', driver) : undefined;
   return {
     mfaRequired: true,
     // A driver whose only factor is a passkey or security key has no primary method.
     mfaMethod: driver.mfaEnabled && driver.mfaMethod != null ? driver.mfaMethod : 'passkey',
     mfaToken,
     challengeId,
+    ...(sentTo != null ? { sentTo } : {}),
     factors,
     ...(methodDisabled ? { mfaMethodDisabled: true as const } : {}),
   };
@@ -252,8 +262,8 @@ export function isDriverMobileMfaUnsupported(reply: object): reply is DriverMobi
 
 /**
  * The reply of a mobile sign-in that only the portal can finish: 403
- * MFA_ENROLLMENT_REQUIRED with a message the app shows as it is (the app has
- * no translation for the code), naming the portal.
+ * MFA_ENROLLMENT_REQUIRED naming the portal, with the `reason` the app words
+ * in its own language. The message is for app versions without that text.
  */
 export async function sendMobileMfaUnsupported(
   reply: FastifyReply,
@@ -266,7 +276,7 @@ export async function sendMobileMfaUnsupported(
     method_disabled: `Your sign-in method was turned off. Set up another one in the driver portal at ${portalUrl}, then sign in here again.`,
   };
   const error = messages[reason];
-  await reply.status(403).send({ error, code: 'MFA_ENROLLMENT_REQUIRED', portalUrl });
+  await reply.status(403).send({ error, code: 'MFA_ENROLLMENT_REQUIRED', reason, portalUrl });
 }
 
 /**
@@ -289,8 +299,8 @@ export async function driverRenewalMfaGate(driver: {
 
 /**
  * Whether a driver enrollment JWT may still set up MFA: the driver is active,
- * the token is of the current session version, and the driver has no usable
- * factor. Once MFA is set up, the token is refused.
+ * the token is of the current session version, and the driver has no lasting
+ * factor (`lastingFactors`). Once MFA is set up, the token is refused.
  */
 async function driverMfaEnrollmentTokenRejection(
   payload: Record<string, unknown>,
@@ -309,7 +319,7 @@ async function driverMfaEnrollmentTokenRejection(
     .from(drivers)
     .where(eq(drivers.id, driverId));
   if (driver == null) return { error: 'Unauthorized', code: 'UNAUTHORIZED' };
-  const factors = usableFactors(
+  const factors = lastingFactors(
     { ...driver, ...(await mfaFactorCounts({ driverId })) },
     await readMfaConfig(),
   );

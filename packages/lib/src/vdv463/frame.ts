@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The message frame of VDV 463 (section 4.1, schema MessageStructure): a JSON
@@ -63,7 +63,7 @@ export function parseVdv463Frame(raw: string): Vdv463ParseResult {
   const items: unknown[] = value;
   // The error frame echoes the message id only when it is a UUID and the action
   // only when it is a known one, so a peer never gets its own arbitrary text
-  // (up to a frame of it) back (security review OCPP-I3).
+  // (up to a frame of it) back.
   const read = {
     ...(typeof items[4] === 'string' && UUID.test(items[4]) ? { messageId: items[4] } : {}),
     ...(isVdv463Action(items[5]) ? { action: items[5] } : {}),

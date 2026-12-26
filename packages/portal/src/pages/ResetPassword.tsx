@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -15,7 +15,7 @@ import { usePasswordPolicy, useWeakPasswordReply } from '@/hooks/use-password-po
 import { useRecaptchaToken } from '@/hooks/use-recaptcha-token';
 import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
 import { PasswordRequirements } from '@/components/PasswordRequirements';
-import { rateLimitedMessage } from '@/lib/error-message';
+import { getErrorMessage, rateLimitedMessage } from '@/lib/error-message';
 import type { PasswordRule } from '@evtivity/lib/password-policy';
 import { StatusMessage } from '@/components/saved-message';
 import { FieldError } from '@/components/ui/field-error';
@@ -81,7 +81,7 @@ export function ResetPassword(): React.JSX.Element {
           setError(t('errors.unknown'));
         }
       } else {
-        setError(t('errors.unknown'));
+        setError(getErrorMessage(err, t));
       }
     } finally {
       setLoading(false);

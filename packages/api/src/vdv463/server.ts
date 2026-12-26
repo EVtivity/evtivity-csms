@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The WebSocket endpoint of the bus depot interface (VDV 463 1.1.0) on the
@@ -65,7 +65,7 @@ export const VDV463_AUTH_LOCK_MS = 15 * 60_000;
 export const VDV463_UPGRADES_PER_ADDRESS_MINUTE = 20;
 /** Client addresses counted at once; past it a new address waits for the minute to end. */
 export const VDV463_TRACKED_ADDRESSES = 10_000;
-/** Password checks running at once per process; more answer 503 (security review M2). */
+/** Password checks running at once per process; more answer 503. */
 export const VDV463_MAX_PENDING_SIGN_INS = 16;
 /** An upgrade must finish its sign-in within this time, else the socket closes. */
 export const VDV463_HANDSHAKE_TIMEOUT_MS = 10_000;
@@ -180,7 +180,7 @@ export function attachVdv463Server(server: Server, deps: Vdv463ServerDeps): Vdv4
     if ((req.socket as { encrypted?: boolean }).encrypted === true) return true;
     const peer = req.socket.remoteAddress ?? '';
     if (deps.trustProxy !== false && trusted(peer, 0)) {
-      // The last entry, as Fastify reads request.protocol (security review PLAT-L1).
+      // The last entry, as Fastify reads request.protocol.
       const proto = lastForwardedProto(req.headers['x-forwarded-proto']);
       if (proto === 'https' || proto === 'wss') return true;
     }
@@ -289,7 +289,7 @@ export function attachVdv463Server(server: Server, deps: Vdv463ServerDeps): Vdv4
     }
     // A disabled system answers like a wrong password, after the same check, so
     // the timing does not tell them apart. No counter is cleared and no
-    // connection is recorded (security review AUTH-L2).
+    // connection is recorded.
     if (!system.isEnabled) {
       depotSystemSignInsTotal.inc({ result: 'disabled' });
       return null;
@@ -372,7 +372,7 @@ export function attachVdv463Server(server: Server, deps: Vdv463ServerDeps): Vdv4
     const path = (req.url ?? '').split('?')[0];
     // The only upgrade listener of the API server: Node hands every upgrade to
     // it and no longer times the socket out, so another path is answered and
-    // closed here (security review M1).
+    // closed here.
     if (path !== VDV463_PATH && path !== `${VDV463_PATH}/`) {
       reject(socket, 404, 'Not Found');
       return;

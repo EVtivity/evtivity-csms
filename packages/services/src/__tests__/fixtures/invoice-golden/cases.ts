@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The invoices of the golden renderer test: each is an invoice detail as
@@ -19,6 +19,7 @@ import type { FleetBillTo } from '../../../invoice-bill-to.js';
 type LineItem = InvoiceDetail['lineItems'][number];
 
 export const GOLDEN_SETTINGS: Record<string, unknown> = {
+  'system.timezone': 'UTC',
   'company.name': 'Acme Charging GmbH',
   'company.street': 'Hauptstrasse 1',
   'company.zip': '10115',

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it } from 'vitest';
@@ -344,8 +344,8 @@ describe('e-invoice dates follow the PDF date rule (review L1)', () => {
     const before = process.env['TZ'];
     process.env['TZ'] = 'Europe/Berlin';
     try {
-      expect(einvoiceDate('2026-12-31T23:30:00Z')).toBe('2026-12-31');
-      expect(einvoiceDate(new Date('2027-01-01T00:30:00Z'))).toBe('2027-01-01');
+      expect(einvoiceDate('2026-12-31T23:30:00Z', null)).toBe('2026-12-31');
+      expect(einvoiceDate(new Date('2027-01-01T00:30:00Z'), null)).toBe('2027-01-01');
     } finally {
       if (before == null) delete process.env['TZ'];
       else process.env['TZ'] = before;

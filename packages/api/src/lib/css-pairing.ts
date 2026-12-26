@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import {
@@ -207,6 +207,14 @@ export async function disableCssPair(stationId: string, tx?: Executor): Promise<
   await exec
     .update(cssStations)
     .set({ enabled: false, updatedAt: new Date() })
+    .where(eq(cssStations.stationId, stationId));
+}
+
+/** Starts the simulator of an unblocked station again, which `blockStation` stopped. */
+export async function resumeCssPair(stationId: string): Promise<void> {
+  await db
+    .update(cssStations)
+    .set({ enabled: true, updatedAt: new Date() })
     .where(eq(cssStations.stationId, stationId));
 }
 

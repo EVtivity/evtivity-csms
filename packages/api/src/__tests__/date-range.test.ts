@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect } from 'vitest';
@@ -8,7 +8,6 @@ import {
   calendarDateIn,
   calendarDayBounds,
   fillDates,
-  parseDateRange,
   resolveCalendarRange,
 } from '../lib/date-range.js';
 
@@ -133,8 +132,8 @@ describe('calendar date helpers', () => {
   });
 });
 
-describe('parseDateRange', () => {
+describe('days', () => {
   it('refuses a negative days value instead of a range in the future', () => {
-    expect(() => parseDateRange({ days: '-7' })).toThrow(ValidationError);
+    expect(() => resolveCalendarRange({ days: '-7' }, 'UTC')).toThrow(ValidationError);
   });
 });

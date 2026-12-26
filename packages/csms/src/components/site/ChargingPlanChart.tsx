@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The depot charging plan of the next 24 hours: the planned power of each
@@ -7,7 +7,7 @@
 // (a band, not a second axis). A vehicle past the seventh folds into "Other".
 
 import { useMemo } from 'react';
-import ReactApexChart from 'react-apexcharts';
+import { ApexChart } from '@/components/ui/apex-chart';
 import type { ApexOptions } from 'apexcharts';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '@/lib/auth';
@@ -239,7 +239,13 @@ export function ChargingPlanChart({
 
   return (
     <div className="space-y-2" data-testid="charging-plan-chart">
-      <ReactApexChart options={options} series={series} type="bar" height={300} />
+      <ApexChart
+        label={t('sites.fleetReadiness.planTitle')}
+        options={options}
+        series={series}
+        type="bar"
+        height={300}
+      />
       {data.highPrice.length > 0 && (
         <p className="text-xs text-muted-foreground">{t('sites.fleetReadiness.priceBandNote')}</p>
       )}

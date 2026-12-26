@@ -1,7 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { CsTestCase, StepResult } from '../../../../cs-types.js';
+import { waitForMatchingMessage } from '../../../../cs-test-helpers.js';
 
 export const TC_B_02_CS: CsTestCase = {
   id: 'TC_B_02_CS',
@@ -17,14 +18,15 @@ export const TC_B_02_CS: CsTestCase = {
   execute: async (ctx) => {
     const steps: StepResult[] = [];
     // Use short interval so boot retry happens quickly in test
-    const heartbeatInterval = 2;
+    const heartbeatInterval = 5;
 
-    // Set handler: first BootNotification gets Pending, second gets Accepted
+    // Set handler: Pending until the BootNotification that TriggerMessage asks for (step 15)
     let bootCount = 0;
-    ctx.server.setMessageHandler(async (action, _payload) => {
+    let acceptAny = false;
+    ctx.server.setMessageHandler(async (action, payload) => {
       if (action === 'BootNotification') {
         bootCount++;
-        if (bootCount === 1) {
+        if (!acceptAny && payload['reason'] !== 'Triggered') {
           return {
             currentTime: new Date().toISOString(),
             interval: heartbeatInterval,
@@ -145,6 +147,7 @@ export const TC_B_02_CS: CsTestCase = {
       requestedMessage: 'BootNotification',
     });
     const triggerStatus = triggerRes['status'] as string;
+    acceptAny = triggerStatus !== 'Accepted';
     const triggerOk = triggerStatus === 'Accepted' || triggerStatus === 'NotImplemented';
     steps.push({
       step: 14,
@@ -157,14 +160,20 @@ export const TC_B_02_CS: CsTestCase = {
     // Step 15: Wait for BootNotification with reason Triggered
     if (triggerStatus === 'Accepted') {
       try {
-        const triggeredBoot = await ctx.server.waitForMessage('BootNotification', 15000);
-        const reason = triggeredBoot['reason'] as string;
+        // The retries during Pending come before it
+        const triggeredBoot = await waitForMatchingMessage(
+          ctx.server,
+          'BootNotification',
+          (boot) => boot['reason'] === 'Triggered',
+          15000,
+        );
+        const reason = triggeredBoot?.['reason'] as string | undefined;
         steps.push({
           step: 15,
           description: 'BootNotificationRequest with reason = Triggered',
           status: reason === 'Triggered' ? 'passed' : 'failed',
           expected: 'reason = Triggered',
-          actual: `reason = ${reason}`,
+          actual: `reason = ${String(reason)}`,
         });
       } catch (err) {
         steps.push({

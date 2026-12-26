@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // AUTO-GENERATED. Do not edit by hand. Source of truth lives in the
@@ -55,12 +55,19 @@ export const ERROR_CODES = {
   AUDIT_ENTITY_TYPE_INVALID: 'AUDIT_ENTITY_TYPE_INVALID',
   AUTOCHARGE_CLAIM_REQUIRED: 'AUTOCHARGE_CLAIM_REQUIRED',
   CA_CERT_NOT_FOUND: 'CA_CERT_NOT_FOUND',
+  CA_CERTIFICATE_EXISTS: 'CA_CERTIFICATE_EXISTS',
   CAMPAIGN_NOT_ACTIVE: 'CAMPAIGN_NOT_ACTIVE',
   CAMPAIGN_NOT_FOUND: 'CAMPAIGN_NOT_FOUND',
   CASE_NOT_FOUND: 'CASE_NOT_FOUND',
+  CDR_CREDIT_NOT_OPEN: 'CDR_CREDIT_NOT_OPEN',
   CDR_NOT_CREDITED: 'CDR_NOT_CREDITED',
   CDR_NOT_FOUND: 'CDR_NOT_FOUND',
   CDR_PUSH_NOT_FAILED: 'CDR_PUSH_NOT_FAILED',
+  CERTIFICATE_CHAIN_ORDER: 'CERTIFICATE_CHAIN_ORDER',
+  CERTIFICATE_EXPIRED: 'CERTIFICATE_EXPIRED',
+  CERTIFICATE_NOT_FOR_REQUEST: 'CERTIFICATE_NOT_FOR_REQUEST',
+  CERTIFICATE_NOT_YET_VALID: 'CERTIFICATE_NOT_YET_VALID',
+  CERTIFICATE_REVOKED: 'CERTIFICATE_REVOKED',
   CHARGING_PROFILE_ID_RESERVED: 'CHARGING_PROFILE_ID_RESERVED',
   CHARGING_PROFILE_LOAD_MANAGED: 'CHARGING_PROFILE_LOAD_MANAGED',
   CIRCUIT_NOT_FOUND: 'CIRCUIT_NOT_FOUND',
@@ -82,6 +89,7 @@ export const ERROR_CODES = {
   DEPARTURE_MANAGED_BY_DEPOT_SYSTEM: 'DEPARTURE_MANAGED_BY_DEPOT_SYSTEM',
   DEPARTURE_NOT_FOUND: 'DEPARTURE_NOT_FOUND',
   DEPARTURE_NOT_SCHEDULED: 'DEPARTURE_NOT_SCHEDULED',
+  DEPARTURE_SAME_TIME: 'DEPARTURE_SAME_TIME',
   DEPARTURE_SCHEDULE_NOT_FOUND: 'DEPARTURE_SCHEDULE_NOT_FOUND',
   DEPOT_SYSTEM_ID_IN_USE: 'DEPOT_SYSTEM_ID_IN_USE',
   DEPOT_SYSTEM_NOT_FOUND: 'DEPOT_SYSTEM_NOT_FOUND',
@@ -115,6 +123,7 @@ export const ERROR_CODES = {
   EMAIL_NOT_VERIFIED: 'EMAIL_NOT_VERIFIED',
   EMAIL_REQUIRED: 'EMAIL_REQUIRED',
   EMAIL_SEND_FAILED: 'EMAIL_SEND_FAILED',
+  EMAIL_SET_BY_OPERATOR: 'EMAIL_SET_BY_OPERATOR',
   ENCRYPTION_KEY_MISSING: 'ENCRYPTION_KEY_MISSING',
   ENERGY_ASSET_NOT_FOUND: 'ENERGY_ASSET_NOT_FOUND',
   ENERGY_ASSET_READING_OUTDATED: 'ENERGY_ASSET_READING_OUTDATED',
@@ -154,9 +163,13 @@ export const ERROR_CODES = {
   FLEET_USAGE_LIMIT_REACHED: 'FLEET_USAGE_LIMIT_REACHED',
   FLEET_USER_NO_FLEETS: 'FLEET_USER_NO_FLEETS',
   FLEET_USER_PERMISSION_NOT_ALLOWED: 'FLEET_USER_PERMISSION_NOT_ALLOWED',
+  FLOOR_PLAN_BUSY: 'FLOOR_PLAN_BUSY',
   FORBIDDEN: 'FORBIDDEN',
   FORBIDDEN_DRIVER_TOKEN: 'FORBIDDEN_DRIVER_TOKEN',
   GUEST_CHARGING_DISABLED: 'GUEST_CHARGING_DISABLED',
+  GUEST_EMAIL_LOCKED: 'GUEST_EMAIL_LOCKED',
+  GUEST_START_CLOSED: 'GUEST_START_CLOSED',
+  GUEST_START_IN_PROGRESS: 'GUEST_START_IN_PROGRESS',
   HOLIDAY_NOT_FOUND: 'HOLIDAY_NOT_FOUND',
   IMAGE_NOT_FOUND: 'IMAGE_NOT_FOUND',
   INSERT_FAILED: 'INSERT_FAILED',
@@ -193,10 +206,12 @@ export const ERROR_CODES = {
   INVOICE_NUMBER_TAKEN: 'INVOICE_NUMBER_TAKEN',
   INVOICE_NUMBERING_INVALID: 'INVOICE_NUMBERING_INVALID',
   INVOICE_PAYMENT_EXCEEDS_OUTSTANDING: 'INVOICE_PAYMENT_EXCEEDS_OUTSTANDING',
+  INVOICE_PAYMENTS_CHANGED: 'INVOICE_PAYMENTS_CHANGED',
   INVOICE_RULES_MISSING: 'INVOICE_RULES_MISSING',
   INVOICE_TEMPLATE_ARCHIVED: 'INVOICE_TEMPLATE_ARCHIVED',
   INVOICE_TEMPLATE_IN_USE: 'INVOICE_TEMPLATE_IN_USE',
   INVOICE_TEMPLATE_NOT_FOUND: 'INVOICE_TEMPLATE_NOT_FOUND',
+  INVOICE_TOTAL_CHANGED: 'INVOICE_TOTAL_CHANGED',
   LEGAL_ACCEPTANCE_REQUIRED: 'LEGAL_ACCEPTANCE_REQUIRED',
   LEGAL_ACCEPTANCE_UNAVAILABLE: 'LEGAL_ACCEPTANCE_UNAVAILABLE',
   LEGAL_DOCUMENT_ARCHIVED: 'LEGAL_DOCUMENT_ARCHIVED',
@@ -227,8 +242,11 @@ export const ERROR_CODES = {
   LOCAL_CONTROLLER_DNS_NAME_TAKEN: 'LOCAL_CONTROLLER_DNS_NAME_TAKEN',
   LOCAL_CONTROLLER_EXTENSION_UNSUPPORTED: 'LOCAL_CONTROLLER_EXTENSION_UNSUPPORTED',
   LOCAL_CONTROLLER_IN_USE: 'LOCAL_CONTROLLER_IN_USE',
+  LOCAL_CONTROLLER_LIST_REFUSED: 'LOCAL_CONTROLLER_LIST_REFUSED',
   LOCAL_CONTROLLER_MEMBER_INVALID: 'LOCAL_CONTROLLER_MEMBER_INVALID',
   LOCAL_CONTROLLER_NOT_FOUND: 'LOCAL_CONTROLLER_NOT_FOUND',
+  LOCAL_CONTROLLER_OFFLINE: 'LOCAL_CONTROLLER_OFFLINE',
+  LOCAL_CONTROLLER_SETUP_UNAVAILABLE: 'LOCAL_CONTROLLER_SETUP_UNAVAILABLE',
   LOCAL_CONTROLLER_STRATEGY_UNSUPPORTED: 'LOCAL_CONTROLLER_STRATEGY_UNSUPPORTED',
   LOCAL_CONTROLLER_VERSION_UNSUPPORTED: 'LOCAL_CONTROLLER_VERSION_UNSUPPORTED',
   LOCAL_CPO_SUB_CA_EXISTS: 'LOCAL_CPO_SUB_CA_EXISTS',
@@ -251,10 +269,14 @@ export const ERROR_CODES = {
   MFA_ALREADY_ENABLED: 'MFA_ALREADY_ENABLED',
   MFA_CHALLENGE_EXHAUSTED: 'MFA_CHALLENGE_EXHAUSTED',
   MFA_CODE_INVALID: 'MFA_CODE_INVALID',
+  MFA_EMAIL_REQUIRED: 'MFA_EMAIL_REQUIRED',
   MFA_ENROLLMENT_REQUIRED: 'MFA_ENROLLMENT_REQUIRED',
   MFA_LOCKED: 'MFA_LOCKED',
   MFA_METHOD_DISABLED: 'MFA_METHOD_DISABLED',
+  MFA_METHOD_IN_USE: 'MFA_METHOD_IN_USE',
   MFA_NOT_CONFIGURED: 'MFA_NOT_CONFIGURED',
+  MFA_OWN_METHOD_REQUIRED: 'MFA_OWN_METHOD_REQUIRED',
+  MFA_PHONE_REQUIRED: 'MFA_PHONE_REQUIRED',
   MFA_POLICY_UNAVAILABLE: 'MFA_POLICY_UNAVAILABLE',
   MFA_REQUIRED: 'MFA_REQUIRED',
   MFA_REQUIRED_BY_POLICY: 'MFA_REQUIRED_BY_POLICY',
@@ -294,14 +316,19 @@ export const ERROR_CODES = {
   PARTNER_NOT_CONNECTED: 'PARTNER_NOT_CONNECTED',
   PARTNER_NOT_FOUND: 'PARTNER_NOT_FOUND',
   PARTNER_NOT_REGISTERED: 'PARTNER_NOT_REGISTERED',
+  PARTNER_REGISTRATION_TOKEN_REQUIRED: 'PARTNER_REGISTRATION_TOKEN_REQUIRED',
+  PARTNER_SUSPENDED: 'PARTNER_SUSPENDED',
   PASSKEY_LIMIT_REACHED: 'PASSKEY_LIMIT_REACHED',
   PASSKEY_NOT_FOUND: 'PASSKEY_NOT_FOUND',
   PASSWORD_REQUIRED: 'PASSWORD_REQUIRED',
+  PASSWORD_UNCHANGED: 'PASSWORD_UNCHANGED',
   PAYLOAD_TOO_LARGE: 'PAYLOAD_TOO_LARGE',
   PAYMENT_ALLOCATION_ALREADY_RELEASED: 'PAYMENT_ALLOCATION_ALREADY_RELEASED',
   PAYMENT_ALLOCATION_EXCEEDS_REMAINDER: 'PAYMENT_ALLOCATION_EXCEEDS_REMAINDER',
   PAYMENT_ALLOCATION_EXISTS: 'PAYMENT_ALLOCATION_EXISTS',
   PAYMENT_ALREADY_REVERSED: 'PAYMENT_ALREADY_REVERSED',
+  PAYMENT_CAPTURE_NOT_CONFIRMED: 'PAYMENT_CAPTURE_NOT_CONFIRMED',
+  PAYMENT_CAPTURE_REFUSED: 'PAYMENT_CAPTURE_REFUSED',
   PAYMENT_CONFIG_NOT_FOUND: 'PAYMENT_CONFIG_NOT_FOUND',
   PAYMENT_CURRENCY_MISMATCH: 'PAYMENT_CURRENCY_MISMATCH',
   PAYMENT_CURRENCY_UNSUPPORTED: 'PAYMENT_CURRENCY_UNSUPPORTED',
@@ -312,16 +339,23 @@ export const ERROR_CODES = {
   PAYMENT_NOT_CONFIGURED: 'PAYMENT_NOT_CONFIGURED',
   PAYMENT_NOT_FOUND: 'PAYMENT_NOT_FOUND',
   PAYMENT_OPERATION_PENDING: 'PAYMENT_OPERATION_PENDING',
+  PAYMENT_PART_REFUNDED: 'PAYMENT_PART_REFUNDED',
   PAYMENT_PAYER_MISMATCH: 'PAYMENT_PAYER_MISMATCH',
   PAYMENT_PREAUTH_FAILED: 'PAYMENT_PREAUTH_FAILED',
   PAYMENT_PROVIDER_CONNECTION_FAILED: 'PAYMENT_PROVIDER_CONNECTION_FAILED',
   PAYMENT_PROVIDER_NOT_CONFIGURED: 'PAYMENT_PROVIDER_NOT_CONFIGURED',
   PAYMENT_PROVIDER_PERMISSION_MISSING: 'PAYMENT_PROVIDER_PERMISSION_MISSING',
+  PAYMENT_PROVIDER_UNAVAILABLE: 'PAYMENT_PROVIDER_UNAVAILABLE',
   PAYMENT_PROVIDER_UPGRADE_PENDING: 'PAYMENT_PROVIDER_UPGRADE_PENDING',
   PAYMENT_RECORD_NOT_RECOVERABLE: 'PAYMENT_RECORD_NOT_RECOVERABLE',
+  PAYMENT_REFERENCE_IN_USE: 'PAYMENT_REFERENCE_IN_USE',
   PAYMENT_REFUND_EXCEEDS_REMAINDER: 'PAYMENT_REFUND_EXCEEDS_REMAINDER',
+  PAYMENT_REQUEST_CLOSED: 'PAYMENT_REQUEST_CLOSED',
   PAYMENT_REQUEST_ID_REUSED: 'PAYMENT_REQUEST_ID_REUSED',
+  PAYMENT_REQUEST_NOT_SETTLED: 'PAYMENT_REQUEST_NOT_SETTLED',
   PAYMENT_SETUP_CHANGED: 'PAYMENT_SETUP_CHANGED',
+  PAYMENT_SETUP_FAILED: 'PAYMENT_SETUP_FAILED',
+  PAYMENT_SIMILAR_RECORDED: 'PAYMENT_SIMILAR_RECORDED',
   PAYMENT_TERMINAL_BUSY: 'PAYMENT_TERMINAL_BUSY',
   PAYMENT_TERMINAL_DEVICE_TAKEN: 'PAYMENT_TERMINAL_DEVICE_TAKEN',
   PAYMENT_TERMINAL_EVSE_TAKEN: 'PAYMENT_TERMINAL_EVSE_TAKEN',
@@ -331,15 +365,18 @@ export const ERROR_CODES = {
   PAYMENT_TERMINAL_INACTIVE: 'PAYMENT_TERMINAL_INACTIVE',
   PAYMENT_TERMINAL_NOT_FOUND: 'PAYMENT_TERMINAL_NOT_FOUND',
   PAYMENT_TERMINAL_NOT_PAIRED: 'PAYMENT_TERMINAL_NOT_PAIRED',
+  PAYMENT_TERMINAL_OFFLINE: 'PAYMENT_TERMINAL_OFFLINE',
   PAYMENT_TERMINAL_PROVIDER_ERROR: 'PAYMENT_TERMINAL_PROVIDER_ERROR',
   PAYMENT_TERMINAL_PROVIDER_NOT_CONFIGURED: 'PAYMENT_TERMINAL_PROVIDER_NOT_CONFIGURED',
   PAYMENT_TERMINAL_PROVIDER_UNVERIFIED: 'PAYMENT_TERMINAL_PROVIDER_UNVERIFIED',
   PAYMENT_TOP_UP_FAILED: 'PAYMENT_TOP_UP_FAILED',
+  PAYMENT_TOP_UP_NOT_CONFIRMED: 'PAYMENT_TOP_UP_NOT_CONFIRMED',
   PAYMENT_WEBHOOK_EXISTS: 'PAYMENT_WEBHOOK_EXISTS',
   PAYOUT_ACCOUNT_EXISTS: 'PAYOUT_ACCOUNT_EXISTS',
   PAYOUT_ACCOUNT_NOT_READY: 'PAYOUT_ACCOUNT_NOT_READY',
   PERMISSIONS_EXCEED_OWN: 'PERMISSIONS_EXCEED_OWN',
   PHONE_REGISTRATION_LIMITED: 'PHONE_REGISTRATION_LIMITED',
+  PHONE_REQUIRED_FOR_SMS_CODES: 'PHONE_REQUIRED_FOR_SMS_CODES',
   PKI_ROOT_REFRESH_FAILED: 'PKI_ROOT_REFRESH_FAILED',
   PNC_CONTRACT_NOT_FOUND: 'PNC_CONTRACT_NOT_FOUND',
   PNC_CONTRACT_TOKEN_LOCKED: 'PNC_CONTRACT_TOKEN_LOCKED',
@@ -349,6 +386,10 @@ export const ERROR_CODES = {
   PORTAL_REGISTRATION_DISABLED: 'PORTAL_REGISTRATION_DISABLED',
   PRE_AUTH_FAILED: 'PRE_AUTH_FAILED',
   PREPAID_BALANCE_CONFLICT: 'PREPAID_BALANCE_CONFLICT',
+  PREPAID_BALANCE_GONE: 'PREPAID_BALANCE_GONE',
+  PREPAID_CARD_MOVED: 'PREPAID_CARD_MOVED',
+  PREPAID_CARD_UNUSABLE: 'PREPAID_CARD_UNUSABLE',
+  PREPAID_REQUEST_REUSED: 'PREPAID_REQUEST_REUSED',
   PRICING_ASSIGNMENT_NOT_FOUND: 'PRICING_ASSIGNMENT_NOT_FOUND',
   PRICING_GROUP_DEFAULT_EXISTS: 'PRICING_GROUP_DEFAULT_EXISTS',
   PRICING_GROUP_HAS_SITE_LIMITED_TARIFFS: 'PRICING_GROUP_HAS_SITE_LIMITED_TARIFFS',
@@ -364,24 +405,35 @@ export const ERROR_CODES = {
   PUSH_REJECTED: 'PUSH_REJECTED',
   QR_SCAN_REQUIRED: 'QR_SCAN_REQUIRED',
   RATE_LIMITED: 'RATE_LIMITED',
+  RECAPTCHA_CHECK_FAILED: 'RECAPTCHA_CHECK_FAILED',
+  RECAPTCHA_CHECK_OUTDATED: 'RECAPTCHA_CHECK_OUTDATED',
+  RECAPTCHA_CHECK_REQUIRED: 'RECAPTCHA_CHECK_REQUIRED',
   RECAPTCHA_FAILED: 'RECAPTCHA_FAILED',
   RECAPTCHA_REQUIRED: 'RECAPTCHA_REQUIRED',
   RECAPTCHA_SECRET_REQUIRED: 'RECAPTCHA_SECRET_REQUIRED',
+  RECAPTCHA_SITE_KEY_REQUIRED: 'RECAPTCHA_SITE_KEY_REQUIRED',
   RECEIVED_PAYMENT_NOT_FOUND: 'RECEIVED_PAYMENT_NOT_FOUND',
   REFUND_EXCEEDS_REMAINING: 'REFUND_EXCEEDS_REMAINING',
+  REFUND_NOT_CONFIRMED: 'REFUND_NOT_CONFIRMED',
+  REFUND_PARTLY_NOT_CONFIRMED: 'REFUND_PARTLY_NOT_CONFIRMED',
+  REFUND_PARTLY_REFUSED: 'REFUND_PARTLY_REFUSED',
+  REFUND_REFUSED: 'REFUND_REFUSED',
   REFUND_TOP_UP_UNKNOWN: 'REFUND_TOP_UP_UNKNOWN',
   REGION_NOT_FOUND: 'REGION_NOT_FOUND',
   REPORT_NOT_FOUND: 'REPORT_NOT_FOUND',
   RESERVATION_BUFFER_ACTIVE: 'RESERVATION_BUFFER_ACTIVE',
+  RESERVATION_CANCEL_FEE_CHANGED: 'RESERVATION_CANCEL_FEE_CHANGED',
   RESERVATION_CONFLICT: 'RESERVATION_CONFLICT',
   RESERVATION_CREATE_FAILED: 'RESERVATION_CREATE_FAILED',
   RESERVATION_DISABLED: 'RESERVATION_DISABLED',
   RESERVATION_DURING_MAINTENANCE: 'RESERVATION_DURING_MAINTENANCE',
   RESERVATION_EXPIRES_TOO_SOON: 'RESERVATION_EXPIRES_TOO_SOON',
   RESERVATION_FEE_ALREADY_INVOICED: 'RESERVATION_FEE_ALREADY_INVOICED',
+  RESERVATION_FEES_CHANGED: 'RESERVATION_FEES_CHANGED',
   RESERVATION_NOT_ACTIVE: 'RESERVATION_NOT_ACTIVE',
   RESERVATION_NOT_FOUND: 'RESERVATION_NOT_FOUND',
   RESERVATION_REJECTED: 'RESERVATION_REJECTED',
+  RESERVATION_START_FIXED: 'RESERVATION_START_FIXED',
   RESERVATION_STARTS_IN_PAST: 'RESERVATION_STARTS_IN_PAST',
   RESERVATION_TIMEOUT: 'RESERVATION_TIMEOUT',
   RESERVATION_TOO_LONG: 'RESERVATION_TOO_LONG',
@@ -395,6 +447,7 @@ export const ERROR_CODES = {
   SCHEMA_NOT_FOUND: 'SCHEMA_NOT_FOUND',
   SECURITY_PROFILE_DOWNGRADE: 'SECURITY_PROFILE_DOWNGRADE',
   SELF_EDIT_FORBIDDEN: 'SELF_EDIT_FORBIDDEN',
+  SESSION_ACCOUNT_CHANGED: 'SESSION_ACCOUNT_CHANGED',
   SESSION_ALREADY_ACTIVE: 'SESSION_ALREADY_ACTIVE',
   SESSION_ALREADY_INVOICED: 'SESSION_ALREADY_INVOICED',
   SESSION_CREATE_FAILED: 'SESSION_CREATE_FAILED',
@@ -403,13 +456,17 @@ export const ERROR_CODES = {
   SESSION_NOT_FOUND: 'SESSION_NOT_FOUND',
   SESSION_NOT_LINKED: 'SESSION_NOT_LINKED',
   SESSION_NOT_ON_ACCOUNT: 'SESSION_NOT_ON_ACCOUNT',
+  SESSION_ON_INVOICE: 'SESSION_ON_INVOICE',
+  SESSION_PAYMENT_NOT_CONFIRMED: 'SESSION_PAYMENT_NOT_CONFIRMED',
   SESSION_REBILL_IN_PROGRESS: 'SESSION_REBILL_IN_PROGRESS',
   SESSION_REBILL_NOT_ELIGIBLE: 'SESSION_REBILL_NOT_ELIGIBLE',
   SESSION_REBILL_PAYMENT_PENDING: 'SESSION_REBILL_PAYMENT_PENDING',
   SESSION_REQUIRED: 'SESSION_REQUIRED',
+  SESSION_STOP_QUEUED: 'SESSION_STOP_QUEUED',
   SESSION_STOP_REJECTED: 'SESSION_STOP_REJECTED',
   SESSION_VEHICLE_OPERATOR_ASSIGNED: 'SESSION_VEHICLE_OPERATOR_ASSIGNED',
   SETTING_NOT_FOUND: 'SETTING_NOT_FOUND',
+  SETUP_CODE_INVALID: 'SETUP_CODE_INVALID',
   SIM_ACTION_UNSUPPORTED: 'SIM_ACTION_UNSUPPORTED',
   SIM_ATTACHED: 'SIM_ATTACHED',
   SIM_ATTACHED_ELSEWHERE: 'SIM_ATTACHED_ELSEWHERE',
@@ -425,6 +482,7 @@ export const ERROR_CODES = {
   SIM_TEST_UNAVAILABLE: 'SIM_TEST_UNAVAILABLE',
   SIMULATOR_CLIENT_CERTIFICATE_REQUIRED: 'SIMULATOR_CLIENT_CERTIFICATE_REQUIRED',
   SITE_HAS_STATIONS: 'SITE_HAS_STATIONS',
+  SITE_LAYOUT_DESIGN_STALE: 'SITE_LAYOUT_DESIGN_STALE',
   SITE_NOT_FOUND: 'SITE_NOT_FOUND',
   SITE_PAYMENT_CONFIG_IN_USE: 'SITE_PAYMENT_CONFIG_IN_USE',
   SITE_SIMULATION_RUNNING: 'SITE_SIMULATION_RUNNING',
@@ -435,15 +493,20 @@ export const ERROR_CODES = {
   START_REJECTED: 'START_REJECTED',
   STATION_ALREADY_AVAILABLE: 'STATION_ALREADY_AVAILABLE',
   STATION_ALREADY_IN_FLEET: 'STATION_ALREADY_IN_FLEET',
+  STATION_BLOCKED: 'STATION_BLOCKED',
+  STATION_CHANGE_IN_PROGRESS: 'STATION_CHANGE_IN_PROGRESS',
   STATION_CREDENTIALS_ROUTE_REQUIRED: 'STATION_CREDENTIALS_ROUTE_REQUIRED',
   STATION_ENDPOINT_URL_UNKNOWN: 'STATION_ENDPOINT_URL_UNKNOWN',
   STATION_HAS_ACTIVE_SESSION: 'STATION_HAS_ACTIVE_SESSION',
+  STATION_HAS_RECORDS: 'STATION_HAS_RECORDS',
   STATION_HAS_SIM: 'STATION_HAS_SIM',
   STATION_ID_EXISTS: 'STATION_ID_EXISTS',
+  STATION_IN_LOCAL_CONTROLLER: 'STATION_IN_LOCAL_CONTROLLER',
   STATION_NOT_FOUND: 'STATION_NOT_FOUND',
   STATION_NOT_ON_SITE: 'STATION_NOT_ON_SITE',
   STATION_OFFLINE: 'STATION_OFFLINE',
   STATION_ONLINE: 'STATION_ONLINE',
+  STATION_PENDING: 'STATION_PENDING',
   STATION_REJECTED: 'STATION_REJECTED',
   STATION_REPORTED_FIELD_LOCKED: 'STATION_REPORTED_FIELD_LOCKED',
   STATION_SECURITY_CHANGE_REJECTED: 'STATION_SECURITY_CHANGE_REJECTED',
@@ -483,8 +546,10 @@ export const ERROR_CODES = {
   TOKEN_BLOCKED_BY_OPERATOR: 'TOKEN_BLOCKED_BY_OPERATOR',
   TOKEN_DUPLICATE: 'TOKEN_DUPLICATE',
   TOKEN_IN_USE: 'TOKEN_IN_USE',
+  TOKEN_IS_VEHICLE_ID: 'TOKEN_IS_VEHICLE_ID',
   TOKEN_MANAGED_BY_FLEET: 'TOKEN_MANAGED_BY_FLEET',
   TOKEN_NOT_FOUND: 'TOKEN_NOT_FOUND',
+  TOKEN_NOT_PREPAID: 'TOKEN_NOT_PREPAID',
   TOO_MANY_WATCHES: 'TOO_MANY_WATCHES',
   TOTP_NOT_CONFIGURED: 'TOTP_NOT_CONFIGURED',
   TRANSACTION_NOT_FOUND: 'TRANSACTION_NOT_FOUND',
@@ -561,12 +626,19 @@ export type ErrorCode =
   | 'AUDIT_ENTITY_TYPE_INVALID'
   | 'AUTOCHARGE_CLAIM_REQUIRED'
   | 'CA_CERT_NOT_FOUND'
+  | 'CA_CERTIFICATE_EXISTS'
   | 'CAMPAIGN_NOT_ACTIVE'
   | 'CAMPAIGN_NOT_FOUND'
   | 'CASE_NOT_FOUND'
+  | 'CDR_CREDIT_NOT_OPEN'
   | 'CDR_NOT_CREDITED'
   | 'CDR_NOT_FOUND'
   | 'CDR_PUSH_NOT_FAILED'
+  | 'CERTIFICATE_CHAIN_ORDER'
+  | 'CERTIFICATE_EXPIRED'
+  | 'CERTIFICATE_NOT_FOR_REQUEST'
+  | 'CERTIFICATE_NOT_YET_VALID'
+  | 'CERTIFICATE_REVOKED'
   | 'CHARGING_PROFILE_ID_RESERVED'
   | 'CHARGING_PROFILE_LOAD_MANAGED'
   | 'CIRCUIT_NOT_FOUND'
@@ -588,6 +660,7 @@ export type ErrorCode =
   | 'DEPARTURE_MANAGED_BY_DEPOT_SYSTEM'
   | 'DEPARTURE_NOT_FOUND'
   | 'DEPARTURE_NOT_SCHEDULED'
+  | 'DEPARTURE_SAME_TIME'
   | 'DEPARTURE_SCHEDULE_NOT_FOUND'
   | 'DEPOT_SYSTEM_ID_IN_USE'
   | 'DEPOT_SYSTEM_NOT_FOUND'
@@ -621,6 +694,7 @@ export type ErrorCode =
   | 'EMAIL_NOT_VERIFIED'
   | 'EMAIL_REQUIRED'
   | 'EMAIL_SEND_FAILED'
+  | 'EMAIL_SET_BY_OPERATOR'
   | 'ENCRYPTION_KEY_MISSING'
   | 'ENERGY_ASSET_NOT_FOUND'
   | 'ENERGY_ASSET_READING_OUTDATED'
@@ -660,9 +734,13 @@ export type ErrorCode =
   | 'FLEET_USAGE_LIMIT_REACHED'
   | 'FLEET_USER_NO_FLEETS'
   | 'FLEET_USER_PERMISSION_NOT_ALLOWED'
+  | 'FLOOR_PLAN_BUSY'
   | 'FORBIDDEN'
   | 'FORBIDDEN_DRIVER_TOKEN'
   | 'GUEST_CHARGING_DISABLED'
+  | 'GUEST_EMAIL_LOCKED'
+  | 'GUEST_START_CLOSED'
+  | 'GUEST_START_IN_PROGRESS'
   | 'HOLIDAY_NOT_FOUND'
   | 'IMAGE_NOT_FOUND'
   | 'INSERT_FAILED'
@@ -699,10 +777,12 @@ export type ErrorCode =
   | 'INVOICE_NUMBER_TAKEN'
   | 'INVOICE_NUMBERING_INVALID'
   | 'INVOICE_PAYMENT_EXCEEDS_OUTSTANDING'
+  | 'INVOICE_PAYMENTS_CHANGED'
   | 'INVOICE_RULES_MISSING'
   | 'INVOICE_TEMPLATE_ARCHIVED'
   | 'INVOICE_TEMPLATE_IN_USE'
   | 'INVOICE_TEMPLATE_NOT_FOUND'
+  | 'INVOICE_TOTAL_CHANGED'
   | 'LEGAL_ACCEPTANCE_REQUIRED'
   | 'LEGAL_ACCEPTANCE_UNAVAILABLE'
   | 'LEGAL_DOCUMENT_ARCHIVED'
@@ -733,8 +813,11 @@ export type ErrorCode =
   | 'LOCAL_CONTROLLER_DNS_NAME_TAKEN'
   | 'LOCAL_CONTROLLER_EXTENSION_UNSUPPORTED'
   | 'LOCAL_CONTROLLER_IN_USE'
+  | 'LOCAL_CONTROLLER_LIST_REFUSED'
   | 'LOCAL_CONTROLLER_MEMBER_INVALID'
   | 'LOCAL_CONTROLLER_NOT_FOUND'
+  | 'LOCAL_CONTROLLER_OFFLINE'
+  | 'LOCAL_CONTROLLER_SETUP_UNAVAILABLE'
   | 'LOCAL_CONTROLLER_STRATEGY_UNSUPPORTED'
   | 'LOCAL_CONTROLLER_VERSION_UNSUPPORTED'
   | 'LOCAL_CPO_SUB_CA_EXISTS'
@@ -757,10 +840,14 @@ export type ErrorCode =
   | 'MFA_ALREADY_ENABLED'
   | 'MFA_CHALLENGE_EXHAUSTED'
   | 'MFA_CODE_INVALID'
+  | 'MFA_EMAIL_REQUIRED'
   | 'MFA_ENROLLMENT_REQUIRED'
   | 'MFA_LOCKED'
   | 'MFA_METHOD_DISABLED'
+  | 'MFA_METHOD_IN_USE'
   | 'MFA_NOT_CONFIGURED'
+  | 'MFA_OWN_METHOD_REQUIRED'
+  | 'MFA_PHONE_REQUIRED'
   | 'MFA_POLICY_UNAVAILABLE'
   | 'MFA_REQUIRED'
   | 'MFA_REQUIRED_BY_POLICY'
@@ -800,14 +887,19 @@ export type ErrorCode =
   | 'PARTNER_NOT_CONNECTED'
   | 'PARTNER_NOT_FOUND'
   | 'PARTNER_NOT_REGISTERED'
+  | 'PARTNER_REGISTRATION_TOKEN_REQUIRED'
+  | 'PARTNER_SUSPENDED'
   | 'PASSKEY_LIMIT_REACHED'
   | 'PASSKEY_NOT_FOUND'
   | 'PASSWORD_REQUIRED'
+  | 'PASSWORD_UNCHANGED'
   | 'PAYLOAD_TOO_LARGE'
   | 'PAYMENT_ALLOCATION_ALREADY_RELEASED'
   | 'PAYMENT_ALLOCATION_EXCEEDS_REMAINDER'
   | 'PAYMENT_ALLOCATION_EXISTS'
   | 'PAYMENT_ALREADY_REVERSED'
+  | 'PAYMENT_CAPTURE_NOT_CONFIRMED'
+  | 'PAYMENT_CAPTURE_REFUSED'
   | 'PAYMENT_CONFIG_NOT_FOUND'
   | 'PAYMENT_CURRENCY_MISMATCH'
   | 'PAYMENT_CURRENCY_UNSUPPORTED'
@@ -818,16 +910,23 @@ export type ErrorCode =
   | 'PAYMENT_NOT_CONFIGURED'
   | 'PAYMENT_NOT_FOUND'
   | 'PAYMENT_OPERATION_PENDING'
+  | 'PAYMENT_PART_REFUNDED'
   | 'PAYMENT_PAYER_MISMATCH'
   | 'PAYMENT_PREAUTH_FAILED'
   | 'PAYMENT_PROVIDER_CONNECTION_FAILED'
   | 'PAYMENT_PROVIDER_NOT_CONFIGURED'
   | 'PAYMENT_PROVIDER_PERMISSION_MISSING'
+  | 'PAYMENT_PROVIDER_UNAVAILABLE'
   | 'PAYMENT_PROVIDER_UPGRADE_PENDING'
   | 'PAYMENT_RECORD_NOT_RECOVERABLE'
+  | 'PAYMENT_REFERENCE_IN_USE'
   | 'PAYMENT_REFUND_EXCEEDS_REMAINDER'
+  | 'PAYMENT_REQUEST_CLOSED'
   | 'PAYMENT_REQUEST_ID_REUSED'
+  | 'PAYMENT_REQUEST_NOT_SETTLED'
   | 'PAYMENT_SETUP_CHANGED'
+  | 'PAYMENT_SETUP_FAILED'
+  | 'PAYMENT_SIMILAR_RECORDED'
   | 'PAYMENT_TERMINAL_BUSY'
   | 'PAYMENT_TERMINAL_DEVICE_TAKEN'
   | 'PAYMENT_TERMINAL_EVSE_TAKEN'
@@ -837,15 +936,18 @@ export type ErrorCode =
   | 'PAYMENT_TERMINAL_INACTIVE'
   | 'PAYMENT_TERMINAL_NOT_FOUND'
   | 'PAYMENT_TERMINAL_NOT_PAIRED'
+  | 'PAYMENT_TERMINAL_OFFLINE'
   | 'PAYMENT_TERMINAL_PROVIDER_ERROR'
   | 'PAYMENT_TERMINAL_PROVIDER_NOT_CONFIGURED'
   | 'PAYMENT_TERMINAL_PROVIDER_UNVERIFIED'
   | 'PAYMENT_TOP_UP_FAILED'
+  | 'PAYMENT_TOP_UP_NOT_CONFIRMED'
   | 'PAYMENT_WEBHOOK_EXISTS'
   | 'PAYOUT_ACCOUNT_EXISTS'
   | 'PAYOUT_ACCOUNT_NOT_READY'
   | 'PERMISSIONS_EXCEED_OWN'
   | 'PHONE_REGISTRATION_LIMITED'
+  | 'PHONE_REQUIRED_FOR_SMS_CODES'
   | 'PKI_ROOT_REFRESH_FAILED'
   | 'PNC_CONTRACT_NOT_FOUND'
   | 'PNC_CONTRACT_TOKEN_LOCKED'
@@ -855,6 +957,10 @@ export type ErrorCode =
   | 'PORTAL_REGISTRATION_DISABLED'
   | 'PRE_AUTH_FAILED'
   | 'PREPAID_BALANCE_CONFLICT'
+  | 'PREPAID_BALANCE_GONE'
+  | 'PREPAID_CARD_MOVED'
+  | 'PREPAID_CARD_UNUSABLE'
+  | 'PREPAID_REQUEST_REUSED'
   | 'PRICING_ASSIGNMENT_NOT_FOUND'
   | 'PRICING_GROUP_DEFAULT_EXISTS'
   | 'PRICING_GROUP_HAS_SITE_LIMITED_TARIFFS'
@@ -870,24 +976,35 @@ export type ErrorCode =
   | 'PUSH_REJECTED'
   | 'QR_SCAN_REQUIRED'
   | 'RATE_LIMITED'
+  | 'RECAPTCHA_CHECK_FAILED'
+  | 'RECAPTCHA_CHECK_OUTDATED'
+  | 'RECAPTCHA_CHECK_REQUIRED'
   | 'RECAPTCHA_FAILED'
   | 'RECAPTCHA_REQUIRED'
   | 'RECAPTCHA_SECRET_REQUIRED'
+  | 'RECAPTCHA_SITE_KEY_REQUIRED'
   | 'RECEIVED_PAYMENT_NOT_FOUND'
   | 'REFUND_EXCEEDS_REMAINING'
+  | 'REFUND_NOT_CONFIRMED'
+  | 'REFUND_PARTLY_NOT_CONFIRMED'
+  | 'REFUND_PARTLY_REFUSED'
+  | 'REFUND_REFUSED'
   | 'REFUND_TOP_UP_UNKNOWN'
   | 'REGION_NOT_FOUND'
   | 'REPORT_NOT_FOUND'
   | 'RESERVATION_BUFFER_ACTIVE'
+  | 'RESERVATION_CANCEL_FEE_CHANGED'
   | 'RESERVATION_CONFLICT'
   | 'RESERVATION_CREATE_FAILED'
   | 'RESERVATION_DISABLED'
   | 'RESERVATION_DURING_MAINTENANCE'
   | 'RESERVATION_EXPIRES_TOO_SOON'
   | 'RESERVATION_FEE_ALREADY_INVOICED'
+  | 'RESERVATION_FEES_CHANGED'
   | 'RESERVATION_NOT_ACTIVE'
   | 'RESERVATION_NOT_FOUND'
   | 'RESERVATION_REJECTED'
+  | 'RESERVATION_START_FIXED'
   | 'RESERVATION_STARTS_IN_PAST'
   | 'RESERVATION_TIMEOUT'
   | 'RESERVATION_TOO_LONG'
@@ -901,6 +1018,7 @@ export type ErrorCode =
   | 'SCHEMA_NOT_FOUND'
   | 'SECURITY_PROFILE_DOWNGRADE'
   | 'SELF_EDIT_FORBIDDEN'
+  | 'SESSION_ACCOUNT_CHANGED'
   | 'SESSION_ALREADY_ACTIVE'
   | 'SESSION_ALREADY_INVOICED'
   | 'SESSION_CREATE_FAILED'
@@ -909,13 +1027,17 @@ export type ErrorCode =
   | 'SESSION_NOT_FOUND'
   | 'SESSION_NOT_LINKED'
   | 'SESSION_NOT_ON_ACCOUNT'
+  | 'SESSION_ON_INVOICE'
+  | 'SESSION_PAYMENT_NOT_CONFIRMED'
   | 'SESSION_REBILL_IN_PROGRESS'
   | 'SESSION_REBILL_NOT_ELIGIBLE'
   | 'SESSION_REBILL_PAYMENT_PENDING'
   | 'SESSION_REQUIRED'
+  | 'SESSION_STOP_QUEUED'
   | 'SESSION_STOP_REJECTED'
   | 'SESSION_VEHICLE_OPERATOR_ASSIGNED'
   | 'SETTING_NOT_FOUND'
+  | 'SETUP_CODE_INVALID'
   | 'SIM_ACTION_UNSUPPORTED'
   | 'SIM_ATTACHED'
   | 'SIM_ATTACHED_ELSEWHERE'
@@ -931,6 +1053,7 @@ export type ErrorCode =
   | 'SIM_TEST_UNAVAILABLE'
   | 'SIMULATOR_CLIENT_CERTIFICATE_REQUIRED'
   | 'SITE_HAS_STATIONS'
+  | 'SITE_LAYOUT_DESIGN_STALE'
   | 'SITE_NOT_FOUND'
   | 'SITE_PAYMENT_CONFIG_IN_USE'
   | 'SITE_SIMULATION_RUNNING'
@@ -941,15 +1064,20 @@ export type ErrorCode =
   | 'START_REJECTED'
   | 'STATION_ALREADY_AVAILABLE'
   | 'STATION_ALREADY_IN_FLEET'
+  | 'STATION_BLOCKED'
+  | 'STATION_CHANGE_IN_PROGRESS'
   | 'STATION_CREDENTIALS_ROUTE_REQUIRED'
   | 'STATION_ENDPOINT_URL_UNKNOWN'
   | 'STATION_HAS_ACTIVE_SESSION'
+  | 'STATION_HAS_RECORDS'
   | 'STATION_HAS_SIM'
   | 'STATION_ID_EXISTS'
+  | 'STATION_IN_LOCAL_CONTROLLER'
   | 'STATION_NOT_FOUND'
   | 'STATION_NOT_ON_SITE'
   | 'STATION_OFFLINE'
   | 'STATION_ONLINE'
+  | 'STATION_PENDING'
   | 'STATION_REJECTED'
   | 'STATION_REPORTED_FIELD_LOCKED'
   | 'STATION_SECURITY_CHANGE_REJECTED'
@@ -989,8 +1117,10 @@ export type ErrorCode =
   | 'TOKEN_BLOCKED_BY_OPERATOR'
   | 'TOKEN_DUPLICATE'
   | 'TOKEN_IN_USE'
+  | 'TOKEN_IS_VEHICLE_ID'
   | 'TOKEN_MANAGED_BY_FLEET'
   | 'TOKEN_NOT_FOUND'
+  | 'TOKEN_NOT_PREPAID'
   | 'TOO_MANY_WATCHES'
   | 'TOTP_NOT_CONFIGURED'
   | 'TRANSACTION_NOT_FOUND'
@@ -1081,12 +1211,23 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   AUTOCHARGE_CLAIM_REQUIRED:
     'Autocharge works only with vehicle ids a charger sent in one of your sessions. Use the vehicle id from a session first.',
   CA_CERT_NOT_FOUND: 'CA certificate not found',
+  CA_CERTIFICATE_EXISTS: 'This CA certificate is already stored.',
   CAMPAIGN_NOT_ACTIVE: 'Only active campaigns can be cancelled',
   CAMPAIGN_NOT_FOUND: 'Campaign not found',
   CASE_NOT_FOUND: 'Case not found',
+  CDR_CREDIT_NOT_OPEN: 'Only a credit that was not sent to the partner yet can be settled outside.',
   CDR_NOT_CREDITED: 'Credit every CDR of the session before reissuing it',
   CDR_NOT_FOUND: 'CDR not found',
   CDR_PUSH_NOT_FAILED: 'Only a CDR whose push failed can be pushed again',
+  CERTIFICATE_CHAIN_ORDER:
+    "The certificates are in the wrong order. Put the station's certificate first, then the certificates of the authority.",
+  CERTIFICATE_EXPIRED: 'This certificate is expired. Use a certificate that is still valid.',
+  CERTIFICATE_NOT_FOR_REQUEST:
+    'This certificate does not belong to the request. Sign the request of this station and paste the certificate that was made from it.',
+  CERTIFICATE_NOT_YET_VALID:
+    'The certificate is not valid yet. Check its start date and the clock of the authority that signed it.',
+  CERTIFICATE_REVOKED:
+    'This certificate was revoked, so the station does not get it again. Sign the request again and paste the new certificate.',
   CHARGING_PROFILE_ID_RESERVED:
     "The charging profile ID must be above the station's MaxExternalConstraintsId",
   CHARGING_PROFILE_LOAD_MANAGED:
@@ -1113,6 +1254,8 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
     'This departure is managed by a bus depot system; change it there, or disable the depot system',
   DEPARTURE_NOT_FOUND: 'Departure not found',
   DEPARTURE_NOT_SCHEDULED: 'Only a scheduled departure can change',
+  DEPARTURE_SAME_TIME:
+    'This vehicle already has a departure at this time. Choose another time or edit the existing departure.',
   DEPARTURE_SCHEDULE_NOT_FOUND: 'Departure schedule not found',
   DEPOT_SYSTEM_ID_IN_USE: 'Another bus depot system uses this system ID',
   DEPOT_SYSTEM_NOT_FOUND: 'Bus depot system not found',
@@ -1148,12 +1291,14 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   EMAIL_NOT_VERIFIED: 'Email not verified',
   EMAIL_REQUIRED: 'Email required for paid charging',
   EMAIL_SEND_FAILED: 'Failed to send email',
+  EMAIL_SET_BY_OPERATOR: 'The operator entered this email address. Ask the operator to change it.',
   ENCRYPTION_KEY_MISSING: 'SETTINGS_ENCRYPTION_KEY not configured on server',
   ENERGY_ASSET_NOT_FOUND: 'Battery or solar array not found',
   ENERGY_ASSET_READING_OUTDATED: 'A newer reading of this battery or solar array is already stored',
   EVSE_HAS_HISTORY:
     'The EVSE or connector has charging history and cannot be deleted. Retire it instead.',
-  EVSE_IN_USE: 'Another session is already active on this connector',
+  EVSE_IN_USE:
+    'This connector is already in use. Please choose another one or try again later. No money was taken.',
   EVSE_NOT_FOUND: 'EVSE not found',
   EVSE_RESERVED:
     'The EVSE has an active or upcoming reservation. Cancel it before retiring the EVSE.',
@@ -1204,9 +1349,13 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   FLEET_USAGE_LIMIT_REACHED: 'A usage limit of the fleet your charging is billed to is reached',
   FLEET_USER_NO_FLEETS: 'No fleets are assigned to you. Contact your operator.',
   FLEET_USER_PERMISSION_NOT_ALLOWED: 'A fleet user cannot hold this permission',
+  FLOOR_PLAN_BUSY: 'Other floor plans are being processed. Try again in a minute',
   FORBIDDEN: 'Forbidden',
   FORBIDDEN_DRIVER_TOKEN: 'Forbidden: driver token required',
   GUEST_CHARGING_DISABLED: 'Guest charging is disabled',
+  GUEST_EMAIL_LOCKED: 'The email address of this session cannot be changed any more.',
+  GUEST_START_CLOSED: 'This start was closed before it reached the charger. Please start again.',
+  GUEST_START_IN_PROGRESS: 'This start is still running. Please wait a moment.',
   HOLIDAY_NOT_FOUND: 'Holiday not found',
   IMAGE_NOT_FOUND: 'Image not found',
   INSERT_FAILED: 'Failed to create run',
@@ -1248,12 +1397,15 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   INVOICE_NUMBERING_INVALID:
     'The number pattern of the invoice template is no longer valid, so no invoice was issued. Open the template and save it with a valid number pattern.',
   INVOICE_PAYMENT_EXCEEDS_OUTSTANDING: 'The payment is more than the invoice still owes',
+  INVOICE_PAYMENTS_CHANGED: 'The payments of these sessions just changed. Try again.',
   INVOICE_RULES_MISSING:
     'The invoice template misses what the invoice rules of its country require, so no invoice was issued. Open the template and check its rules list.',
   INVOICE_TEMPLATE_ARCHIVED: 'The invoice template is archived. Restore it before you change it.',
   INVOICE_TEMPLATE_IN_USE:
     'The invoice template is the default, a system template, or assigned to a fleet or driver, so it cannot be archived.',
   INVOICE_TEMPLATE_NOT_FOUND: 'Invoice template not found',
+  INVOICE_TOTAL_CHANGED:
+    'The total of the invoice changed since you were shown it. Check the new total, then issue the invoice.',
   LEGAL_ACCEPTANCE_REQUIRED: 'Accept or acknowledge the legal documents to continue.',
   LEGAL_ACCEPTANCE_UNAVAILABLE:
     'The legal documents cannot be checked right now. Try again shortly.',
@@ -1295,8 +1447,13 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
     'Power sharing needs the EVtivity Local Controller in EVtivity mode',
   LOCAL_CONTROLLER_IN_USE:
     'Remove the members and the delegated panel of this local controller first',
+  LOCAL_CONTROLLER_LIST_REFUSED:
+    'The Local Controller did not take its list of stations, so the station was not added. Check the connection and the messages of the Local Controller, then try again.',
   LOCAL_CONTROLLER_MEMBER_INVALID: 'This station cannot join the local controller',
   LOCAL_CONTROLLER_NOT_FOUND: 'Local controller not found',
+  LOCAL_CONTROLLER_OFFLINE:
+    'The Local Controller is offline. Connect it first, then add the station.',
+  LOCAL_CONTROLLER_SETUP_UNAVAILABLE: 'Setup codes are not available for this local controller',
   LOCAL_CONTROLLER_STRATEGY_UNSUPPORTED:
     'Local controllers support Equal Share and station priority only',
   LOCAL_CONTROLLER_VERSION_UNSUPPORTED: 'Update the local controller to a compatible version',
@@ -1321,10 +1478,16 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   MFA_ALREADY_ENABLED: 'MFA is already enabled. Disable it first before setting up a new method.',
   MFA_CHALLENGE_EXHAUSTED: 'Too many failed attempts. Request a new code.',
   MFA_CODE_INVALID: 'Invalid verification code',
+  MFA_EMAIL_REQUIRED: 'Add an email address before you turn on email codes',
   MFA_ENROLLMENT_REQUIRED: 'Set up multi-factor authentication to sign in',
   MFA_LOCKED: 'Too many wrong codes. Wait before you try again.',
   MFA_METHOD_DISABLED: 'MFA method is disabled',
+  MFA_METHOD_IN_USE:
+    'Accounts have only the two-factor methods this switches off. At their next sign-in they use a recovery code, or the old method once more when they have none, and then set up another one',
   MFA_NOT_CONFIGURED: 'MFA not configured',
+  MFA_OWN_METHOD_REQUIRED:
+    'Nothing was saved: this would switch off your own two-factor method. Set up a passkey or another method that stays switched on in your profile first',
+  MFA_PHONE_REQUIRED: 'Add a phone number before you turn on SMS codes',
   MFA_POLICY_UNAVAILABLE: 'The MFA settings could not be checked. Try again in a few minutes',
   MFA_REQUIRED: 'MFA verification required',
   MFA_REQUIRED_BY_POLICY: 'MFA is required for your role and cannot be turned off',
@@ -1362,21 +1525,30 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   OCPP_VERSION_MISMATCH: 'The command is for a different OCPP version than the station uses',
   OCTT_RUN_NOT_FOUND: 'Conformance run not found',
   OVERSUBSCRIPTION_EXCEEDED:
-    'Total connected capacity (... kW) exceeds panel effective capacity (... kW)',
+    'Total connected capacity (... kW) exceeds panel effective capacity (... kW). Raise the Oversubscription Ratio of the panel, or connect less.',
   PANEL_NOT_FOUND: 'Panel not found',
   PARTNER_ALREADY_CONNECTED: 'Partner is already connected',
   PARTNER_NOT_CONNECTED: 'Partner must be connected to sync',
   PARTNER_NOT_FOUND: 'Partner not found',
   PARTNER_NOT_REGISTERED: 'A partner becomes connected through the OCPI credentials handshake',
+  PARTNER_REGISTRATION_TOKEN_REQUIRED:
+    'The registration token of the partner is missing. Ask the partner for it and enter it, then register.',
+  PARTNER_SUSPENDED:
+    'This partner is suspended and cannot register. Resume it, or disconnect it and register it again.',
   PASSKEY_LIMIT_REACHED:
     'You have registered the maximum number of passkeys and security keys. Remove one first',
   PASSKEY_NOT_FOUND: 'Passkey or security key not found',
   PASSWORD_REQUIRED: 'Password required when upgrading to SP1 or SP2',
+  PASSWORD_UNCHANGED: 'The new password must differ from the current one.',
   PAYLOAD_TOO_LARGE: 'The request is too large',
   PAYMENT_ALLOCATION_ALREADY_RELEASED: 'The allocation was already released',
   PAYMENT_ALLOCATION_EXCEEDS_REMAINDER: 'The allocations are more than the payment has left',
   PAYMENT_ALLOCATION_EXISTS: 'The payment is already allocated to this invoice',
   PAYMENT_ALREADY_REVERSED: 'The payment was already reversed',
+  PAYMENT_CAPTURE_NOT_CONFIRMED:
+    'The payment provider did not answer, so it is not known yet whether the held amount was charged or released. EVtivity asks again on its own, and nothing is charged twice.',
+  PAYMENT_CAPTURE_REFUSED:
+    'The payment provider refused the request. The held amount did not change. Reason from the payment provider: {{reason}}',
   PAYMENT_CONFIG_NOT_FOUND: 'No payment config for this site',
   PAYMENT_CURRENCY_MISMATCH: 'The payment and the invoice are in different currencies',
   PAYMENT_CURRENCY_UNSUPPORTED:
@@ -1389,6 +1561,8 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   PAYMENT_NOT_FOUND: 'No payment record for this session',
   PAYMENT_OPERATION_PENDING:
     "The payment has an operation waiting for the provider's confirmation. Try again later.",
+  PAYMENT_PART_REFUNDED:
+    'This part of the payment was refunded, so it was taken. Choose It Was Taken to close the question.',
   PAYMENT_PAYER_MISMATCH:
     'The invoice is billed to another payer than the payment. Confirm the allocation to another payer',
   PAYMENT_PREAUTH_FAILED: 'Payment authorization declined',
@@ -1396,14 +1570,25 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   PAYMENT_PROVIDER_NOT_CONFIGURED: 'Payment provider is not configured',
   PAYMENT_PROVIDER_PERMISSION_MISSING:
     'The payment provider credential lacks a required permission',
+  PAYMENT_PROVIDER_UNAVAILABLE:
+    'The selected payment provider cannot be used, so nobody can pay for this charge. Check its keys under Settings, Payments.',
   PAYMENT_PROVIDER_UPGRADE_PENDING:
     'A process older than v0.1.38 is still connected. Finish the upgrade, then select Adyen.',
   PAYMENT_RECORD_NOT_RECOVERABLE: 'Payment record is not in a recoverable state',
+  PAYMENT_REFERENCE_IN_USE:
+    'Another payment already has this payment reference. Copy the reference of this charge from the dashboard of the payment provider.',
   PAYMENT_REFUND_EXCEEDS_REMAINDER: 'The refund is more than the payment has left',
+  PAYMENT_REQUEST_CLOSED:
+    'This request is no longer open. The answer of the payment provider arrived, or somebody answered it. Reload the page to see the result.',
   PAYMENT_REQUEST_ID_REUSED:
     'The request ID was already used for another payment. Start a new payment',
+  PAYMENT_REQUEST_NOT_SETTLED:
+    'The payment provider can no longer say whether an earlier request was carried out. Check the payment in the dashboard of the payment provider, then choose It Was Taken or It Was Not Taken.',
   PAYMENT_SETUP_CHANGED:
     'The payment setup of this charger changed. The payment form was reloaded. Please pay again.',
+  PAYMENT_SETUP_FAILED: 'Payment setup failed',
+  PAYMENT_SIMILAR_RECORDED:
+    'The same payment was recorded a few minutes ago: same payer, amount, date and reference.',
   PAYMENT_TERMINAL_BUSY: 'The payment terminal already has a payment in progress',
   PAYMENT_TERMINAL_DEVICE_TAKEN: 'This device is already registered as a payment terminal',
   PAYMENT_TERMINAL_EVSE_TAKEN: 'Another active payment terminal is paired to this connector',
@@ -1415,18 +1600,23 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   PAYMENT_TERMINAL_INACTIVE: 'The payment terminal is inactive',
   PAYMENT_TERMINAL_NOT_FOUND: 'Payment terminal not found',
   PAYMENT_TERMINAL_NOT_PAIRED: 'The payment terminal is not paired to a charging station',
+  PAYMENT_TERMINAL_OFFLINE:
+    'The payment terminal is offline. Check its power and its network connection. Its Details tab shows when it was last seen.',
   PAYMENT_TERMINAL_PROVIDER_ERROR: 'The payment terminal provider request failed',
   PAYMENT_TERMINAL_PROVIDER_NOT_CONFIGURED:
     'The payment terminal provider is off or has no credentials',
   PAYMENT_TERMINAL_PROVIDER_UNVERIFIED:
     'The ID TECH integration is not verified for production use yet',
   PAYMENT_TOP_UP_FAILED: 'Payment top-up rejected',
+  PAYMENT_TOP_UP_NOT_CONFIRMED:
+    'The payment provider did not answer, so it is not known yet whether the rest was charged. EVtivity asks again on its own, and the driver is not charged twice.',
   PAYMENT_WEBHOOK_EXISTS: 'An EVtivity webhook already exists for this provider',
   PAYOUT_ACCOUNT_EXISTS: 'The site already has a payout account',
   PAYOUT_ACCOUNT_NOT_READY: "The site's payout account cannot receive payments yet",
   PERMISSIONS_EXCEED_OWN: 'Permissions must be a subset of your own permissions',
   PHONE_REGISTRATION_LIMITED:
     'Too many accounts were registered with this phone number. Try again later.',
+  PHONE_REQUIRED_FOR_SMS_CODES: 'Turn off SMS sign-in codes before you remove the phone number',
   PKI_ROOT_REFRESH_FAILED: 'Root certificate refresh from the PKI provider failed',
   PNC_CONTRACT_NOT_FOUND: 'Plug & Charge contract not found',
   PNC_CONTRACT_TOKEN_LOCKED:
@@ -1440,6 +1630,14 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   PRE_AUTH_FAILED: 'Payment pre-authorization failed',
   PREPAID_BALANCE_CONFLICT:
     'The prepaid balance changed since you opened the form, for example after a session. Reload the token and enter the balance again.',
+  PREPAID_BALANCE_GONE:
+    'The money cannot go back to the RFID card that paid for this session: the RFID card holds no prepaid balance in this currency any more. Refund the driver another way.',
+  PREPAID_CARD_MOVED:
+    'The RFID card that paid for this session belongs to another driver now, so the money cannot go back to it. Refund the driver who paid another way.',
+  PREPAID_CARD_UNUSABLE:
+    'The RFID card that paid for this session cannot be used now. Confirm that the money goes to its balance anyway.',
+  PREPAID_REQUEST_REUSED:
+    'This request already added another amount. Check the balance of the RFID card, then add the money again.',
   PRICING_ASSIGNMENT_NOT_FOUND: 'No pricing group is assigned to this entity',
   PRICING_GROUP_DEFAULT_EXISTS: 'Another pricing group is already the default',
   PRICING_GROUP_HAS_SITE_LIMITED_TARIFFS:
@@ -1455,28 +1653,49 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   PROVIDER_TEST_FAILED: 'Provider returned ...',
   PUSH_NOT_FOUND: 'Push not found',
   PUSH_REJECTED: 'Station rejected push: ...',
-  QR_SCAN_REQUIRED: 'Scan the QR code shown on the charger to start charging.',
+  QR_SCAN_REQUIRED:
+    'Someone is already starting a session here. Please try again in a few minutes.',
   RATE_LIMITED: 'Too many requests. Wait a moment and try again.',
+  RECAPTCHA_CHECK_FAILED: 'The reCAPTCHA keys did not pass the check, so nothing was saved',
+  RECAPTCHA_CHECK_OUTDATED:
+    'The reCAPTCHA Secret Key changed while the check ran, nothing was saved. Save again to check the new key',
+  RECAPTCHA_CHECK_REQUIRED:
+    'reCAPTCHA is switched on in Settings > Security > reCAPTCHA only: the keys are checked in the browser first',
   RECAPTCHA_FAILED: 'reCAPTCHA verification failed',
   RECAPTCHA_REQUIRED: 'reCAPTCHA token is required',
   RECAPTCHA_SECRET_REQUIRED: 'A reCAPTCHA secret key is required to enable reCAPTCHA',
+  RECAPTCHA_SITE_KEY_REQUIRED: 'A reCAPTCHA site key is required to enable reCAPTCHA',
   RECEIVED_PAYMENT_NOT_FOUND: 'Received payment not found',
   REFUND_EXCEEDS_REMAINING: 'Refund amount exceeds remaining ...',
+  REFUND_NOT_CONFIRMED:
+    'The payment provider did not answer, so it is not known yet whether the refund was made. EVtivity asks again on its own, and nothing is refunded twice.',
+  REFUND_PARTLY_NOT_CONFIRMED:
+    'The payment provider refunded {{refunded}} and did not answer for the rest, so it is not known yet whether the rest was refunded. EVtivity asks again on its own, and nothing is refunded twice.',
+  REFUND_PARTLY_REFUSED:
+    'The payment provider refunded {{refunded}} and refused the rest. Reason from the payment provider: {{reason}}',
+  REFUND_REFUSED:
+    'The payment provider refused the refund. Nothing was refunded. Reason from the payment provider: {{reason}}',
   REFUND_TOP_UP_UNKNOWN:
     "This payment includes a top-up charge with no recorded payment id. Refund the top-up in the payment provider's dashboard.",
   REGION_NOT_FOUND: 'Region not found',
   REPORT_NOT_FOUND: 'Report not found',
   RESERVATION_BUFFER_ACTIVE:
     'This connector has an upcoming reservation and cannot start a new session',
+  RESERVATION_CANCEL_FEE_CHANGED:
+    'The cancellation costs another amount now. Check it before you cancel.',
   RESERVATION_CONFLICT: 'An active reservation already exists for this station',
   RESERVATION_CREATE_FAILED: 'Failed to create reservation',
   RESERVATION_DISABLED: 'Reservations are disabled (system-wide, site-level, or station-level)',
   RESERVATION_DURING_MAINTENANCE: 'Reservation falls within a scheduled maintenance window',
   RESERVATION_EXPIRES_TOO_SOON: 'Reservation must end at least 60 seconds in the future',
   RESERVATION_FEE_ALREADY_INVOICED: 'The reservation fee is already invoiced',
+  RESERVATION_FEES_CHANGED:
+    'The fees changed while you were choosing. Check them and reserve again.',
   RESERVATION_NOT_ACTIVE: 'Reservation is not active',
   RESERVATION_NOT_FOUND: 'Reservation not found',
   RESERVATION_REJECTED: 'Station rejected reservation: ...',
+  RESERVATION_START_FIXED:
+    'The station already holds this reservation, so its start time can no longer be changed',
   RESERVATION_STARTS_IN_PAST: 'Reservation start time cannot be in the past',
   RESERVATION_TIMEOUT: 'Reservation command timed out',
   RESERVATION_TOO_LONG: 'Reservation cannot exceed ... hours',
@@ -1491,6 +1710,7 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   SCHEMA_NOT_FOUND: 'Schema not found',
   SECURITY_PROFILE_DOWNGRADE: 'A connected station cannot be moved to a lower security profile',
   SELF_EDIT_FORBIDDEN: 'Cannot edit your own role, status, or site access',
+  SESSION_ACCOUNT_CHANGED: 'Someone else has signed in on this browser. The page is loading again.',
   SESSION_ALREADY_ACTIVE: 'You already have an active charging session',
   SESSION_ALREADY_INVOICED: 'The session is already invoiced',
   SESSION_CREATE_FAILED: 'Failed to create session',
@@ -1499,15 +1719,21 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   SESSION_NOT_FOUND: 'Session not found',
   SESSION_NOT_LINKED: 'Session not linked to this case',
   SESSION_NOT_ON_ACCOUNT: 'The session is not billed on account to a fleet',
+  SESSION_ON_INVOICE:
+    'The session is on an invoice, and the invoice collects the cost. Nothing more can be taken from the credit card.',
+  SESSION_PAYMENT_NOT_CONFIRMED:
+    'The payment provider has not said yet whether this session was paid. Create the invoice when the answer is known, so the driver does not pay twice.',
   SESSION_REBILL_IN_PROGRESS: 'The session is being billed. Try again in a few minutes.',
   SESSION_REBILL_NOT_ELIGIBLE: 'This session cannot be billed',
   SESSION_REBILL_PAYMENT_PENDING:
     'The session has a payment the provider has not settled yet. Try again later.',
   SESSION_REQUIRED: 'This action needs a signed-in session. API keys cannot use it.',
+  SESSION_STOP_QUEUED: 'Station is offline; the stop is sent when it reconnects',
   SESSION_STOP_REJECTED: 'The station rejected the stop request. The session is still charging.',
   SESSION_VEHICLE_OPERATOR_ASSIGNED:
     'An operator assigned the vehicle of this session for the depot charging plan; only an operator can change it',
   SETTING_NOT_FOUND: 'Setting not found',
+  SETUP_CODE_INVALID: 'The setup code is unknown, used or expired',
   SIM_ACTION_UNSUPPORTED: 'The SIM provider does not support this action for this SIM',
   SIM_ATTACHED: 'Detach the SIM from its station before deleting it',
   SIM_ATTACHED_ELSEWHERE: 'This SIM is attached to another station',
@@ -1525,6 +1751,8 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   SIMULATOR_CLIENT_CERTIFICATE_REQUIRED:
     'This simulator uses security profile 3 and has no client certificate, on its station record or in the simulator deployment, so it cannot connect',
   SITE_HAS_STATIONS: 'Cannot delete site with stations. Remove or reassign stations first.',
+  SITE_LAYOUT_DESIGN_STALE:
+    'Another user saved this site layout after you opened it. Reload the layout, then make your changes again.',
   SITE_NOT_FOUND: 'Site not found',
   SITE_PAYMENT_CONFIG_IN_USE:
     "This site's payment configuration has payments and cannot be deleted. Disable it instead.",
@@ -1536,18 +1764,26 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
   START_REJECTED: 'Station rejected start request: ...',
   STATION_ALREADY_AVAILABLE: 'Station already has an available connector',
   STATION_ALREADY_IN_FLEET: 'Station is already in this fleet',
+  STATION_BLOCKED: 'Station is blocked',
+  STATION_CHANGE_IN_PROGRESS:
+    'Another change of this station is in progress. Try again in a moment.',
   STATION_CREDENTIALS_ROUTE_REQUIRED:
     'Station passwords are changed with POST /v1/stations/:id/credentials, not with a generic OCPP command',
   STATION_ENDPOINT_URL_UNKNOWN:
     'The address this station connects on is not known yet. It is recorded when the station next connects.',
   STATION_HAS_ACTIVE_SESSION:
-    'The station has an active charging session. Stop it before deleting the station.',
+    'The station has an active charging session. Stop it before blocking the station.',
+  STATION_HAS_RECORDS:
+    'The station connected before, or sessions, invoices or logs refer to it. Block it instead of deleting it.',
   STATION_HAS_SIM: 'This station already has a SIM attached. Detach it first',
   STATION_ID_EXISTS: 'A station with this ID already exists',
+  STATION_IN_LOCAL_CONTROLLER:
+    'The station belongs to a Local Controller. Remove it there before you delete it.',
   STATION_NOT_FOUND: 'Station not found',
   STATION_NOT_ON_SITE: 'The station has no site.',
   STATION_OFFLINE: 'Station is offline',
   STATION_ONLINE: 'The station is online. Stop the session at the station instead.',
+  STATION_PENDING: 'Station is pending approval',
   STATION_REJECTED: 'Station rejected start: ...',
   STATION_REPORTED_FIELD_LOCKED:
     'The station reports this value when it boots, so it cannot be changed here.',
@@ -1600,8 +1836,11 @@ export const ERROR_MESSAGES: Record<ErrorCode, string> = {
     'This card was deactivated by the operator. Contact the operator to reactivate it.',
   TOKEN_DUPLICATE: 'Token already registered',
   TOKEN_IN_USE: 'Token is currently in use by an active charging session',
+  TOKEN_IS_VEHICLE_ID: 'A vehicle id is added on the Vehicles page, not as a card',
   TOKEN_MANAGED_BY_FLEET: 'This RFID card belongs to your fleet. Contact your fleet to change it.',
   TOKEN_NOT_FOUND: 'Token not found',
+  TOKEN_NOT_PREPAID:
+    'This RFID card has no prepaid balance. Turn on Prepaid card on the RFID card first.',
   TOO_MANY_WATCHES: 'You are watching too many stations',
   TOTP_NOT_CONFIGURED: 'TOTP not set up',
   TRANSACTION_NOT_FOUND: 'Transaction not found',

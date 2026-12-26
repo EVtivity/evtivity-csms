@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useEffect, useState } from 'react';
@@ -63,7 +63,8 @@ export function UnitBudgetDialog({
   const queryClient = useQueryClient();
   const fixedKind: BudgetKind | null =
     unit.chargingKind === 'ac' || unit.chargingKind === 'dc' ? unit.chargingKind : null;
-  const initialKind: BudgetKind = unit.budget?.kind ?? fixedKind ?? 'ac';
+  // The connectors decide: a box whose AC budget is older than its DC connectors gets a DC one.
+  const initialKind: BudgetKind = fixedKind ?? unit.budget?.kind ?? 'ac';
   const [kind, setKind] = useState<BudgetKind>(initialKind);
   const [current, setCurrent] = useState(
     unit.budget?.maxCurrentA != null ? String(unit.budget.maxCurrentA) : '',
@@ -212,6 +213,7 @@ export function UnitBudgetDialog({
                 <FormField
                   id="unit-budget-phases"
                   label={t('loadManagement.unitBudgetPhases')}
+                  help={t('loadManagement.unitBudgetPhasesHint')}
                   compact
                 >
                   <Select

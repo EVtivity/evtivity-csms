@@ -1,10 +1,15 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { eq, and, sql, asc } from 'drizzle-orm';
-import { db, carbonIntensityFactors, operatorStationIdSql } from '@evtivity/database';
+import {
+  db,
+  carbonIntensityFactors,
+  getSystemTimezone,
+  operatorStationIdSql,
+} from '@evtivity/database';
 import { zodSchema } from '../lib/zod-schema.js';
 import { arrayResponse, itemResponse, errorWith } from '../lib/response-schemas.js';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
@@ -65,6 +70,13 @@ const reportResponse = z
           .number()
           .min(0)
           .describe('Equivalent number of trees absorbing the CO2 for one year (EPA estimate)'),
+        notCountedSessionCount: z
+          .number()
+          .int()
+          .min(0)
+          .describe(
+            'Completed sessions with energy that are not in these totals: their site had no carbon region when they ended',
+          ),
       })
       .loose()
       .describe('Cumulative totals across the reporting window'),
@@ -104,17 +116,27 @@ function buildCarbonWhereClause(opts: {
   to?: string | undefined;
   siteId?: string | undefined;
   userSiteIds: string[] | null;
+  /** The company timezone the days and months are counted in. */
+  timeZone: string;
+  /** The sessions without a CO2 figure (no carbon region at their end) instead of those with one. */
+  notCounted?: boolean;
 }): ReturnType<typeof sql.join> {
   // Sessions of conformance (OCTT) stations are never counted.
   const fragments = [
-    sql`cs.status = 'completed' AND cs.co2_avoided_kg IS NOT NULL`,
+    opts.notCounted === true
+      ? sql`cs.status = 'completed' AND cs.co2_avoided_kg IS NULL AND cs.energy_delivered_wh::numeric > 0`
+      : sql`cs.status = 'completed' AND cs.co2_avoided_kg IS NOT NULL`,
     sql.raw(operatorStationIdSql('cs.station_id')),
   ];
   if (opts.from != null) {
-    fragments.push(sql`cs.ended_at >= ${opts.from}::timestamptz`);
+    fragments.push(
+      sql`cs.ended_at >= (${opts.from}::date::timestamp AT TIME ZONE ${opts.timeZone})`,
+    );
   }
   if (opts.to != null) {
-    fragments.push(sql`cs.ended_at <= ${`${opts.to}T23:59:59.999Z`}::timestamptz`);
+    fragments.push(
+      sql`cs.ended_at < ((${opts.to}::date + 1)::timestamp AT TIME ZONE ${opts.timeZone})`,
+    );
   }
   if (opts.siteId != null) {
     fragments.push(sql`cs.site_id = ${opts.siteId}`);
@@ -225,12 +247,19 @@ export function carbonRoutes(app: FastifyInstance): void {
       }
       const user = request.user as { userId: string };
       const userSiteIds = await getUserSiteIds(user.userId);
+      const timeZone = await getSystemTimezone();
 
       if (userSiteIds != null && userSiteIds.length === 0) {
         return {
           monthlySummary: [],
           siteBreakdown: [],
-          cumulativeTotal: { co2AvoidedKg: 0, energyWh: 0, sessionCount: 0, treesEquivalent: 0 },
+          cumulativeTotal: {
+            co2AvoidedKg: 0,
+            energyWh: 0,
+            sessionCount: 0,
+            treesEquivalent: 0,
+            notCountedSessionCount: 0,
+          },
         };
       }
 
@@ -238,20 +267,21 @@ export function carbonRoutes(app: FastifyInstance): void {
       // SQL injection that the prior sql.raw() string-interpolation
       // approach was vulnerable to (siteId is a bare z.string() with no
       // format check at the body layer).
-      const whereClause = buildCarbonWhereClause({ from, to, siteId, userSiteIds });
+      const filters = { from, to, siteId, userSiteIds, timeZone };
+      const whereClause = buildCarbonWhereClause(filters);
 
       // Monthly summary and site breakdown share the WHERE clause but
       // are independent aggregations - fetch in parallel to halve the
       // wall-clock on the report page.
-      const [monthlyRows, siteRows] = await Promise.all([
+      const [monthlyRows, siteRows, notCountedRows] = await Promise.all([
         db.execute(sql`
-          SELECT to_char(cs.ended_at, 'YYYY-MM') AS month,
+          SELECT to_char(cs.ended_at AT TIME ZONE ${timeZone}, 'YYYY-MM') AS month,
                  COALESCE(SUM(cs.co2_avoided_kg::numeric), 0) AS co2_avoided_kg,
                  COALESCE(SUM(cs.energy_delivered_wh::numeric), 0) AS energy_wh,
                  COUNT(*)::int AS session_count
           FROM charging_sessions cs
           WHERE ${whereClause}
-          GROUP BY to_char(cs.ended_at, 'YYYY-MM')
+          GROUP BY month
           ORDER BY month
         `),
         db.execute(sql`
@@ -264,6 +294,10 @@ export function carbonRoutes(app: FastifyInstance): void {
           WHERE ${whereClause}
           GROUP BY cs.site_id, s.name
           ORDER BY co2_avoided_kg DESC
+        `),
+        db.execute(sql`
+          SELECT COUNT(*)::int AS n FROM charging_sessions cs
+          WHERE ${buildCarbonWhereClause({ ...filters, notCounted: true })}
         `),
       ]);
 
@@ -294,6 +328,7 @@ export function carbonRoutes(app: FastifyInstance): void {
           energyWh: totalEnergy,
           sessionCount: totalSessions,
           treesEquivalent: Math.round((totalCo2 / TREES_KG_CO2_PER_YEAR) * 10) / 10,
+          notCountedSessionCount: (notCountedRows as unknown as { n: number }[])[0]?.n ?? 0,
         },
       };
     },
@@ -316,6 +351,7 @@ export function carbonRoutes(app: FastifyInstance): void {
       const { from, to, siteId } = request.query as z.infer<typeof reportQuery>;
       const user = request.user as { userId: string };
       const userSiteIds = await getUserSiteIds(user.userId);
+      const timeZone = await getSystemTimezone();
 
       if (userSiteIds != null && userSiteIds.length === 0) {
         void reply.header('Content-Type', 'text/csv');
@@ -329,10 +365,10 @@ export function carbonRoutes(app: FastifyInstance): void {
       // Aggregate in SQL instead of pulling every session into JS. A
       // multi-year export could otherwise transfer 100k+ rows and hold
       // them all in API memory just to group by (month, site).
-      const whereClause = buildCarbonWhereClause({ from, to, siteId, userSiteIds });
+      const whereClause = buildCarbonWhereClause({ from, to, siteId, userSiteIds, timeZone });
 
       const groupedRows = await db.execute(sql`
-        SELECT to_char(cs.ended_at, 'YYYY-MM') AS month,
+        SELECT to_char(cs.ended_at AT TIME ZONE ${timeZone}, 'YYYY-MM') AS month,
                s.name AS site_name,
                COALESCE(SUM(cs.co2_avoided_kg::numeric), 0) AS co2_kg,
                COALESCE(SUM(cs.energy_delivered_wh::numeric), 0) AS energy_wh,

@@ -1,10 +1,10 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Renders the pages a limited role can open with the API answering as the API
 // would (403 for a route the viewer's permissions do not reach) and fails when a
 // page sends a request the role cannot make: a picker, filter or card that
-// fetches a list its viewer may not read (owner report 2026-12-12, the Finance
+// fetches a list its viewer may not read (for example the Finance
 // Manager's site and station search).
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -31,7 +31,7 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
   Trans: ({ i18nKey }: { i18nKey: string }) => i18nKey,
 }));
-vi.mock('react-apexcharts', () => ({ default: () => null }));
+vi.mock('@/components/ui/apex-chart', () => ({ ApexChart: () => null }));
 vi.mock('@/lib/version', () => ({ APP_VERSION: '0.0.0-test' }));
 
 const h = vi.hoisted(() => {

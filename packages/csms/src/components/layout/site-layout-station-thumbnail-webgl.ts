@@ -1,17 +1,18 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The offscreen WebGL renderer of the 2D card station pictures. Loaded only
 // through `import()` (it pulls in three.js and the model kits); it builds the
 // idle charger the 3D scene draws (`buildIdleChargerModel`: the body, its
 // holsters with seated handles, each idle cable looped over its hanger, the
-// MCS arm stowed), lights it like the 3D view (a prefiltered room environment,
-// a sky light and a sun), frames it from the front three-quarter view and
+// MCS arm stowed), lights it like the 3D view (site-layout-daylight.ts), frames it from the front three-quarter view and
 // reads the frame back as a PNG data URL.
 
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { createDaylight } from './site-layout-daylight';
 import { buildIdleChargerModel } from './site-layout-scene-charger-model';
+import { buildControllerThumbnailModel } from './site-layout-controller-thumbnail';
+import { isControllerStyleId } from './site-layout-charger-styles';
 import { webglAvailable } from '@/lib/webgl';
 import {
   THUMBNAIL_PIXEL_RATIO,
@@ -78,28 +79,25 @@ export function createWebGlThumbnailRenderer(): ThumbnailRenderer | null {
   renderer.setSize(width, height, false);
   renderer.setClearColor(0x000000, 0);
 
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  const room = new RoomEnvironment();
-  const environment = pmrem.fromScene(room, 0.04).texture;
-  room.dispose();
-  pmrem.dispose();
-
   const scene = new THREE.Scene();
-  scene.environment = environment;
-  scene.add(new THREE.HemisphereLight(0xffffff, 0x6b7280, 2.2));
-  const sun = new THREE.DirectionalLight(0xffffff, 2.6);
-  sun.position.set(4, 8, 6);
-  scene.add(sun);
+  const daylight = createDaylight(renderer, scene, false);
   const camera = new THREE.PerspectiveCamera(22, width / height, 0.01, 100);
 
   return {
     render(request: ThumbnailRequest): string {
-      const charger = buildIdleChargerModel(request.model, {
-        plateColor: request.plateColor,
-        dark: request.dark,
-      });
+      const idle = (model: ThumbnailRequest['model']) =>
+        buildIdleChargerModel(model as Parameters<typeof buildIdleChargerModel>[0], {
+          plateColor: request.plateColor,
+          dark: request.dark,
+          region: request.region,
+        });
+      const controller = /^controller:(.+)$/.exec(request.model)?.[1];
+      const charger =
+        controller != null && isControllerStyleId(controller)
+          ? buildControllerThumbnailModel(controller, request.dark, () => idle('dc-dispenser'))
+          : idle(request.model);
       try {
-        scene.environmentIntensity = request.dark ? 0.25 : 0.6;
+        daylight.setTheme(request.dark, '#000000');
         scene.add(charger.group);
         frame(camera, new THREE.Box3().setFromObject(charger.group), 0.97);
         renderer.render(scene, camera);
@@ -110,7 +108,7 @@ export function createWebGlThumbnailRenderer(): ThumbnailRenderer | null {
       }
     },
     dispose(): void {
-      environment.dispose();
+      daylight.dispose();
       renderer.dispose();
       renderer.forceContextLoss();
     },

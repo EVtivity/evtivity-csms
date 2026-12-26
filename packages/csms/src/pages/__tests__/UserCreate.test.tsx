@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -16,16 +16,21 @@ const { getMock, postMock, putMock, editorValues } = vi.hoisted(() => ({
 
 // Access to every site (useHasAllSiteAccess), set per test.
 const siteAccess = vi.hoisted(() => ({ all: true }));
-vi.mock('@/lib/auth', () => ({
-  useHasAllSiteAccess: () => siteAccess.all,
-  useAuth: (select: (s: Record<string, unknown>) => unknown) =>
-    select({
-      permissions: ['sites:read', 'fleets:read', 'users:write'],
-      hasAllSiteAccess: true,
-      accessScope: 'sites',
-      fleetIds: [],
-    }),
-}));
+// The rights of the signed-in user; every right unless a test sets fewer.
+const own = vi.hoisted(() => ({ permissions: null as string[] | null }));
+vi.mock('@/lib/auth', async () => {
+  const { permissionCatalog } = await import('@evtivity/lib/permissions');
+  return {
+    useHasAllSiteAccess: () => siteAccess.all,
+    useAuth: (select: (s: Record<string, unknown>) => unknown) =>
+      select({
+        permissions: own.permissions ?? permissionCatalog.all(),
+        hasAllSiteAccess: true,
+        accessScope: 'sites',
+        fleetIds: [],
+      }),
+  };
+});
 
 vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: () => undefined },
@@ -188,6 +193,24 @@ describe('UserCreate fresh proof', () => {
     expect(body['permissions']).toEqual(permissionCatalog.defaultsFor('admin'));
     expect(body['proof']).toEqual({ kind: 'password', password: 'secret' });
     expect(putMock).not.toHaveBeenCalled();
+  });
+
+  it('says at the role that it has rights the signed-in user lacks, and sends nothing', async () => {
+    own.permissions = [...permissionCatalog.defaultsFor('viewer'), 'users:write'];
+    try {
+      renderCreate(['password']);
+      await selectRole('rol_admin');
+      expect(await screen.findByText('users.roleExceedsOwn')).toBeTruthy();
+      fill();
+      fireEvent.click(screen.getByRole('button', { name: 'common.create' }));
+      expect(postMock).not.toHaveBeenCalled();
+      await selectRole('rol_viewer');
+      await waitFor(() => {
+        expect(screen.queryByText('users.roleExceedsOwn')).toBeNull();
+      });
+    } finally {
+      own.permissions = null;
+    }
   });
 
   it('asks no proof for a viewer', async () => {

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -487,7 +487,7 @@ describe('enterStationIccid', () => {
 
   // An all-site entry vouches only for the attachment it made: one that attached
   // nothing must not confirm the SIM at a later Refresh, when the SIM may have
-  // moved on (security review M1).
+  // moved on.
   it.each([
     [
       'attached_elsewhere',

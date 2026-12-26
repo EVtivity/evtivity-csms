@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect } from 'vitest';
@@ -31,6 +31,19 @@ describe('redactAccessLogBody', () => {
       publishableKey: 'pk_test_abc',
       preAuthAmountCents: 2000,
     });
+  });
+
+  it('redacts the start key of a guest, which opens the session like its token', () => {
+    const body = { startKey: 'ab'.repeat(32), guestEmail: 'walt@example.com' };
+    for (const route of [
+      '/v1/portal/guest/start/:stationId/:evseId',
+      '/v1/portal/guest/start-result/:stationId/:evseId',
+    ]) {
+      expect(redactAccessLogBody(route, body)).toEqual({
+        startKey: REDACTED,
+        guestEmail: 'w***@example.com',
+      });
+    }
   });
 
   it('redacts credential fields outside /v1/settings by name', () => {
@@ -78,7 +91,7 @@ describe('redactAccessLogBody', () => {
         certificate: '-----BEGIN',
       }),
     ).toEqual({
-      email: 'a@b.c',
+      email: 'a***@b.c',
       password: REDACTED,
       refreshToken: REDACTED,
       mfaToken: REDACTED,

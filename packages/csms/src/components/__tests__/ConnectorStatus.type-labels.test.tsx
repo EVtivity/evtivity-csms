@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -77,7 +77,8 @@ describe('ConnectorStatus connector type names', () => {
   it('offers J1772 and submits the stored value Type1', async () => {
     patchMock.mockResolvedValue({ evseId: 1, connectors: [] });
     renderTab();
-    fireEvent.click(screen.getByRole('button', { name: 'stations.editEvse' }));
+    fireEvent.click(screen.getByRole('button', { name: 'stations.evseActions' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'stations.editEvse' }));
     const select = await screen.findByLabelText('stations.connectorType');
     const j1772 = within(select).getByRole('option', { name: 'J1772' });
     expect(j1772.getAttribute('value')).toBe('Type1');

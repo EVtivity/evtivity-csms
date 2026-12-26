@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -230,7 +230,8 @@ describe('OCPP 2.1 upgrade failures', () => {
     await expect(changeSecurityProfile('sta_1', 2, undefined, ctx)).rejects.toMatchObject({
       code: 'OCPP_COMMAND_FAILED',
     });
-    expect(pendingUpdates()).toEqual([]);
+    // The station holds the new profile and uses it at its next start.
+    expect(pendingUpdates()).toEqual([2]);
   });
 
   it('accepts a Scheduled reset and rejects a refused one', async () => {
@@ -245,6 +246,6 @@ describe('OCPP 2.1 upgrade failures', () => {
     await expect(changeSecurityProfile('sta_1', 2, undefined, ctx)).rejects.toMatchObject({
       message: 'The station did not accept Reset (Rejected)',
     });
-    expect(pendingUpdates()).toEqual([]);
+    expect(pendingUpdates()).toEqual([2]);
   });
 });

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vitest';
@@ -381,7 +381,11 @@ describe('credentials', () => {
     });
     expect(res.statusCode).toBe(200);
     expect(res.json<Envelope>().data).toEqual(ours);
-    expect(mockUpdate).toHaveBeenCalledWith(VALID_BODY, 'opr_000000000001', '2.3.0');
+    expect(mockUpdate).toHaveBeenCalledWith(
+      VALID_BODY,
+      { tokenId: 5, partnerId: 'opr_000000000001' },
+      '2.3.0',
+    );
   });
 
   it('PUT maps a refused update to its status', async () => {
@@ -622,7 +626,8 @@ describe('hubclientinfo', () => {
       actor: 'system',
       actorLabel: 'ocpi-hubclientinfo',
       before: { status: 'connected' },
-      after: { status: 'suspended', hubStatus: 'SUSPENDED' },
+      after: { status: 'suspended' },
+      facts: { hubStatus: 'SUSPENDED' },
       notes: 'Status reported by the hub (PUT hubclientinfo)',
     });
   });

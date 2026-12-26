@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { CsTestCase, StepResult } from '../../../../cs-types.js';
@@ -38,6 +38,7 @@ export const TC_E_24_CS: CsTestCase = {
     setupHandler(ctx);
 
     // Before: StopTxOnEVSideDisconnect true, UnlockOnEVSideDisconnect true, State is EnergyTransferSuspended
+    ctx.station.setConfigValue('TxCtrlr.StopTxOnEVSideDisconnect', 'true');
 
     // Setup: Start a charging session to reach EnergyTransferStarted state
     await ctx.station.plugIn(1);
@@ -96,6 +97,7 @@ export const TC_E_25_CS: CsTestCase = {
     setupHandler(ctx);
 
     // Before: StopTxOnEVSideDisconnect true, UnlockOnEVSideDisconnect false, State is EnergyTransferSuspended
+    ctx.station.setConfigValue('TxCtrlr.StopTxOnEVSideDisconnect', 'true');
 
     // Setup: Start a charging session to reach EnergyTransferStarted state
     await ctx.station.plugIn(1);

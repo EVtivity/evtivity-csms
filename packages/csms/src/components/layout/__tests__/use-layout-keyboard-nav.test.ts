@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -124,19 +124,16 @@ describe('useLayoutKeyboardNav', () => {
     expect(scene.fits).toBe(1);
   });
 
-  it('ignores keys from other elements, reserved keys and browser shortcuts', () => {
+  it('ignores keys from other elements and browser shortcuts', () => {
     const chip = document.createElement('button');
     const input = document.createElement('input');
     stage.append(chip, input);
     setup({
       reducedMotion: true,
       acceptsTarget: (t) => t === stage || t === chip,
-      isReserved: (e) => e.key === 'ArrowUp',
     });
     const fromInput = key('keydown', { key: 'w', code: 'KeyW' }, input);
     expect(fromInput.defaultPrevented).toBe(false);
-    const reserved = key('keydown', { key: 'ArrowUp' }, chip);
-    expect(reserved.defaultPrevented).toBe(false);
     key('keydown', { key: 'w', code: 'KeyW', ctrlKey: true });
     key('keydown', { key: 'x', code: 'KeyX' });
     expect(scene.nudges).toHaveLength(0);

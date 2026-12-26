@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { dirname, resolve } from 'node:path';
@@ -386,18 +386,23 @@ export function webauthnRoutes(app: FastifyInstance): void {
       let bumped: { sessionVersion: number } | undefined;
       if (enrolling) {
         const sv = (request.user as { sv?: unknown }).sv;
-        const [cas] = await db
-          .update(users)
-          .set({
-            sessionVersion: sql`${users.sessionVersion} + 1`,
-            mfaFailedCount: 0,
-            mfaLockedUntil: null,
-            updatedAt: new Date(),
-          })
-          .where(
-            and(eq(users.id, userId), eq(users.sessionVersion, typeof sv === 'number' ? sv : 0)),
-          )
-          .returning({ sessionVersion: users.sessionVersion });
+        const cas = await db.transaction(async (tx) => {
+          const [row] = await tx
+            .update(users)
+            .set({
+              sessionVersion: sql`${users.sessionVersion} + 1`,
+              mfaFailedCount: 0,
+              mfaLockedUntil: null,
+              updatedAt: new Date(),
+            })
+            .where(
+              and(eq(users.id, userId), eq(users.sessionVersion, typeof sv === 'number' ? sv : 0)),
+            )
+            .returning({ sessionVersion: users.sessionVersion });
+          // With the version, so no renewal gets in between.
+          if (row != null) await revokeAllUserSessions(userId, tx);
+          return row;
+        });
         if (cas == null) {
           await reply.status(401).send({ error: 'Session ended', code: 'UNAUTHORIZED' });
           return;
@@ -424,7 +429,6 @@ export function webauthnRoutes(app: FastifyInstance): void {
       const { credential: stored, firstFactor } = registered;
 
       if (bumped != null) {
-        await revokeAllUserSessions(userId);
         announceSessionChange(userId);
         const token = await issueOperatorSession(app, request, reply, {
           id: userId,
@@ -915,7 +919,7 @@ export function webauthnRoutes(app: FastifyInstance): void {
         tags: ['Users'],
         summary: 'Start a passkey sign-in',
         description:
-          'Only while Settings > Security > MFA allows passkey sign-in. Returns the options for navigator.credentials.get without a credential list (the browser offers the discoverable passkeys of the relying party) and with user verification required. The challenge is valid for 5 minutes and one response.',
+          'Only while Settings > Security > Two-Factor Authentication allows passkey sign-in. Returns the options for navigator.credentials.get without a credential list (the browser offers the discoverable passkeys of the relying party) and with user verification required. The challenge is valid for 5 minutes and one response.',
         operationId: 'getPasskeyLoginOptions',
         security: [],
         response: {

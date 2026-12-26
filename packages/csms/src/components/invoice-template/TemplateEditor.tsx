@@ -1,8 +1,9 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useMemo, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useUnsavedChanges } from '@/lib/unsaved-changes';
 import { useTranslation } from 'react-i18next';
 import { AlertCircle, AlertTriangle } from 'lucide-react';
 import type { InvoiceLanguage } from '@evtivity/lib/invoice-labels';
@@ -151,6 +152,7 @@ export function TemplateEditor({ template, canWrite }: Props): React.JSX.Element
   const [previewProblems, setPreviewProblems] = useState<string[]>([]);
   const preview = usePreviewSource();
   const dirty = JSON.stringify(draft) !== JSON.stringify(baseline);
+  useUnsavedChanges(dirty);
 
   const save = useMutation({
     mutationFn: () =>

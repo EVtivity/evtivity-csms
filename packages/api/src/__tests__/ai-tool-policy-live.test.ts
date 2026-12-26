@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
@@ -13,7 +13,7 @@ vi.hoisted(() => {
   process.env['OCPP_PORT'] ??= '3003';
 });
 
-// Security review AF-L1: the committed catalog can go stale between codegen
+// The committed catalog can go stale between codegen
 // runs, so the policy gate also runs against the routes the app registers.
 let app: FastifyInstance | undefined;
 let live: AiCatalogOperation[] = [];

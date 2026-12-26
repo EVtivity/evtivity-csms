@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { CheckboxField } from '@/components/ui/checkbox-field';
@@ -22,7 +22,7 @@ import { useToast } from '@/components/ui/toast';
 import { applyAvatarChoice, userAvatarPath, type AvatarChoice } from '@/lib/avatar';
 import { api } from '@/lib/api';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
-import { isAdminEquivalent } from '@evtivity/lib/admin-equivalent';
+import { updateUserNeedsProof } from '@evtivity/lib/admin-equivalent';
 import { permissionCatalog } from '@evtivity/lib/permissions';
 import {
   FactorProofField,
@@ -43,6 +43,9 @@ import { useFeatureFlags } from '@/hooks/use-feature-flags';
 import { roleLabel } from '@/lib/role-label';
 
 export interface UserDetailUser {
+  passkeyCount?: number;
+  /** Sign-in is refused until then after repeated wrong passwords or codes. */
+  signInLockedUntil?: string | null;
   id: string;
   email: string;
   firstName: string | null;
@@ -138,13 +141,21 @@ export function UserDetailsTab({
     editing && canAdminister && roleId !== user.roleId && newRoleName != null
       ? permissionCatalog.defaultsFor(newRoleName)
       : null;
-  const roleGrants = roleDefaults != null && roleDefaults.some((p) => !held.includes(p));
   const phoneChanged = editing && canAdminister && phone.trim() !== (user.phone ?? '');
   const reactivated = editing && canAdminister && isActive && !user.isActive;
-  const accountOfAdmin =
-    (emailChanged || phoneChanged || reactivated) &&
-    (isAdminEquivalent(held) || isAdminEquivalent(roleDefaults ?? held));
-  const needsProof = proofKinds.length > 0 && (roleGrants || accountOfAdmin);
+  // The API's own rule, so the field shows exactly when the API asks.
+  const needsProof =
+    proofKinds.length > 0 &&
+    updateUserNeedsProof({
+      held,
+      roleName: roles?.find((r) => r.id === user.roleId)?.name ?? '',
+      newRole:
+        roleDefaults != null && newRoleName != null
+          ? { name: newRoleName, defaults: roleDefaults }
+          : null,
+      accountChanged: emailChanged || phoneChanged || reactivated,
+      ssoLinkGranted: false,
+    });
 
   const updateMutation = useMutation({
     mutationFn: (body: {
@@ -381,7 +392,7 @@ export function UserDetailsTab({
               idPrefix="user-email-proof"
               kinds={proofKinds}
               codeMethod={mfaStatus?.mfaMethod ?? null}
-              description={t(roleGrants ? 'users.roleProofHint' : 'users.emailProofHint')}
+              description={t(roleDefaults != null ? 'users.roleProofHint' : 'users.emailProofHint')}
               onChange={setProof}
               rejection={proofFailure}
               showMissing={hasSubmittedEdit}

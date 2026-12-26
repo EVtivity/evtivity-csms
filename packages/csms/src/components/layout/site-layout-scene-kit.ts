@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Scene-life model kits and the per-rebuild materials and meshes of the 3D site scene.
@@ -8,17 +8,19 @@ import * as THREE from 'three';
 import { type CarPort } from './site-layout-cable';
 import type { CarKit } from './site-layout-car-geometry';
 import type { ConnectorKind } from './site-layout-connectors';
-import type { ChargerKit } from './site-layout-model-charger-parts';
+import type { ChargerKit } from './regions/generic/site-layout-model-charger-parts';
 import type { ModelKit } from './site-layout-model-kit';
 import type { VehicleInletKind } from './site-layout-vehicle-inlet';
 import { createVehicleKit } from './site-layout-vehicle-kit';
 
 import type { SceneSlice } from './site-layout-scene-context';
-import { type Disposable } from './site-layout-scene-types';
+import { type Disposable, type MaterialOptions } from './site-layout-scene-types';
+import { applySurface, surfaceTexture, type SurfaceLook } from './site-layout-surface';
 
 type KitCtx = SceneSlice<
   never,
   | 'M'
+  | 'addSurface'
   | 'box'
   | 'built'
   | 'carKit'
@@ -29,8 +31,11 @@ type KitCtx = SceneSlice<
   | 'modelKit'
   | 'modelKits'
   | 'modelOf'
+  | 'owner'
   | 'roundedPrism'
   | 'shadowed'
+  | 'shared'
+  | 'surfaceTextures'
   | 'track'
 >;
 
@@ -55,15 +60,44 @@ export function installKit(scn: KitCtx): void {
   }
   scn.carKit = carKit;
 
-  // Everything built per rebuild, disposed on the next one.
+  // What the scene built: `built` holds what its parts share (a new list means
+  // a scene built anew), `owner` the list of the one part being built, which is
+  // disposed alone when that part is built again.
   scn.built = [];
+  scn.owner = null;
   const track = <T extends Disposable>(item: T): T => {
-    scn.built.push(item);
+    (scn.owner ?? scn.built).push(item);
     return item;
   };
   scn.track = track;
-  const M = (color: string, extra: THREE.MeshStandardMaterialParameters = {}) =>
-    track(new THREE.MeshStandardMaterial({ color, roughness: 0.5, metalness: 0.1, ...extra }));
+  function shared<T>(make: () => T): T {
+    const owner = scn.owner;
+    scn.owner = null;
+    try {
+      return make();
+    } finally {
+      scn.owner = owner;
+    }
+  }
+  scn.shared = shared;
+  const surfaceTextures = new Map<SurfaceLook, THREE.Texture>();
+  scn.surfaceTextures = surfaceTextures;
+  const addSurface = (material: THREE.MeshStandardMaterial, look: SurfaceLook): void => {
+    let texture = surfaceTextures.get(look);
+    if (texture == null) {
+      texture = surfaceTexture(look);
+      surfaceTextures.set(look, texture);
+    }
+    applySurface(material, look, texture);
+  };
+  scn.addSurface = addSurface;
+  const M = (color: string, { surface, ...extra }: MaterialOptions = {}) => {
+    const material = track(
+      new THREE.MeshStandardMaterial({ color, roughness: 0.5, metalness: 0.1, ...extra }),
+    );
+    if (surface != null) addSurface(material, surface);
+    return material;
+  };
   scn.M = M;
   const shadowed = <T extends THREE.Mesh>(mesh: T): T => {
     mesh.castShadow = true;

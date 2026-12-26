@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { CsTestCase, StepResult } from '../../../../cs-types.js';
@@ -153,6 +153,9 @@ export const TC_I_07_CS: CsTestCase = {
       }
       return {};
     });
+
+    // The Updated messages of step 6 come with the meter values.
+    ctx.station.setConfigValue('SampledDataCtrlr.TxUpdatedInterval', '2');
 
     // Before: State is EVConnectedPreSession. Plug in first, then present idToken.
     await ctx.station.plugIn(1);

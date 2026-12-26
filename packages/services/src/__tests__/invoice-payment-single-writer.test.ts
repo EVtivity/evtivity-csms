@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { readdirSync, readFileSync } from 'node:fs';
@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 // The payment ledger has one writer, packages/services/src/invoice-payment.service.ts:
-// received_payments, received_payment_allocations, invoices.amount_paid_cents and the
+// received_payments and its allocations, refunds and requests, invoices.amount_paid_cents and the
 // invoice status move to paid. Any other writer could break the rule that an invoice's
 // paid sum equals its allocations and that it is paid exactly when they reach its total.
 
@@ -28,8 +28,10 @@ const ALLOWED: ReadonlyMap<string, string> = new Map([
   ['database/src/seed-demo-finance.ts', 'the finance demo payments and allocations'],
 ]);
 
-const DRIZZLE_TABLES = 'receivedPayments|receivedPaymentAllocations|receivedPaymentRequests';
-const SQL_TABLES = 'received_payments|received_payment_allocations|received_payment_requests';
+const DRIZZLE_TABLES =
+  'receivedPayments|receivedPaymentAllocations|receivedPaymentRefunds|receivedPaymentRequests';
+const SQL_TABLES =
+  'received_payments|received_payment_allocations|received_payment_refunds|received_payment_requests';
 
 const WRITE_VERB = String.raw`(?:INSERT\s+INTO|UPDATE(?:\s+ONLY)?|DELETE\s+FROM(?:\s+ONLY)?|MERGE\s+INTO|TRUNCATE(?:\s+TABLE)?(?:\s+ONLY)?)`;
 

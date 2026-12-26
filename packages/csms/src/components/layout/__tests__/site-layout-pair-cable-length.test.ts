@@ -1,10 +1,10 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // A plugged cable of a dual-port AC pedestal or a two-port post between two
 // stalls keeps its whole 5.79 m (`AC_CABLE_M`) inside its own stall, for
-// every connector kind, body and port, in both stalls (independent review
-// 2026-11-10, M1: the slack of a bow clamped into the stall was dropped).
+// every connector kind, body and port, in both stalls (the slack of a bow clamped into the stall
+// was dropped).
 
 import { describe, expect, it } from 'vitest';
 import * as carM from '../site-layout-car';
@@ -15,8 +15,8 @@ import * as rest from '../site-layout-cable-rest';
 import * as surfM from '../site-layout-cable-surface';
 import * as ground from '../site-layout-ground';
 import * as grid from '../site-layout-grid';
-import * as acm from '../site-layout-model-ac-pedestal';
-import * as gland from '../site-layout-model-cable-gland';
+import * as acm from '../regions/generic/site-layout-model-ac-pedestal';
+import * as gland from '../regions/generic/site-layout-model-cable-gland';
 import * as lib from '@evtivity/lib/site-layout';
 
 // One test per connector kind and stall: the 240 routes ran as one test and

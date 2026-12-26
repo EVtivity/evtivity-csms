@@ -1,12 +1,12 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-// The tethered cable of an office or retail wall box (owner decisions
-// 2026-11-02, 2026-11-09): one piece out of the gland under the box. Idle, it loops over
+// The tethered cable of an office or retail wall box: one piece out of the gland under the box.
+// Idle, it loops over
 // the J hook beside the box in hanging turns and runs up into the handle
 // docked in the front middle of the box, angled down along its face. Charging, it comes off the hook
-// (left empty) and spans to the car's port, the rest of its length resting
-// on the sidewalk and the curb.
+// only as far as the car's port needs and spans to it, its spare length left
+// in turns on the hook.
 //
 // Frame: the station's own frame of an office row station (+z into the spot,
 // the facade at `wallZ`), x across, y up from the ground.
@@ -17,28 +17,30 @@ import {
   wallBoxHolsterMount,
   wallBoxWidth,
   type WallBoxPorts,
-} from './site-layout-model-wall-box';
+} from './regions/generic/site-layout-model-wall-box';
 import {
   handleCableEntry,
   holsterPose,
   type CableEntry,
   type ConnectorKind,
 } from './site-layout-connectors';
-import { cableOutOfGland } from './site-layout-model-cable-gland';
+import { cableOutOfGland } from './regions/generic/site-layout-model-cable-gland';
 import {
   CABLE_HOOK,
   cableHookSpec,
   sidewalkHookTurns,
   turnsWidth,
   type CableHookSpec,
-} from './site-layout-model-cable-hook';
+} from './regions/generic/site-layout-model-cable-hook';
 import type { Vec3 } from './site-layout-model-kit';
 import { coilCable, type CoilCable, type CoilPlace } from './site-layout-cable-coil';
-import { plugRoute, type PlugRoute } from './site-layout-cable-rest';
+import { plugRoute } from './site-layout-cable-rest';
+import { spareCable, type SpareCable, type SpareHook } from './site-layout-cable-spare';
 import { COIL_GROUND_CLEARANCE_M, hookCoilPlace } from './site-layout-charger-cables';
 
 export { COIL_GROUND_CLEARANCE_M };
-import type { GroundRect, SurfaceAt } from './site-layout-cable-surface';
+import { cachedCable } from './site-layout-cable-cache';
+import type { CableBlocked, GroundRect, SurfaceAt } from './site-layout-cable-surface';
 
 /**
  * The cable length, the median of nine tethered residential Level 2 wall
@@ -70,8 +72,7 @@ export const WALL_BOX_CABLE_M = 7.62;
  * then hang almost straight, so the cable coming up from its gland reaches
  * the first turn's plane beside them (`entryPlaneWithin` 0.4 of its way up)
  * and never passes through them: with 0.6 m open turns the legs slanted
- * across the way up from the gland (owner decision 2026-11-10, layout review
- * H1; derived by a search over the bottom width, the turns and the
+ * across the way up from the gland (derived by a search over the bottom width, the turns and the
  * fraction, every connector and port). Four turns of the 16.1 mm cable stand
  * 0.0996 m out, inside the 4 in of ADA 307.2 (`sidewalkHookTurns`). The
  * connector docks in the front middle of the box, angled down along its
@@ -200,8 +201,9 @@ export function wallBoxIdleCable(o: {
 }
 
 /**
- * The charging cable of `port` (default the one port): off its empty hook,
- * its gland to the car's port (`plugRoute`), its 7.62 m kept.
+ * The charging cable of `port` (default the one port): from its gland the
+ * length the car's port needs (`plugRoute`), its spare length in turns on its
+ * J hook (`spareCable`), its 7.62 m kept.
  */
 export function wallBoxChargingCable(o: {
   wallZ: number;
@@ -211,19 +213,47 @@ export function wallBoxChargingCable(o: {
   car: GroundRect;
   nosePort: boolean;
   surface: SurfaceAt;
-  blocked?: (p: Vec3) => boolean;
+  blocked?: CableBlocked;
   lengthM?: number;
   port?: WallBoxPort;
-}): PlugRoute {
-  return plugRoute({
-    from: wallBoxGlandRun(o.wallZ, o.boxBottomM, o.cableDiameterM, o.port),
-    plug: o.plug,
-    car: o.car,
-    nosePort: o.nosePort,
-    surface: o.surface,
-    radiusM: o.cableDiameterM / 2,
-    bendM: 6 * o.cableDiameterM,
-    lengthM: o.lengthM ?? WALL_BOX_CABLE_M,
-    ...(o.blocked != null ? { blocked: o.blocked } : {}),
-  });
+}): SpareCable {
+  const port = o.port ?? SINGLE_WALL_BOX_PORT;
+  const d = o.cableDiameterM;
+  const place = wallBoxCoilPlace(o.wallZ, d, port);
+  const hook: SpareHook = {
+    coil: {
+      entry: wallBoxGlandRun(o.wallZ, o.boxBottomM, d, port),
+      place,
+      cableDiameterM: d,
+      floorY: o.surface(place.center[0], place.center[2]) + d / 2 + COIL_GROUND_CLEARANCE_M,
+      entryHeading: [port.side, 0, 0],
+      bottomRadiusM: WALL_BOX_HOOK.bottomRadiusM,
+      entryPlaneWithin: WALL_BOX_HOOK.entryPlaneWithin,
+    },
+    maxTurns: sidewalkHookTurns(WALL_BOX_HOOK.turns, d),
+  };
+  const cableM = o.lengthM ?? WALL_BOX_CABLE_M;
+  const { plug, car, nosePort, surface, blocked } = o;
+  return cachedCable(
+    'wall-box',
+    { hook, cableM, plug, car, nosePort, d },
+    blocked != null ? [surface, blocked] : [surface],
+    () =>
+      spareCable({
+        ...hook,
+        lengthM: cableM,
+        route: (from, lengthM, span) =>
+          plugRoute({
+            from,
+            plug,
+            car,
+            nosePort,
+            surface,
+            radiusM: d / 2,
+            bendM: 6 * d,
+            ...(lengthM != null ? { lengthM, groundOnly: span !== true } : {}),
+            ...(blocked != null ? { blocked } : {}),
+          }),
+      }),
+  );
 }

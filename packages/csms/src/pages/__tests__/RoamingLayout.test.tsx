@@ -1,8 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, cleanup } from '@testing-library/react';
+import { render, screen, cleanup, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router';
 
@@ -79,6 +79,23 @@ describe('RoamingLayout', () => {
     getMock.mockRejectedValue(new Error('forbidden'));
     renderRoaming();
     expect(await screen.findByText('partners page')).toBeTruthy();
+  });
+
+  it.each([
+    [{ cardsPublished: true, chargesReceived: false }, true],
+    [{ cardsPublished: false, chargesReceived: true }, true],
+    [{ cardsPublished: false, chargesReceived: false }, false],
+  ])('says that charges for own drivers are not billed: %j', async (charges, shown) => {
+    getMock.mockImplementation((url: string) =>
+      Promise.resolve(url === '/v1/ocpi/driver-charges' ? charges : { roamingEnabled: true }),
+    );
+    renderRoaming();
+    await waitFor(() => {
+      expect(getMock).toHaveBeenCalledWith('/v1/ocpi/driver-charges');
+    });
+    await screen.findByText('partners page');
+    if (shown) expect(await screen.findByText('roaming.driverChargesNotBilled')).toBeTruthy();
+    else expect(screen.queryByTestId('roaming-driver-charges')).toBeNull();
   });
 
   it('hides the company-wide partners and tariffs tabs from a site-restricted user', async () => {

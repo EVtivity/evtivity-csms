@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -64,7 +64,8 @@ describe('moveSessionsBilling', () => {
         actor: 'operator',
         actorUserId: 'usr_1',
         before: { recipient: 'fleet', memberBilled: false },
-        after: { recipient: 'member', memberBilled: true, fleetId: 'flt_1', driverId: 'drv_1' },
+        after: { recipient: 'member', memberBilled: true },
+        facts: { fleetId: 'flt_1', driverId: 'drv_1' },
       }),
       undefined,
       log,

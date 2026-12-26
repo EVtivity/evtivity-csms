@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Building blocks of the equipment models of the 3D site layout (chargers,
@@ -9,6 +9,7 @@
 
 import * as THREE from 'three';
 import { extrudeProfile } from './site-layout-car-geometry';
+import { softNormals } from './site-layout-soft-normals';
 
 export type Vec3 = readonly [number, number, number];
 export type Pt = readonly [number, number];
@@ -138,7 +139,7 @@ export function roundBoxG(w: number, h: number, d: number, r: number): THREE.Buf
     curveSegments: 1,
   });
   g.translate(0, 0, -(d - 2 * c) / 2);
-  return g;
+  return softNormals(g);
 }
 
 function shapeOf(points: readonly Pt[]): THREE.Shape {
@@ -158,8 +159,7 @@ export function sideProfileG(
   bevel = 0,
 ): THREE.BufferGeometry {
   const g = extrudeProfile(shapeOf(points), width, bevel, 1, bevel > 0 ? 2 : 1);
-  g.computeVertexNormals();
-  return g;
+  return softNormals(g);
 }
 
 /**
@@ -190,7 +190,7 @@ export function frontProfileG(
     curveSegments: 4,
   });
   g.translate(0, 0, -(depth - 2 * bevel) / 2);
-  return g;
+  return softNormals(g);
 }
 
 /** A footprint (points [x, z]) extruded up from y = 0 to `height`. */

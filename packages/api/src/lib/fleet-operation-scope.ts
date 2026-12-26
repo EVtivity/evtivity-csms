@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Site scope of fleet operations: config templates, firmware campaigns,
@@ -85,7 +85,7 @@ export function targetFilterNotFound(part: 'site' | 'station'): { error: string;
  * True when a site-restricted user tries to write a company-wide template:
  * one not bound to a station whose target filter names no site and no
  * station. Creating, editing, duplicating, deleting, pushing and clearing
- * those needs access to every site (owner decision 2026-10-09), so the route
+ * those needs access to every site, so the route
  * answers 404. Firmware campaigns use the same rule on create and edit. A
  * template bound to a station is not company-wide: it targets that station
  * only (`configTemplateTarget` in `@evtivity/lib`). Whether

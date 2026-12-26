@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Departures and weekly departure schedules of fleet vehicles (route-aware
@@ -26,7 +26,9 @@ import {
   markSitePlanStale,
   updateDepartureSchedule as writeDepartureSchedule,
   updateScheduledDeparture,
+  departureMinute,
   vehicleDayDepartureCounts,
+  vehicleDepartureMinutes,
   vehicleDepartureAuditLog,
   writeAudit,
   type DepartureChanges,
@@ -41,6 +43,7 @@ import { AppError, ValidationError } from '@evtivity/lib';
 import type { ServiceLogger } from '@evtivity/lib';
 import type { DepartureTarget } from '@evtivity/lib/charging-plan';
 import { localDateInZone, scheduleOccurrences } from '@evtivity/lib/departure-schedule';
+import type { SameAuditFields } from '@evtivity/database';
 
 /** Local dates a schedule expands ahead, today included (today plus 7 days). */
 export const DEPARTURE_EXPANSION_DAYS = 8;
@@ -67,6 +70,13 @@ export class DepartureNotScheduledError extends AppError {
   constructor() {
     super('Only a scheduled departure can change', 409, 'DEPARTURE_NOT_SCHEDULED');
     this.name = 'DepartureNotScheduledError';
+  }
+}
+
+export class DepartureSameTimeError extends AppError {
+  constructor() {
+    super('The vehicle already has a departure at this time', 409, 'DEPARTURE_SAME_TIME');
+    this.name = 'DepartureSameTimeError';
   }
 }
 
@@ -328,18 +338,21 @@ export const DEPARTURES_PER_VEHICLE_DAY_MAX = 20;
 async function checkVehicleDay(
   vehicleId: string,
   departureAt: Date,
-  timeZone: string,
+  site: { id: string; timezone: string },
   tx: DepartureDb,
   excludeId?: string,
 ): Promise<void> {
-  const counts = await vehicleDayDepartureCounts(vehicleId, timeZone, tx, excludeId);
-  const day = localDateInZone(departureAt.getTime(), timeZone);
+  const counts = await vehicleDayDepartureCounts(vehicleId, site.timezone, tx, excludeId);
+  const day = localDateInZone(departureAt.getTime(), site.timezone);
   if ((counts.get(day) ?? 0) >= DEPARTURES_PER_VEHICLE_DAY_MAX) {
     throw new ValidationError(
       `A vehicle can have at most ${String(DEPARTURES_PER_VEHICLE_DAY_MAX)} scheduled departures on one day`,
       { field: 'departureAt' },
     );
   }
+  // A vehicle leaves a site once at a time (the lock above keeps a parallel writer out).
+  const minutes = await vehicleDepartureMinutes(vehicleId, site.id, tx, excludeId);
+  if (minutes.has(departureMinute(departureAt))) throw new DepartureSameTimeError();
 }
 
 async function checkSite(
@@ -478,24 +491,24 @@ export type DepartureAuditAction =
  * a schedule moved to another depot leaves its history at the old one, and a
  * row naming two sites shows only to a user of both.
  */
-export async function writeDepartureAudit(
+export async function writeDepartureAudit<B, A>(
   entityId: string,
   action: DepartureAuditAction,
   siteId: string,
-  before: unknown,
-  after: unknown,
+  before: B,
+  after: A & SameAuditFields<B, A>,
   ctx: DepartureCtx,
   options: { notes?: string | null; entityGone?: boolean } = {},
 ): Promise<void> {
-  await audit(entityId, action, siteId, before, after, ctx, options);
+  await audit(entityId, action, siteId, before as unknown, after as unknown, ctx, options);
 }
 
-async function audit(
+async function audit<B, A>(
   entityId: string,
   action: DepartureAuditAction,
   siteId: string,
-  before: unknown,
-  after: unknown,
+  before: B,
+  after: A & SameAuditFields<B, A>,
   ctx: DepartureCtx,
   options: { notes?: string | null; entityGone?: boolean } = {},
 ): Promise<void> {
@@ -573,6 +586,8 @@ async function insertOccurrences(
   if (!schedule.isActive) return [];
   // A day that already holds the most departures a vehicle may have gets none.
   const dayCounts = await vehicleDayDepartureCounts(schedule.vehicleId, timeZone, tx);
+  // Nor does a time at which the vehicle leaves already.
+  const minutes = await vehicleDepartureMinutes(schedule.vehicleId, schedule.siteId, tx);
   const occurrences = scheduleOccurrences(
     schedule,
     timeZone,
@@ -581,6 +596,7 @@ async function insertOccurrences(
   ).filter(
     (o) =>
       o.departureAtMs > now.getTime() &&
+      !minutes.has(departureMinute(new Date(o.departureAtMs))) &&
       (dayCounts.get(o.occurrenceDate) ?? 0) < DEPARTURES_PER_VEHICLE_DAY_MAX,
   );
   return insertScheduleOccurrences(
@@ -925,7 +941,7 @@ export async function createDeparture(
   const departure = await db.transaction(async (tx) => {
     const site = await checkSite(input.siteId, ctx, tx);
     checkSocCapacity(input.target, await checkFleetVehicle(input.vehicleId, input.fleetId, tx));
-    await checkVehicleDay(input.vehicleId, departureAt, site.timezone, tx);
+    await checkVehicleDay(input.vehicleId, departureAt, site, tx);
     return insertDeparture(values, tx);
   });
   await audit(
@@ -990,7 +1006,7 @@ export async function updateDeparture(
     if (real.departureAt != null) {
       const site = await getDepartureSite(before.siteId, tx);
       if (site != null) {
-        await checkVehicleDay(before.vehicleId, real.departureAt, site.timezone, tx, id);
+        await checkVehicleDay(before.vehicleId, real.departureAt, site, tx, id);
       }
     }
     const after = await updateScheduledDeparture(id, { ...real, overridden: true }, tx);

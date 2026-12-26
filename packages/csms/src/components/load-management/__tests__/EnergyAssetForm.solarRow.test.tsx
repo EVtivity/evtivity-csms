@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -63,10 +63,15 @@ const LOT = {
   energyAssets: [{ id: 'ena_solar', row: 0 }],
 };
 
-function mockSite(layoutSettings: Record<string, unknown>): void {
+function mockSite(
+  layoutSettings: Record<string, unknown>,
+  layoutDesignType: string | null = null,
+): void {
   apiMock.get.mockImplementation((url: string) => {
     if (url === '/v1/sites/site1') {
       return Promise.resolve({
+        siteType: layoutSettings['siteType'],
+        layoutDesignType,
         layoutSettings,
         powerEquipment: {
           transformers: [],
@@ -123,11 +128,9 @@ afterEach(() => {
 });
 
 describe('EnergyAssetForm solar carport row (owner decision 2026-11-04)', () => {
-  it('stores a new row through the layout route after the asset is saved', async () => {
-    permissions.add('sites:write');
+  it('stores a new row with the asset, in one request', async () => {
     mockSite(LOT);
     apiMock.patch.mockResolvedValue({});
-    apiMock.put.mockResolvedValue({ ok: true, moved: [] });
     renderForm();
     await waitFor(() => {
       expect(rowSelect()?.value).toBe('0');
@@ -136,24 +139,15 @@ describe('EnergyAssetForm solar carport row (owner decision 2026-11-04)', () => 
     fireEvent.change(rowSelect() as HTMLSelectElement, { target: { value: '2' } });
     fireEvent.click(screen.getByRole('button', { name: /save/i }));
     await waitFor(() => {
-      expect(apiMock.put).toHaveBeenCalled();
+      expect(apiMock.patch).toHaveBeenCalledTimes(1);
     });
     expect(apiMock.patch).toHaveBeenCalledWith(
       '/v1/sites/site1/energy-assets/ena_solar',
-      expect.any(Object),
+      expect.objectContaining({ carportRow: 2 }),
     );
-    const [url, body] = apiMock.put.mock.calls[0] as [
-      string,
-      { positions: unknown[]; settings: { energyAssets: unknown[] } },
-    ];
-    expect(url).toBe('/v1/sites/site1/layout');
-    // No station moves: the position by id only.
-    expect(body.positions).toEqual([]);
-    expect(body.settings.energyAssets).toEqual([{ id: 'ena_solar', row: 2 }]);
   });
 
-  it('writes no layout when the row stays the same', async () => {
-    permissions.add('sites:write');
+  it('sends no row when it stays the same', async () => {
     mockSite(LOT);
     apiMock.patch.mockResolvedValue({});
     renderForm();
@@ -164,18 +158,19 @@ describe('EnergyAssetForm solar carport row (owner decision 2026-11-04)', () => 
     await waitFor(() => {
       expect(apiMock.patch).toHaveBeenCalled();
     });
-    expect(apiMock.put).not.toHaveBeenCalled();
+    expect(apiMock.patch.mock.calls[0]?.[1]).not.toHaveProperty('carportRow');
   });
 
-  it('offers no row without sites:write or on a site type whose canopies stand freely', async () => {
-    mockSite(LOT);
+  it('offers no row on another site type, or once the site has a saved layout', async () => {
+    mockSite({ ...LOT, siteType: 'custom' });
     renderForm();
-    await screen.findByRole('dialog');
+    await waitFor(() => {
+      expect(apiMock.get).toHaveBeenCalledWith('/v1/sites/site1/layout');
+    });
     expect(rowSelect()).toBeNull();
     cleanup();
 
-    permissions.add('sites:write');
-    mockSite({ ...LOT, siteType: 'custom' });
+    mockSite(LOT, 'parking_lot');
     renderForm();
     await waitFor(() => {
       expect(apiMock.get).toHaveBeenCalledWith('/v1/sites/site1/layout');

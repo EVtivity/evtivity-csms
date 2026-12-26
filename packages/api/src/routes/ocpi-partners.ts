@@ -1,6 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { eq, sql, and } from 'drizzle-orm';
@@ -9,10 +10,13 @@ import {
   ocpiPartners,
   ocpiPartnerEndpoints,
   ocpiCredentialsTokens,
+  ocpiRefusedTokens,
   ocpiSyncLog,
   writeAudit,
   ocpiPartnerAuditLog,
   issueOcpiRegistrationToken,
+  endsRunningRegistration,
+  registrationRefusal,
 } from '@evtivity/database';
 import { getAuditActor } from '../lib/audit-actor.js';
 import { zodSchema } from '../lib/zod-schema.js';
@@ -28,9 +32,9 @@ import {
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
 import { isPrivateUrl, encryptString, OCPI_PULL_MODULES } from '@evtivity/lib';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
-import { OCPI_ROLE_NAMES } from '@evtivity/lib/ocpi-roles';
+import { OCPI_ROLE_NAMES, roleNamesOf } from '@evtivity/lib/ocpi-roles';
 import { config as apiConfig } from '../lib/config.js';
-import { authorize } from '../middleware/rbac.js';
+import { authorize, requestHasPermission } from '../middleware/rbac.js';
 import { requireAllSiteAccess } from '../lib/site-access.js';
 import { ocpiPartnerListSort } from '../lib/sorts/ocpi-partner-list-sort.js';
 import { ocpiSyncLogListSort } from '../lib/sorts/ocpi-sync-log-list-sort.js';
@@ -87,6 +91,32 @@ const ocpiPartnerItem = z
   })
   .loose();
 
+/** Refused tokens listed on the partner page; the count is of all. */
+const REFUSED_TOKENS_SHOWN = 50;
+
+const refusedTokensField = z
+  .object({
+    count: z
+      .number()
+      .int()
+      .min(0)
+      .describe('Blocked RFID cards and other driver tokens the partner refuses to block'),
+    tokens: z
+      .array(
+        z
+          .object({
+            idToken: z.string().max(255).describe('RFID card number or other token value'),
+            reason: z.string().max(200).describe("The partner's answer"),
+            refusedAt: z.coerce.date().describe('When the partner first refused it'),
+            triedAt: z.coerce.date().describe('When it was last sent; repeated once a day'),
+          })
+          .loose(),
+      )
+      .optional()
+      .describe('The oldest of them, at most 50. Absent without the tokens:read permission'),
+  })
+  .describe('Blocked driver tokens the partner may still accept, since it refused the update');
+
 interface PartnerRow {
   id: string;
   name: string;
@@ -106,6 +136,22 @@ interface PartnerRow {
   updatedAt: Date;
 }
 
+/** Columns only the OCPI server and the handshake use. */
+const INTERNAL_COLUMNS = [
+  'registrationEpoch',
+  'objectsUnsentAt',
+  'tokensUnsentSince',
+  'tokensTriedAt',
+] as const;
+type InternalColumn = (typeof INTERNAL_COLUMNS)[number];
+
+/** The row without them, for replies and audit rows. */
+function withoutInternals<T extends object>(row: T): Omit<T, InternalColumn> {
+  return Object.fromEntries(
+    Object.entries(row).filter(([key]) => !(INTERNAL_COLUMNS as readonly string[]).includes(key)),
+  ) as Omit<T, InternalColumn>;
+}
+
 // Strip the encrypted registration-token ciphertext from API responses and
 // surface a presence boolean instead. The ciphertext is operationally a
 // secret — leaking it expands the attack surface even though the symmetric
@@ -113,7 +159,7 @@ interface PartnerRow {
 function publicPartner(row: PartnerRow): Omit<PartnerRow, 'partnerRegistrationTokenEnc'> & {
   hasPartnerRegistrationToken: boolean;
 } {
-  const { partnerRegistrationTokenEnc, ...rest } = row;
+  const { partnerRegistrationTokenEnc, ...rest } = withoutInternals(row);
   return {
     ...rest,
     hasPartnerRegistrationToken: partnerRegistrationTokenEnc != null,
@@ -328,7 +374,7 @@ export function ocpiPartnerRoutes(app: FastifyInstance): void {
         security: [{ bearerAuth: [] }],
         params: zodSchema(partnerParams),
         response: {
-          200: itemResponse(ocpiPartnerItem),
+          200: itemResponse(ocpiPartnerItem.extend({ refusedTokens: refusedTokensField })),
           404: errorWith('Partner not found', [ERROR_CODES.PARTNER_NOT_FOUND]),
         },
       },
@@ -353,7 +399,33 @@ export function ocpiPartnerRoutes(app: FastifyInstance): void {
         .from(ocpiPartnerEndpoints)
         .where(eq(ocpiPartnerEndpoints.partnerId, id));
 
-      return { ...publicPartner(partner), endpoints };
+      const refused = await db
+        .select({
+          idToken: ocpiRefusedTokens.idToken,
+          reason: ocpiRefusedTokens.reason,
+          refusedAt: ocpiRefusedTokens.refusedAt,
+          triedAt: ocpiRefusedTokens.triedAt,
+          count: sql<number>`count(*) OVER ()::int`,
+        })
+        .from(ocpiRefusedTokens)
+        .where(eq(ocpiRefusedTokens.partnerId, id))
+        .orderBy(ocpiRefusedTokens.refusedAt, ocpiRefusedTokens.idToken)
+        .limit(REFUSED_TOKENS_SHOWN);
+      const refusedTokens = {
+        count: refused[0]?.count ?? 0,
+        ...((await requestHasPermission(request, 'tokens:read'))
+          ? {
+              tokens: refused.map(({ idToken, reason, refusedAt, triedAt }) => ({
+                idToken,
+                reason,
+                refusedAt,
+                triedAt,
+              })),
+            }
+          : {}),
+      };
+
+      return { ...publicPartner(partner), endpoints, refusedTokens };
     },
   );
 
@@ -456,7 +528,7 @@ export function ocpiPartnerRoutes(app: FastifyInstance): void {
           entityIdSnapshot: partner.id,
           action: 'created',
           ...actor,
-          after: partner,
+          after: withoutInternals(partner),
         },
         db,
         request.log,
@@ -533,8 +605,25 @@ export function ocpiPartnerRoutes(app: FastifyInstance): void {
         // Roles the operator set are final: no handshake adopts others.
         updateData['rolesApprovedAt'] = new Date();
       }
-      if (body.status != null) updateData['status'] = body.status;
+      // Any status the operator sets ends a registration that is running, also
+      // the one it had already.
+      if (body.status != null) {
+        updateData['status'] = body.status;
+        Object.assign(updateData, endsRunningRegistration());
+      }
+      // A running registration reads the versions address and the partner's
+      // token at its start: an edit of either ends it.
+      if (body.versionUrl != null || body.partnerRegistrationToken != null) {
+        Object.assign(updateData, endsRunningRegistration());
+      }
       if (body.versionUrl != null) updateData['versionUrl'] = body.versionUrl;
+      // It missed every change while it was suspended or without the role:
+      // the OCPI server sends it what is published again, spread out.
+      const resumed = body.status === 'connected' && before.status !== 'connected';
+      const known = new Set(roleNamesOf(before.approvedRoles));
+      if (resumed || (body.approvedRoles ?? []).some((role) => !known.has(role))) {
+        updateData['objectsUnsentAt'] = new Date();
+      }
       if (body.allowPrivateNetwork != null) {
         updateData['allowPrivateNetwork'] = body.allowPrivateNetwork;
       }
@@ -553,27 +642,35 @@ export function ocpiPartnerRoutes(app: FastifyInstance): void {
         updateData['partnerRegistrationTokenEnc'] = null;
       }
 
-      const [updated] = await db
-        .update(ocpiPartners)
-        .set(updateData)
-        .where(eq(ocpiPartners.id, id))
-        .returning();
-
-      // A suspended or disconnected partner never registers itself back with
-      // a registration token shared before: the open ones retire,
-      // and a new one comes from the registration token route.
-      if (updated != null && (body.status === 'suspended' || body.status === 'disconnected')) {
-        await db
-          .update(ocpiCredentialsTokens)
-          .set({ isActive: false })
-          .where(
-            and(
-              eq(ocpiCredentialsTokens.partnerId, id),
-              eq(ocpiCredentialsTokens.kind, 'registration'),
-              eq(ocpiCredentialsTokens.isActive, true),
-            ),
-          );
-      }
+      // One transaction: a registration that is running waits for the partner
+      // row and then sees the status and the tokens of this change together.
+      const updated = await db.transaction(async (tx) => {
+        const [row] = await tx
+          .update(ocpiPartners)
+          .set(updateData)
+          .where(eq(ocpiPartners.id, id))
+          .returning();
+        // A suspended or disconnected partner never registers itself back with
+        // a registration token shared before: the open ones retire, and a new
+        // one comes from the registration token route. A disconnected partner
+        // comes back through a new registration only, so its credentials
+        // tokens retire too, as with DELETE.
+        if (row != null && (body.status === 'suspended' || body.status === 'disconnected')) {
+          await tx
+            .update(ocpiCredentialsTokens)
+            .set({ isActive: false })
+            .where(
+              and(
+                eq(ocpiCredentialsTokens.partnerId, id),
+                eq(ocpiCredentialsTokens.isActive, true),
+                body.status === 'suspended'
+                  ? eq(ocpiCredentialsTokens.kind, 'registration')
+                  : undefined,
+              ),
+            );
+        }
+        return row;
+      });
 
       if (updated != null) {
         const actor = getAuditActor(request);
@@ -584,8 +681,8 @@ export function ocpiPartnerRoutes(app: FastifyInstance): void {
             entityIdSnapshot: updated.id,
             action: 'updated',
             ...actor,
-            before,
-            after: updated,
+            before: withoutInternals(before),
+            after: withoutInternals(updated),
           },
           db,
           request.log,
@@ -628,18 +725,20 @@ export function ocpiPartnerRoutes(app: FastifyInstance): void {
         return;
       }
 
-      await db
-        .update(ocpiPartners)
-        .set({ status: 'disconnected', updatedAt: new Date() })
-        .where(eq(ocpiPartners.id, id));
-
-      // Deactivate all tokens
-      await db
-        .update(ocpiCredentialsTokens)
-        .set({ isActive: false })
-        .where(
-          and(eq(ocpiCredentialsTokens.partnerId, id), eq(ocpiCredentialsTokens.isActive, true)),
-        );
+      // One transaction, as in PATCH: a running registration sees both.
+      await db.transaction(async (tx) => {
+        await tx
+          .update(ocpiPartners)
+          .set({ status: 'disconnected', ...endsRunningRegistration(), updatedAt: new Date() })
+          .where(eq(ocpiPartners.id, id));
+        // Deactivate all tokens
+        await tx
+          .update(ocpiCredentialsTokens)
+          .set({ isActive: false })
+          .where(
+            and(eq(ocpiCredentialsTokens.partnerId, id), eq(ocpiCredentialsTokens.isActive, true)),
+          );
+      });
 
       const actor = getAuditActor(request);
       await writeAudit(
@@ -667,15 +766,21 @@ export function ocpiPartnerRoutes(app: FastifyInstance): void {
         tags: ['OCPI'],
         summary: 'Initiate outbound OCPI registration',
         description:
-          'Publishes an ocpi_register event so the OCPI server kicks off the credentials handshake against the partner versionUrl. Registration is asynchronous; the partner status updates as the OCPI server progresses through versions, endpoints, and credentials POST. Returns 400 if the partner has no versionUrl configured.',
+          'Publishes an ocpi_register event so the OCPI server kicks off the credentials handshake against the partner versionUrl. Registration is asynchronous; the partner status updates as the OCPI server progresses through versions, endpoints, and credentials POST, and its result is a sync log entry of the partner (module credentials, action register). Returns 400 if the partner has no versionUrl or no stored registration token (PATCH partnerRegistrationToken).',
         operationId: 'registerOcpiPartner',
         security: [{ bearerAuth: [] }],
         params: zodSchema(partnerParams),
         response: {
           200: successResponse,
-          400: errorWith('Missing version url', [ERROR_CODES.MISSING_VERSION_URL]),
+          400: errorWith('Missing version url or partner registration token', [
+            ERROR_CODES.MISSING_VERSION_URL,
+            ERROR_CODES.PARTNER_REGISTRATION_TOKEN_REQUIRED,
+          ]),
           404: errorWith('Partner not found', [ERROR_CODES.PARTNER_NOT_FOUND]),
-          409: errorWith('Partner already connected', [ERROR_CODES.PARTNER_ALREADY_CONNECTED]),
+          409: errorWith('Partner already connected or suspended', [
+            ERROR_CODES.PARTNER_ALREADY_CONNECTED,
+            ERROR_CODES.PARTNER_SUSPENDED,
+          ]),
         },
       },
     },
@@ -694,7 +799,15 @@ export function ocpiPartnerRoutes(app: FastifyInstance): void {
         return;
       }
 
-      if (partner.status === 'connected') {
+      const refusal = registrationRefusal(partner, null);
+      if (refusal === 'suspended') {
+        await reply.status(409).send({
+          error: 'A suspended partner cannot register',
+          code: 'PARTNER_SUSPENDED',
+        });
+        return;
+      }
+      if (refusal != null) {
         await reply.status(409).send({
           error: 'Partner is already connected',
           code: 'PARTNER_ALREADY_CONNECTED',
@@ -710,11 +823,19 @@ export function ocpiPartnerRoutes(app: FastifyInstance): void {
         return;
       }
 
+      if (partner.partnerRegistrationTokenEnc == null) {
+        await reply.status(400).send({
+          error: 'The registration token of the partner is not stored',
+          code: 'PARTNER_REGISTRATION_TOKEN_REQUIRED',
+        });
+        return;
+      }
+
       // Registration is done via the OCPI server, notify via pub/sub
       const pubsub = getPubSub();
       await pubsub.publish(
         'ocpi_register',
-        JSON.stringify({ partnerId: id, versionUrl: partner.versionUrl }),
+        JSON.stringify({ partnerId: id, versionUrl: partner.versionUrl, requestId: randomUUID() }),
       );
 
       // The request only: the OCPI server writes `registered` when the

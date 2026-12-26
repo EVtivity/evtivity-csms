@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyBaseLogger } from 'fastify';
@@ -7,7 +7,7 @@ import { listPricingGroupsWithoutDefault } from '@evtivity/database';
 
 /**
  * Logs every pricing group with active tariffs but no active default tariff
- * without restrictions (owner decision 2026-10-09: a startup report). Such a
+ * without restrictions (a startup report). Such a
  * group bills nothing of its own when none of its tariffs matches; the
  * resolver passes to the next pricing group. Fail-open (P9): a failed check is
  * logged at warn and the API starts.

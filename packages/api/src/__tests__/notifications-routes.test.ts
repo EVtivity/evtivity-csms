@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
@@ -154,6 +154,9 @@ const { mockLoadSubjectTemplate } = vi.hoisted(() => ({
 vi.mock('@evtivity/lib', async () => {
   const actual = await vi.importActual<typeof import('@evtivity/lib')>('@evtivity/lib');
   return {
+    EMAIL_FAILURE_REASONS: actual.EMAIL_FAILURE_REASONS,
+    emailFailureReason: actual.emailFailureReason,
+    settingText: actual.settingText,
     // The template rules are the behavior under test, so they stay real.
     assertTemplateAllowed: actual.assertTemplateAllowed,
     EMAIL_BODY_TEMPLATE: actual.EMAIL_BODY_TEMPLATE,

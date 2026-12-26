@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
@@ -36,8 +36,6 @@ interface SiteData {
     day_sessions: string;
     total_energy_wh: string;
     day_energy_wh: string;
-    total_electricity_cost_cents: string;
-    day_electricity_cost_cents: string;
     active_sessions: string;
   };
   /** Revenue rows (session-revenue.ts) keyed 'true' for the snapshot day. */
@@ -46,6 +44,7 @@ interface SiteData {
     taxRate: string;
     grossCents: number;
     source: string;
+    electricityCostCents?: number;
     count: number;
   }>;
 }
@@ -60,16 +59,28 @@ const DEFAULT_SITE_DATA: Required<Omit<SiteData, 'uptime'>> & Pick<SiteData, 'up
     day_sessions: '12',
     total_energy_wh: '50000',
     day_energy_wh: '6000',
-    total_electricity_cost_cents: '1200',
-    day_electricity_cost_cents: '150',
     active_sessions: '3',
   },
   // Day: 10 sessions of 25.00 and one 50.00 fee (30000, 11 items). Earlier:
   // 78 sessions of 28.00 and one 16.00 fee (220000, 79 items).
   revenue: [
-    { key: 'true', taxRate: '0', grossCents: 2500, source: 'session', count: 10 },
+    {
+      key: 'true',
+      taxRate: '0',
+      grossCents: 2500,
+      source: 'session',
+      electricityCostCents: 150,
+      count: 10,
+    },
     { key: 'true', taxRate: '0', grossCents: 5000, source: 'fee', count: 1 },
-    { key: 'false', taxRate: '0', grossCents: 2800, source: 'session', count: 78 },
+    {
+      key: 'false',
+      taxRate: '0',
+      grossCents: 2800,
+      source: 'session',
+      electricityCostCents: 1050,
+      count: 78,
+    },
     { key: 'false', taxRate: '0', grossCents: 1600, source: 'fee', count: 1 },
   ],
 };
@@ -97,7 +108,9 @@ function classify(strings: readonly string[]): string {
   if (joined.includes('AS missing')) return 'days';
   if (joined.includes('AS day_start')) return 'dayBoundaries';
   if (joined.includes('AS total_sessions')) return 'sessions';
-  if (joined.includes('all_ports')) return 'uptime';
+  if (joined.includes('AS stations_below_threshold')) return 'uptime';
+  // From when each station stands at the site (station-site-windows.ts).
+  if (joined.includes('SELECT id, site_id FROM charging_stations')) return 'windows';
   if (joined.includes('FROM charging_stations')) return 'stations';
   return 'unknown';
 }
@@ -188,7 +201,10 @@ vi.mock('@evtivity/services/session-revenue', async (importOriginal) => ({
 vi.mock('drizzle-orm', () => ({
   sql: Object.assign(
     (strings: TemplateStringsArray, ...values: unknown[]) => ({ strings, values }),
-    { raw: vi.fn((s: string) => ({ raw: s })) },
+    {
+      raw: vi.fn((s: string) => ({ raw: s })),
+      join: vi.fn((parts: unknown[]) => ({ join: parts })),
+    },
   ),
 }));
 
@@ -223,21 +239,7 @@ describe('dashboardSnapshotHandler', () => {
     const { dashboardSnapshotHandler } = mod;
     await dashboardSnapshotHandler(makeLog());
 
-    const callsOf = (kind: string) =>
-      mockExecute.mock.calls
-        .map(([arg]) => arg as { strings: readonly string[]; values: unknown[] })
-        .filter((q) => classify(q.strings) === kind);
-    const filterIn = (q: { values: unknown[] }, column: string) =>
-      q.values.some((v) => {
-        const frag = v as { strings?: readonly string[]; values?: unknown[] };
-        return (
-          frag.strings?.join('?').includes(column) === true && frag.values?.includes('EUR') === true
-        );
-      });
-
-    const [sessions] = callsOf('sessions');
-    expect(sessions && filterIn(sessions, 'UPPER(cs2.currency)')).toBe(true);
-    // Revenue: the shared definition in the company currency, for this site.
+    // Both from the shared definition in the company currency, for this site.
     expect(mockQueryRevenue).toHaveBeenCalledWith(
       expect.objectContaining({ companyCurrency: 'EUR' }),
     );
@@ -276,6 +278,7 @@ describe('dashboardSnapshotHandler', () => {
         .filter((q) => classify(q.strings) === kind)
         .flatMap((q) => q.values);
     expect(valuesOf('stations')).toContainEqual({ raw: 'OPERATOR_STATION(cs)' });
+    expect(valuesOf('windows')).toContainEqual({ raw: 'OPERATOR_STATION(charging_stations)' });
     expect(valuesOf('uptime')).toContainEqual({ raw: 'OPERATOR_STATION(cs)' });
     expect(valuesOf('sessions')).toContainEqual({ raw: 'OPERATOR_STATION_ID(cs2.station_id)' });
   });
@@ -326,9 +329,9 @@ describe('dashboardSnapshotHandler', () => {
     const { dashboardSnapshotHandler } = mod;
     await dashboardSnapshotHandler(log);
 
-    // 6 per-site queries (yesterday, dayBoundaries, 3 reads, upsert); the
+    // 7 per-site queries (yesterday, dayBoundaries, windows, 3 reads, upsert); the
     // fleet ping health is read once; revenue goes through queryRevenue.
-    expect(mockExecute).toHaveBeenCalledTimes(6);
+    expect(mockExecute).toHaveBeenCalledTimes(7);
     expect(mockGetOcppFleetHealth).toHaveBeenCalledTimes(1);
     expect(mockQueryRevenue).toHaveBeenCalledTimes(1);
 
@@ -395,8 +398,6 @@ describe('dashboardSnapshotHandler', () => {
           day_sessions: '0',
           total_energy_wh: '0',
           day_energy_wh: '0',
-          total_electricity_cost_cents: '0',
-          day_electricity_cost_cents: '0',
           active_sessions: '0',
         },
         revenue: [],
@@ -411,7 +412,7 @@ describe('dashboardSnapshotHandler', () => {
     expect(values[2]).toBe(0); // totalStations
     expect(values[3]).toBe(0); // onlineStations
     expect(values[4]).toBe(0); // onlinePercent -> 0 (no divide-by-zero)
-    expect(values[5]).toBe(100); // uptimePercent default when row missing
+    expect(values[5]).toBeNull(); // no uptime without a recorded status
     expect(values[14]).toBe(0); // avgRevPerSession -> 0 (no sessions)
     expect(values[15]).toBe(0); // billedSessions
     expect(values[21]).toBe(0); // totalPorts default
@@ -430,8 +431,8 @@ describe('dashboardSnapshotHandler', () => {
     const { dashboardSnapshotHandler } = mod;
     await dashboardSnapshotHandler(log);
 
-    // 6 sites * 6 queries = 36 execute calls, plus one revenue query per site
-    expect(mockExecute).toHaveBeenCalledTimes(6 * 6);
+    // 6 sites * 7 queries = 42 execute calls, plus one revenue query per site
+    expect(mockExecute).toHaveBeenCalledTimes(6 * 7);
     expect(mockQueryRevenue).toHaveBeenCalledTimes(6);
     // One upsert per site.
     expect(upsertCalls).toHaveLength(6);

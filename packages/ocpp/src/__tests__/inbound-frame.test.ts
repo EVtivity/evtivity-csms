@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -129,6 +129,22 @@ describe('parseInboundFrame', () => {
     );
   });
 
+  // Finding F8: PostgreSQL refuses both in text and jsonb.
+  it('removes NUL characters and half surrogates from everything it stores', () => {
+    const raw = String.raw`[2,"id\u0000","Auth\u0000orize",{"idTag":"CARD\u0000\u0000","a\u0000":[{"b":"\ud800x"}],"n":1,"ok":"😀"}]`;
+    expect(parseInboundFrame(raw, 'ocpp1.6')).toEqual({
+      kind: 'call',
+      // Echoed as it came, or the station would not know the answer.
+      messageId: 'id\u0000',
+      action: 'Authorize',
+      payload: { idTag: 'CARD', a: [{ b: '�x' }], n: 1, ok: '\u{1F600}' },
+    });
+    expect(parseInboundFrame(String.raw`[3,"r1",{"status":"Accepted\u0000"}]`, 'ocpp2.1')).toEqual({
+      kind: 'response',
+      message: [3, 'r1', { status: 'Accepted' }],
+    });
+  });
+
   it('drops a short response', () => {
     expect(parseInboundFrame('[3,"a"]', 'ocpp2.1')).toEqual({
       kind: 'drop',
@@ -141,10 +157,32 @@ describe('parseInboundFrame', () => {
       kind: 'drop',
       reason: 'unanswered_type',
     });
-    expect(parseInboundFrame('[6,"a","NotifyPeriodicEventStream",{}]', 'ocpp2.1')).toEqual({
+    // Only the messages 2.1 defines as SEND run, and nothing wrong with one is answered.
+    for (const raw of ['[6,"a","TransactionEvent",{}]', '[6,"a","NotifyPeriodicEventStream"]']) {
+      expect(parseInboundFrame(raw, 'ocpp2.1')).toEqual({
+        kind: 'drop',
+        reason: 'unanswered_type',
+      });
+    }
+    expect(parseInboundFrame('[6,7,"NotifyPeriodicEventStream",{}]', 'ocpp2.1')).toEqual({
       kind: 'drop',
-      reason: 'unanswered_type',
+      reason: 'invalid_message_id',
     });
+  });
+
+  it('takes an OCPP 2.1 periodic event stream as a SEND (finding F15)', () => {
+    expect(parseInboundFrame('[6,"a","NotifyPeriodicEventStream",{"id":1}]', 'ocpp2.1')).toEqual({
+      kind: 'send',
+      messageId: 'a',
+      action: 'NotifyPeriodicEventStream',
+      payload: { id: 1 },
+    });
+    // 2.0.1 and 1.6 have no SEND.
+    for (const protocol of ['ocpp2.0.1', 'ocpp1.6']) {
+      expect(parseInboundFrame('[6,"a","NotifyPeriodicEventStream",{}]', protocol).kind).toBe(
+        'refuse',
+      );
+    }
   });
 
   it('refuses an unknown message type with a usable id, else drops it', () => {

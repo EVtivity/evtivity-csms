@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -45,32 +45,37 @@ const { announceInvoiceChange, announceLedgerChange } = vi.hoisted(() => ({
 vi.mock('@evtivity/database', () => ({
   announceInvoiceChange,
   announceLedgerChange,
-  client: vi.fn((strings: TemplateStringsArray, ...values: unknown[]) => {
-    const text = strings.join('?').replace(/\s+/g, ' ');
-    h.statements.push({ text, values });
-    if (text.includes('fleet_member_invoice_run_failures r')) return Promise.resolve(h.memberRows);
-    if (text.includes('auto_invoice')) return Promise.resolve(h.fleetRows);
-    if (text.includes('::int AS n')) return Promise.resolve([{ n: h.pendingFailures }]);
-    if (text.includes('UPDATE fleet_invoice_run_failures')) {
-      return Promise.resolve(h.claimedFailures);
-    }
-    if (
-      text.includes('INSERT INTO fleet_invoice_run_failures') ||
-      text.includes('INSERT INTO fleet_member_invoice_run_failures')
-    ) {
-      return h.failRecord ? Promise.reject(new Error('fk violation')) : Promise.resolve([]);
-    }
-    if (text.includes('FROM users u')) {
-      return h.failOperators
-        ? Promise.reject(new Error('db down'))
-        : Promise.resolve(h.operatorRows);
-    }
-    if (text.includes('UPDATE invoices SET overdue_notice_sent_at')) {
-      return Promise.resolve(h.claimRows);
-    }
-    if (text.includes('SELECT i.id FROM invoices i')) return Promise.resolve(h.overdueRows);
-    return Promise.resolve([]);
-  }),
+  standingPaymentSql: (alias: string) => `STANDING(${alias})`,
+  client: Object.assign(
+    vi.fn((strings: TemplateStringsArray, ...values: unknown[]) => {
+      const text = strings.join('?').replace(/\s+/g, ' ');
+      h.statements.push({ text, values });
+      if (text.includes('fleet_member_invoice_run_failures r'))
+        return Promise.resolve(h.memberRows);
+      if (text.includes('auto_invoice')) return Promise.resolve(h.fleetRows);
+      if (text.includes('::int AS n')) return Promise.resolve([{ n: h.pendingFailures }]);
+      if (text.includes('UPDATE fleet_invoice_run_failures')) {
+        return Promise.resolve(h.claimedFailures);
+      }
+      if (
+        text.includes('INSERT INTO fleet_invoice_run_failures') ||
+        text.includes('INSERT INTO fleet_member_invoice_run_failures')
+      ) {
+        return h.failRecord ? Promise.reject(new Error('fk violation')) : Promise.resolve([]);
+      }
+      if (text.includes('FROM users u')) {
+        return h.failOperators
+          ? Promise.reject(new Error('db down'))
+          : Promise.resolve(h.operatorRows);
+      }
+      if (text.includes('UPDATE invoices SET overdue_notice_sent_at')) {
+        return Promise.resolve(h.claimRows);
+      }
+      if (text.includes('SELECT i.id FROM invoices i')) return Promise.resolve(h.overdueRows);
+      return Promise.resolve([]);
+    }),
+    { unsafe: (text: string) => text },
+  ),
   db: {},
   invoiceAuditLog: { name: 'invoice_audit_log' },
   getSystemTimezone: vi.fn(() => Promise.resolve('Europe/Berlin')),
@@ -283,12 +288,29 @@ describe('loadFleetsToInvoice', () => {
     // operator) or a recorded run failure is not billed by the run.
     expect(text).toContain("i.period_start = u.period_start AND i.kind = 'invoice'");
     expect(text).toContain('FROM fleet_invoice_run_failures r');
-    expect(statement?.values).toEqual(['Europe/Berlin', '2026-09-30T22:00:00.000Z', 'EUR']);
+    // Finding 7: a session that arrived after its month was invoiced goes to
+    // the newest month; a refused hold does not take it off the invoice.
+    expect(text).toContain("li.status NOT IN ('void', 'credited')");
+    expect(statement?.values).toEqual([
+      'Europe/Berlin',
+      '2026-09-01',
+      'Europe/Berlin',
+      '2026-09-30T22:00:00.000Z',
+      'EUR',
+      'STANDING(pr)',
+    ]);
   });
 
   it('computes months in UTC when the system timezone is invalid', async () => {
     await loadFleetsToInvoice('2026-09', 'Not/AZone', 'EUR');
-    expect(h.statements[0]?.values).toEqual(['UTC', '2026-10-01T00:00:00.000Z', 'EUR']);
+    expect(h.statements[0]?.values).toEqual([
+      'UTC',
+      '2026-09-01',
+      'UTC',
+      '2026-10-01T00:00:00.000Z',
+      'EUR',
+      'STANDING(pr)',
+    ]);
   });
 });
 

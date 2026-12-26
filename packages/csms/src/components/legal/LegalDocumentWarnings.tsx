@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
@@ -7,7 +7,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { legalDocumentWarnings, type LegalDocumentDetail } from '@/lib/legal-documents';
 
 /**
- * Owner decision OD-5: warns while nothing is published (the public page of a
+ * Warns while nothing is published (the public page of a
  * system document shows the built-in template, a document an operator added
  * is not shown to drivers) and while the current version or the draft still holds
  * a template placeholder such as [Company Name].

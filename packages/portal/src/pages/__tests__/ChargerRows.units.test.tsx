@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -52,7 +52,7 @@ afterEach(() => {
   getMock.mockReset();
 });
 
-// Owner decision 2026-11-13: a unit row shows the box as its title, the station under it.
+// A unit row shows the box as its title, the station under it.
 describe('charger rows of a station with units', () => {
   it('titles a search row by its box and names the station under it', async () => {
     getMock.mockImplementation((url: string) => {

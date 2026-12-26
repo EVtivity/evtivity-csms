@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect } from 'vitest';
@@ -95,13 +95,33 @@ describe('isEvseSelectable (charge mode)', () => {
 describe('isEvseSelectable (reserve mode)', () => {
   const reserveOnline = { ...chargeOnline, mode: 'reserve' as const };
 
-  it('selects an online connector with no existing reservation, regardless of status', () => {
-    expect(isEvseSelectable(evse('charging'), reserveOnline)).toBe(true);
+  const inHours = (hours: number) => ({
+    ...reserveOnline,
+    startsAt: Date.now() + hours * 3_600_000,
+    busyCheckHours: 3,
+  });
+  const held = (hours: number): SelectableEvse => ({
+    ...evse('reserved', 'other'),
+    reservationExpiresAt: new Date(Date.now() + hours * 3_600_000).toISOString(),
   });
 
-  it('rejects a connector that already has any reservation', () => {
-    expect(isEvseSelectable(evse('available', 'other'), reserveOnline)).toBe(false);
-    expect(isEvseSelectable(evse('available', 'self'), reserveOnline)).toBe(false);
+  it('selects a free port for any start', () => {
+    expect(isEvseSelectable(evse('available'), inHours(0))).toBe(true);
+  });
+
+  it('refuses a port in use only for a start within the hours the server checks', () => {
+    expect(isEvseSelectable(evse('charging'), inHours(1))).toBe(false);
+    expect(isEvseSelectable(evse('charging'), inHours(4))).toBe(true);
+    // The operator turned the check off.
+    expect(isEvseSelectable(evse('charging'), { ...inHours(1), busyCheckHours: 0 })).toBe(true);
+  });
+
+  it('refuses a reserved port only until its reservation ends', () => {
+    expect(isEvseSelectable(held(1), inHours(1.5))).toBe(false);
+    expect(isEvseSelectable(held(5), inHours(4))).toBe(false);
+    expect(isEvseSelectable(held(1), inHours(24))).toBe(true);
+    // Whoever holds it now: the server decides about overlaps.
+    expect(isEvseSelectable(evse('available', 'self'), inHours(24))).toBe(true);
   });
 
   it('rejects when offline or under maintenance', () => {

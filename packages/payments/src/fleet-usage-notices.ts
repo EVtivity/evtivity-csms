@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import {
@@ -11,6 +11,7 @@ import {
 } from '@evtivity/database';
 import { dispatchSystemNotification, notificationMoney } from '@evtivity/lib';
 import type { ServiceLogger } from '@evtivity/lib';
+import type { StartRefusal } from '@evtivity/database';
 import { usageAlertLevel } from '@evtivity/lib/fleet-usage-limits';
 import type { UsageLimitKind, UsageLimitState } from '@evtivity/lib/fleet-usage-limits';
 import { resolveLocale } from '@evtivity/lib/number';
@@ -18,6 +19,9 @@ import { loadFleetOperators, type NoticeRecipient } from './fleet-credit-notices
 
 export const FLEET_USAGE_LIMIT_WARNING_EVENT = 'fleet.UsageLimitWarning';
 export const FLEET_USAGE_LIMIT_REACHED_EVENT = 'fleet.UsageLimitReached';
+
+/** A start was refused because a money limit leaves too little for another car (R5). */
+export const FLEET_LIMIT_TOO_LITTLE_LEFT_EVENT = 'fleet.LimitTooLittleLeft';
 
 export interface FleetUsageNoticeDeps {
   /** Notification template directories of the calling process. */
@@ -219,7 +223,9 @@ export async function dispatchUsageLimitNotices(
           await dispatchSystemNotification(
             client,
             eventType,
-            recipient,
+            memberName !== '' && subject.driverId != null
+              ? { ...recipient, aboutDriverId: subject.driverId }
+              : recipient,
             variables,
             deps.templatesDirs,
           );
@@ -249,4 +255,86 @@ async function loadMemberName(driverId: string): Promise<string> {
     SELECT first_name, last_name FROM drivers WHERE id = ${driverId}
   `;
   return row != null ? `${row.first_name} ${row.last_name}`.trim() : '';
+}
+
+const START_LIMIT_LABELS: Record<StartRefusal['kind'], Record<string, string>> = {
+  fleet_spend: LIMIT_LABELS.pool_spend,
+  member_spend: LIMIT_LABELS.member_spend,
+  card_spend: LIMIT_LABELS.pool_spend,
+  fleet_credit: {
+    en: 'credit limit',
+    de: 'Kreditlimit',
+    es: 'límite de crédito',
+    zh: '信用额度',
+    'zh-TW': '信用額度',
+  },
+};
+
+/** The limit is not used up: it only leaves too little for another car. */
+export function tooLittleLeft(refusal: StartRefusal | null | undefined): boolean {
+  return refusal != null && refusal.usedCents < refusal.limitCents;
+}
+
+/**
+ * Tells the fleet managers and the operators that a start was refused although the limit is not
+ * used up: what is left is less than another car needs (R5, `features/fleet-billing.md`). Once
+ * per fleet, limit and month (the claim of the usage alerts with the level `too_low`); a changed
+ * limit tells again. Nothing for a limit that is used up, which has its own notice. Fail-open.
+ */
+export async function dispatchTooLittleLeftNotice(
+  refusal: StartRefusal,
+  subject: UsageNoticeSubject,
+  deps: FleetUsageNoticeDeps,
+  log: ServiceLogger,
+): Promise<void> {
+  const { kind, limitCents, usedCents } = refusal;
+  const fleetId = kind === 'card_spend' ? subject.cardFleetId : subject.fleetId;
+  try {
+    if (!tooLittleLeft(refusal) || fleetId == null || !(await isFleetEnabled())) return;
+    const isCardLimit = kind === 'card_spend';
+    const isMemberLimit = kind === 'member_spend';
+    const claimed = await claimFleetUsageLimitNotice(client, {
+      fleetId,
+      subject: isCardLimit
+        ? `card:${subject.tokenId ?? ''}`
+        : isMemberLimit
+          ? `member:${subject.driverId ?? ''}`
+          : 'fleet',
+      kind,
+      level: 'too_low',
+      limitValue: limitCents,
+    });
+    if (!claimed) return;
+    const [[fleet], currency, managers, operators, cardLabel, memberName] = await Promise.all([
+      client<Array<{ name: string }>>`SELECT name FROM fleets WHERE id = ${fleetId}`,
+      getCompanyCurrency(),
+      loadFleetManagerRecipients(client, fleetId),
+      loadFleetOperators(),
+      isCardLimit && subject.tokenId != null ? loadCardLabel(subject.tokenId) : '',
+      isMemberLimit && subject.driverId != null ? loadMemberName(subject.driverId) : '',
+    ]);
+    for (const recipient of mergeRecipients(managers, operators)) {
+      const labels = START_LIMIT_LABELS[kind];
+      await dispatchSystemNotification(
+        client,
+        FLEET_LIMIT_TOO_LITTLE_LEFT_EVENT,
+        memberName !== '' && subject.driverId != null
+          ? { ...recipient, aboutDriverId: subject.driverId }
+          : recipient,
+        {
+          fleetName: fleet?.name ?? '',
+          limitLabel: labels[recipient.language ?? 'en'] ?? labels['en'],
+          isCardLimit,
+          isMemberLimit,
+          cardLabel,
+          memberName,
+          limitFormatted: notificationMoney(limitCents, currency),
+          leftFormatted: notificationMoney(limitCents - usedCents, currency),
+        },
+        deps.templatesDirs,
+      );
+    }
+  } catch (err) {
+    log.warn({ err, fleetId, kind }, 'Fleet notice of a refused start failed; continuing');
+  }
 }

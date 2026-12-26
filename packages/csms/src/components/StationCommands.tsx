@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState, useCallback } from 'react';
@@ -22,9 +22,10 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { CodeBlock } from '@/components/ai/CodeBlock';
-import { Badge } from '@/components/ui/badge';
+import { CommandResult } from '@/components/CommandResult';
+import { DriverTokenPicker } from '@/components/DriverTokenPicker';
 import { api } from '@/lib/api';
+import { getErrorMessage } from '@/lib/error-message';
 import { useOcppSchema } from '@/hooks/use-ocpp-schema';
 import {
   resolveFields,
@@ -33,12 +34,15 @@ import {
   payloadToFormValues,
   validatePayload,
 } from '@/lib/ocpp-schema';
-import type { ValidationErrors } from '@/lib/ocpp-schema';
+import type { ResolvedField, ValidationErrors } from '@/lib/ocpp-schema';
+import type { CommandResponse } from '@/lib/ocpp-command-result';
 import { CSMS_ACTIONS, CSMS_ACTIONS_16, CSMS_ACTIONS_201 } from '@/lib/ocpp-command-actions';
 import { SchemaForm } from '@/components/SchemaForm';
 import { OCPP_21_VARIABLES, OCPP_16_KEYS } from '@/lib/ocpp-variables';
 import { LoadingLogo } from '@/components/loading-logo';
 import { newOcppRequestId } from '@/lib/ocpp-request-id';
+import { zonedInputToIso } from '@evtivity/lib/timezone';
+import { useUserTimezone } from '@/lib/timezone';
 import { useCanSendOcppCommand } from '@/lib/ocpp-command-access';
 import {
   FirmwareSignatureFields,
@@ -99,14 +103,6 @@ const TRIGGER_MESSAGE_TYPES_16 = [
   'StatusNotification',
 ] as const;
 
-interface CommandResponse {
-  status: string;
-  stationId: string;
-  action: string;
-  response?: Record<string, unknown>;
-  error?: string;
-}
-
 interface StationCommandsProps {
   stationId: string;
   ocppProtocol: string | null;
@@ -122,7 +118,8 @@ type QuickAction =
   | 'ClearCache'
   | 'GetVariables'
   | 'SetVariables'
-  | 'UpdateFirmware';
+  | 'UpdateFirmware'
+  | 'GetLog';
 
 type QuickAction16 =
   | 'Reset'
@@ -134,13 +131,16 @@ type QuickAction16 =
   | 'ClearCache'
   | 'GetConfiguration'
   | 'ChangeConfiguration'
-  | 'UpdateFirmware';
+  | 'UpdateFirmware'
+  | 'GetDiagnostics';
 
 interface FormState {
   resetType: string;
   operationalStatus: string;
   evseId: string;
   connectorId: string;
+  /** OCPP 1.6 ChangeAvailability for the whole station (connector 0). */
+  wholeStation: boolean;
   idToken: string;
   idTokenType: string;
   transactionId: string;
@@ -158,6 +158,10 @@ interface FormState {
   firmwareRetryInterval: string;
   firmwareSigningCertificate: string;
   firmwareSignature: string;
+  /** GetLog: what to upload. */
+  logType: string;
+  /** GetLog and GetDiagnostics: the folder the station uploads to. */
+  logUrl: string;
 }
 
 const INITIAL_FORM: FormState = {
@@ -165,6 +169,7 @@ const INITIAL_FORM: FormState = {
   operationalStatus: 'Operative',
   evseId: '',
   connectorId: '',
+  wholeStation: false,
   idToken: '',
   idTokenType: 'Central',
   transactionId: '',
@@ -182,28 +187,90 @@ const INITIAL_FORM: FormState = {
   firmwareRetryInterval: '',
   firmwareSigningCertificate: '',
   firmwareSignature: '',
+  logType: 'DiagnosticsLog',
+  logUrl: '',
 };
 
 function firmwareSigning(form: FormState): FirmwareSignatureValue {
   return { signingCertificate: form.firmwareSigningCertificate, signature: form.firmwareSignature };
 }
 
+/** The number typed in a field, or nothing while it is empty. */
+function numberOf(value: string): number | undefined {
+  return value === '' ? undefined : Number(value);
+}
+
+/** The ISO time of a date and time field, or nothing while it is empty. */
+function isoOf(value: string, timezone: string): string | undefined {
+  return value === '' ? undefined : zonedInputToIso(value, timezone);
+}
+
+/** The payload without the fields the operator left empty. */
+function filled(payload: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(payload).filter(([, value]) => value !== undefined));
+}
+
 /**
  * A signed firmware update for a 1.6 station is a SignedUpdateFirmware (1.6
  * Security Whitepaper), which has the 2.1 UpdateFirmware payload shape.
  */
-function buildSignedUpdateFirmware16(form: FormState): Record<string, unknown> {
+function buildSignedUpdateFirmware16(form: FormState, timezone: string): Record<string, unknown> {
   const p: Record<string, unknown> = {
     requestId: newOcppRequestId(),
     firmware: {
       location: form.firmwareUrl,
-      retrieveDateTime: new Date(form.retrieveDateTime).toISOString(),
+      ...filled({ retrieveDateTime: isoOf(form.retrieveDateTime, timezone) }),
       ...firmwareSignaturePayload(firmwareSigning(form)),
     },
   };
   if (form.firmwareRetries !== '') p['retries'] = Number(form.firmwareRetries);
   if (form.firmwareRetryInterval !== '') p['retryInterval'] = Number(form.firmwareRetryInterval);
   return p;
+}
+
+function isSignedUpdate(form: FormState): boolean {
+  return Object.keys(firmwareSignaturePayload(firmwareSigning(form))).length > 0;
+}
+
+/** The OCPP action and payload a quick command sends on the station's OCPP version. */
+function quickCommand(
+  action: QuickAction | QuickAction16,
+  form: FormState,
+  is16: boolean,
+  timezone: string,
+): { action: string; payload: Record<string, unknown> } {
+  if (!is16) return { action, payload: buildPayload(action as QuickAction, form, timezone) };
+  if (action === 'UpdateFirmware' && isSignedUpdate(form)) {
+    return { action: 'SignedUpdateFirmware', payload: buildSignedUpdateFirmware16(form, timezone) };
+  }
+  return { action, payload: buildPayload16(action as QuickAction16, form, timezone) };
+}
+
+/** True when the schema wants the field at this path (`evse.id` only when `evse` is wanted). */
+function isRequiredField(fields: ResolvedField[], path: string): boolean {
+  const [name, ...rest] = path.split('.');
+  const found = fields.find((candidate) => candidate.name === name);
+  if (found?.required !== true) return false;
+  if (rest.length === 0) return true;
+  if (found.arrayItemFields != null) {
+    return isRequiredField(found.arrayItemFields, rest.slice(1).join('.'));
+  }
+  return isRequiredField(found.objectFields ?? [], rest.join('.'));
+}
+
+/** The schema errors of a quick command, without the empty strings OCPP allows. */
+function quickCommandErrors(
+  payload: Record<string, unknown>,
+  fields: ResolvedField[],
+  form: FormState,
+): ValidationErrors {
+  const errors = validatePayload(payload, fields);
+  // An empty value clears a variable or key on the station.
+  if (form.variableValue === '') delete errors['setVariableData.0.attributeValue'];
+  if (form.configValue === '') delete errors['value'];
+  // A session without authorization carries an empty token (OCPP 2.1, NoAuthorization).
+  if (form.idTokenType === 'NoAuthorization') delete errors['idToken.idToken'];
+  return errors;
 }
 
 const INITIAL_FORM_16: FormState = {
@@ -219,7 +286,11 @@ const OCPP_COMPONENTS = Object.keys(OCPP_21_VARIABLES).sort();
 // All unique variable names across all components (used when no component is selected)
 const ALL_VARIABLES = [...new Set(Object.values(OCPP_21_VARIABLES).flat())].sort();
 
-function buildPayload(action: QuickAction, form: FormState): Record<string, unknown> {
+function buildPayload(
+  action: QuickAction,
+  form: FormState,
+  timezone: string,
+): Record<string, unknown> {
   switch (action) {
     case 'Reset':
       return { type: form.resetType };
@@ -229,7 +300,10 @@ function buildPayload(action: QuickAction, form: FormState): Record<string, unkn
       return p;
     }
     case 'UnlockConnector':
-      return { evseId: Number(form.evseId), connectorId: Number(form.connectorId) };
+      return filled({
+        evseId: numberOf(form.evseId),
+        connectorId: numberOf(form.connectorId),
+      });
     case 'RequestStartTransaction': {
       const p: Record<string, unknown> = {
         remoteStartId: Math.floor(Math.random() * 2147483647),
@@ -272,34 +346,43 @@ function buildPayload(action: QuickAction, form: FormState): Record<string, unkn
       return {
         firmware: {
           location: form.firmwareUrl,
-          retrieveDateTime: new Date(form.retrieveDateTime).toISOString(),
+          ...filled({ retrieveDateTime: isoOf(form.retrieveDateTime, timezone) }),
           ...firmwareSignaturePayload(firmwareSigning(form)),
         },
         requestId: newOcppRequestId(),
       };
+    case 'GetLog':
+      return {
+        logType: form.logType,
+        requestId: newOcppRequestId(),
+        log: { remoteLocation: form.logUrl.trim() },
+      };
   }
 }
 
-function buildPayload16(action: QuickAction16, form: FormState): Record<string, unknown> {
+function buildPayload16(
+  action: QuickAction16,
+  form: FormState,
+  timezone: string,
+): Record<string, unknown> {
   switch (action) {
     case 'Reset':
       return { type: form.resetType };
     case 'ChangeAvailability': {
-      const p: Record<string, unknown> = {
-        connectorId: Number(form.connectorId || '0'),
+      return filled({
+        connectorId: form.wholeStation ? 0 : numberOf(form.connectorId),
         type: form.operationalStatus,
-      };
-      return p;
+      });
     }
     case 'UnlockConnector':
-      return { connectorId: Number(form.connectorId) };
+      return filled({ connectorId: numberOf(form.connectorId) });
     case 'RemoteStartTransaction': {
       const p: Record<string, unknown> = { idTag: form.idToken };
       if (form.connectorId !== '') p['connectorId'] = Number(form.connectorId);
       return p;
     }
     case 'RemoteStopTransaction':
-      return { transactionId: Number(form.transactionId) };
+      return filled({ transactionId: numberOf(form.transactionId) });
     case 'TriggerMessage': {
       const p: Record<string, unknown> = { requestedMessage: form.triggerMessage };
       if (form.connectorId !== '') p['connectorId'] = Number(form.connectorId);
@@ -316,15 +399,17 @@ function buildPayload16(action: QuickAction16, form: FormState): Record<string, 
     case 'ChangeConfiguration':
       return { key: form.configKey, value: form.configValue };
     case 'UpdateFirmware': {
-      const p: Record<string, unknown> = {
+      const p = filled({
         location: form.firmwareUrl,
-        retrieveDate: new Date(form.retrieveDateTime).toISOString(),
-      };
+        retrieveDate: isoOf(form.retrieveDateTime, timezone),
+      });
       if (form.firmwareRetries !== '') p['retries'] = Number(form.firmwareRetries);
       if (form.firmwareRetryInterval !== '')
         p['retryInterval'] = Number(form.firmwareRetryInterval);
       return p;
     }
+    case 'GetDiagnostics':
+      return { location: form.logUrl.trim() };
   }
 }
 
@@ -332,13 +417,14 @@ const QUICK_ACTIONS = [
   { action: 'Reset' as const, labelKey: 'commands.reset' as const },
   { action: 'ChangeAvailability' as const, labelKey: 'commands.changeAvailability' as const },
   { action: 'UnlockConnector' as const, labelKey: 'commands.unlockConnector' as const },
-  { action: 'RequestStartTransaction' as const, labelKey: 'commands.startTransaction' as const },
-  { action: 'RequestStopTransaction' as const, labelKey: 'commands.stopTransaction' as const },
+  { action: 'RequestStartTransaction' as const, labelKey: 'commands.startSession' as const },
+  { action: 'RequestStopTransaction' as const, labelKey: 'commands.stopSession' as const },
   { action: 'TriggerMessage' as const, labelKey: 'commands.triggerMessage' as const },
   { action: 'ClearCache' as const, labelKey: 'commands.clearCache' as const },
   { action: 'GetVariables' as const, labelKey: 'commands.getVariables' as const },
   { action: 'SetVariables' as const, labelKey: 'commands.setVariables' as const },
   { action: 'UpdateFirmware' as const, labelKey: 'commands.updateFirmware' as const },
+  { action: 'GetLog' as const, labelKey: 'commands.getLog' as const },
 ] satisfies { action: QuickAction; labelKey: string }[];
 
 const QUICK_ACTIONS_16 = [
@@ -347,28 +433,112 @@ const QUICK_ACTIONS_16 = [
   { action: 'UnlockConnector' as const, labelKey: 'commands.unlockConnector' as const },
   {
     action: 'RemoteStartTransaction' as const,
-    labelKey: 'commands.remoteStartTransaction' as const,
+    labelKey: 'commands.startSession' as const,
   },
   {
     action: 'RemoteStopTransaction' as const,
-    labelKey: 'commands.remoteStopTransaction' as const,
+    labelKey: 'commands.stopSession' as const,
   },
   { action: 'TriggerMessage' as const, labelKey: 'commands.triggerMessage' as const },
   { action: 'ClearCache' as const, labelKey: 'commands.clearCache' as const },
   { action: 'GetConfiguration' as const, labelKey: 'commands.getConfiguration' as const },
   { action: 'ChangeConfiguration' as const, labelKey: 'commands.changeConfiguration' as const },
   { action: 'UpdateFirmware' as const, labelKey: 'commands.updateFirmware' as const },
+  { action: 'GetDiagnostics' as const, labelKey: 'commands.getLog' as const },
 ] satisfies { action: QuickAction16; labelKey: string }[];
+
+/** The OCPP name of a command, small beside its plain title. */
+function OcppActionName({ name }: { name: string }): React.JSX.Element {
+  return <span className="text-xs font-normal text-muted-foreground">{name}</span>;
+}
+
+type FieldState = (path: string) => { required: boolean; error: string | undefined };
+
+/** The ID token of a started session, with the driver search that fills it. */
+/** Where the station uploads its log to: the CSMS stores no log files. */
+function LogUploadField({
+  id,
+  value,
+  onChange,
+  ...field
+}: {
+  id: string;
+  value: string;
+  onChange: (patch: Partial<FormState>) => void;
+} & ReturnType<FieldState>): React.JSX.Element {
+  const { t } = useTranslation();
+  return (
+    <FormField id={id} {...field} label={t('commands.logUrl')} help={t('commands.logUrlHint')}>
+      <Input
+        id={id}
+        value={value}
+        placeholder="ftp://logs.example.com/stations/"
+        onChange={(e) => {
+          onChange({ logUrl: e.target.value });
+        }}
+      />
+    </FormField>
+  );
+}
+
+function StartTokenField({
+  id,
+  label,
+  required,
+  error,
+  value,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  required: boolean;
+  error: string | undefined;
+  value: string;
+  onChange: (patch: Partial<FormState>) => void;
+}): React.JSX.Element {
+  const { t } = useTranslation();
+  return (
+    <FormField
+      id={id}
+      as="custom"
+      label={label}
+      required={required}
+      error={error}
+      help={t('commands.pickCardHelp')}
+    >
+      <div className="flex items-center gap-2">
+        <Input
+          id={id}
+          className="flex-1"
+          value={value}
+          invalid={error != null}
+          aria-describedby={error != null ? `${id}-error ${id}-help` : `${id}-help`}
+          onChange={(e) => {
+            onChange({ idToken: e.target.value });
+          }}
+        />
+        <DriverTokenPicker
+          onPick={(idToken, tokenType) => {
+            onChange({ idToken, idTokenType: tokenType });
+          }}
+        />
+      </div>
+    </FormField>
+  );
+}
 
 function QuickActionForm({
   action,
   form,
   onChange,
+  field,
   internalStationId,
 }: {
   action: QuickAction;
   form: FormState;
   onChange: (patch: Partial<FormState>) => void;
+  /** What the OCPP schema says about a payload field: required, and its error. */
+  field: FieldState;
   internalStationId: string;
 }): React.JSX.Element | null {
   const { t } = useTranslation();
@@ -412,7 +582,11 @@ function QuickActionForm({
               <option value="Inoperative">{t('commands.inoperative')}</option>
             </Select>
           </FormField>
-          <FormField id="cmd-avail-evse-id" label={t('commands.evseIdOptional')}>
+          <FormField
+            id="cmd-avail-evse-id"
+            {...field('evse.id')}
+            label={t('commands.evseIdOptional')}
+          >
             <Input
               id="cmd-avail-evse-id"
               type="number"
@@ -428,7 +602,7 @@ function QuickActionForm({
     case 'UnlockConnector':
       return (
         <div className="space-y-4">
-          <FormField id="cmd-unlock-evse-id" label={t('commands.evseId')}>
+          <FormField id="cmd-unlock-evse-id" {...field('evseId')} label={t('commands.evseId')}>
             <Input
               id="cmd-unlock-evse-id"
               type="number"
@@ -438,7 +612,11 @@ function QuickActionForm({
               }}
             />
           </FormField>
-          <FormField id="cmd-unlock-connector-id" label={t('commands.connectorId')}>
+          <FormField
+            id="cmd-unlock-connector-id"
+            {...field('connectorId')}
+            label={t('commands.connectorId')}
+          >
             <Input
               id="cmd-unlock-connector-id"
               type="number"
@@ -453,16 +631,18 @@ function QuickActionForm({
     case 'RequestStartTransaction':
       return (
         <div className="space-y-4">
-          <FormField id="cmd-start-id-token" label={t('commands.idToken')}>
-            <Input
-              id="cmd-start-id-token"
-              value={form.idToken}
-              onChange={(e) => {
-                onChange({ idToken: e.target.value });
-              }}
-            />
-          </FormField>
-          <FormField id="token-type-select" label={t('commands.tokenType')}>
+          <StartTokenField
+            id="cmd-start-id-token"
+            label={t('commands.idToken')}
+            {...field('idToken.idToken')}
+            value={form.idToken}
+            onChange={onChange}
+          />
+          <FormField
+            id="token-type-select"
+            {...field('idToken.type')}
+            label={t('commands.tokenType')}
+          >
             <Select
               id="token-type-select"
               value={form.idTokenType}
@@ -470,14 +650,19 @@ function QuickActionForm({
                 onChange({ idTokenType: e.target.value });
               }}
             >
-              {ID_TOKEN_TYPES.map((tt) => (
+              {/* A picked card can have a type of its own, such as a vehicle id. */}
+              {[...new Set([...ID_TOKEN_TYPES, form.idTokenType])].map((tt) => (
                 <option key={tt} value={tt}>
                   {tt}
                 </option>
               ))}
             </Select>
           </FormField>
-          <FormField id="cmd-start-evse-id" label={t('commands.evseIdOptional')}>
+          <FormField
+            id="cmd-start-evse-id"
+            {...field('evseId')}
+            label={t('commands.evseIdOptional')}
+          >
             <Input
               id="cmd-start-evse-id"
               type="number"
@@ -491,7 +676,11 @@ function QuickActionForm({
       );
     case 'RequestStopTransaction':
       return (
-        <FormField id="cmd-stop-transaction-id" label={t('commands.transactionId')}>
+        <FormField
+          id="cmd-stop-transaction-id"
+          {...field('transactionId')}
+          label={t('commands.transactionId')}
+        >
           <Input
             id="cmd-stop-transaction-id"
             value={form.transactionId}
@@ -521,11 +710,8 @@ function QuickActionForm({
           </FormField>
           <FormField
             id="cmd-trigger-evse-id"
-            label={
-              <>
-                {t('commands.evseId')}({t('common.optional')})
-              </>
-            }
+            {...field('evse.id')}
+            label={t('commands.evseIdOptional')}
           >
             <Input
               id="cmd-trigger-evse-id"
@@ -546,7 +732,11 @@ function QuickActionForm({
         : ALL_VARIABLES;
       return (
         <div className="space-y-4">
-          <FormField id="get-component-name-select" label={t('commands.componentName')}>
+          <FormField
+            id="get-component-name-select"
+            {...field('getVariableData.0.component.name')}
+            label={t('commands.componentName')}
+          >
             <Select
               id="get-component-name-select"
               value={form.componentName}
@@ -562,7 +752,11 @@ function QuickActionForm({
               ))}
             </Select>
           </FormField>
-          <FormField id="get-variable-name-select" label={t('commands.variableName')}>
+          <FormField
+            id="get-variable-name-select"
+            {...field('getVariableData.0.variable.name')}
+            label={t('commands.variableName')}
+          >
             <Select
               id="get-variable-name-select"
               value={form.variableName}
@@ -618,7 +812,11 @@ function QuickActionForm({
         : ALL_VARIABLES;
       return (
         <div className="space-y-4">
-          <FormField id="set-component-name-select" label={t('commands.componentName')}>
+          <FormField
+            id="set-component-name-select"
+            {...field('setVariableData.0.component.name')}
+            label={t('commands.componentName')}
+          >
             <Select
               id="set-component-name-select"
               value={form.componentName}
@@ -634,7 +832,11 @@ function QuickActionForm({
               ))}
             </Select>
           </FormField>
-          <FormField id="set-variable-name-select" label={t('commands.variableName')}>
+          <FormField
+            id="set-variable-name-select"
+            {...field('setVariableData.0.variable.name')}
+            label={t('commands.variableName')}
+          >
             <Select
               id="set-variable-name-select"
               value={form.variableName}
@@ -665,7 +867,11 @@ function QuickActionForm({
               ))}
             </Select>
           </FormField>
-          <FormField id="cmd-set-var-value" label={t('commands.value')}>
+          <FormField
+            id="cmd-set-var-value"
+            help={t('commands.emptyValueClears')}
+            label={t('commands.value')}
+          >
             <Input
               id="cmd-set-var-value"
               value={form.variableValue}
@@ -696,7 +902,11 @@ function QuickActionForm({
     case 'UpdateFirmware':
       return (
         <div className="space-y-4">
-          <FormField id="cmd-fw-url" label={t('commands.firmwareLocationUrl')}>
+          <FormField
+            id="cmd-fw-url"
+            {...field('firmware.location')}
+            label={t('commands.firmwareLocationUrl')}
+          >
             <Input
               id="cmd-fw-url"
               value={form.firmwareUrl}
@@ -706,7 +916,11 @@ function QuickActionForm({
               placeholder="https://..."
             />
           </FormField>
-          <FormField id="cmd-fw-retrieve-dt" label={t('commands.retrieveDateTime')}>
+          <FormField
+            id="cmd-fw-retrieve-dt"
+            {...field('firmware.retrieveDateTime')}
+            label={t('commands.retrieveDateTime')}
+          >
             <DateTimeInput
               id="cmd-fw-retrieve-dt"
               value={form.retrieveDateTime}
@@ -728,6 +942,29 @@ function QuickActionForm({
           />
         </div>
       );
+    case 'GetLog':
+      return (
+        <div className="space-y-4">
+          <FormField id="cmd-log-type" label={t('commands.logType')}>
+            <Select
+              id="cmd-log-type"
+              value={form.logType}
+              onChange={(e) => {
+                onChange({ logType: e.target.value });
+              }}
+            >
+              <option value="DiagnosticsLog">{t('commands.logTypes.DiagnosticsLog')}</option>
+              <option value="SecurityLog">{t('commands.logTypes.SecurityLog')}</option>
+            </Select>
+          </FormField>
+          <LogUploadField
+            id="cmd-log-url"
+            {...field('log.remoteLocation')}
+            value={form.logUrl}
+            onChange={onChange}
+          />
+        </div>
+      );
   }
 }
 
@@ -735,14 +972,19 @@ function QuickActionForm16({
   action,
   form,
   onChange,
+  field,
   internalStationId,
 }: {
   action: QuickAction16;
   form: FormState;
   onChange: (patch: Partial<FormState>) => void;
+  /** What the OCPP schema says about a payload field: required, and its error. */
+  field: FieldState;
   internalStationId: string;
 }): React.JSX.Element | null {
   const { t } = useTranslation();
+  // A signed update goes out as SignedUpdateFirmware, whose fields sit under `firmware`.
+  const signed = isSignedUpdate(form);
 
   switch (action) {
     case 'Reset':
@@ -766,17 +1008,34 @@ function QuickActionForm16({
     case 'ChangeAvailability':
       return (
         <div className="space-y-4">
-          <FormField id="cmd16-avail-connector-id" label={t('commands.connectorIdRequired')}>
-            <Input
-              id="cmd16-avail-connector-id"
-              type="number"
-              value={form.connectorId}
+          <FormField id="availability-target-16-select" label={t('commands.appliesTo')}>
+            <Select
+              id="availability-target-16-select"
+              value={form.wholeStation ? 'station' : 'connector'}
               onChange={(e) => {
-                onChange({ connectorId: e.target.value });
+                onChange({ wholeStation: e.target.value === 'station' });
               }}
-              placeholder="0"
-            />
+            >
+              <option value="connector">{t('commands.oneConnector')}</option>
+              <option value="station">{t('commands.wholeStation')}</option>
+            </Select>
           </FormField>
+          {!form.wholeStation && (
+            <FormField
+              id="cmd16-avail-connector-id"
+              {...field('connectorId')}
+              label={t('commands.connectorIdRequired')}
+            >
+              <Input
+                id="cmd16-avail-connector-id"
+                type="number"
+                value={form.connectorId}
+                onChange={(e) => {
+                  onChange({ connectorId: e.target.value });
+                }}
+              />
+            </FormField>
+          )}
           <FormField id="availability-type-16-select" label={t('commands.type')}>
             <Select
               id="availability-type-16-select"
@@ -793,7 +1052,11 @@ function QuickActionForm16({
       );
     case 'UnlockConnector':
       return (
-        <FormField id="cmd16-unlock-connector-id" label={t('commands.connectorIdRequired')}>
+        <FormField
+          id="cmd16-unlock-connector-id"
+          {...field('connectorId')}
+          label={t('commands.connectorIdRequired')}
+        >
           <Input
             id="cmd16-unlock-connector-id"
             type="number"
@@ -807,22 +1070,17 @@ function QuickActionForm16({
     case 'RemoteStartTransaction':
       return (
         <div className="space-y-4">
-          <FormField id="cmd16-start-id-tag" label={t('commands.idTag')}>
-            <Input
-              id="cmd16-start-id-tag"
-              value={form.idToken}
-              onChange={(e) => {
-                onChange({ idToken: e.target.value });
-              }}
-            />
-          </FormField>
+          <StartTokenField
+            id="cmd16-start-id-tag"
+            label={t('commands.idTag')}
+            {...field('idTag')}
+            value={form.idToken}
+            onChange={onChange}
+          />
           <FormField
             id="cmd16-start-connector-id"
-            label={
-              <>
-                {t('commands.connectorId')}({t('common.optional')})
-              </>
-            }
+            {...field('connectorId')}
+            label={t('commands.connectorIdOptional')}
           >
             <Input
               id="cmd16-start-connector-id"
@@ -837,7 +1095,11 @@ function QuickActionForm16({
       );
     case 'RemoteStopTransaction':
       return (
-        <FormField id="cmd16-stop-transaction-id" label={t('commands.transactionId')}>
+        <FormField
+          id="cmd16-stop-transaction-id"
+          {...field('transactionId')}
+          label={t('commands.transactionId')}
+        >
           <Input
             id="cmd16-stop-transaction-id"
             type="number"
@@ -868,11 +1130,8 @@ function QuickActionForm16({
           </FormField>
           <FormField
             id="cmd16-trigger-connector-id"
-            label={
-              <>
-                {t('commands.connectorId')}({t('common.optional')})
-              </>
-            }
+            {...field('connectorId')}
+            label={t('commands.connectorIdOptional')}
           >
             <Input
               id="cmd16-trigger-connector-id"
@@ -925,7 +1184,12 @@ function QuickActionForm16({
     case 'ChangeConfiguration':
       return (
         <div className="space-y-4">
-          <FormField id="cmd16-change-config-key" label={t('commands.configKey')} as="custom">
+          <FormField
+            id="cmd16-change-config-key"
+            {...field('key')}
+            label={t('commands.configKey')}
+            as="custom"
+          >
             <Select
               id="cmd16-change-config-key"
               value={form.configKey}
@@ -957,7 +1221,11 @@ function QuickActionForm16({
               </AlertDescription>
             </Alert>
           </FormField>
-          <FormField id="cmd16-change-config-value" label={t('commands.configValue')}>
+          <FormField
+            id="cmd16-change-config-value"
+            help={t('commands.emptyValueClears')}
+            label={t('commands.configValue')}
+          >
             <Input
               id="cmd16-change-config-value"
               value={form.configValue}
@@ -971,7 +1239,11 @@ function QuickActionForm16({
     case 'UpdateFirmware':
       return (
         <div className="space-y-4">
-          <FormField id="cmd16-fw-url" label={t('commands.firmwareLocationUrl')}>
+          <FormField
+            id="cmd16-fw-url"
+            {...field(signed ? 'firmware.location' : 'location')}
+            label={t('commands.firmwareLocationUrl')}
+          >
             <Input
               id="cmd16-fw-url"
               value={form.firmwareUrl}
@@ -981,7 +1253,11 @@ function QuickActionForm16({
               placeholder="https://..."
             />
           </FormField>
-          <FormField id="cmd16-fw-retrieve-dt" label={t('commands.retrieveDateTime')}>
+          <FormField
+            id="cmd16-fw-retrieve-dt"
+            {...field(signed ? 'firmware.retrieveDateTime' : 'retrieveDate')}
+            label={t('commands.retrieveDateTime')}
+          >
             <DateTimeInput
               id="cmd16-fw-retrieve-dt"
               value={form.retrieveDateTime}
@@ -1023,6 +1299,15 @@ function QuickActionForm16({
           />
         </div>
       );
+    case 'GetDiagnostics':
+      return (
+        <LogUploadField
+          id="cmd16-log-url"
+          {...field('location')}
+          value={form.logUrl}
+          onChange={onChange}
+        />
+      );
   }
 }
 
@@ -1034,6 +1319,7 @@ export function StationCommands({
   const { id: internalStationId = '' } = useParams<{ id: string }>();
   const is16 = ocppProtocol === 'ocpp1.6';
   const canSend = useCanSendOcppCommand();
+  const timezone = useUserTimezone();
 
   const [activeAction, setActiveAction] = useState<QuickAction | QuickAction16 | null>(null);
   const [form, setForm] = useState<FormState>(is16 ? INITIAL_FORM_16 : INITIAL_FORM);
@@ -1051,6 +1337,8 @@ export function StationCommands({
   const [schemaFormValues, setSchemaFormValues] = useState<Record<string, unknown>>({});
   const [validationErrors, setValidationErrors] = useState<ValidationErrors>({});
 
+  const [quickErrorsShown, setQuickErrorsShown] = useState(false);
+
   const schemaVersion = is16 ? 'ocpp1.6' : ocppProtocol === 'ocpp2.0.1' ? 'ocpp2.0.1' : undefined;
   const {
     data: schemaData,
@@ -1059,21 +1347,35 @@ export function StationCommands({
   } = useOcppSchema(advancedAction, schemaVersion);
   const resolvedFields = schemaData != null ? resolveFields(schemaData) : [];
 
+  const quick = activeAction != null ? quickCommand(activeAction, form, is16, timezone) : null;
+  const quickSchema = useOcppSchema(quick?.action ?? '', schemaVersion);
+  const quickFields = quickSchema.data != null ? resolveFields(quickSchema.data) : [];
+  const quickErrors =
+    quick != null && quickFields.length > 0
+      ? quickCommandErrors(quick.payload, quickFields, form)
+      : {};
+  const quickField: FieldState = (path) => ({
+    required: isRequiredField(quickFields, path),
+    error: quickErrorsShown ? translateIssues(quickErrors)[path] : undefined,
+  });
+
   // Form to JSON: the payload the form would send, or the schema's minimal
   // payload while the form is empty.
   const syncFormToJson = useCallback(() => {
     if (schemaData != null) {
-      setAdvancedPayload(formToPayloadJson(schemaFormValues, schemaData));
+      setAdvancedPayload(formToPayloadJson(schemaFormValues, schemaData, timezone));
     }
-  }, [schemaFormValues, schemaData]);
+  }, [schemaFormValues, schemaData, timezone]);
 
   const syncJsonToForm = useCallback(() => {
     // Keep the current form values when the JSON is invalid.
     const parsed = tryParseJson(advancedPayload);
     if (parsed != null && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      setSchemaFormValues(payloadToFormValues(parsed as Record<string, unknown>, resolvedFields));
+      setSchemaFormValues(
+        payloadToFormValues(parsed as Record<string, unknown>, resolvedFields, timezone),
+      );
     }
-  }, [advancedPayload, resolvedFields]);
+  }, [advancedPayload, resolvedFields, timezone]);
 
   const mutation = useMutation({
     mutationFn: (params: { action: string; payload: Record<string, unknown> }) => {
@@ -1095,7 +1397,7 @@ export function StationCommands({
           status: 'error',
           stationId,
           action: activeAction ?? advancedAction,
-          error: err instanceof Error ? err.message : 'Request failed',
+          error: getErrorMessage(err, t),
         });
       }
     },
@@ -1121,7 +1423,7 @@ export function StationCommands({
           status: 'error',
           stationId,
           action: advancedAction,
-          error: err instanceof Error ? err.message : 'Request failed',
+          error: getErrorMessage(err, t),
         });
       }
     },
@@ -1130,6 +1432,7 @@ export function StationCommands({
   function openQuickAction(action: QuickAction | QuickAction16): void {
     setActiveAction(action);
     setForm(is16 ? INITIAL_FORM_16 : INITIAL_FORM);
+    setQuickErrorsShown(false);
     setResult(null);
     mutation.reset();
   }
@@ -1141,23 +1444,9 @@ export function StationCommands({
   }
 
   function performQuickSubmit(): void {
-    if (activeAction == null) return;
+    if (quick == null) return;
     setResult(null);
-    if (is16) {
-      const signed =
-        activeAction === 'UpdateFirmware' &&
-        Object.keys(firmwareSignaturePayload(firmwareSigning(form))).length > 0;
-      mutation.mutate(
-        signed
-          ? { action: 'SignedUpdateFirmware', payload: buildSignedUpdateFirmware16(form) }
-          : { action: activeAction, payload: buildPayload16(activeAction as QuickAction16, form) },
-      );
-    } else {
-      mutation.mutate({
-        action: activeAction,
-        payload: buildPayload(activeAction as QuickAction, form),
-      });
-    }
+    mutation.mutate(quick);
   }
 
   function handleQuickSubmit(): void {
@@ -1166,6 +1455,10 @@ export function StationCommands({
       activeAction === 'UpdateFirmware' &&
       Object.keys(getFirmwareSignatureErrors(firmwareSigning(form), t)).length > 0
     ) {
+      return;
+    }
+    if (Object.keys(quickErrors).length > 0) {
+      setQuickErrorsShown(true);
       return;
     }
     if (DESTRUCTIVE_QUICK_ACTIONS.has(activeAction)) {
@@ -1201,7 +1494,7 @@ export function StationCommands({
       }
       parsed = value as Record<string, unknown>;
     } else {
-      parsed = formValuesToPayload(schemaFormValues, resolvedFields);
+      parsed = formValuesToPayload(schemaFormValues, resolvedFields, timezone);
     }
 
     // Schema-derived validation: catch missing/invalid fields locally instead
@@ -1256,6 +1549,8 @@ export function StationCommands({
   const canSendAdvanced = csmsActions.length > 0;
   const someCommandsHidden =
     quickActions.length < allQuickActions.length || csmsActions.length < allCsmsActions.length;
+
+  const activeLabelKey = allQuickActions.find(({ action }) => action === activeAction)?.labelKey;
 
   return (
     <TabPanel title={t('stations.ocppCommands')} bodyClassName="space-y-6">
@@ -1348,7 +1643,7 @@ export function StationCommands({
                       if (Object.keys(validationErrors).length > 0) {
                         setValidationErrors(
                           validatePayload(
-                            formValuesToPayload(values, resolvedFields),
+                            formValuesToPayload(values, resolvedFields, timezone),
                             resolvedFields,
                           ),
                         );
@@ -1383,7 +1678,10 @@ export function StationCommands({
       >
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{activeAction}</DialogTitle>
+            <DialogTitle>
+              {activeLabelKey != null && t(activeLabelKey)}{' '}
+              <OcppActionName name={quick?.action ?? ''} />
+            </DialogTitle>
           </DialogHeader>
           <div className="min-w-0" data-testid="quick-command-body">
             {activeAction != null &&
@@ -1394,6 +1692,7 @@ export function StationCommands({
                   onChange={(patch) => {
                     setForm((prev) => ({ ...prev, ...patch }));
                   }}
+                  field={quickField}
                   internalStationId={internalStationId}
                 />
               ) : (
@@ -1403,21 +1702,13 @@ export function StationCommands({
                   onChange={(patch) => {
                     setForm((prev) => ({ ...prev, ...patch }));
                   }}
+                  field={quickField}
                   internalStationId={internalStationId}
                 />
               ))}
             {result != null && (
               <div className="mt-4">
-                <div className="flex items-center gap-2">
-                  <Label className="m-0 whitespace-nowrap">{t('commands.response')}</Label>
-                  {result.status === 'queued' && (
-                    <Badge variant="warning">{t('commands.queued')}</Badge>
-                  )}
-                </div>
-                {/* w-0 min-w-full: a long line scrolls inside the block, never widens the dialog. */}
-                <div className="mt-1 w-0 min-w-full" data-testid="quick-command-response">
-                  <CodeBlock code={JSON.stringify(result, null, 2)} language="JSON" bounded />
-                </div>
+                <CommandResult result={result} data-testid="quick-command-response" />
               </div>
             )}
           </div>
@@ -1430,7 +1721,7 @@ export function StationCommands({
             {result == null && (
               <Button
                 onClick={handleQuickSubmit}
-                disabled={mutation.isPending}
+                disabled={mutation.isPending || quickSchema.isLoading}
                 className="relative"
               >
                 <ButtonPendingLabel pending={mutation.isPending}>
@@ -1447,12 +1738,17 @@ export function StationCommands({
         onOpenChange={setConfirmPending}
         title={
           activeAction != null
-            ? t('commands.confirmTitle', { action: activeAction })
+            ? t('commands.confirmTitle', {
+                action: activeLabelKey != null ? t(activeLabelKey) : '',
+              })
             : t('common.confirm')
         }
         description={
           activeAction != null
-            ? t('commands.confirmDescription', { action: activeAction, stationId })
+            ? t('commands.confirmDescription', {
+                action: activeLabelKey != null ? t(activeLabelKey) : '',
+                stationId,
+              })
             : ''
         }
         confirmLabel={t('common.send')}
@@ -1472,22 +1768,7 @@ export function StationCommands({
               <ProgressLine>{t('commands.waitingForResponse')}</ProgressLine>
             )}
             {advancedResult != null && (
-              <div>
-                <div className="flex items-center gap-2">
-                  <Label className="m-0 whitespace-nowrap">{t('commands.response')}</Label>
-                  {advancedResult.status === 'queued' && (
-                    <Badge variant="warning">{t('commands.queued')}</Badge>
-                  )}
-                </div>
-                {/* w-0 min-w-full: a long line scrolls inside the block, never widens the dialog. */}
-                <div className="mt-1 w-0 min-w-full" data-testid="advanced-command-response">
-                  <CodeBlock
-                    code={JSON.stringify(advancedResult, null, 2)}
-                    language="JSON"
-                    bounded
-                  />
-                </div>
-              </div>
+              <CommandResult result={advancedResult} data-testid="advanced-command-response" />
             )}
           </div>
           <DialogFooter>

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { desc, sql } from 'drizzle-orm';
@@ -24,7 +24,8 @@ END`;
 
 export const sessionSortOptions = {
   tieBreaker: chargingSessions.id,
-  defaultOrder: [desc(chargingSessions.createdAt), desc(chargingSessions.id)],
+  // The date the lists show (idx_sessions_started_at_desc), not when the row was written.
+  defaultOrder: [sql`${chargingSessions.startedAt} DESC NULLS LAST`, desc(chargingSessions.id)],
 };
 
 /**

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -10,16 +10,21 @@ const mocks = vi.hoisted(() => ({
   ocpiLocationAudience: vi.fn(),
   removedOcpiEvses: vi.fn(),
   evseRows: [] as Array<{ id: string }>,
+  heldRows: [] as Array<{ partnerId: string }>,
 }));
 
 vi.mock('@evtivity/database', () => {
   const chain = {
     from: () => chain,
-    where: () => Promise.resolve(mocks.evseRows),
+    where: () =>
+      Object.assign(Promise.resolve(mocks.evseRows), {
+        limit: () => Promise.resolve(mocks.heldRows),
+      }),
   };
   return {
     db: { select: () => chain },
     evses: { id: {}, stationId: {} },
+    ocpiPartnerObjects: { partnerId: {}, module: {}, siteId: {} },
     isRoamingEnabled: mocks.isRoamingEnabled,
     recordRemovedOcpiEvses: mocks.recordRemovedOcpiEvses,
     ocpiLocationAudience: mocks.ocpiLocationAudience,
@@ -42,6 +47,7 @@ beforeEach(() => {
   mocks.publish.mockResolvedValue(undefined);
   mocks.recordRemovedOcpiEvses.mockResolvedValue(undefined);
   mocks.evseRows = [{ id: 'evs_1' }];
+  mocks.heldRows = [];
 });
 
 describe('lostLocationAudience', () => {
@@ -156,8 +162,7 @@ describe('deleted site location', () => {
     const captured = await captureDeletedSiteLocation(site);
     expect(captured).toMatchObject({
       siteId: 'sit_1',
-      ocpiLocationId: 'LOC-1',
-      partnerIds: ['opr_a'],
+      audience: { ocpiLocationId: 'LOC-1', partnerIds: ['opr_a'] },
       removedEvses: [removed],
     });
     expect(captured?.site).not.toHaveProperty('freeVendEnabled');
@@ -190,6 +195,16 @@ describe('deleted site location', () => {
     expect(await captureDeletedSiteLocation(site)).toBeNull();
     mocks.isRoamingEnabled.mockResolvedValue(false);
     expect(await captureDeletedSiteLocation(site)).toBeNull();
+  });
+
+  it('captures an unpublished site a partner still holds, and publishes nothing for it', async () => {
+    mocks.ocpiLocationAudience.mockResolvedValue(null);
+    mocks.removedOcpiEvses.mockResolvedValue([removed]);
+    mocks.heldRows = [{ partnerId: 'opr_a' }];
+    const captured = await captureDeletedSiteLocation(site);
+    expect(captured).toMatchObject({ audience: null, removedEvses: [removed] });
+    await publishOcpiDeletedSiteLocation(captured!);
+    expect(mocks.publish).not.toHaveBeenCalled();
   });
 
   it('fails open when the read fails', async () => {

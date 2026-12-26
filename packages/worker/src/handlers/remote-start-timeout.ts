@@ -1,14 +1,10 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import {
-  writeCsmsSessionAudit,
-  writeReservationAudit,
-  EV_CONNECT_TIMEOUT_REASON,
-} from '@evtivity/database';
-import type { RemoteStartTimeoutTarget, UnstartedSession } from '@evtivity/database';
+import type { RemoteStartTimeoutTarget } from '@evtivity/database';
 import type { PubSubClient } from '@evtivity/lib';
 import {
+  announceUnstartedSession,
   closeUnstartedRemoteStart,
   failUnstartedGuestSession,
   PaymentProviderNotConfiguredError,
@@ -58,7 +54,7 @@ export async function handleRemoteStartTimeout(
       'Remote start timeout checked',
     );
     if (result.outcome === 'failed') {
-      await announceFailedSession(result.session, log, pubsub);
+      await announceUnstartedSession(result.session, 'remote-start-timeout', log, pubsub);
     }
   } catch (err) {
     if (err instanceof PaymentProviderNotConfiguredError) {
@@ -69,60 +65,5 @@ export async function handleRemoteStartTimeout(
       return;
     }
     throw err;
-  }
-}
-
-/**
- * The session audit row, the operator UI refresh and the reservation timeline,
- * as the projection's failure paths. Only the job whose update failed the
- * session gets here (outcome `failed`, P7). Fail-open (P9).
- */
-async function announceFailedSession(
-  session: UnstartedSession,
-  log: Logger,
-  pubsub: PubSubClient | null,
-): Promise<void> {
-  await writeCsmsSessionAudit(
-    {
-      sessionId: session.id,
-      action: 'faulted',
-      actor: 'system',
-      actorLabel: 'remote-start-timeout',
-      before: { status: 'active' },
-      after: { status: 'failed', stoppedReason: EV_CONNECT_TIMEOUT_REASON, finalCostCents: 0 },
-      notes: 'The station reported no transaction for the remote start',
-    },
-    undefined,
-    log,
-  );
-  if (session.reservationId != null) {
-    try {
-      await writeReservationAudit(
-        {
-          reservationId: session.reservationId,
-          action: 'session_failed',
-          actor: 'system',
-          notes: `session ${session.id}: failed: ${EV_CONNECT_TIMEOUT_REASON}`,
-        },
-        undefined,
-        log,
-      );
-    } catch (err) {
-      log.warn({ err, sessionId: session.id }, 'Failed to write session_failed reservation audit');
-    }
-  }
-  if (pubsub == null) return;
-  try {
-    await pubsub.publish(
-      'csms_events',
-      JSON.stringify({
-        eventType: 'session.ended',
-        stationId: session.stationUuid,
-        siteId: session.siteId,
-        sessionId: session.id,
-      }),
-    );
-  } catch (err) {
-    log.warn({ err, sessionId: session.id }, 'session.ended publish failed; continuing');
   }
 }

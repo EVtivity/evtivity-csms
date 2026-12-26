@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { and, eq } from 'drizzle-orm';
@@ -17,7 +17,7 @@ import {
 } from './lib/legal-documents.js';
 
 /**
- * What the demo asks drivers (owner decision OD-11): installs start at Show
+ * What the demo asks drivers: installs start at Show
  * Only, the demo shows the feature with the Terms to accept and the Privacy
  * Policy to acknowledge. The demo drivers answer version 1 (the acceptance step
  * of the seed), so no demo driver is blocked.

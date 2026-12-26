@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -55,7 +55,6 @@ function check(level: FleetCreditCheck['level'], totalCents = 8000): FleetCredit
     },
     level,
     remainingCents: Math.max(10_000 - totalCents, 0),
-    ceilingCents: null,
   };
 }
 
@@ -104,6 +103,23 @@ describe('dispatchFleetCreditLimitNotices', () => {
       currency: 'EUR',
     });
     expect(dirs).toEqual(['/t']);
+  });
+
+  it('names the share really used, not the warning level (browser test 2026-12-24, E8)', async () => {
+    const usedAt = async (exposure: number, limitCents: number): Promise<unknown> => {
+      h.dispatchSystemNotification.mockClear();
+      await dispatchFleetCreditLimitNotices(
+        { ...check('warning', exposure), limitCents },
+        deps,
+        log,
+      );
+      const call = h.dispatchSystemNotification.mock.calls[0] as unknown[];
+      return (call[3] as Record<string, unknown>)['usedPercent'];
+    };
+    expect(await usedAt(541, 550)).toBe(98);
+    expect(await usedAt(29, 100)).toBe(29);
+    // Just below the limit never reads as all of it.
+    expect(await usedAt(9999, 10_000)).toBe(99);
   });
 
   it('warns the fleet operators when the fleet has no billing contact', async () => {

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance, FastifyRequest } from 'fastify';
@@ -31,6 +31,7 @@ import {
   type StationMessageLanguage,
   type StationMessageState,
 } from '@evtivity/lib';
+import { hideInvisibleUsers } from '../lib/user-management-scope.js';
 import { zodSchema } from '../lib/zod-schema.js';
 import { itemResponse, errorWith } from '../lib/response-schemas.js';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
@@ -234,7 +235,7 @@ export function stationMessageTemplateRoutes(app: FastifyInstance): void {
         response: { 200: itemResponse(z.object({ data: z.array(templateItem) }).loose()) },
       },
     },
-    async () => {
+    async (request) => {
       const rows = await db
         .select({
           state: stationMessageTemplates.state,
@@ -246,7 +247,7 @@ export function stationMessageTemplateRoutes(app: FastifyInstance): void {
         .from(stationMessageTemplates)
         .orderBy(stationMessageTemplates.language, stationMessageTemplates.state);
 
-      return { data: rows };
+      return { data: await hideInvisibleUsers(request, rows, ['updatedBy']) };
     },
   );
 

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -10,7 +10,7 @@ import { CardContent } from '@/components/ui/card';
 import { AuthCardHeader } from '@/components/ui/auth-card-header';
 import { AuthLayout } from '@/components/AuthLayout';
 import { api } from '@/lib/api';
-import { rateLimitedMessage } from '@/lib/error-message';
+import { getErrorMessage, rateLimitedMessage } from '@/lib/error-message';
 import { useRecaptchaToken } from '@/hooks/use-recaptcha-token';
 import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
 import { StatusMessage } from '@/components/saved-message';
@@ -52,7 +52,7 @@ export function ForgotPassword(): React.JSX.Element {
       await api.post('/v1/portal/auth/forgot-password', { email, recaptchaToken });
       setSent(true);
     } catch (err) {
-      setError(rateLimitedMessage(err, t) ?? t('errors.unknown'));
+      setError(rateLimitedMessage(err, t) ?? getErrorMessage(err, t));
     } finally {
       setLoading(false);
     }

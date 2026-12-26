@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { sql, and, eq, count, inArray, type SQL } from 'drizzle-orm';
@@ -22,8 +22,10 @@ import {
   queryRevenue,
   revenueItem,
   EMPTY_REVENUE,
+  itemProfitCents,
   paymentsKeptCentsSql,
-  profitOf,
+  sumRevenue,
+  type RevenueTotals,
 } from '../session-revenue.js';
 import { MoneyCell, moneyCell, csvRows, dateCell, pdfRows } from './report-cells.js';
 import { reportLocale } from './report-locale.js';
@@ -61,28 +63,13 @@ function sessionConditions(filters: StationReportFilters, tz: string): SQL[] {
 
 interface RevenueByDay {
   date: string;
-  revenueCents: number;
-  netRevenueCents: number;
-  taxCents: number;
-  electricityCostCents: number;
-  billedOnAccountCents: number;
-  billedOnAccountElectricityCostCents: number;
-  sessionCount: number;
-  costMissingCount: number;
-  costMissingNetCents: number;
+  revenue: RevenueTotals;
 }
 
 interface RevenueBySite {
   siteName: string;
-  revenueCents: number;
-  netRevenueCents: number;
-  taxCents: number;
-  electricityCostCents: number;
-  billedOnAccountCents: number;
-  billedOnAccountElectricityCostCents: number;
-  sessionCount: number;
-  costMissingCount: number;
-  costMissingNetCents: number;
+  revenue: RevenueTotals;
+  /** Energy of the sessions started in the period. */
   energyKwh: number;
 }
 
@@ -108,49 +95,22 @@ function revenueConditions(filters: StationReportFilters, tz: string): SQL[] {
   return where;
 }
 
+// Electricity cost and profit come from the revenue items, as on the Dashboard
+// (itemProfitCents): a fleet invoice paid later moves the cost of its sessions with
+// their revenue, so a closed month keeps its profit.
 async function queryRevenueByDay(
   filters: StationReportFilters,
   tz: string,
   currency: string,
 ): Promise<RevenueByDay[]> {
-  const billed = inCompanyCurrency(chargingSessions.currency, currency);
-  const day = sql<string>`date_trunc('day', ${chargingSessions.startedAt} AT TIME ZONE ${tz})::date::text`;
-
-  const [costs, revenue] = await Promise.all([
-    db
-      .select({
-        date: day,
-        electricityCostCents: sql<number>`coalesce(sum(${chargingSessions.electricityCostCents}), 0)::float8`,
-      })
-      .from(chargingSessions)
-      .where(and(...sessionConditions(filters, tz), billed))
-      .groupBy(sql`1`),
-    queryRevenue({
-      companyCurrency: currency,
-      key: sql`date_trunc('day', ${revenueItem.occurredAt} AT TIME ZONE ${tz})::date`,
-      where: revenueConditions(filters, tz),
-    }),
-  ]);
-  const costByDay = new Map(costs.map((c) => [c.date, c.electricityCostCents]));
-  const days = new Set<string>([
-    ...costByDay.keys(),
-    ...[...revenue.keys()].filter((k): k is string => k != null),
-  ]);
-  return [...days].sort().map((date) => {
-    const r = revenue.get(date) ?? EMPTY_REVENUE;
-    return {
-      date,
-      revenueCents: r.grossCents,
-      netRevenueCents: r.netCents,
-      taxCents: r.taxCents,
-      electricityCostCents: costByDay.get(date) ?? 0,
-      billedOnAccountCents: r.billedOnAccountCents,
-      billedOnAccountElectricityCostCents: r.billedOnAccountElectricityCostCents,
-      sessionCount: r.sessionCount,
-      costMissingCount: r.costMissingCount,
-      costMissingNetCents: r.costMissingNetCents,
-    };
+  const revenue = await queryRevenue({
+    companyCurrency: currency,
+    key: sql`date_trunc('day', ${revenueItem.occurredAt} AT TIME ZONE ${tz})::date`,
+    where: revenueConditions(filters, tz),
   });
+  return [...revenue]
+    .flatMap(([date, totals]) => (date == null ? [] : [{ date, revenue: totals }]))
+    .sort((a, b) => a.date.localeCompare(b.date));
 }
 
 async function queryRevenueBySite(
@@ -166,7 +126,6 @@ async function queryRevenueBySite(
       .select({
         siteId: sites.id,
         siteName: sql<string>`coalesce(${sites.name}, ${noSite})`,
-        electricityCostCents: sql<number>`coalesce(sum(${chargingSessions.electricityCostCents}), 0)::float8`,
         energyKwh: sql<number>`coalesce(sum(${chargingSessions.energyDeliveredWh}::numeric / 1000), 0)::float8`,
       })
       .from(chargingSessions)
@@ -185,19 +144,11 @@ async function queryRevenueBySite(
   for (const row of rows) {
     bySite.set(row.siteId, {
       siteName: row.siteName,
-      revenueCents: 0,
-      netRevenueCents: 0,
-      taxCents: 0,
-      electricityCostCents: row.electricityCostCents,
-      billedOnAccountCents: 0,
-      billedOnAccountElectricityCostCents: 0,
-      sessionCount: 0,
-      costMissingCount: 0,
-      costMissingNetCents: 0,
+      revenue: EMPTY_REVENUE,
       energyKwh: row.energyKwh,
     });
   }
-  // Sites with revenue but no billed session in the range (reservation fees only).
+  // Sites with revenue but no billed session in the range (reservation fees, paid invoices).
   const missing = [...revenue.keys()].filter((id): id is string => id != null && !bySite.has(id));
   if (missing.length > 0) {
     const names = await db
@@ -205,49 +156,15 @@ async function queryRevenueBySite(
       .from(sites)
       .where(inArray(sites.id, missing));
     for (const site of names) {
-      bySite.set(site.id, {
-        siteName: site.name,
-        revenueCents: 0,
-        netRevenueCents: 0,
-        taxCents: 0,
-        electricityCostCents: 0,
-        billedOnAccountCents: 0,
-        billedOnAccountElectricityCostCents: 0,
-        sessionCount: 0,
-        costMissingCount: 0,
-        costMissingNetCents: 0,
-        energyKwh: 0,
-      });
+      bySite.set(site.id, { siteName: site.name, revenue: EMPTY_REVENUE, energyKwh: 0 });
     }
   }
-  for (const [siteId, r] of revenue) {
-    const site =
-      bySite.get(siteId) ??
-      ({
-        siteName: noSite,
-        revenueCents: 0,
-        netRevenueCents: 0,
-        taxCents: 0,
-        electricityCostCents: 0,
-        billedOnAccountCents: 0,
-        billedOnAccountElectricityCostCents: 0,
-        sessionCount: 0,
-        costMissingCount: 0,
-        costMissingNetCents: 0,
-        energyKwh: 0,
-      } satisfies RevenueBySite);
-    site.revenueCents = r.grossCents;
-    site.netRevenueCents = r.netCents;
-    site.taxCents = r.taxCents;
-    site.billedOnAccountCents = r.billedOnAccountCents;
-    site.billedOnAccountElectricityCostCents = r.billedOnAccountElectricityCostCents;
-    site.sessionCount = r.sessionCount;
-    site.costMissingCount = r.costMissingCount;
-    site.costMissingNetCents = r.costMissingNetCents;
-    bySite.set(siteId, site);
+  for (const [siteId, totals] of revenue) {
+    const site = bySite.get(siteId) ?? { siteName: noSite, revenue: totals, energyKwh: 0 };
+    bySite.set(siteId, { ...site, revenue: totals });
   }
   // Biggest sites first.
-  return [...bySite.values()].sort((a, b) => b.revenueCents - a.revenueCents);
+  return [...bySite.values()].sort((a, b) => b.revenue.grossCents - a.revenue.grossCents);
 }
 
 async function queryPaymentBreakdown(
@@ -287,25 +204,14 @@ export async function generateRevenueReport(
     queryPaymentBreakdown(filters, tz, currency),
   ]);
 
-  const totalSessions = bySite.reduce((sum, r) => sum + r.sessionCount, 0);
-  const totalRevenueCents = bySite.reduce((sum, r) => sum + r.revenueCents, 0);
-  const totalNetRevenueCents = bySite.reduce((sum, r) => sum + r.netRevenueCents, 0);
-  const totalTaxCents = bySite.reduce((sum, r) => sum + r.taxCents, 0);
-  const totalElectricityCents = bySite.reduce((sum, r) => sum + r.electricityCostCents, 0);
-  const totalBilledOnAccountCents = bySite.reduce((sum, r) => sum + r.billedOnAccountCents, 0);
-  const totalCostMissingCount = bySite.reduce((sum, r) => sum + r.costMissingCount, 0);
-  const totalCostMissingNetCents = bySite.reduce((sum, r) => sum + r.costMissingNetCents, 0);
-  const totalAccountElectricityCents = bySite.reduce(
-    (sum, r) => sum + r.billedOnAccountElectricityCostCents,
-    0,
-  );
+  const total = sumRevenue(bySite.map((r) => r.revenue));
 
   // Revenue is billed sessions and reservation fees minus refunds
   // (session-revenue.ts); unpaid account sessions are a column of their own
-  // (billed on account), not revenue. Profit is revenue excluding tax minus electricity
-  // cost: the tax collected is owed to the tax authority, not earned. Sessions
-  // without an electricity cost are left out of profit and counted in a column,
-  // and unpaid account sessions leave their electricity cost out until paid.
+  // (billed on account), and so are sessions nobody can be billed for
+  // (uncollected); neither is revenue. Profit is revenue excluding tax minus the electricity
+  // cost of the same sessions: the tax collected is owed to the tax authority, not earned.
+  // Sessions without an electricity cost are left out of profit and counted in a column.
   const moneyColumns = [
     rl.moneyHeader(l.columns.revenue, currency, common.inclTax),
     rl.moneyHeader(l.columns.tax, currency),
@@ -313,22 +219,16 @@ export async function generateRevenueReport(
     rl.moneyHeader(l.columns.electricityCost, currency),
     rl.moneyHeader(l.columns.profit, currency),
     rl.moneyHeader(l.columns.billedOnAccount, currency, common.inclTax),
+    rl.moneyHeader(l.columns.uncollected, currency, common.inclTax),
   ];
-  const moneyCells = (r: {
-    revenueCents: number;
-    taxCents: number;
-    netRevenueCents: number;
-    electricityCostCents: number;
-    billedOnAccountCents: number;
-    billedOnAccountElectricityCostCents: number;
-    costMissingNetCents: number;
-  }): MoneyCell[] => [
-    money(r.revenueCents),
+  const moneyCells = (r: RevenueTotals): MoneyCell[] => [
+    money(r.grossCents),
     money(r.taxCents),
-    money(r.netRevenueCents),
-    money(r.electricityCostCents),
-    money(profitOf({ ...r, netCents: r.netRevenueCents })),
+    money(r.netCents),
+    money(r.sessionElectricityCostCents),
+    money(itemProfitCents(r)),
     money(r.billedOnAccountCents),
+    money(r.uncollectedCents),
   ];
   const dayHeaders = [
     columns.date,
@@ -338,9 +238,9 @@ export async function generateRevenueReport(
   ];
   const dayRows = byDay.map((r) => [
     dateCell(r.date),
-    ...moneyCells(r),
-    r.sessionCount,
-    r.costMissingCount,
+    ...moneyCells(r.revenue),
+    r.revenue.sessionCount,
+    r.revenue.costMissingCount,
   ]);
   const siteHeaders = [
     columns.site,
@@ -351,9 +251,9 @@ export async function generateRevenueReport(
   ];
   const siteRows = bySite.map((r) => [
     r.siteName,
-    ...moneyCells(r),
-    r.sessionCount,
-    r.costMissingCount,
+    ...moneyCells(r.revenue),
+    r.revenue.sessionCount,
+    r.revenue.costMissingCount,
     Math.round(r.energyKwh * 10) / 10,
   ]);
   const paymentHeaders = [
@@ -367,6 +267,8 @@ export async function generateRevenueReport(
     const rows: unknown[][] = [...dayRows, [], siteHeaders, ...siteRows, [], paymentHeaders];
     rows.push(...paymentRows);
 
+    rows.push([], [l.profitNote]);
+
     const csv = buildCsv(dayHeaders, csvRows(rows));
     return {
       data: Buffer.from(csv, 'utf-8'),
@@ -377,6 +279,7 @@ export async function generateRevenueReport(
       { name: l.sheets.byDay, headers: dayHeaders, rows: dayRows },
       { name: l.sheets.bySite, headers: siteHeaders, rows: siteRows },
       { name: l.sheets.payments, headers: paymentHeaders, rows: paymentRows },
+      { name: l.sheets.notes, headers: [l.columns.profit], rows: [[l.profitNote]] },
     ]);
     return {
       data,
@@ -389,27 +292,23 @@ export async function generateRevenueReport(
   const pdf = new PdfReportBuilder(rl.language, await loadPdfBranding());
   pdf.addTitle(l.title);
   pdf.addSubtitle(rl.period(filters.dateFrom, filters.dateTo, common.allTime));
-  pdf.addSummaryRow(rl.summary(l.summary.totalRevenueInclTax), fmt(totalRevenueCents));
-  pdf.addSummaryRow(rl.summary(l.summary.totalTax), fmt(totalTaxCents));
-  pdf.addSummaryRow(rl.summary(l.summary.totalRevenueExclTax), fmt(totalNetRevenueCents));
-  pdf.addSummaryRow(rl.summary(l.summary.totalElectricityCost), fmt(totalElectricityCents));
+  pdf.addSummaryRow(rl.summary(l.summary.totalRevenueInclTax), fmt(total.grossCents));
+  pdf.addSummaryRow(rl.summary(l.summary.totalTax), fmt(total.taxCents));
+  pdf.addSummaryRow(rl.summary(l.summary.totalRevenueExclTax), fmt(total.netCents));
   pdf.addSummaryRow(
-    rl.summary(l.summary.totalProfit),
-    fmt(
-      profitOf({
-        netCents: totalNetRevenueCents,
-        costMissingNetCents: totalCostMissingNetCents,
-        electricityCostCents: totalElectricityCents,
-        billedOnAccountElectricityCostCents: totalAccountElectricityCents,
-      }),
-    ),
+    rl.summary(l.summary.totalElectricityCost),
+    fmt(total.sessionElectricityCostCents),
   );
+  pdf.addSummaryRow(rl.summary(l.summary.totalProfit), fmt(itemProfitCents(total)));
   pdf.addSummaryRow(
     rl.summary(l.summary.totalSessionsWithoutElectricityCost),
-    rl.number(totalCostMissingCount),
+    rl.number(total.costMissingCount),
   );
-  pdf.addSummaryRow(rl.summary(l.summary.totalBilledOnAccount), fmt(totalBilledOnAccountCents));
-  pdf.addSummaryRow(rl.summary(l.summary.totalSessions), rl.number(totalSessions));
+  pdf.addSummaryRow(rl.summary(l.summary.totalBilledOnAccount), fmt(total.billedOnAccountCents));
+  pdf.addSummaryRow(rl.summary(l.summary.totalUncollected), fmt(total.uncollectedCents));
+  pdf.addSummaryRow(rl.summary(l.summary.totalSessions), rl.number(total.sessionCount));
+
+  pdf.addNote(l.profitNote);
 
   pdf.addTable(dayHeaders, pdfRows(dayRows, rl));
   pdf.addTable(siteHeaders, pdfRows(siteRows, rl));

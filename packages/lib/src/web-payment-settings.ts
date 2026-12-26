@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
@@ -22,7 +22,7 @@ export const WEB_PAYMENT_SETTING_KEYS = [
   WEB_PAYMENT_QR_QUALITY_KEY,
 ] as const;
 
-/** 30 to 300 seconds (owner decision 2026-12-17), inside the 600 s scan token life. */
+/** 30 to 300 seconds, inside the 600 s scan token life. */
 export const WEB_PAYMENT_HOLD_SECONDS_RANGE = { min: 30, max: 300 } as const;
 export const WEB_PAYMENT_HOLD_SECONDS_DEFAULT = 180;
 /** WebPaymentsCtrlr.ValidityTime, 6 to 3600 seconds (OCPP 2.1 part 2, 2.4.2). */
@@ -44,7 +44,7 @@ export interface WebPaymentSettings {
 }
 
 /**
- * The seeded values (owner decision 2026-12-17: hold on). A missing or broken
+ * The seeded values (hold on). A missing or broken
  * hold switch still reads as off (`resolveWebPaymentSettings`).
  */
 export const WEB_PAYMENT_SETTING_DEFAULTS: Readonly<WebPaymentSettings> = Object.freeze({
@@ -124,3 +124,6 @@ export function clampHoldSeconds(seconds: number): number {
   if (!Number.isFinite(seconds)) return WEB_PAYMENT_HOLD_SECONDS_DEFAULT;
   return Math.min(max, Math.max(min, Math.round(seconds)));
 }
+
+/** The most stations one site batch of dynamic QR code changes takes. */
+export const SITE_WEB_PAYMENT_BATCH_MAX = 500;

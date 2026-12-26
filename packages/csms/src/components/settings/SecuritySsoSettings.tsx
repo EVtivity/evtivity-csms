@@ -1,9 +1,10 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useMemo, useState } from 'react';
-import { isEditedField, useLoadedValues } from '@/hooks/use-loaded-values';
+import { isEditedField, useLoadedValues, useSavedBaseline } from '@/hooks/use-loaded-values';
 import { useTranslation } from 'react-i18next';
+import { useHasCompanyWidePermission } from '@/lib/auth';
 import { roleLabel } from '@/lib/role-label';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { tryParseJson } from '@evtivity/lib/safe-json';
@@ -13,7 +14,10 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { CopyButton } from '@/components/ui/copy-button';
 import { Select } from '@/components/ui/select';
+import { useFormErrors } from '@/hooks/use-form-errors';
 import { api } from '@/lib/api';
+import { formatDate, useUserTimezone } from '@/lib/timezone';
+import { isEmailDomain, isSsoEntryPoint, ssoValueIsChecked } from '@evtivity/lib/sso-settings';
 import { getErrorMessage } from '@/lib/error-message';
 import {
   FactorProofField,
@@ -61,6 +65,8 @@ function ToggleRow({
     />
   );
 }
+
+type SsoErrorField = 'entryPoint' | 'issuer' | 'cert' | 'defaultRoleId' | 'allowedDomains';
 
 interface ProtectedSsoFields {
   enabled: boolean;
@@ -168,6 +174,7 @@ function protectedOf(form: SsoForm): ProtectedSsoFields {
 export function SecuritySsoSettings({ settings }: Props): React.JSX.Element {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
+  const canWrite = useHasCompanyWidePermission('settings.security:write');
 
   // A signed-in session proves the account again to change who signs in as whom.
   const { data: mfaStatus } = useMfaStatus();
@@ -177,6 +184,9 @@ export function SecuritySsoSettings({ settings }: Props): React.JSX.Element {
   const [proofAsked, setProofAsked] = useState(false);
   const [proofRound, setProofRound] = useState(0);
   const [saveError, setSaveError] = useState('');
+  const [submitted, setSubmitted] = useState(false);
+
+  const timezone = useUserTimezone();
 
   // Load SSO settings
   const { data: ssoSettings } = useQuery({
@@ -188,6 +198,7 @@ export function SecuritySsoSettings({ settings }: Props): React.JSX.Element {
   const stored = ssoSettings ?? settings;
   const loaded = useMemo(() => ssoFormFrom(stored), [stored]);
   const [form, setForm, takeNextLoad, taken] = useLoadedValues<SsoForm>(loaded);
+  const [baseline, setBaseline] = useSavedBaseline(loaded);
   const {
     enabled,
     provider,
@@ -231,6 +242,8 @@ export function SecuritySsoSettings({ settings }: Props): React.JSX.Element {
     enabled: autoProvision,
   });
 
+  const unsaved = JSON.stringify(form) !== JSON.stringify(baseline);
+
   const mutation = useMutation({
     mutationFn: (vals: Record<string, unknown>) =>
       api.put<{ success: boolean }>('/v1/sso/settings', vals),
@@ -240,6 +253,7 @@ export function SecuritySsoSettings({ settings }: Props): React.JSX.Element {
     },
     onSuccess: () => {
       setSaveError('');
+      setSubmitted(false);
       setProof(null);
       setProofAsked(false);
       setProofFailure(null);
@@ -255,7 +269,49 @@ export function SecuritySsoSettings({ settings }: Props): React.JSX.Element {
     proofKinds.length > 0 &&
     (JSON.stringify(protectedFields(current)) !== loadedFields || certEdited);
 
+  const domains = parseDomains(allowedDomains);
+  const wrongDomain = domains.find((domain) => !isEmailDomain(domain));
+  // The API checks the same values (`ssoValueIsChecked`): changed ones, and all of them when
+  // the save switches single sign-on on.
+  const checks = (...keys: (keyof SsoForm)[]): boolean =>
+    ssoValueIsChecked(
+      { enabled, wasEnabled: loaded.enabled },
+      keys.some((key) => form[key] !== loaded[key]),
+    );
+  const entryPointWrong = (enabled || entryPoint.trim() !== '') && !isSsoEntryPoint(entryPoint);
+  const localErrors: Partial<Record<SsoErrorField, string>> = {
+    ...(checks('entryPoint') && entryPointWrong
+      ? { entryPoint: t('settings.ssoEntryPointInvalid') }
+      : {}),
+    ...(checks('issuer') && enabled && issuer.trim() === ''
+      ? { issuer: t('validation.required') }
+      : {}),
+    ...(checks('cert') && enabled && cert.trim() === '' && !certSet
+      ? { cert: t('validation.required') }
+      : {}),
+    ...(checks('autoProvision', 'defaultRoleId') && enabled && autoProvision && defaultRoleId === ''
+      ? { defaultRoleId: t('settings.ssoDefaultRoleRequired') }
+      : {}),
+    ...(checks('allowedDomains') && wrongDomain != null
+      ? { allowedDomains: t('settings.ssoDomainInvalid', { domain: wrongDomain }) }
+      : {}),
+  };
+  // Only the server can read the certificate.
+  const { errors: refused } = useFormErrors(mutation, {}, { ...form });
+  const certRefused = refused['cert'] != null ? t('settings.ssoCertInvalid') : undefined;
+  const fieldError = (field: SsoErrorField): string | undefined =>
+    (submitted ? localErrors[field] : undefined) ?? (field === 'cert' ? certRefused : undefined);
+
+  // A refused value is always on the page, also while single sign-on is being switched off.
+  const showFields =
+    enabled || (submitted && Object.keys(localErrors).length > 0) || certRefused != null;
+
   function handleSave(): void {
+    setSubmitted(true);
+    if (Object.keys(localErrors).length > 0) {
+      mutation.reset();
+      return;
+    }
     if (needsProof && proof == null) {
       setProofAsked(true);
       return;
@@ -270,10 +326,20 @@ export function SecuritySsoSettings({ settings }: Props): React.JSX.Element {
       onSuccess: () => {
         // The reload never returns the certificate: clear what was typed.
         takeNextLoad({ ...sent, cert: '' });
+        setBaseline({ ...sent, cert: '' });
         setCert('');
       },
     });
   }
+
+  const expiresAt = stored?.['sso.certExpiresAt'];
+  const certHelp =
+    typeof expiresAt === 'string'
+      ? `${t('settings.ssoCertSet')} ${t(
+          new Date(expiresAt) < new Date() ? 'settings.ssoCertExpired' : 'settings.ssoCertExpires',
+          { date: formatDate(expiresAt, timezone) },
+        )}`
+      : t('settings.ssoCertSet');
 
   const callbackUrl = `${window.location.origin}/v1/auth/sso/callback`;
 
@@ -292,179 +358,204 @@ export function SecuritySsoSettings({ settings }: Props): React.JSX.Element {
           className="space-y-4"
         >
           <p className="text-sm text-muted-foreground">{t('settings.ssoDescription')}</p>
+          <fieldset disabled={!canWrite} className="space-y-4">
+            <ToggleRow label={t('settings.ssoEnabled')} checked={enabled} onChange={setEnabled} />
 
-          <ToggleRow label={t('settings.ssoEnabled')} checked={enabled} onChange={setEnabled} />
-
-          {enabled && (
-            <div className="grid gap-4">
-              {/* Provider */}
-              <FormField id="sso-provider-select" label={t('settings.ssoProvider')}>
-                <Select
-                  id="sso-provider-select"
-                  value={provider}
-                  onChange={(e) => {
-                    setProvider(e.target.value);
-                  }}
-                >
-                  <option value="">n/a</option>
-                  <option value="okta">Okta</option>
-                  <option value="azure-ad">Azure AD</option>
-                  <option value="google-workspace">Google Workspace</option>
-                  <option value="custom">Custom</option>
-                </Select>
-              </FormField>
-
-              {/* Entry Point URL */}
-              <FormField id="sso-entry-point" label={t('settings.ssoEntryPoint')}>
-                <Input
-                  id="sso-entry-point"
-                  value={entryPoint}
-                  onChange={(e) => {
-                    setEntryPoint(e.target.value);
-                  }}
-                  placeholder="https://your-idp.example.com/sso/saml"
-                />
-              </FormField>
-
-              {/* SP Entity ID */}
-              <FormField id="sso-issuer" label={t('settings.ssoIssuer')}>
-                <Input
-                  id="sso-issuer"
-                  value={issuer}
-                  onChange={(e) => {
-                    setIssuer(e.target.value);
-                  }}
-                />
-              </FormField>
-
-              {/* IdP Certificate */}
-              <FormField
-                id="sso-cert"
-                label={t('settings.ssoCert')}
-                help={certSet && cert === '' ? t('settings.ssoCertSet') : undefined}
-              >
-                <Textarea
-                  id="sso-cert"
-                  value={cert}
-                  onChange={(e) => {
-                    setCert(e.target.value);
-                  }}
-                  placeholder={certSet ? '********' : '-----BEGIN CERTIFICATE-----'}
-                  rows={4}
-                />
-              </FormField>
-
-              {/* ACS Callback URL (read-only) */}
-              <FormField id="sso-callback-url" label={t('settings.ssoCallbackUrl')} as="custom">
-                <div className="grid grid-cols-2 gap-2 [&>*:last-child:nth-child(odd)]:col-span-2 sm:flex">
-                  <Input id="sso-callback-url" value={callbackUrl} readOnly className="bg-muted" />
-                  <CopyButton value={callbackUrl} size="icon" />
-                </div>
-              </FormField>
-
-              {/* Auto-Provision */}
-              <ToggleRow
-                label={t('settings.ssoAutoProvision')}
-                checked={autoProvision}
-                onChange={setAutoProvision}
-              />
-
-              {/* Default Role */}
-              {autoProvision && (
-                <FormField id="sso-default-role-select" label={t('settings.ssoDefaultRole')}>
+            {showFields && (
+              <div className="grid gap-4">
+                {/* Provider */}
+                <FormField id="sso-provider-select" label={t('settings.ssoProvider')}>
                   <Select
-                    id="sso-default-role-select"
-                    value={defaultRoleId}
+                    id="sso-provider-select"
+                    value={provider}
                     onChange={(e) => {
-                      setDefaultRoleId(e.target.value);
+                      setProvider(e.target.value);
                     }}
                   >
-                    <option value="">n/a</option>
-                    {(rolesData ?? [])
-                      .filter(
-                        (role) =>
-                          role.name !== FLEET_MANAGER_ROLE_NAME && role.name !== FINANCE_ROLE_NAME,
-                      )
-                      .map((role) => (
-                        <option key={role.id} value={role.id}>
-                          {roleLabel(role.name, t)}
-                        </option>
-                      ))}
+                    <option value="">-</option>
+                    <option value="okta">Okta</option>
+                    <option value="azure-ad">Azure AD</option>
+                    <option value="google-workspace">Google Workspace</option>
+                    <option value="custom">Custom</option>
                   </Select>
                 </FormField>
-              )}
 
-              {/* Allowed Domains */}
-              <FormField
-                id="sso-allowed-domains"
-                label={t('settings.ssoAllowedDomains')}
-                help={t('settings.ssoAllowedDomainsHint')}
-              >
-                <Input
-                  id="sso-allowed-domains"
-                  value={allowedDomains}
-                  onChange={(e) => {
-                    setAllowedDomains(e.target.value);
-                  }}
-                  placeholder="example.com"
-                />
-              </FormField>
-
-              {/* Attribute Mapping */}
-              <div className="grid gap-4">
-                <SectionHeading title={t('settings.ssoAttributeMapping')} />
-                <FormField id="sso-attr-email" label={t('settings.ssoAttrEmail')}>
-                  <Input
-                    id="sso-attr-email"
-                    value={attrEmail}
-                    onChange={(e) => {
-                      setAttrEmail(e.target.value);
-                    }}
-                  />
-                </FormField>
-                <FormField id="sso-attr-first-name" label={t('settings.ssoAttrFirstName')}>
-                  <Input
-                    id="sso-attr-first-name"
-                    value={attrFirstName}
-                    onChange={(e) => {
-                      setAttrFirstName(e.target.value);
-                    }}
-                  />
-                </FormField>
+                {/* Entry Point URL */}
                 <FormField
-                  id="sso-attr-last-name"
-                  label={t('settings.ssoAttrLastName')}
-                  className="grid justify-end"
+                  id="sso-entry-point"
+                  label={t('settings.ssoEntryPoint')}
+                  error={fieldError('entryPoint')}
+                  help={
+                    entryPointWrong && localErrors.entryPoint == null
+                      ? t('settings.ssoEntryPointInsecure')
+                      : undefined
+                  }
                 >
                   <Input
-                    id="sso-attr-last-name"
-                    value={attrLastName}
+                    id="sso-entry-point"
+                    value={entryPoint}
                     onChange={(e) => {
-                      setAttrLastName(e.target.value);
+                      setEntryPoint(e.target.value);
+                    }}
+                    placeholder="https://your-idp.example.com/sso/saml"
+                  />
+                </FormField>
+
+                {/* SP Entity ID */}
+                <FormField
+                  id="sso-issuer"
+                  label={t('settings.ssoIssuer')}
+                  error={fieldError('issuer')}
+                >
+                  <Input
+                    id="sso-issuer"
+                    value={issuer}
+                    onChange={(e) => {
+                      setIssuer(e.target.value);
                     }}
                   />
                 </FormField>
+
+                {/* IdP Certificate */}
+                <FormField
+                  id="sso-cert"
+                  label={t('settings.ssoCert')}
+                  help={certSet && cert === '' ? certHelp : undefined}
+                  error={fieldError('cert')}
+                >
+                  <Textarea
+                    id="sso-cert"
+                    value={cert}
+                    onChange={(e) => {
+                      setCert(e.target.value);
+                    }}
+                    placeholder={certSet ? '********' : '-----BEGIN CERTIFICATE-----'}
+                    rows={4}
+                  />
+                </FormField>
+
+                {/* ACS Callback URL (read-only) */}
+                <FormField id="sso-callback-url" label={t('settings.ssoCallbackUrl')} as="custom">
+                  <div className="grid grid-cols-2 gap-2 [&>*:last-child:nth-child(odd)]:col-span-2 sm:flex">
+                    <Input
+                      id="sso-callback-url"
+                      value={callbackUrl}
+                      readOnly
+                      className="bg-muted"
+                    />
+                    <CopyButton value={callbackUrl} size="icon" />
+                  </div>
+                </FormField>
+
+                {/* Auto-Provision */}
+                <ToggleRow
+                  label={t('settings.ssoAutoProvision')}
+                  checked={autoProvision}
+                  onChange={setAutoProvision}
+                />
+
+                {/* Default Role */}
+                {autoProvision && (
+                  <FormField
+                    id="sso-default-role-select"
+                    label={t('settings.ssoDefaultRole')}
+                    error={fieldError('defaultRoleId')}
+                  >
+                    <Select
+                      id="sso-default-role-select"
+                      value={defaultRoleId}
+                      onChange={(e) => {
+                        setDefaultRoleId(e.target.value);
+                      }}
+                    >
+                      <option value="">-</option>
+                      {(rolesData ?? [])
+                        .filter(
+                          (role) =>
+                            role.name !== FLEET_MANAGER_ROLE_NAME &&
+                            role.name !== FINANCE_ROLE_NAME,
+                        )
+                        .map((role) => (
+                          <option key={role.id} value={role.id}>
+                            {roleLabel(role.name, t)}
+                          </option>
+                        ))}
+                    </Select>
+                  </FormField>
+                )}
+
+                {/* Allowed Domains */}
+                <FormField
+                  id="sso-allowed-domains"
+                  label={t('settings.ssoAllowedDomains')}
+                  help={t('settings.ssoAllowedDomainsHint')}
+                  error={fieldError('allowedDomains')}
+                >
+                  <Input
+                    id="sso-allowed-domains"
+                    value={allowedDomains}
+                    onChange={(e) => {
+                      setAllowedDomains(e.target.value);
+                    }}
+                    placeholder="example.com"
+                  />
+                </FormField>
+
+                {/* Attribute Mapping */}
+                <div className="grid gap-4">
+                  <SectionHeading title={t('settings.ssoAttributeMapping')} />
+                  <FormField id="sso-attr-email" label={t('settings.ssoAttrEmail')}>
+                    <Input
+                      id="sso-attr-email"
+                      value={attrEmail}
+                      onChange={(e) => {
+                        setAttrEmail(e.target.value);
+                      }}
+                    />
+                  </FormField>
+                  <FormField id="sso-attr-first-name" label={t('settings.ssoAttrFirstName')}>
+                    <Input
+                      id="sso-attr-first-name"
+                      value={attrFirstName}
+                      onChange={(e) => {
+                        setAttrFirstName(e.target.value);
+                      }}
+                    />
+                  </FormField>
+                  <FormField id="sso-attr-last-name" label={t('settings.ssoAttrLastName')}>
+                    <Input
+                      id="sso-attr-last-name"
+                      value={attrLastName}
+                      onChange={(e) => {
+                        setAttrLastName(e.target.value);
+                      }}
+                    />
+                  </FormField>
+                </div>
               </div>
-            </div>
+            )}
+
+            {needsProof && (
+              <FactorProofField
+                key={`sso-${String(proofRound)}`}
+                idPrefix="sso-proof"
+                kinds={proofKinds}
+                codeMethod={mfaStatus?.mfaMethod ?? null}
+                description={t('settings.ssoProofHint')}
+                onChange={setProof}
+                rejection={proofFailure}
+                showMissing={proofAsked}
+              />
+            )}
+          </fieldset>
+
+          <SaveButton access={canWrite} isPending={mutation.isPending} />
+          {canWrite && unsaved && (
+            <p className="text-sm text-muted-foreground">{t('settings.unsavedChanges')}</p>
           )}
 
-          {needsProof && (
-            <FactorProofField
-              key={`sso-${String(proofRound)}`}
-              idPrefix="sso-proof"
-              kinds={proofKinds}
-              codeMethod={mfaStatus?.mfaMethod ?? null}
-              description={t('settings.ssoProofHint')}
-              onChange={setProof}
-              rejection={proofFailure}
-              showMissing={proofAsked}
-            />
-          )}
-
-          <SaveButton access="settings.security:write" isPending={mutation.isPending} />
-
-          {mutation.isSuccess && <SavedMessage>{t('settings.ssoSaved')}</SavedMessage>}
-          {mutation.isError && (
+          {mutation.isSuccess && !unsaved && <SavedMessage>{t('settings.ssoSaved')}</SavedMessage>}
+          {mutation.isError && certRefused == null && (
             <SaveError>{saveError !== '' ? saveError : t('settings.ssoSaveFailed')}</SaveError>
           )}
         </form>

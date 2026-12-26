@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
@@ -104,7 +104,7 @@ export function SpeedDial({
                 {!collapsed && subMenu.backLabel}
               </button>,
             )}
-          <div className={cn('flex flex-col', subMenu != null && 'max-h-40 overflow-y-auto')}>
+          <div className={cn('flex flex-col', subMenu != null && 'max-h-72 overflow-y-auto')}>
             {displayItems.map((action, index) =>
               withCollapsedTooltip(
                 action.label,

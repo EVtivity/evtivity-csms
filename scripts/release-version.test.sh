@@ -30,7 +30,7 @@ for tag in v0.1.38 v1.0.0 v10.20.30 v0.1.38-beta.1 v0.1.38-beta v0.1.38-beta.0 \
   check "valid $tag" yes "$(status_of release_tag_is_valid "$tag")"
 done
 # Only the stable, alpha and beta channels exist; other prerelease labels are refused,
-# nightly included (owner decision 2026-10-06).
+# nightly included.
 for tag in 0.1.38 v0.1 v0.1.38. v01.1.38 v0.01.38 v0.1.038 v0.1.38- v0.1.38-beta..1 \
   v0.1.38-01 v0.1.38+build.1 v0.1.38-beta+build "v0.1.38 " vfoo "" \
   v0.1.38-rc.1 v0.1.38-preview.2 v1.0.0-alphabet v0.1.38-betax.1 v0.1.38-beta.01 \

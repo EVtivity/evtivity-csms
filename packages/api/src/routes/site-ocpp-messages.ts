@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The live OCPP messages of a site for the site layout window: the newest
@@ -60,7 +60,9 @@ const messageItem = z
     direction: z
       .string()
       .describe('Message direction (inbound = from station to CSMS, outbound = CSMS to station)'),
-    messageType: z.number().describe('OCPP message type (2 = CALL, 3 = CALLRESULT, 4 = CALLERROR)'),
+    messageType: z
+      .number()
+      .describe('OCPP message type (2 = CALL, 3 = CALLRESULT, 4 = CALLERROR, 6 = SEND)'),
     messageId: z.string().nullable().describe('OCPP message id of the request and its response'),
     action: z.string().nullable().describe('OCPP action name'),
     payload: z

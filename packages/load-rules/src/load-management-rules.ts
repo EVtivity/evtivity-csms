@@ -1,8 +1,9 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { type EvPhases, phaseCountOf } from './ev-phases.js';
 import {
+  AC_MIN_CURRENT_A,
   circuitConductorPhases,
   conductorFactor,
   continuousLoad,
@@ -42,11 +43,14 @@ import {
   type StationPowerInfo,
   type UnitBudgetInfo,
   type UnitEvseInfo,
+  type ZoneLoad,
 } from './load-management-model.js';
+import { evenLoad, isZone, reserveAtLeast } from './load-management-zone.js';
 import { type StationRate, takesCreditProfile } from './load-management-profiles.js';
 import {
   chargingRateUnitFor,
   hasKnownAcEvse,
+  hasOnlyDcEvses,
   provenRateUnit,
   sendRateUnit,
 } from './load-management-rate-units.js';
@@ -143,7 +147,7 @@ export function legWeight(parent: HierarchyNode, child: HierarchyNode): number {
 /**
  * Whether `child` is a three-phase step-down transformer below a three-phase
  * `parent`: its secondary phase loads map onto the parent's phases through
- * `stepDownPrimaryPhases` (owner decision D16). A three-phase sub-panel
+ * `stepDownPrimaryPhases`. A three-phase sub-panel
  * directly below a three-phase panel keeps the 1:1 mapping.
  */
 export function mapsThroughStepDown(parent: HierarchyNode, child: HierarchyNode): boolean {
@@ -515,7 +519,7 @@ export function acSessionFloorKw(
 
 /**
  * How a station limited per EVSE on a three-phase circuit splits its
- * allocation over the phases (owner decision 3, 2026-11-24): each AC session
+ * allocation over the phases: each AC session
  * asks for its highest current (tariff limit, EVSE rating) on each phase it
  * charges on, and a phase takes the share of the station's power its demand
  * holds. Null for a balanced station (every session on all three phases, or
@@ -823,14 +827,23 @@ export interface UnitBoxPlan {
  * True when unit box `budget` may carry more than its continuous limit: the
  * ratings of its EVSEs (`evses`, the box's own) together pass it (an unrated
  * DC EVSE counts as unlimited). A box without a budget or an EVSE never does.
+ * The current rating of a DC EVSE is its output: against an AC budget it counts
+ * at least at what its kW rating draws from the phases of the box.
  */
-export function boxMayPassBudget(budget: UnitBudgetInfo, evses: readonly UnitEvseInfo[]): boolean {
+export function boxMayPassBudget(
+  budget: UnitBudgetInfo,
+  evses: readonly UnitEvseInfo[],
+  supply: { voltageV: number; circuitPhases: number },
+): boolean {
   const budgetUnits = budget.kind === 'dc' ? unitContinuousKw(budget) : unitContinuousA(budget);
   if (budgetUnits == null || evses.length === 0) return false;
-  const ratings = evses.reduce(
-    (sum, e) => sum + (budget.kind === 'dc' ? (e.ratingKw ?? Number.POSITIVE_INFINITY) : e.ratingA),
-    0,
-  );
+  const kwPerAmp = (supply.voltageV * unitPhaseFactor(budget.phases, supply.circuitPhases)) / 1000;
+  const rating = (e: UnitEvseInfo): number => {
+    const kw = e.ratingKw ?? Number.POSITIVE_INFINITY;
+    if (budget.kind === 'dc') return kw;
+    return e.kind === 'dc' ? Math.max(e.ratingA, kw / kwPerAmp) : e.ratingA;
+  };
+  const ratings = evses.reduce((sum, e) => sum + rating(e), 0);
   return ratings > budgetUnits + 1e-9;
 }
 
@@ -855,18 +868,12 @@ export function unitBoxPlan(
   const boxedEvses = new Set<number>();
   for (const budget of station.unitBudgets ?? []) {
     const evses = (station.unitEvses ?? []).filter((e) => e.unitId === budget.unitId);
-    if (!boxMayPassBudget(budget, evses)) continue;
-    const boxKw = boxDeliveredKw(
-      budget,
-      station,
-      evses,
-      voltageV,
-      rate?.phases ?? station.circuitPhases ?? 1,
-    );
+    const circuitPhases = rate?.phases ?? station.circuitPhases ?? 1;
+    if (!boxMayPassBudget(budget, evses, { voltageV, circuitPhases })) continue;
+    const boxKw = boxDeliveredKw(budget, station, evses, voltageV, circuitPhases);
     if (boxKw != null && (capBoxKw == null || boxKw < capBoxKw)) capBoxKw = boxKw;
     if (boxKw != null) {
       const numbers = new Set(evses.map((e) => e.evseNumber));
-      const circuitPhases = rate?.phases ?? station.circuitPhases ?? 1;
       const onOnePhase =
         budget.kind === 'ac' && unitPhaseFactor(budget.phases, circuitPhases) !== 3;
       // A single-phase box carries each of its sessions on its one phase, whatever the car.
@@ -932,7 +939,9 @@ function boxDeliveredKw(
  * An A limit bounds every phase current, so the box budget is the station's A
  * limit, in kW at the station's phases (a single-phase box on a three-phase
  * station too); a W limit bounds the total only, so an AC box takes its
- * single-phase worst case (budget x circuit voltage).
+ * single-phase worst case (budget x circuit voltage). A DC-only station that
+ * takes A as well keeps what an A limit gave it: its EVSEs draw evenly from the
+ * phases the box has. One that never took A stays at the worst case.
  */
 export function unitBoxKw(
   budget: UnitBudgetInfo,
@@ -944,7 +953,11 @@ export function unitBoxKw(
   if (budget.kind === 'dc') return unitBudgetKw(budget, voltageV, phases);
   const amps = unitContinuousA(budget);
   if (amps == null || voltageV == null || !(voltageV > 0)) return null;
-  if ((rate?.rateUnit ?? station.rateUnit) === 'W') return (amps * voltageV) / 1000;
+  if ((rate?.rateUnit ?? station.rateUnit) === 'W') {
+    return hasOnlyDcEvses(station) && evseDefaultsRateUnit(station) === 'A'
+      ? unitBudgetKw(budget, voltageV, phases)
+      : (amps * voltageV) / 1000;
+  }
   return (amps * voltageV * conductorFactor(phases)) / 1000;
 }
 
@@ -989,7 +1002,7 @@ function pathTo(nodes: readonly HierarchyNode[], stationId: string): HierarchyNo
 }
 
 /**
- * The minimum power a station is held at (owner decision 2026-12-01): it
+ * The minimum power a station is held at: it
  * applies to DC EVSEs only, so 0 on a station without one, and on a mixed
  * station 0 while it charges with no DC session (an AC session keeps its 6 A floor).
  */
@@ -1004,8 +1017,8 @@ export function dcMinimumPowerKw(
 }
 
 /**
- * Why a DC minimum power of `kw` cannot be saved for `station` (owner
- * decision 2026-12-01): `no_dc` for a station without a DC EVSE, else the
+ * Why a DC minimum power of `kw` cannot be saved for `station`:
+ * `no_dc` for a station without a DC EVSE, else the
  * tightest circuit, panel, transformer or DC unit box whose continuous
  * capacity it does not fit, together with the DC minimums of the other
  * stations under that node, a DC charger drawing it evenly over the node's
@@ -1023,7 +1036,7 @@ export function dcMinimumSaveProblem(
   };
   for (const node of pathTo(roots, station.id) ?? []) {
     const perPhaseKw = nodePerPhaseKw(node);
-    // Summed with the DC minimums of every other station under the node (review L5).
+    // Summed with the DC minimums of every other station under the node.
     const totalKw = kw + otherDcMinimumsKw(node, station.id);
     if (totalKw / nodePhases(node) > perPhaseKw + EPSILON_KW) {
       consider({
@@ -1069,7 +1082,8 @@ export function effectiveLimitMethod(
 export function evseDefaultsRateUnit(
   station: Pick<StationPowerInfo, 'supportedRateUnits' | 'provenRateUnits' | 'stationEvses'>,
 ): 'A' | 'W' {
-  if (provenRateUnit(station) === 'A') return 'A';
+  // Any accepted A counts here, on a DC-only station too: only its station limit moved to W.
+  if (station.provenRateUnits?.includes('A') === true) return 'A';
   return chargingRateUnitFor(station.supportedRateUnits ?? [], hasKnownAcEvse(station));
 }
 
@@ -1085,6 +1099,11 @@ interface Slot {
   capKw: number;
   kw: number;
   boxKey: string | null;
+  /**
+   * What one kW of this EVSE takes from its box, in the box's terms: 1, and more for a
+   * DC EVSE in a box of fewer phases than the circuit (its W limit all goes through them).
+   */
+  boxWeight: number;
   session: boolean;
   /** Its 6 A floor in the default's terms: a W default of a single-phase box reaches one phase. */
   floorKw: number;
@@ -1159,12 +1178,19 @@ function defaultSlots(
     };
     lower(session?.planKw, 'depot_plan');
     lower(session?.evNeedsKw, 'connector_max');
+    // Never below 1: a DC EVSE on W defaults keeps the worst case of the box.
+    const boxWeight =
+      evse.kind === 'dc' && budget?.kind === 'ac'
+        ? Math.max(1, (boxPerA * 1000) / (voltageV * boxFactor))
+        : 1;
     let boxKey = evse.unitId != null && boxLeft.has(evse.unitId) ? evse.unitId : null;
     // An unbound default may not take what it is sent: its rating stays held in its box
     // for the other EVSEs, and its own send fits in that share (I8, I2).
     if (boxKey != null && unbound.has(evse.evseNumber)) {
       const ratingKw =
-        evse.kind === 'dc' ? (evse.ratingKw ?? Number.POSITIVE_INFINITY) : evse.ratingA * boxPerA;
+        evse.kind === 'dc'
+          ? (evse.ratingKw ?? Number.POSITIVE_INFINITY) * boxWeight
+          : evse.ratingA * boxPerA;
       const left = boxLeft.get(boxKey) ?? 0;
       const held = Math.min(left, ratingKw);
       boxLeft.set(boxKey, left - held);
@@ -1177,6 +1203,7 @@ function defaultSlots(
       capKw,
       kw: 0,
       boxKey,
+      boxWeight,
       session: session != null,
       floorKw: slotFloorKw,
       readingKw: Math.max(
@@ -1290,11 +1317,11 @@ function fillDefaults(
   let left = Math.max(0, kw);
   const give = (slot: Slot, want: number): void => {
     const box = slot.boxKey != null ? (boxLeft.get(slot.boxKey) ?? 0) : Number.POSITIVE_INFINITY;
-    const amount = Math.max(0, Math.min(want, slot.capKw - slot.kw, box, left));
+    const amount = Math.max(0, Math.min(want, slot.capKw - slot.kw, box / slot.boxWeight, left));
     if (amount <= EPSILON) return;
     slot.kw += amount;
     left -= amount;
-    if (slot.boxKey != null) boxLeft.set(slot.boxKey, box - amount);
+    if (slot.boxKey != null) boxLeft.set(slot.boxKey, box - amount * slot.boxWeight);
   };
   const charging = slots.filter((s) => s.session);
   // A charging AC EVSE holds its whole 6 A floor; a paused one gets 0 A (0 W), takes no
@@ -1303,7 +1330,7 @@ function fillDefaults(
     if (paused.has(slot.evse.evseNumber)) {
       slot.capKw = 0;
       if (slot.boxKey != null) {
-        boxLeft.set(slot.boxKey, (boxLeft.get(slot.boxKey) ?? 0) - slot.readingKw);
+        boxLeft.set(slot.boxKey, (boxLeft.get(slot.boxKey) ?? 0) - slot.readingKw * slot.boxWeight);
       }
       continue;
     }
@@ -1341,7 +1368,8 @@ function fillDefaults(
         [...openInBox].map(([key, count]) => [key, (boxLeft.get(key) ?? 0) / count] as const),
       );
       for (const slot of open) {
-        give(slot, slot.boxKey != null ? Math.min(share, boxShare.get(slot.boxKey) ?? 0) : share);
+        const inBox = (boxShare.get(slot.boxKey ?? '') ?? 0) / slot.boxWeight;
+        give(slot, slot.boxKey != null ? Math.min(share, inBox) : share);
       }
       if (before - left <= EPSILON) break;
     }
@@ -2046,7 +2074,8 @@ export function withPendingPhases(station: StationPowerInfo): StationPowerInfo {
  * in the unit it holds: a single-phase charger and a W limit in full on every
  * phase they might use (`singlePhaseChargerLoad`, `wattLimitPhaseLoad`), an A
  * limit at its circuit's share. A station split per phase counts at its
- * circuit's share too: its limit was sent at three times its busiest share.
+ * circuit's share too: its limit was sent at three times its busiest share. A
+ * zone counts as its reservation says (`reservedPhaseShare`).
  */
 export function fixedPhaseLoad(
   node: HierarchyNode,
@@ -2072,7 +2101,10 @@ export function fixedPhaseLoad(
       for (const station of child.stations) {
         const kw = reservedKw.get(station.id);
         if (kw == null || phases.length !== 3) continue;
-        const load = singlePhaseChargerLoad(station) ?? wattLimitPhaseLoad(station);
+        const load =
+          station.reservedPhaseShare ??
+          singlePhaseChargerLoad(station) ??
+          wattLimitPhaseLoad(station);
         if (load == null) continue;
         fixed -= kw;
         for (const phase of ALL_PHASES) into[phase] += kw * load[phase];
@@ -2085,6 +2117,105 @@ export function fixedPhaseLoad(
       for (const phase of phases) into[phase] += fixed * share;
     } else {
       fixedPhaseLoad(child, reservedKw, into);
+    }
+  }
+}
+
+/**
+ * What the stations of a zone load together at `stationKw`, by station database id: in all and
+ * on each phase, without the fixed loads. A zone without three phases counts evenly.
+ */
+export function zoneLoad(root: HierarchyNode, stationKw: ReadonlyMap<string, number>): ZoneLoad {
+  const kw = [...stationKw.values()].reduce((sum, v) => sum + v, 0);
+  if (root.phases !== 3) return evenLoad(kw);
+  const fixed: PhaseLoad = { L1: 0, L2: 0, L3: 0 };
+  const all: PhaseLoad = { L1: 0, L2: 0, L3: 0 };
+  fixedPhaseLoad(root, new Map(), fixed);
+  fixedPhaseLoad(root, stationKw, all);
+  return { kw, L1: all.L1 - fixed.L1, L2: all.L2 - fixed.L2, L3: all.L3 - fixed.L3 };
+}
+
+/**
+ * The circuit phases a session draws on and the share of its draw each carries. A session
+ * whose phases are not known takes the circuit's share (`circuitPhaseShare`). On a circuit
+ * of two phases a single-phase car draws on one of them: the one it names, else (the
+ * station counts its own lines from L1) the one in that place.
+ */
+function measuredSessionPhases(
+  session: EvseSessionInfo,
+  circuit: { phases: readonly Phase[]; share: number },
+): { phases: readonly Phase[]; share: number } {
+  if (circuit.phases.length === 3) {
+    const labels = sessionPhaseLabels(session, 3) as Phase[];
+    return { phases: labels, share: 1 / labels.length };
+  }
+  if (circuit.phases.length !== 2 || phaseCountOf(session.phases) !== 1) return circuit;
+  const line = session.phases as Phase;
+  const phase = circuit.phases.includes(line) ? line : circuit.phases[ALL_PHASES.indexOf(line)];
+  return phase == null ? circuit : { phases: [phase], share: 1 };
+}
+
+/** Adds the measured draw of a station to the phases of its circuit. */
+function addStationDraw(
+  station: StationPowerInfo,
+  circuit: { phases: readonly Phase[]; share: number },
+  into: PhaseLoad,
+): void {
+  const wired = singlePhaseChargerLoad(station);
+  const [first, ...others] = wired == null ? (station.sessions ?? []) : [];
+  // The only session draws all the station draws, with or without a reading of its EVSE.
+  const sessions =
+    first == null
+      ? []
+      : others.length === 0
+        ? [{ ...first, drawKw: station.currentDrawKw }]
+        : [first, ...others];
+  const sessionsKw = sessions.reduce((sum, s) => sum + Math.max(0, s.drawKw ?? 0), 0);
+  // The station reading is what the node's total counts: the sessions share it.
+  const scale = sessionsKw > 0 ? Math.min(1, station.currentDrawKw / sessionsKw) : 0;
+  for (const session of sessions) {
+    const kw = Math.max(0, session.drawKw ?? 0) * scale;
+    // After a phase choice the car is still measured on its own phase until it moves.
+    const phases = session.pendingPhases ?? session.phases;
+    const on = measuredSessionPhases({ ...session, phases }, circuit);
+    for (const phase of on.phases) into[phase] += kw * on.share;
+  }
+  const rest = Math.max(0, station.currentDrawKw - sessionsKw * scale);
+  for (const phase of circuit.phases) into[phase] += rest * (wired?.[phase] ?? circuit.share);
+}
+
+/**
+ * What the load management page shows on each phase of a node: the measured
+ * draw of every session on the phases it charges on, as the limits count it,
+ * and the fixed loads (`fixedPhaseLoad`). A draw whose phases are not known
+ * takes its circuit's share. Shown only: no limit is decided from it.
+ */
+export function measuredPhaseLoad(node: HierarchyNode): PhaseLoad {
+  const load: PhaseLoad = { L1: 0, L2: 0, L3: 0 };
+  fixedPhaseLoad(node, new Map(), load);
+  addMeasuredDraw(node, load);
+  return load;
+}
+
+function addMeasuredDraw(node: HierarchyNode, into: PhaseLoad): void {
+  for (const child of node.children) {
+    if (mapsThroughStepDown(node, child)) {
+      const secondary: PhaseLoad = { L1: 0, L2: 0, L3: 0 };
+      addMeasuredDraw(child, secondary);
+      const primary = stepDownPrimaryPhases(secondary);
+      for (const phase of ALL_PHASES) into[phase] += primary[phase];
+    } else if (child.type === 'circuit') {
+      const wiring = circuitPhaseShare(child.phaseConnections, node.phases);
+      for (const station of child.stations) {
+        if (node.phases === 3) addStationDraw(station, wiring, into);
+        else for (const phase of wiring.phases) into[phase] += station.currentDrawKw * wiring.share;
+      }
+    } else if (node.phases === 3 && child.phases !== 3 && child.phaseConnections != null) {
+      const { phases, share } = subPanelPhaseShare(node, child);
+      const drawKw = child.currentDrawKw - fixedLoadKw(child, new Map());
+      for (const phase of phases) into[phase] += drawKw * share;
+    } else {
+      addMeasuredDraw(child, into);
     }
   }
 }
@@ -2131,7 +2262,7 @@ export function withSendRateUnits(
   for (const station of stations) {
     const entry = byId.get(station.id);
     // A unit the station proved is kept: no swap on a refusal.
-    const proven = provenRateUnit(station, entry?.acceptedUnits ?? []);
+    const proven = provenRateUnit(station, entry?.acceptedUnits ?? [], entry?.rejectedUnits ?? []);
     if (proven != null) {
       station.rateUnit = proven;
       continue;
@@ -2954,7 +3085,7 @@ export interface PartlyUnboundEvses {
  * The unit boxes of the stations no limit bounds (`unboundIds`) whose EVSE
  * ratings together pass the box's continuous limit (`boxMayPassBudget`): no
  * limit of load management bounds what such a box carries, so it is recorded
- * and alerted like a node (I1 unavoidable breach, owner decision 2026-11-30).
+ * and alerted like a node (I1 unavoidable breach).
  */
 export function unitBoxBreaches(
   stations: readonly StationPowerInfo[],
@@ -2967,7 +3098,7 @@ export function unitBoxBreaches(
     if (!unboundIds.has(station.id) && partly == null) continue;
     for (const budget of station.unitBudgets ?? []) {
       const inBox = (station.unitEvses ?? []).filter((e) => e.unitId === budget.unitId);
-      // Partly unbound (review L1): the unbound EVSEs at their ratings, the others at
+      // Partly unbound: the unbound EVSEs at their ratings, the others at
       // what their defaults might enforce; a box with no unbound EVSE is bounded.
       const evses =
         partly == null
@@ -2979,7 +3110,11 @@ export function unitBoxBreaches(
                 return bounded == null ? e : { ...e, ratingA: bounded.a, ratingKw: bounded.kw };
               })
             : [];
-      if (!boxMayPassBudget(budget, evses)) continue;
+      const supply = {
+        voltageV: station.circuitVoltageV ?? 230,
+        circuitPhases: station.circuitPhases ?? 1,
+      };
+      if (!boxMayPassBudget(budget, evses, supply)) continue;
       found.push({
         nodeId: budget.unitId,
         nodeName: budget.unitName ?? budget.unitId,
@@ -3098,7 +3233,7 @@ export interface Shortfall {
    */
   shortKw: number;
   /**
-   * The node whose limit makes this shortfall (D10b, review M1): its id and
+   * The node whose limit makes this shortfall (D10b): its id and
    * the stations under it. A new pause for it holds 15 minutes only when every
    * one was in force. Absent: not known, every station under the root.
    */
@@ -3213,7 +3348,7 @@ export function pauseLowersShortfall(
 }
 
 /**
- * D10b, review M1: the stations under the short nodes a pause was picked for
+ * D10b: the stations under the short nodes a pause was picked for
  * (`Shortfall.node` of each shortfall of its scope; one without a node: every
  * station under its station's root), and the pick's own station. Its
  * 15-minute hold needs every one in force (I4).
@@ -3254,7 +3389,7 @@ function stationsUnder(node: HierarchyNode): string[] {
 }
 
 /**
- * Review M1: the node that binds a station short of its floors: the lowest
+ * The node that binds a station short of its floors: the lowest
  * node on its path, from its circuit up, whose capacity less its fixed loads
  * (reservations included, as the allocation counts them) cannot carry the
  * floors of the stations allocated under it. Its root when no node shows it in
@@ -3299,6 +3434,16 @@ export function pauseMayLift(
   if (pause.held === false) return true;
   if (nowMs - pause.pausedAtMs >= PAUSE_HOLD_MS) return true;
   return pause.rootSessionIds.some((id) => !activeSessionIds.has(id));
+}
+
+/**
+ * R3: until when a pause holds even when there is room again, for the page that
+ * explains it; null when it lifts as soon as the floors fit (`pauseMayLift`).
+ */
+export function pauseHeldUntilMs(pause: AppliedPause, nowMs: number): number | null {
+  if (pause.verdict === 'ignored') return null;
+  const mayLift = pauseMayLift(pause, new Set(pause.rootSessionIds), nowMs);
+  return mayLift ? null : pause.pausedAtMs + PAUSE_HOLD_MS;
 }
 
 /**
@@ -3668,7 +3813,8 @@ export function idleLimits(
  * The room a reserved station gets on the tree without battery and solar
  * readings (`base`): every other reserved station at its reservation, every
  * other station at the higher of this cycle's allocation and what it might
- * enforce now (`committedKw`), capped at its own reservation. Null when the
+ * enforce now (`committedKw`), capped at its own reservation, a zone at the
+ * capacity of its panel (its budget may go up, safety spec Z3). Null when the
  * station is not on the tree.
  */
 export function reservedRoomKw(
@@ -3679,7 +3825,12 @@ export function reservedRoomKw(
   id: string,
   committedKw: ReadonlyMap<string, number>,
   options: { capAtReservation?: boolean } = {},
-): { limit: number; original: StationPowerInfo; retried: StationPowerInfo } | null {
+): {
+  limit: number;
+  capKw: number;
+  original: StationPowerInfo;
+  retried: StationPowerInfo;
+} | null {
   const tree = structuredClone(base);
   const found: { original: StationPowerInfo | null; retried: StationPowerInfo | null } = {
     original: null,
@@ -3717,22 +3868,22 @@ export function reservedRoomKw(
       fixed.set(other, Math.max(allocation.allocatedKw, committedKw.get(other) ?? 0));
     }
   }
-  const reservation = reservedKw.get(id) ?? 0;
+  const capKw = isZone(original) ? stationMaximumKw(original) : (reservedKw.get(id) ?? 0);
   // Uncapped (the capacity view, I5): the room its sessions get beside the others.
   const capped = options.capAtReservation !== false;
   const result = computeHierarchicalAllocation(
     tree,
     strategy,
     fixed,
-    capped ? { kw: new Map([[id, reservation]]) } : undefined,
+    capped ? { kw: new Map([[id, capKw]]) } : undefined,
   ).find((a) => a.stationDbId === id);
   const allocated = result?.allocatedKw ?? 0;
-  const limit = Math.max(0, capped ? Math.min(reservation, allocated) : allocated);
-  return { limit, original, retried };
+  const limit = Math.max(0, capped ? Math.min(capKw, allocated) : allocated);
+  return { limit, capKw, original, retried };
 }
 
 /**
- * R6 and R8 (issue 76, review M2, D11): the stations whose raises wait this
+ * R6 and R8 (issue 76, D11): the stations whose raises wait this
  * cycle because a car may not follow a cut EVSE default. `countAfter` holds,
  * for each station with such a car, what it counts once its defaults went out
  * (null: no bound), whether it raises one of them, and whether only this
@@ -3832,10 +3983,13 @@ export function raiseHoldSources(
 
 /** The most a station on the tree may draw (`stationMaximumKw`), null when it is not on the tree. */
 function stationMaximumOnTree(roots: readonly HierarchyNode[], id: string): number | null {
+  const station = stationOnTree(roots, id);
+  return station == null ? null : stationMaximumKw(station);
+}
+
+function stationOnTree(roots: readonly HierarchyNode[], id: string): StationPowerInfo | null {
   for (const node of roots) {
-    const station = node.stations.find((x) => x.id === id);
-    if (station != null) return stationMaximumKw(station);
-    const found = stationMaximumOnTree(node.children, id);
+    const found = node.stations.find((x) => x.id === id) ?? stationOnTree(node.children, id);
     if (found != null) return found;
   }
   return null;
@@ -3848,7 +4002,9 @@ function stationMaximumOnTree(roots: readonly HierarchyNode[], id: string): numb
  * on a cut of the same cycle. It is the sum of the shares of the sessions it
  * carries (`roots` has the paused sessions taken out): its room, at most its
  * reservation and, when the station has a known bound (`mightKw`), at most
- * that, so a retry only lowers. R1: below the floors it carries it is 0. A DC
+ * that, so a retry only lowers, except for a station that counts at its rating
+ * whatever its limit is. Only the budget of a zone may go above its
+ * reservation: it then counts at that budget for the ones fitted after it. R1: below the floors it carries it is 0. A DC
  * minimum the room cannot carry pauses the DC part (only the AC floors go out).
  * An idle station, or one whose sessions are all paused, gets 0.
  */
@@ -3866,18 +4022,21 @@ export function reservedStationLimitsKw(
   for (const id of stationDbIds) limits.set(id, 0);
   if (ids.length === 0) return limits;
   const base = withoutAssetReadings(roots);
+  const counted = new Map(reservedKw);
   for (const id of ids) {
-    const room = reservedRoomKw(base, strategy, reservedKw, allocations, id, committedKw);
+    const room = reservedRoomKw(base, strategy, counted, allocations, id, committedKw);
     if (room == null) continue;
-    const { limit, original, retried } = room;
-    const reservation = reservedKw.get(id) ?? 0;
+    const { limit, capKw, original, retried } = room;
     const might = mightKw.get(id) ?? Number.POSITIVE_INFINITY;
     if (mayBeCharging(original)) {
       const floors = sessionFloorsKw(retried);
       const dcPaused =
         limit < stationMinKw({ ...retried, minPowerKw: original.minPowerKw }) - EPSILON_KW;
       const roomKw = dcPaused ? Math.min(limit, floors) : limit;
-      limits.set(id, withinFloor(retried, Math.min(reservation, roomKw, might)));
+      const kw = withinFloor(retried, Math.min(capKw, roomKw, might));
+      limits.set(id, kw);
+      const zone = stationOnTree(base, id);
+      if (zone != null && isZone(zone)) reserveAtLeast(zone, counted, evenLoad(kw));
       continue;
     }
     // A session row active while its EVSEs report Available (an Ended that was lost)
@@ -4029,7 +4188,7 @@ export function shortfalls(input: {
   const byId = new Map(stations.map((st) => [st.id, st]));
   const short = new Map<string, Shortfall>();
   const paths = stationPaths(input.tree);
-  // Review M1: a station's own unit boxes or retry room bind it alone.
+  // A station's own unit boxes or retry room bind it alone.
   const own = (stationDbId: string): ShortNode => ({ id: stationDbId, stationIds: [stationDbId] });
   const floorsOf = (id: string): number => {
     const station = byId.get(id);
@@ -4212,7 +4371,7 @@ export function withoutPlanZeroSessions(
 }
 
 /**
- * Review LM-L1: the stored pauses `decidePauses` starts from: every R3 pause,
+ * The stored pauses `decidePauses` starts from: every R3 pause,
  * and a plan record (`plan`) only once its car ignored its 0 (R4): it then
  * stays at 0 A while it is ended (I7). Any other plan record is a plan
  * decision, not a shortage.
@@ -4222,7 +4381,7 @@ export function pausesForDecision(pauses: readonly AppliedPause[]): AppliedPause
 }
 
 /**
- * Review LM-L1: the pause records of the cycle with a plan record for each
+ * The pause records of the cycle with a plan record for each
  * session the depot plan holds at 0 kW (`planZero`, D12b) that has no record
  * yet, so R4 judges it like a pause (`withPauseVerdicts`, `chooseSessionEnds`).
  * A plan record of an earlier cycle keeps its time and verdict; a new one is
@@ -4264,7 +4423,7 @@ export function pauseHeldInForce(reserved: boolean, limitsInForce: boolean): boo
 }
 
 /**
- * Review LM-L2: the cycle's reservations (`limitReservations` and the R7 stop
+ * The cycle's reservations (`limitReservations` and the R7 stop
  * reservations) without live draws: each station at its bound alone (what it
  * might enforce, else its maximum). The depot plan compares capacity on them,
  * so a car above its limit whose draw swings never reads as capacity returning.
@@ -4359,7 +4518,7 @@ export function withBreachReasons(
 // R1, R2, R10: the EVSE split, 6 A first
 // ---------------------------------------------------------------------------
 
-export const AC_MIN_CURRENT_A = 6;
+export { AC_MIN_CURRENT_A };
 
 /** The kW of 6 A on `conductorPhases` conductor phases at `voltageV`. */
 export function acMinimumKw(voltageV: number, conductorPhases: number): number {

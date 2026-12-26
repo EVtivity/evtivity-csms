@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -202,12 +202,12 @@ describe('EventSettingsLayout template toggle', () => {
     );
     fireEvent.click(screen.getByText('station.Offline'));
     const toggle = screen.getByRole('switch', {
-      name: 'notifications.channelToggleLabel:station.Offline:Email',
+      name: 'notifications.channelToggleLabel:Offline:Email',
     });
     expect(toggle.getAttribute('aria-checked')).toBe('true');
     fireEvent.click(screen.getByRole('radio', { name: 'SMS' }));
     expect(
-      screen.getByRole('switch', { name: 'notifications.channelToggleLabel:station.Offline:SMS' }),
+      screen.getByRole('switch', { name: 'notifications.channelToggleLabel:Offline:SMS' }),
     ).toBeTruthy();
   });
 
@@ -224,7 +224,7 @@ describe('EventSettingsLayout template toggle', () => {
     renderLayout(makeSwitch());
     fireEvent.click(screen.getByText('session.Receipt'));
     const toggle = screen.getByRole('switch', {
-      name: 'notifications.eventToggleLabel:session.Receipt',
+      name: 'notifications.eventToggleLabel:Receipt',
     });
     expect(toggle.getAttribute('aria-checked')).toBe('false');
     expect(screen.getByText('common.inactive')).toBeTruthy();

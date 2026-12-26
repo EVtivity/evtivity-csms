@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it } from 'vitest';
@@ -82,7 +82,7 @@ describe('dual-port AC pedestals share two spots', () => {
     expect(sharesSpotPair(AC1, wall)).toBe(false);
     // Wall mounting is the default.
     expect(sharesSpotPair(AC2, { ...wall, mounting: undefined })).toBe(true);
-    // A two-port post at the stalls stands on the line between two stalls too (owner decision 2026-11-10).
+    // A two-port post at the stalls stands on the line between two stalls too.
     expect(sharesSpotPair(AC2, { ...wall, mounting: 'stall' })).toBe(true);
     expect(sharesSpotPair(AC1, { ...wall, mounting: 'stall' })).toBe(false);
     expect(sharesSpotPair({ charging: 'dc', ports: 2 }, { ...wall, mounting: 'stall' })).toBe(

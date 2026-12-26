@@ -1,11 +1,11 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Batteries and solar as supply in load management, fail closed: an asset
 // credits power above its connection point only while a fresh reading says
 // the power is there, never more than its nameplate, and a battery without a
 // fresh reading that may charge from the grid counts as a load at its full
-// charge rate (owner decision D9). The CSMS is not a listed energy management
+// charge rate. The CSMS is not a listed energy management
 // system (NEC 750.6), so missing data never raises a limit (the 750.30(C)(2)
 // principle: cease on malfunction). Browser-safe: the CSMS imports the
 // constants.

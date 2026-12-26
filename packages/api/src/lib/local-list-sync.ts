@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { randomUUID } from 'node:crypto';
@@ -56,7 +56,7 @@ export async function forgetSyncedLocalList(stationOcppId: string): Promise<void
  * A SendLocalList the push did not build (the generic OCPP command route):
  * takes the station's push lease and forgets the list it last accepted from
  * the CSMS, so the next push sends Full and no running push stores a list
- * built on the one this send replaces (CSMS review L4). Returns the release
+ * built on the one this send replaces. Returns the release
  * to call once the send is answered, or `busy` while a push holds the lease.
  * A station with no row is created one, so a push that starts meanwhile
  * waits for this lease.

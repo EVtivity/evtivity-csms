@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Connector handles and holsters of the 3D site scene.
@@ -19,13 +19,13 @@ import {
   type CableEntry,
   type ConnectorKind,
 } from './site-layout-connectors';
-import { cableOutOfGland } from './site-layout-model-cable-gland';
+import { cableOutOfGland } from './regions/generic/site-layout-model-cable-gland';
 
 import type { SceneSlice } from './site-layout-scene-context';
 import { type Point3Tuple } from './site-layout-scene-types';
 
 type ConnectorsCtx = SceneSlice<
-  'M' | 'cable',
+  'shared' | 'M' | 'cable',
   | 'connectorHandle'
   | 'connectorKits'
   | 'connectorMaterialSet'
@@ -52,27 +52,29 @@ export function installConnectors(scn: ConnectorsCtx): void {
   scn.connectorMaterialSet = null;
   function connectorMaterials(): { handle: ConnectorMaterials; holster: ConnectorMaterials } {
     if (scn.connectorMaterialSet != null) return scn.connectorMaterialSet;
-    const insert = scn.M(SCENE_COLORS.connectorInsert, { roughness: 0.75, metalness: 0 });
-    const contact = scn.M(SCENE_COLORS.connectorContact, { roughness: 0.28, metalness: 0.95 });
-    const trim = scn.M(SCENE_COLORS.connectorTrim, { roughness: 0.45, metalness: 0.15 });
-    const boot = scn.M(SCENE_COLORS.rubber, { roughness: 0.9, metalness: 0 });
-    scn.connectorMaterialSet = {
-      handle: {
-        shell: scn.M(SCENE_COLORS.connectorShell, { roughness: 0.42, metalness: 0.05 }),
-        insert,
-        contact,
-        trim,
-        boot,
-      },
-      holster: {
-        shell: scn.M(SCENE_COLORS.holster, { roughness: 0.55, metalness: 0.05 }),
-        insert,
-        contact,
-        trim,
-        boot,
-      },
-    };
-    return scn.connectorMaterialSet;
+    return scn.shared(() => {
+      const insert = scn.M(SCENE_COLORS.connectorInsert, { roughness: 0.75, metalness: 0 });
+      const contact = scn.M(SCENE_COLORS.connectorContact, { roughness: 0.28, metalness: 0.95 });
+      const trim = scn.M(SCENE_COLORS.connectorTrim, { roughness: 0.45, metalness: 0.15 });
+      const boot = scn.M(SCENE_COLORS.rubber, { roughness: 0.9, metalness: 0 });
+      scn.connectorMaterialSet = {
+        handle: {
+          shell: scn.M(SCENE_COLORS.connectorShell, { roughness: 0.42, metalness: 0.05 }),
+          insert,
+          contact,
+          trim,
+          boot,
+        },
+        holster: {
+          shell: scn.M(SCENE_COLORS.holster, { roughness: 0.55, metalness: 0.05 }),
+          insert,
+          contact,
+          trim,
+          boot,
+        },
+      };
+      return scn.connectorMaterialSet;
+    });
   }
 
   // A connector handle of its type: the plug face at the origin facing +z, the

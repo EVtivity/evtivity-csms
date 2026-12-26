@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -124,11 +124,22 @@ const ttlField = z
   .max(ENERGY_ASSET_READING_TTL_RANGE.max)
   .describe('Seconds a reading stays fresh; after that the asset gives no supply');
 
+const carportRowField = z
+  .number()
+  .int()
+  .min(0)
+  .max(100)
+  .nullable()
+  .describe(
+    'Solar on a parking lot: the lot row its carport covers on the site layout, 0 for the first; null for the first free one. A site with a saved layout design keeps the carport where its layout has it',
+  );
+
 const createAssetBody = z.object({
   type: typeField,
   name: nameField,
   capacityKwh: capacityField.optional(),
   peakKwp: peakField.optional(),
+  carportRow: carportRowField.optional(),
   inverterKw: inverterField.optional(),
   maxDischargeKw: dischargeField.optional(),
   maxChargeKw: chargeField.optional(),
@@ -146,6 +157,7 @@ const updateAssetBody = z.object({
   name: nameField.optional(),
   capacityKwh: capacityField.optional(),
   peakKwp: peakField.optional(),
+  carportRow: carportRowField.optional(),
   inverterKw: inverterField.optional(),
   maxDischargeKw: dischargeField.optional(),
   maxChargeKw: chargeField.optional(),
@@ -177,6 +189,11 @@ export const energyAssetItem = z
     name: z.string().max(60).describe('Display name'),
     capacityKwh: z.number().int().nullable().describe('Battery energy capacity in kWh'),
     peakKwp: z.number().int().nullable().describe('Solar DC peak power in kWp'),
+    carportRow: z
+      .number()
+      .int()
+      .nullable()
+      .describe('Solar on a parking lot: the lot row picked for its carport, null for none'),
     inverterKw: z.number().nullable().describe('Inverter AC nameplate output in kW'),
     maxDischargeKw: z.number().nullable().describe('Battery maximum discharge power in kW'),
     maxChargeKw: z.number().nullable().describe('Battery maximum charge power in kW'),
@@ -203,6 +220,11 @@ export const energyAssetItem = z
             'Whether load management counts the asset now: it connects at a transformer or panel in the tree',
           ),
         creditKw: z.number().describe('Supply credited above the connection point, kW'),
+        creditApplied: z
+          .boolean()
+          .describe(
+            'Whether a panel or transformer takes the credit; false for an asset on a root panel without a transformer above it',
+          ),
         loadKw: z.number().describe('Load it adds at its connection point, kW'),
       })
       .loose()
@@ -224,6 +246,7 @@ type Supply = {
   state: 'fresh' | 'stale' | 'none';
   counted: boolean;
   creditKw: number;
+  creditApplied: boolean;
   loadKw: number;
 };
 
@@ -268,7 +291,7 @@ function uncountedSupply(
     },
     nowMs,
   );
-  return { state, counted: false, creditKw: 0, loadKw: 0 };
+  return { state, counted: false, creditKw: 0, creditApplied: false, loadKw: 0 };
 }
 
 function collectTreeSupply(
@@ -296,7 +319,13 @@ function toItem(
   };
 }
 
-const NO_SUPPLY: Supply = { state: 'none', counted: false, creditKw: 0, loadKw: 0 };
+const NO_SUPPLY: Supply = {
+  state: 'none',
+  counted: false,
+  creditKw: 0,
+  creditApplied: false,
+  loadKw: 0,
+};
 
 export async function sendAssetNotFound(reply: FastifyReply): Promise<void> {
   await reply
@@ -386,6 +415,7 @@ export function energyAssetRoutes(app: FastifyInstance): void {
                 state: counted.state,
                 counted: true,
                 creditKw: counted.creditKw,
+                creditApplied: counted.creditApplied,
                 loadKw: counted.loadKw,
               }
             : uncountedSupply(row, reading, nowMs);
@@ -429,6 +459,7 @@ export function energyAssetRoutes(app: FastifyInstance): void {
             name: body.name,
             capacityKwh: body.capacityKwh ?? null,
             peakKwp: body.peakKwp ?? null,
+            carportRow: body.carportRow ?? null,
             inverterKw: body.inverterKw == null ? null : String(body.inverterKw),
             maxDischargeKw: body.maxDischargeKw == null ? null : String(body.maxDischargeKw),
             maxChargeKw: body.maxChargeKw == null ? null : String(body.maxChargeKw),
@@ -492,6 +523,7 @@ export function energyAssetRoutes(app: FastifyInstance): void {
       if (body.name != null) set.name = body.name;
       if (body.capacityKwh !== undefined) set.capacityKwh = body.capacityKwh;
       if (body.peakKwp !== undefined) set.peakKwp = body.peakKwp;
+      if (body.carportRow !== undefined) set.carportRow = body.carportRow;
       for (const field of ['inverterKw', 'maxDischargeKw', 'maxChargeKw'] as const) {
         const value = body[field];
         if (value !== undefined) set[field] = value == null ? null : String(value);

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it } from 'vitest';
@@ -54,7 +54,7 @@ describe('paymentsAreTestOnly (site simulation I-D4)', () => {
   });
 
   it('refuses live keys, the Adyen live environment and an unknown provider', () => {
-    // An unset key or a live publishable key fails closed (security review OO-L4).
+    // An unset key or a live publishable key fails closed.
     expect(paymentsAreTestOnly(settings({ provider: 'stripe', stripeKey: null }))).toBe(false);
     expect(
       paymentsAreTestOnly(

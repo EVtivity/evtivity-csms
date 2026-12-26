@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect } from 'vitest';
@@ -30,9 +30,15 @@ const ALLOWED: Record<string, { count: number; reason: string }> = {
     count: 1,
     reason: 'the thumbnail strip of the image gallery, which selects the image shown above',
   },
-  '../../components/layout/SiteLayout3D.tsx': {
+  '../../components/layout/designer/SiteTypeTiles.tsx': {
     count: 1,
-    reason: 'the 3D scene key toggles over the canvas (layout overlay)',
+    reason:
+      'the layout designer site type palette: picture tiles that are also drag sources onto the canvas, not a pick of one view',
+  },
+  '../../components/layout/designer/SurfaceLookMenu.tsx': {
+    count: 1,
+    reason:
+      'the layout designer surface look popover: material tiles with a color sample in a two-column grid',
   },
   '../../components/load-management/PanelTree.tsx': {
     count: 2,

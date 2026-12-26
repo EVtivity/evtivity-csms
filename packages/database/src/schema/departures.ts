@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { sql } from 'drizzle-orm';
@@ -8,7 +8,6 @@ import {
   date,
   index,
   integer,
-  jsonb,
   numeric,
   pgTable,
   primaryKey,
@@ -18,6 +17,7 @@ import {
   uniqueIndex,
   varchar,
 } from 'drizzle-orm/pg-core';
+import { jsonb } from './jsonb.js';
 import type { DepartureReadiness, DepartureReadinessReason } from '@evtivity/lib/charging-plan';
 import { createId } from '../lib/id.js';
 import { evses, sites } from './assets.js';
@@ -64,7 +64,7 @@ export const DEPARTURE_STATUSES = ['scheduled', 'cancelled', 'completed'] as con
 export type DepartureStatus = (typeof DEPARTURE_STATUSES)[number];
 
 /** Set when a departure completes. */
-export const DEPARTURE_OUTCOMES = ['met', 'short', 'no_vehicle'] as const;
+export const DEPARTURE_OUTCOMES = ['met', 'short', 'no_vehicle', 'unknown_soc'] as const;
 export type DepartureOutcome = (typeof DEPARTURE_OUTCOMES)[number];
 
 /** What the planner predicts for a departure: `DepartureReadiness` of `@evtivity/lib/charging-plan`. */
@@ -274,7 +274,7 @@ export const vehicleDepartures = pgTable(
     check('vdp_status_check', sql`${table.status} IN ('scheduled', 'cancelled', 'completed')`),
     check(
       'vdp_outcome_check',
-      sql`${table.outcome} IS NULL OR ${table.outcome} IN ('met', 'short', 'no_vehicle')`,
+      sql`${table.outcome} IS NULL OR ${table.outcome} IN ('met', 'short', 'no_vehicle', 'unknown_soc')`,
     ),
     check(
       'vdp_readiness_check',

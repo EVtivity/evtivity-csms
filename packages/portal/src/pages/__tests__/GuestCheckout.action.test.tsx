@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -25,6 +25,7 @@ vi.mock('@/lib/legal', async (importOriginal) => ({
 }));
 
 vi.mock('react-i18next', () => ({
+  initReactI18next: { type: '3rdParty', init: () => undefined },
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
 }));
 
@@ -97,6 +98,7 @@ vi.mock('@/payments/registry', () => ({
 import { GuestCheckout } from '../GuestCheckout';
 
 afterEach(() => {
+  localStorage.clear();
   cleanup();
   getMock.mockReset();
   postMock.mockReset();
@@ -148,6 +150,7 @@ describe('GuestCheckout with a 3D Secure step', () => {
       },
       guestEmail: 'guest@example.com',
       language: 'en',
+      startKey: expect.any(String) as string,
       legalAcceptances: [],
     });
     expect(postMock).toHaveBeenNthCalledWith(2, '/v1/portal/guest/payment-details/tok_3ds', {

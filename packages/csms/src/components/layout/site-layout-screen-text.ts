@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // How the text of a charger screen fits its screen: as large as the screen
@@ -9,17 +9,7 @@
 
 import { CAMERA_FOV, MIN_DISTANCE, SCREEN_MESSAGE } from './site-layout-grid.js';
 
-/** Where the screen text of the layout reply comes from (`screenMessage.source`). */
-export type ScreenMessageSource =
-  | 'display_message'
-  | 'station_message_template'
-  | 'default_welcome';
-
-/** The `screenMessage` of a layout station. */
-export interface ScreenMessage {
-  text: string;
-  source: ScreenMessageSource;
-}
+export type { ScreenMessage, ScreenMessageSource } from '@evtivity/lib/site-layout-generate';
 
 export type ScreenKind = keyof typeof SCREEN_MESSAGE;
 

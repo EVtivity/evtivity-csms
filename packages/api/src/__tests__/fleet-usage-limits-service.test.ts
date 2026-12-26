@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // setFleetUsageLimits, the only writer of the six usage limit columns: the
@@ -32,10 +32,14 @@ function lockedSelect(result: () => unknown[]) {
   return chain;
 }
 
+const { applyLimitsToRunningSessions } = vi.hoisted(() => ({
+  applyLimitsToRunningSessions: vi.fn(() => Promise.resolve([])),
+}));
 vi.mock('@evtivity/database', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@evtivity/database')>();
   return {
     ...actual,
+    applyLimitsToRunningSessions,
     client: 'client',
     writeAudit: mockWriteAudit,
     readUsageLimits: mockReadUsageLimits,
@@ -121,6 +125,10 @@ describe('setFleetUsageLimits', () => {
       monthlyEnergyLimitKwh: null,
       usageAlertPercent: 90,
     });
+    // Only a changed energy or spending limit reaches the running sessions.
+    expect(applyLimitsToRunningSessions).toHaveBeenCalledExactlyOnceWith(expect.anything(), [
+      { kind: 'fleet_energy', fleetId: FLEET, kwh: null, before: 500 },
+    ]);
     expect(mockWriteAudit).toHaveBeenCalledTimes(1);
     expect(mockWriteAudit.mock.calls[0]?.[1]).toMatchObject({
       entityId: FLEET,

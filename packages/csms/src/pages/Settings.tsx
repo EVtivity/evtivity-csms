@@ -1,11 +1,14 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { isCentsField } from '@/lib/audit-diff';
+import { useCompanyCurrency } from '@/hooks/use-company-currency';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Navigate } from 'react-router';
 import { Info } from 'lucide-react';
 import { ListPageHeader } from '@/components/ui/list-page-header';
+import { formatSettingValue, hasSettingLabel, settingLabel } from '@/lib/setting-labels';
 import { useTab } from '@/hooks/use-tab';
 import { useQuery } from '@tanstack/react-query';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -15,6 +18,7 @@ import { api } from '@/lib/api';
 import { useQrIcon } from '@/hooks/use-qr-icon';
 import type { Permission } from '@evtivity/lib/permissions';
 import { useAuth, hasPermissionCheck, useHasAllSiteAccess, useIsFleetUser } from '@/lib/auth';
+import { LoadedSettings } from '@/components/settings/LoadedSettings';
 import { CompanySettings } from '@/components/settings/CompanySettings';
 import { SmartChargingDefaultsSettings } from '@/components/settings/SmartChargingDefaultsSettings';
 import { PdfBrandingSettings } from '@/components/settings/PdfBrandingSettings';
@@ -93,31 +97,19 @@ const ALL_SITE_TABS = new Set([
   'history',
 ]);
 
-function formatSettingValue(value: unknown): string {
-  if (value === null || value === undefined) return '∅';
-  if (typeof value === 'string') {
-    if (value === '') return '""';
-    if (value === '<redacted>') return value;
-    return value.length > 60 ? `${value.slice(0, 60)}…` : value;
-  }
-  if (typeof value === 'boolean' || typeof value === 'number') return String(value);
-  try {
-    const serialized = JSON.stringify(value);
-    return serialized.length > 60 ? `${serialized.slice(0, 60)}…` : serialized;
-  } catch (err) {
-    console.warn('Serialize a setting value for display failed', err);
-    return '[unserializable]';
-  }
-}
-
 export function Settings(): React.JSX.Element {
   const { t, i18n } = useTranslation();
   const permissions = useAuth((s) => s.permissions);
+  const { currency: companyCurrency } = useCompanyCurrency();
   const hasAllSiteAccess = useHasAllSiteAccess();
   const isFleetUser = useIsFleetUser();
   const [showSystemInfo, setShowSystemInfo] = useState(false);
 
-  const { data: settings } = useQuery({
+  const {
+    data: settings,
+    isError: settingsFailed,
+    refetch: refetchSettings,
+  } = useQuery({
     queryKey: ['settings'],
     queryFn: () => api.get<Record<string, unknown>>('/v1/settings'),
     enabled: !isFleetUser,
@@ -135,6 +127,21 @@ export function Settings(): React.JSX.Element {
     enabled: canReadSecurity,
   });
   const canWriteSecurity = hasPermissionCheck(permissions, 'settings.security:write');
+
+  const settingsLoad = {
+    settings,
+    loadFailed: settingsFailed,
+    onRetry: () => {
+      void refetchSettings();
+    },
+  };
+  const securityLoad = {
+    settings: securitySettings,
+    loadFailed: securitySettingsFailed,
+    onRetry: () => {
+      void refetchSecuritySettings();
+    },
+  };
 
   const { svgDataUri } = useQrIcon();
 
@@ -162,7 +169,7 @@ export function Settings(): React.JSX.Element {
     <div className="space-y-6">
       <ListPageHeader
         title={t('settings.title')}
-        subtitle={t('settings.subtitle')}
+        subtitle={t(isFleetUser ? 'settings.subtitleFleetUser' : 'settings.subtitle')}
         actions={
           hasAllSiteAccess ? (
             <Button
@@ -235,14 +242,22 @@ export function Settings(): React.JSX.Element {
 
         {tabVisible('company') && (
           <TabsContent value="company" className="space-y-6">
-            <CompanySettings settings={settings} svgDataUri={svgDataUri} hasIcon={hasIcon} />
-            <PdfBrandingSettings settings={settings} />
+            <LoadedSettings {...settingsLoad}>
+              {(settings) => (
+                <>
+                  <CompanySettings settings={settings} svgDataUri={svgDataUri} hasIcon={hasIcon} />
+                  <PdfBrandingSettings settings={settings} />
+                </>
+              )}
+            </LoadedSettings>
           </TabsContent>
         )}
 
         {tabVisible('marketing') && (
           <TabsContent value="marketing">
-            <MarketingSettings settings={settings} />
+            <LoadedSettings {...settingsLoad}>
+              {(settings) => <MarketingSettings settings={settings} />}
+            </LoadedSettings>
           </TabsContent>
         )}
 
@@ -254,25 +269,33 @@ export function Settings(): React.JSX.Element {
 
         {tabVisible('notification') && (
           <TabsContent value="notification">
-            <NotificationSettings settings={settings} />
+            <LoadedSettings {...settingsLoad}>
+              {(settings) => <NotificationSettings settings={settings} />}
+            </LoadedSettings>
           </TabsContent>
         )}
 
         {tabVisible('sustainability') && (
           <TabsContent value="sustainability">
-            <SustainabilitySettings settings={settings} />
+            <LoadedSettings {...settingsLoad}>
+              {(settings) => <SustainabilitySettings settings={settings} />}
+            </LoadedSettings>
           </TabsContent>
         )}
 
         {tabVisible('payment') && (
           <TabsContent value="payment">
-            <PaymentSettings settings={settings} />
+            <LoadedSettings {...settingsLoad}>
+              {(settings) => <PaymentSettings settings={settings} />}
+            </LoadedSettings>
           </TabsContent>
         )}
 
         {tabVisible('integrations') && (
           <TabsContent value="integrations">
-            <IntegrationsSettings settings={settings} />
+            <LoadedSettings {...settingsLoad}>
+              {(settings) => <IntegrationsSettings settings={settings} />}
+            </LoadedSettings>
           </TabsContent>
         )}
 
@@ -286,7 +309,9 @@ export function Settings(): React.JSX.Element {
                 <TabsTrigger value="passwords">{t('settings.passwordSessions.tab')}</TabsTrigger>
               </TabsList>
               <TabsContent value="recaptcha" className="mt-4">
-                <SecurityRecaptchaSettings settings={securitySettings} />
+                <LoadedSettings {...securityLoad}>
+                  {(settings) => <SecurityRecaptchaSettings settings={settings} />}
+                </LoadedSettings>
               </TabsContent>
               <TabsContent value="mfa" className="mt-4">
                 <SecurityMfaSettings
@@ -299,7 +324,9 @@ export function Settings(): React.JSX.Element {
                 />
               </TabsContent>
               <TabsContent value="sso" className="mt-4">
-                <SecuritySsoSettings settings={securitySettings} />
+                <LoadedSettings {...securityLoad}>
+                  {(settings) => <SecuritySsoSettings settings={settings} />}
+                </LoadedSettings>
               </TabsContent>
               <TabsContent value="passwords" className="mt-4">
                 <SecurityPasswordSessionSettings
@@ -335,14 +362,18 @@ export function Settings(): React.JSX.Element {
 
         {tabVisible('smart-charging') && (
           <TabsContent value="smart-charging" className="space-y-6">
-            <SmartChargingDefaultsSettings settings={settings} />
+            <LoadedSettings {...settingsLoad}>
+              {(settings) => <SmartChargingDefaultsSettings settings={settings} />}
+            </LoadedSettings>
             <SmartChargingTemplates embedded />
           </TabsContent>
         )}
 
         {tabVisible('ai') && (
           <TabsContent value="ai">
-            <AiSettings settings={settings} />
+            <LoadedSettings {...settingsLoad}>
+              {(settings) => <AiSettings settings={settings} />}
+            </LoadedSettings>
           </TabsContent>
         )}
 
@@ -356,14 +387,20 @@ export function Settings(): React.JSX.Element {
 
         {tabVisible('system') && (
           <TabsContent value="system" className="space-y-6">
-            <ListPageSizeSettings
-              settings={settings}
-              canWrite={hasPermissionCheck(permissions, 'settings.system:write')}
-            />
-            <UpdateCheckSettings
-              settings={settings}
-              canWrite={hasPermissionCheck(permissions, 'settings.system:write')}
-            />
+            <LoadedSettings {...settingsLoad}>
+              {(settings) => (
+                <>
+                  <ListPageSizeSettings
+                    settings={settings}
+                    canWrite={hasPermissionCheck(permissions, 'settings.system:write')}
+                  />
+                  <UpdateCheckSettings
+                    settings={settings}
+                    canWrite={hasPermissionCheck(permissions, 'settings.system:write')}
+                  />
+                </>
+              )}
+            </LoadedSettings>
           </TabsContent>
         )}
 
@@ -401,7 +438,17 @@ export function Settings(): React.JSX.Element {
                     }
                     const after = row.after as { key?: string } | null;
                     const before = row.before as { key?: string } | null;
-                    return after?.key ?? before?.key ?? row.entityIdSnapshot;
+                    const key = after?.key ?? before?.key ?? row.entityIdSnapshot;
+                    return hasSettingLabel(key) ? (
+                      <>
+                        {settingLabel(key, t)}
+                        <span className="block text-xs font-normal text-muted-foreground">
+                          {key}
+                        </span>
+                      </>
+                    ) : (
+                      key
+                    );
                   },
                 },
                 {
@@ -418,13 +465,16 @@ export function Settings(): React.JSX.Element {
                           : 'value';
                     const before = row.before as Record<string, unknown> | null;
                     const after = row.after as Record<string, unknown> | null;
+                    const key = after?.['key'] ?? before?.['key'] ?? row.entityIdSnapshot;
+                    const money =
+                      typeof key === 'string' && isCentsField(key) ? companyCurrency : null;
                     return (
                       <span className="font-mono">
                         <span className="text-muted-foreground">
-                          {formatSettingValue(before?.[field])}
+                          {formatSettingValue(before?.[field], money)}
                         </span>
                         <span className="mx-2 text-muted-foreground">{'→'}</span>
-                        <span>{formatSettingValue(after?.[field])}</span>
+                        <span>{formatSettingValue(after?.[field], money)}</span>
                       </span>
                     );
                   },

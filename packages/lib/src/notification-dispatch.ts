@@ -1,6 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { maskTokenNumbers } from './masked-id-token.js';
+import { settingText } from './setting-value-types.js';
 import { createHmac } from 'node:crypto';
 import postgres from 'postgres';
 import nodemailer from 'nodemailer';
@@ -11,6 +13,7 @@ import { readBodyPrefix } from './read-capped-body.js';
 import { decryptString } from './encryption.js';
 import { DEFAULT_CURRENCY } from './currency.js';
 import {
+  isAnonymousNotificationEvent,
   isDriverEventType,
   isRequiredDriverEventType,
   isDriverPreferenceEventType,
@@ -140,12 +143,16 @@ export const SENSITIVE_EVENT_TYPES: ReadonlySet<string> = new Set([
 // and push bodies are plain text and keep a raw `=`.
 export function redactSensitiveNotificationContent(text: string, eventType: string): string {
   if (!SENSITIVE_EVENT_TYPES.has(eventType)) return text;
-  return text
-    .replace(
-      /((?:[?&]|&amp;)(?:token|code|verifyToken|verificationToken|magicToken|resetToken|otp|invitation)(?:=|&#x3D;|&#61;|%3D))[^&\s"'<>]+/gi,
-      '$1<redacted>',
-    )
-    .replace(/\b\d{6}\b/g, '<redacted>');
+  return (
+    text
+      .replace(
+        /((?:[?&]|&amp;)(?:token|code|verifyToken|verificationToken|magicToken|resetToken|otp|invitation)(?:=|&#x3D;|&#61;|%3D))[^&\s"'<>]+/gi,
+        '$1<redacted>',
+      )
+      // The guest session page carries its token in the path.
+      .replace(/(\/guest-session\/)[0-9a-f]+/gi, '$1<redacted>')
+      .replace(/\b\d{6}\b/g, '<redacted>')
+  );
 }
 
 // --- Date formatting for notifications ---
@@ -153,6 +160,7 @@ export function redactSensitiveNotificationContent(text: string, eventType: stri
 export const DATE_VARIABLE_NAMES = [
   'startedAt',
   'endedAt',
+  'startsAt',
   'expiresAt',
   'occurredAt',
   'issuedAt',
@@ -162,7 +170,53 @@ export const DATE_VARIABLE_NAMES = [
   'offlineSince',
   'departureAt',
   'heldSince',
+  'plannedStartAt',
+  'plannedEndAt',
 ];
+
+/** Times at a site: with `siteTimezone` they show in that zone and name it, whoever reads them. */
+const SITE_TIME_VARIABLES = new Set([
+  'startedAt',
+  'endedAt',
+  'startsAt',
+  'expiresAt',
+  'idleStartedAt',
+  'departureAt',
+  'plannedStartAt',
+  'plannedEndAt',
+]);
+
+/** Notices about something at a site: a reservation, a session, its maintenance. */
+const SITE_EVENT = /^(?:reservation|session|maintenance)\./;
+
+/**
+ * The `siteTimezone` of a notice about a reservation or a session with a time in it: the zone of
+ * the station's site, as the pages show it. Without one (no site, or a failed read) the
+ * recipient's zone, which the notice then names too.
+ */
+async function siteTimezoneOf(
+  sql: postgres.Sql,
+  eventType: string,
+  variables: Record<string, unknown>,
+  fallback: string,
+): Promise<Record<string, unknown>> {
+  if (!SITE_EVENT.test(eventType) || variables['siteTimezone'] != null) return {};
+  const hasTime = Object.keys(variables).some(
+    (key) => SITE_TIME_VARIABLES.has(key) && variables[key] != null && variables[key] !== '',
+  );
+  if (!hasTime) return {};
+  const stationId = variables['stationId'];
+  if (typeof stationId !== 'string' || stationId === '') return { siteTimezone: fallback };
+  try {
+    const [row] = await sql`
+      SELECT s.timezone FROM charging_stations cs JOIN sites s ON s.id = cs.site_id
+      WHERE cs.station_id = ${stationId} LIMIT 1`;
+    return { siteTimezone: (row?.timezone as string | undefined) ?? fallback };
+  } catch (err) {
+    logger.warn({ err, stationId }, 'Site timezone not read, times shown in the recipient zone');
+    return { siteTimezone: fallback };
+  }
+}
 
 /** Date and time without seconds, e.g. "Mar 5, 2026, 9:04 AM" (en) or "05.03.2026, 09:04" (de). */
 const NOTIFICATION_DATE_TIME: Intl.DateTimeFormatOptions = {
@@ -170,6 +224,19 @@ const NOTIFICATION_DATE_TIME: Intl.DateTimeFormatOptions = {
   timeStyle: 'short',
 };
 
+/** The short name of a time zone at a moment, "GMT+7" or "EST" ('' when Intl gives none). */
+function zoneName(at: Date, timeZone: string, language: string): string {
+  const parts = new Intl.DateTimeFormat(language, {
+    timeZone,
+    timeZoneName: 'short',
+  }).formatToParts(at);
+  return parts.find((p) => p.type === 'timeZoneName')?.value ?? '';
+}
+
+/**
+ * Dates in the recipient's timezone. A departure, a reservation or a session is a time at a
+ * site: with `siteTimezone` it shows in that zone and names it, whoever reads it.
+ */
 export function formatDateVariables(
   variables: Record<string, unknown>,
   timezone: string,
@@ -191,7 +258,11 @@ export function formatDateVariables(
       (typeof val === 'string' && val.length > 0) ||
       (val instanceof Date && !Number.isNaN(val.getTime()))
     ) {
-      result[key] = formatDateTime(val, zone, NOTIFICATION_DATE_TIME, language);
+      const siteZone = SITE_TIME_VARIABLES.has(key) ? variables['siteTimezone'] : undefined;
+      result[key] =
+        typeof siteZone === 'string' && isValidTimezone(siteZone)
+          ? `${formatDateTime(val, siteZone, NOTIFICATION_DATE_TIME, language)} ${zoneName(new Date(val), siteZone, language)}`.trim()
+          : formatDateTime(val, zone, NOTIFICATION_DATE_TIME, language);
     }
   }
   return result;
@@ -376,7 +447,8 @@ export async function getCompanySettings(sql: postgres.Sql): Promise<CompanySett
   `;
   const map = new Map<string, string>();
   for (const row of rows) {
-    if (typeof row.value === 'string') map.set(row.key as string, row.value);
+    const text = settingText(row.value);
+    if (text != null) map.set(row.key as string, text);
   }
   systemTimezoneCache = {
     value: map.get('system.timezone') ?? DEFAULT_SYSTEM_TIMEZONE,
@@ -787,6 +859,22 @@ export function smtpTransportOptions(
   };
 }
 
+/** Why a mail server did not take an email, for the operator who tests the settings. */
+export const EMAIL_FAILURE_REASONS = ['connection', 'login', 'address'] as const;
+export type EmailFailureReason = (typeof EMAIL_FAILURE_REASONS)[number];
+
+/**
+ * The reason behind a nodemailer error. `login` and `address` come from a mail server that answered.
+ * Everything before that is `connection`: telling an unknown host, a closed port and a foreign
+ * server apart would let the sender of a test probe the internal network (security case 710).
+ */
+export function emailFailureReason(err: unknown): EmailFailureReason {
+  const code = (err as { code?: unknown } | null | undefined)?.code;
+  if (code === 'EAUTH') return 'login';
+  if (code === 'EENVELOPE') return 'address';
+  return 'connection';
+}
+
 /**
  * Sends one email. With `html`, the text/plain part is derived from it
  * (`emailTextFromHtml`), because the rendered email `body` is the HTML
@@ -1131,17 +1219,30 @@ export function resolveDriverChannels(
 
 // --- Driver notification dispatch ---
 
+/** Template variables that name the record a notice is about, by their metadata key. */
+const SUBJECT_VARIABLES: Readonly<Record<string, string>> = {
+  reservationDbId: 'reservationId',
+  transactionId: 'transactionId',
+  caseNumber: 'caseNumber',
+  invoiceNumber: 'invoiceNumber',
+};
+
 /**
- * Ids of the record a driver notice is about, kept in the notification log's
- * metadata so a sender can find its earlier notices: `reservationId` from the
- * `reservationDbId` variable of the reservation notices (the Expiring warning
- * dedups per reservation, v0.1.45 G17).
+ * The record a driver notice is about, kept in the notification log's metadata: a sender
+ * finds its earlier notices with it (the Expiring warning dedups per reservation, v0.1.45
+ * G17), and the bell of the portal opens it (`GET /v1/portal/notifications`).
  */
 function subjectMetadata(variables: Record<string, unknown>): Record<string, string> {
-  const reservationDbId = variables['reservationDbId'];
-  return typeof reservationDbId === 'string' && reservationDbId !== ''
-    ? { reservationId: reservationDbId }
-    : {};
+  const metadata: Record<string, string> = {};
+  for (const [variable, key] of Object.entries(SUBJECT_VARIABLES)) {
+    const value = variables[variable];
+    if (typeof value === 'string' && value !== '') metadata[key] = value;
+  }
+  // A transaction id is unique on its station only.
+  if (metadata['transactionId'] != null && typeof variables['stationId'] === 'string') {
+    metadata['transactionStationId'] = variables['stationId'];
+  }
+  return metadata;
 }
 
 /** Per-call options of dispatchDriverNotification. */
@@ -1221,10 +1322,11 @@ export async function dispatchDriverNotification(
       firstName,
       lastName,
       email: email ?? '',
-      ...variables,
+      ...maskTokenNumbers(variables),
+      ...(await siteTimezoneOf(sql, eventType, variables, timezone)),
     };
 
-    // Dates in the recipient's timezone; dates, money and rates in their language.
+    // Dates in the recipient's timezone, times at a site in the site's; dates, money and rates in their language.
     const formattedVariables = formatLocalizedVariables(
       formatDateVariables(enrichedVariables, timezone, language),
       language,
@@ -1386,7 +1488,14 @@ export async function dispatchDriverNotification(
       body: pushBody,
       status: 'sent',
       eventType,
-      metadata: { driverId, ...subjectMetadata(variables) },
+      metadata: {
+        driverId,
+        ...subjectMetadata(variables),
+        // Only this notice is about the station itself.
+        ...(eventType === 'watch.StationAvailable' && typeof variables['stationId'] === 'string'
+          ? { stationId: variables['stationId'] }
+          : {}),
+      },
     });
 
     // Deliver native push to the driver's registered devices. The drawer row
@@ -1475,9 +1584,13 @@ export async function recordNotificationAttempt(
     metadata: Record<string, string>;
   },
 ): Promise<void> {
+  const anonymous = isAnonymousNotificationEvent(args.eventType);
+  const recipient = anonymous ? '' : args.recipient;
+  const subject = anonymous ? `[${args.eventType}]` : args.subject;
+  const body = anonymous ? '' : args.body;
   await sql`
     INSERT INTO notifications (channel, recipient, subject, body, status, event_type, sent_at, metadata)
-    VALUES (${args.channel}, ${args.recipient}, ${args.subject}, ${args.body}, ${args.status}, ${args.eventType}, NOW(), ${sql.json(args.metadata)})
+    VALUES (${args.channel}, ${recipient}, ${subject}, ${body}, ${args.status}, ${args.eventType}, NOW(), ${sql.json(args.metadata)})
   `;
   // The Email, SMS and Push Log tabs refresh (channel only: never the
   // recipient, subject or body). The insert above has committed.
@@ -1506,6 +1619,10 @@ export async function dispatchSystemNotification(
     language?: string | undefined;
     timezone?: string | undefined;
     userId?: string | undefined;
+    /** The driver the notice goes to: its log row is found by it (driver erasure). */
+    driverId?: string | undefined;
+    /** A driver the notice to somebody else names, for the same reason. */
+    aboutDriverId?: string | undefined;
   },
   variables: Record<string, unknown>,
   // Required, see dispatchDriverNotification.
@@ -1533,6 +1650,10 @@ export async function dispatchSystemNotification(
     const email = recipient.email ?? undefined;
     const phone = recipient.phone ?? undefined;
     const language = recipient.language ?? 'en';
+    const subjects: Record<string, string> = {
+      ...(recipient.driverId != null ? { driverId: recipient.driverId } : {}),
+      ...(recipient.aboutDriverId != null ? { aboutDriverId: recipient.aboutDriverId } : {}),
+    };
     const timezone = await resolveNotificationTimezone(sql, recipient.timezone);
 
     const enrichedVariables: Record<string, unknown> = {
@@ -1540,10 +1661,11 @@ export async function dispatchSystemNotification(
       firstName: recipient.firstName ?? '',
       lastName: recipient.lastName ?? '',
       email: email ?? '',
-      ...variables,
+      ...maskTokenNumbers(variables),
+      ...(await siteTimezoneOf(sql, eventType, variables, timezone)),
     };
 
-    // Dates in the recipient's timezone; dates, money and rates in their language.
+    // Dates in the recipient's timezone, times at a site in the site's; dates, money and rates in their language.
     const formattedVariables = formatLocalizedVariables(
       formatDateVariables(enrichedVariables, timezone, language),
       language,
@@ -1602,7 +1724,7 @@ export async function dispatchSystemNotification(
       }
 
       const recipientForRow = email != null && email !== '' ? email : '';
-      const metadata: Record<string, string> = {};
+      const metadata: Record<string, string> = { ...subjects };
       if (failureReason != null) metadata['failureReason'] = failureReason;
       await recordNotificationAttempt(sql, {
         channel: 'email',
@@ -1666,7 +1788,7 @@ export async function dispatchSystemNotification(
       }
 
       const recipientForRow = phone != null && phone !== '' ? phone : '';
-      const metadata: Record<string, string> = {};
+      const metadata: Record<string, string> = { ...subjects };
       if (failureReason != null) metadata['failureReason'] = failureReason;
       await recordNotificationAttempt(sql, {
         channel: 'sms',

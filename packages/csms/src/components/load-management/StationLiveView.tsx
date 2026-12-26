@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
@@ -26,6 +26,8 @@ export interface LiveSession {
   startedAt: string;
   drawKw: number | null;
   paused: boolean;
+  /** Until when the pause holds even with room again; null once it may lift. */
+  pauseHeldUntil?: string | null;
   /** Only with pricing:read. */
   tariff?: { id: string; name: string; loadPriority: number; maxCurrentA: number | null } | null;
   /** Only with drivers:read. */
@@ -144,7 +146,7 @@ function StationLiveCard({
       </div>
       <PowerBar
         currentKw={station.currentDrawKw}
-        limitKw={station.allocatedLimitKw ?? 0}
+        limitKw={station.allocatedLimitKw}
         maxKw={station.stationMaxKw ?? station.maxPowerKw}
       />
       {sessions.length > 0 && (
@@ -235,6 +237,22 @@ function StationLiveCard({
           </Table>
         </div>
       )}
+      {sessions
+        .filter((s) => s.paused)
+        .map((s) => (
+          <p
+            key={s.sessionId}
+            className="text-sm text-muted-foreground"
+            data-testid={`live-pause-${s.sessionId}`}
+          >
+            {t('loadManagement.live.pausedEvse', { evse: s.evseNumber })}{' '}
+            {s.pauseHeldUntil != null
+              ? t('loadManagement.live.pausedUntil', {
+                  time: formatDateTime(s.pauseHeldUntil, timezone),
+                })
+              : t('loadManagement.live.pausedForRoom')}
+          </p>
+        ))}
     </CardSection>
   );
 }

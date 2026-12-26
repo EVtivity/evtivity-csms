@@ -1,9 +1,10 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach, type Mock } from 'vitest';
 import pino from 'pino';
 import type { PubSubClient, Subscription, DomainEvent } from '@evtivity/lib';
+import { StationNotConnectedError } from '../server/command-dispatcher.js';
 import { CommandListener } from '../server/command-listener.js';
 import {
   clearIssuedCentralTokens,
@@ -14,6 +15,7 @@ import {
   CommandReplacedError,
   CommandReplyLostError,
   CommandTimeoutError,
+  StationCallError,
 } from '../server/message-correlator.js';
 import { Ocpp201CommandError } from '../server/ocpp201/to-ocpp201.js';
 
@@ -61,9 +63,9 @@ describe('CommandListener', () => {
       _stationId: string,
       _action: string,
       _payload: Record<string, unknown>,
-      options?: { onSend?: () => void },
+      options?: { onSend?: (messageId: string) => void },
     ): Promise<Record<string, unknown>> => {
-      options?.onSend?.();
+      options?.onSend?.('wire-1');
       return Promise.resolve({ status: 'Accepted' });
     };
     dispatcher = {
@@ -171,10 +173,10 @@ describe('CommandListener', () => {
   });
 
   it('publishes a sent marker when a command that asked for it goes out, not before (issue 76)', async () => {
-    let send: (() => void) | undefined;
+    let send: ((messageId: string) => void) | undefined;
     let answer: ((response: Record<string, unknown>) => void) | undefined;
     dispatcher.sendVersionAwareCommand.mockImplementationOnce(
-      (_s: string, _a: string, _p: unknown, options?: { onSend?: () => void }) => {
+      (_s: string, _a: string, _p: unknown, options?: { onSend?: (messageId: string) => void }) => {
         send = options?.onSend;
         return new Promise((resolve) => {
           answer = resolve;
@@ -201,7 +203,7 @@ describe('CommandListener', () => {
         .map(([, p]) => p);
     // Queued behind the station's outstanding CALL: no marker yet.
     expect(results()).toHaveLength(0);
-    send?.();
+    send?.('wire-q');
     await vi.waitFor(() => {
       expect(results()).toEqual([JSON.stringify({ commandId: 'cut-16', sent: true })]);
     });
@@ -228,10 +230,10 @@ describe('CommandListener', () => {
   });
 
   it('logs the outbound CALL when the dispatcher sends it, not when it is received', async () => {
-    let send: (() => void) | undefined;
+    let send: ((messageId: string) => void) | undefined;
     let answer: ((response: Record<string, unknown>) => void) | undefined;
     dispatcher.sendVersionAwareCommand.mockImplementationOnce(
-      (_s: string, _a: string, _p: unknown, options?: { onSend?: () => void }) => {
+      (_s: string, _a: string, _p: unknown, options?: { onSend?: (messageId: string) => void }) => {
         send = options?.onSend;
         return new Promise((resolve) => {
           answer = resolve;
@@ -253,7 +255,7 @@ describe('CommandListener', () => {
     // Still waiting behind the station's outstanding CALL: nothing on the wire yet.
     expect(callLogs()).toHaveLength(0);
 
-    send?.();
+    send?.('wire-q');
     expect(callLogs()).toHaveLength(1);
     expect(eventBus.publish).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -261,7 +263,7 @@ describe('CommandListener', () => {
         payload: expect.objectContaining({
           direction: 'outbound',
           messageType: 2,
-          messageId: 'cmd-q',
+          messageId: 'wire-q',
           action: 'Reset',
         }) as unknown,
       }),
@@ -270,27 +272,50 @@ describe('CommandListener', () => {
     await new Promise((r) => setTimeout(r, 10));
   });
 
-  it('publishes inbound CALLRESULT on success', async () => {
+  it('logs a missing answer under the message id of the CALL, or of the command never sent', async () => {
+    const errorIds = (): unknown[] =>
+      eventBus.publish.mock.calls
+        .map(([e]) => (e.eventType === 'ocpp.MessageLog' ? e.payload : {}))
+        .filter((p) => p['messageType'] === 4)
+        .map((p) => p['messageId']);
     await createAndStart();
-    const payload = JSON.stringify({
-      commandId: 'cmd-1',
-      stationId: 'CS-001',
-      action: 'Reset',
-      payload: {},
-    });
-
-    subscribeHandler!(payload);
-    await new Promise((r) => setTimeout(r, 10));
-
-    expect(eventBus.publish).toHaveBeenCalledWith(
-      expect.objectContaining({
-        eventType: 'ocpp.MessageLog',
-        payload: expect.objectContaining({
-          direction: 'inbound',
-          messageType: 3,
-        }) as unknown,
-      }),
+    const command = { stationId: 'CS-001', action: 'Reset', payload: {} };
+    dispatcher.sendVersionAwareCommand.mockImplementationOnce(
+      (_s: string, _a: string, _p: unknown, options?: { onSend?: (messageId: string) => void }) => {
+        options?.onSend?.('wire-lost');
+        return Promise.reject(new CommandTimeoutError('Reset', 'wire-lost'));
+      },
     );
+    subscribeHandler!(JSON.stringify({ commandId: 'cmd-lost', ...command }));
+    await vi.waitFor(() => expect(errorIds()).toEqual(['wire-lost']));
+
+    dispatcher.sendVersionAwareCommand.mockRejectedValueOnce(new Error('Station not connected'));
+    subscribeHandler!(JSON.stringify({ commandId: 'cmd-unsent', ...command }));
+    await vi.waitFor(() => expect(errorIds()).toEqual(['wire-lost', 'cmd-unsent']));
+  });
+
+  it('leaves the log row of a station reply to the server, which logs it as it arrives', async () => {
+    const replies = (): unknown[] =>
+      eventBus.publish.mock.calls.filter(
+        ([e]) =>
+          e.eventType === 'ocpp.MessageLog' &&
+          (e.payload as { direction?: string }).direction === 'inbound',
+      );
+    await createAndStart();
+    const command = { stationId: 'CS-001', action: 'Reset', payload: {} };
+    subscribeHandler!(JSON.stringify({ commandId: 'cmd-1', ...command }));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(replies()).toHaveLength(0);
+
+    for (const err of [
+      new StationCallError('NotSupported', 'no Reset here'),
+      new CommandReplyLostError('Invalid CALLRESULT for Reset', 'invalid_reply'),
+    ]) {
+      dispatcher.sendVersionAwareCommand.mockRejectedValueOnce(err);
+      subscribeHandler!(JSON.stringify({ commandId: `cmd-${err.name}`, ...command }));
+      await new Promise((r) => setTimeout(r, 10));
+      expect(replies()).toHaveLength(0);
+    }
   });
 
   it('publishes command result via pubsub on success', async () => {
@@ -590,7 +615,7 @@ describe('CommandListener', () => {
   it('publishes a not queued clear of an offline station as not sent', async () => {
     await createAndStart();
     dispatcher.sendVersionAwareCommand.mockRejectedValueOnce(
-      new Error('Station CS-001 is not connected'),
+      new StationNotConnectedError('CS-001'),
     );
     subscribeHandler!(
       JSON.stringify({
@@ -642,9 +667,28 @@ describe('CommandListener', () => {
     );
   });
 
+  // Finding F11: the text of a station's own CALLERROR never decides.
+  it('a CALLERROR that says "is not connected" does not queue the command', async () => {
+    dispatcher.sendVersionAwareCommand.mockRejectedValue(
+      new Error('CALLERROR InternalError: EV is not connected'),
+    );
+    await createAndStart();
+    subscribeHandler!(
+      JSON.stringify({
+        commandId: 'cmd-ev',
+        stationId: 'CS-001',
+        action: 'RequestStartTransaction',
+        payload: { evseId: 1, remoteStartId: 7 },
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 10));
+    const queued = eventBus.publish.mock.calls.filter(([e]) => e.eventType === 'command.Queued');
+    expect(queued).toHaveLength(0);
+  });
+
   it('publishes command.Queued event when station is not connected and commandId present', async () => {
     dispatcher.sendVersionAwareCommand.mockRejectedValueOnce(
-      new Error('Station CS-001 is not connected'),
+      new StationNotConnectedError('CS-001'),
     );
 
     await createAndStart();
@@ -674,7 +718,7 @@ describe('CommandListener', () => {
 
   it('never queues a station credential change for an offline station', async () => {
     dispatcher.sendVersionAwareCommand.mockRejectedValueOnce(
-      new Error('Station CS-001 is not connected'),
+      new StationNotConnectedError('CS-001'),
     );
     await createAndStart();
     subscribeHandler!(
@@ -702,15 +746,39 @@ describe('CommandListener', () => {
       JSON.stringify({
         commandId: 'cmd-pw',
         error: 'Station offline, a station credential change is not queued',
+        // Callers tell an unsent command from a failed one by this flag.
+        offline: true,
       }),
     );
     // The outbound CALL row is logged masked.
     expect(JSON.stringify(eventBus.publish.mock.calls)).not.toContain('SeedStationPass1234');
   });
 
+  it.each([
+    ['connection_closed', 'Connection closed'],
+    ['invalid_reply', 'Invalid CALLRESULT for SetVariables'],
+  ] as const)('answers replyLost when a sent command lost its reply (%s)', async (why, text) => {
+    dispatcher.sendVersionAwareCommand.mockRejectedValueOnce(new CommandReplyLostError(text, why));
+    await createAndStart();
+    subscribeHandler!(
+      JSON.stringify({
+        commandId: 'cmd-lost',
+        stationId: 'CS-001',
+        action: 'SetVariables',
+        payload: { setVariableData: [] },
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(mockPublish).toHaveBeenCalledWith(
+        'ocpp_command_results',
+        JSON.stringify({ commandId: 'cmd-lost', error: text, replyLost: true }),
+      );
+    });
+  });
+
   it('never queues a noQueue command for an offline station and answers an error', async () => {
     dispatcher.sendVersionAwareCommand.mockRejectedValueOnce(
-      new Error('Station CS-001 is not connected'),
+      new StationNotConnectedError('CS-001'),
     );
     await createAndStart();
     subscribeHandler!(
@@ -792,7 +860,7 @@ describe('CommandListener', () => {
       send([signalItem]);
       await new Promise((r) => setTimeout(r, 10));
       dispatcher.sendVersionAwareCommand.mockRejectedValueOnce(
-        new Error('Station CS-001 is not connected'),
+        new StationNotConnectedError('CS-001'),
       );
       send([signalItem], { noQueue: true });
       await new Promise((r) => setTimeout(r, 10));
@@ -858,7 +926,7 @@ describe('CommandListener', () => {
 
   it('sends queued result via pubsub when station offline', async () => {
     dispatcher.sendVersionAwareCommand.mockRejectedValueOnce(
-      new Error('Station CS-001 is not connected'),
+      new StationNotConnectedError('CS-001'),
     );
 
     await createAndStart();
@@ -1047,7 +1115,7 @@ describe('CommandListener', () => {
   it('queues an offline UpdateFirmware with the real URL (the station needs it)', async () => {
     const url = 'ftp://fw:UrlSecret99@files.example.com/fw.bin';
     dispatcher.sendVersionAwareCommand.mockRejectedValueOnce(
-      new Error('Station CS-001 is not connected'),
+      new StationNotConnectedError('CS-001'),
     );
     await createAndStart();
     subscribeHandler!(
@@ -1418,7 +1486,7 @@ describe('CommandListener', () => {
 
   it('reports a charging profile that could not be sent as not sent, not refused', async () => {
     dispatcher.sendVersionAwareCommand.mockRejectedValueOnce(
-      new Error('Station CS-001 is not connected'),
+      new StationNotConnectedError('CS-001'),
     );
     await createAndStart();
     subscribeHandler!(
@@ -1552,7 +1620,7 @@ describe('CommandListener', () => {
 
   it('publishes an offline SetChargingProfile as not sent with its command id', async () => {
     dispatcher.sendVersionAwareCommand.mockRejectedValueOnce(
-      new Error('Station CS-001 is not connected'),
+      new StationNotConnectedError('CS-001'),
     );
     await createAndStart();
     const payload = { evseId: 0, chargingProfile: { id: 1000000000 } };

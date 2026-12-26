@@ -1,7 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-// The raised ground surfaces of a site (owner rule 2026-11-02: a cable shows
+// The raised ground surfaces of a site (a cable shows
 // above the concrete it hangs over, never sunk into it): the lot curbs and
 // islands, the office sidewalk, the street curbs and sidewalks, the depot
 // islands, head strip and median, a custom station's apron and truck island,
@@ -11,13 +11,19 @@
 // the same numbers). Pure: no three.js.
 
 import {
+  CHARGER_BEHIND_STALL_HEAD_M,
   FREE_LAYOUT,
   freeSpotRects,
   freeSpotsExtent,
   type FreeSpotType,
 } from '@evtivity/lib/site-layout';
 import { CURB_M, FACADE_Z, SIDEWALK_M, parkingRowGaps, type Lot } from './site-layout-grid';
-import { SURFACE_M, type GroundRect, type SurfaceAt } from './site-layout-cable-surface';
+import {
+  SURFACE_M,
+  keyedSurface,
+  type GroundRect,
+  type SurfaceAt,
+} from './site-layout-cable-surface';
 
 /** A raised rectangle: its plan and the height of its top. */
 export interface RaisedRect extends GroundRect {
@@ -127,10 +133,29 @@ export function freeStationRaisedRects(spots: number, spotType: FreeSpotType): R
   return out;
 }
 
+/**
+ * The concrete pad under a standard charger, x by z (none under a wall box). A
+ * DC dispenser behind the stall head (`LotDimensions.dcBehindStallHead`) keeps
+ * the pad width with its depth cut to twice `CHARGER_BEHIND_STALL_HEAD_M`, so
+ * its front edge meets the stall head line and stays out of the stall (derived).
+ */
+export function chargerPadSize(
+  kind: 'dc' | 'ac',
+  dcBehindStallHead = false,
+): { w: number; d: number } {
+  if (kind === 'ac') return CHARGER_PAD.ac;
+  return dcBehindStallHead
+    ? { w: CHARGER_PAD.dc.w, d: Math.min(CHARGER_PAD.dc.d, 2 * CHARGER_BEHIND_STALL_HEAD_M) }
+    : CHARGER_PAD.dc;
+}
+
 /** The concrete pad under a standard charger, in its own frame (none under a wall box). */
-export function chargerPadRects(kind: 'dc' | 'ac' | 'wall'): RaisedRect[] {
+export function chargerPadRects(
+  kind: 'dc' | 'ac' | 'wall',
+  dcBehindStallHead = false,
+): RaisedRect[] {
   if (kind === 'wall') return [];
-  const p = kind === 'dc' ? CHARGER_PAD.dc : CHARGER_PAD.ac;
+  const p = chargerPadSize(kind, dcBehindStallHead);
   return [rect(-p.w / 2, p.w / 2, -p.d / 2, p.d / 2, CHARGER_PAD.topM)];
 }
 
@@ -141,17 +166,23 @@ export interface StationPose {
   turn: number;
 }
 
-/** A point of a station's own frame in lot meters (the station group's position and turn). */
-export function stationToLot(pose: StationPose, x: number, z: number): readonly [number, number] {
-  const c = Math.cos(pose.turn);
-  const s = Math.sin(pose.turn);
-  return [pose.x + x * c + z * s, pose.z - x * s + z * c];
-}
+/**
+ * The ground a station's surface covers, in meters around it: past the reach
+ * of its cables (the longest is a wall box's 7.62 m), so the site beyond never
+ * matters to a cable (derived, twice the longest cable).
+ */
+const STATION_GROUND_REACH_M = 15;
+
+/** A micrometer grid: the same ground at two stations gives the same numbers (and the same key). */
+const onGrid = (v: number): number => Math.round(v * 1e6) / 1e6;
 
 /**
  * The ground under a station, in its own frame: the paved lot plane (or grass
- * off it, 0), the site's raised surfaces and the station's own (its pad, its
- * apron). Cables rest on it (`restHeight`).
+ * off it, 0), the site's raised surfaces within `STATION_GROUND_REACH_M` and
+ * the station's own (its pad, its apron). Cables rest on it (`restHeight`).
+ * Its `key` is what it is built from (the raised surfaces around the station,
+ * relative to it, and its turn), so a moved station or a changed ground has
+ * another key.
  */
 export function stationGround(
   lot: Lot,
@@ -159,15 +190,36 @@ export function stationGround(
   local: readonly RaisedRect[],
   siteRects: readonly RaisedRect[] = lotRaisedRects(lot),
 ): SurfaceAt {
-  return (x, z) => {
+  // The site's surfaces around the station, from its point along the lot's axes.
+  const reach = STATION_GROUND_REACH_M;
+  const around = siteRects.flatMap((r) => {
+    const minX = Math.max(r.minX - pose.x, -reach);
+    const maxX = Math.min(r.maxX - pose.x, reach);
+    const minZ = Math.max(r.minZ - pose.z, -reach);
+    const maxZ = Math.min(r.maxZ - pose.z, reach);
+    if (minX > maxX || minZ > maxZ) return [];
+    return [rect(onGrid(minX), onGrid(maxX), onGrid(minZ), onGrid(maxZ), r.top)];
+  });
+  // Asked thousands of times per cable: the turn is worked out once, and the
+  // highest surfaces come first, so the first one under the point is the answer.
+  const c = Math.cos(pose.turn);
+  const s = Math.sin(pose.turn);
+  const highestFirst = (a: RaisedRect, b: RaisedRect): number => b.top - a.top;
+  const own = [...local].sort(highestFirst);
+  const site = [...around].sort(highestFirst);
+  return keyedSurface(JSON.stringify([pose.turn, local, around]), (x, z) => {
     let top: number = SURFACE_M.paving;
-    for (const r of local) {
-      if (x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ) top = Math.max(top, r.top);
+    for (const r of own) {
+      if (r.top <= top) break;
+      if (x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ) top = r.top;
     }
-    const [lx, lz] = stationToLot(pose, x, z);
-    for (const r of siteRects) {
-      if (lx >= r.minX && lx <= r.maxX && lz >= r.minZ && lz <= r.maxZ) top = Math.max(top, r.top);
+    // The point along the lot's axes (three.js: turned about y).
+    const lx = x * c + z * s;
+    const lz = -x * s + z * c;
+    for (const r of site) {
+      if (r.top <= top) break;
+      if (lx >= r.minX && lx <= r.maxX && lz >= r.minZ && lz <= r.maxZ) top = r.top;
     }
     return top;
-  };
+  });
 }

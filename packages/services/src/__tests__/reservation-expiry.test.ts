@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -47,7 +47,10 @@ vi.mock('@evtivity/database', () => {
   };
 });
 
-vi.mock('@evtivity/lib', () => ({ reservationHoldingMinutes: h.holdingMinutes }));
+vi.mock('@evtivity/lib', () => ({
+  reservationHoldingMinutes: h.holdingMinutes,
+  notificationMoney: (cents: number, currency: string) => `${String(cents)} ${currency}`,
+}));
 vi.mock('@evtivity/payments', () => ({ chargeReservationFee: h.charge }));
 vi.mock('../reservation-cancel.js', () => ({ applyReservationCancellation: h.applyCancel }));
 vi.mock('../reservation.service.js', () => ({ publishCancelReservation: h.publishCancel }));
@@ -82,6 +85,8 @@ const FEE_ROW = {
   id: 'rsv_1',
   driver_id: 'drv_1',
   station_id: 'sta_1',
+  station_ocpp_id: 'CS-1',
+  reservation_ocpp_id: 42,
   site_id: 'sit_1',
   starts_at: null,
   created_at: '2026-10-11 10:00:00+00',
@@ -130,10 +135,12 @@ function routeSql(opts: {
     if (text.includes('FROM reservations r') && text.includes('fee_per_minute')) {
       return opts.feeRow === null ? [] : [opts.feeRow ?? FEE_ROW];
     }
+    if (text.includes('make_interval')) return opts.stale ?? [];
     if (text.includes('FROM payment_records')) {
       return opts.recordStatus != null ? [{ status: opts.recordStatus }] : [];
     }
-    if (text.includes('make_interval')) return opts.stale ?? [];
+    // setFeeState: this run wins the state change.
+    if (text.includes('SET no_show_fee_state =')) return [{ id: 'rsv_1' }];
     if (text.includes('SELECT id FROM reservations WHERE no_show_fee_state')) return opts.due ?? [];
     if (text.includes('SELECT id, reservation_id, driver_id')) return opts.holds ?? [];
     return [];
@@ -197,6 +204,16 @@ describe('settleNoShowFee', () => {
       createdAt: new Date('2026-10-11T10:00:00Z'),
       expiresAt: new Date('2026-10-11T10:30:00Z'),
     });
+  });
+
+  it('a charge without an answer keeps the fee due and tells the driver nothing', async () => {
+    h.charge.mockResolvedValue({ status: 'unconfirmed', paymentRecordId: 9, reason: 'timeout' });
+    await settleNoShowFee(deps, 'rsv_1');
+    expect(feeStatesWritten()).toEqual([]);
+    expect(logger.warn).toHaveBeenCalledWith(
+      { reservationId: 'rsv_1', paymentRecordId: 9 },
+      'No-show reservation fee not confirmed yet: timeout',
+    );
   });
 
   it('TC-RES-14: a declined charge marks the fee failed', async () => {
@@ -286,6 +303,8 @@ describe('settleDueNoShowFees', () => {
     const stale = h.calls.find((c) => c.text.includes('make_interval'));
     expect(stale?.text).toContain("SET no_show_fee_state = 'failed'");
     expect(stale?.values).toEqual([24]);
+    // A charge whose outcome is not known yet decides the fee.
+    expect(stale?.text).toContain('FROM payment_records pr');
     const due = h.calls.find((c) => c.text.includes('SELECT id FROM reservations'));
     expect(due?.values).toEqual([50]);
     expect(h.charge).toHaveBeenCalledTimes(2);
@@ -459,9 +478,10 @@ describe('expireStationReportedReservation', () => {
     expect(h.notify).toHaveBeenCalledWith(
       'reservation.Expired',
       expect.objectContaining({ reservationOcppId: 42 }),
-      {},
+      expect.objectContaining({ noShowFeeCents: 1785 }),
       deps,
     );
+    expect(h.notify).toHaveBeenCalledTimes(1);
     expect(h.charge).toHaveBeenCalledTimes(1);
   });
 });
@@ -488,8 +508,6 @@ describe('cancelHoldsForStationOutage', () => {
       reservationDbId: 'rsv_1',
       siteId: 'sit_1',
       driverId: 'drv_1',
-      startsAt: new Date('2026-10-11T10:00:00Z'),
-      createdAt: new Date('2026-10-11T10:00:00Z'),
       actor: 'system',
       reason: 'station_unavailable_during_hold',
       auditAction: 'station_faulted',

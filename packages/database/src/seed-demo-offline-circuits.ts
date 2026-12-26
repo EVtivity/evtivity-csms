@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Demo stations whose simulator never runs stay offline, so no limit can ever
@@ -8,7 +8,7 @@
 // 50 security profile 3 stations of the base seed (no client certificate, so
 // their simulators are seeded disabled, spread at random over the sites) and
 // the site layout demo stations without a simulator. This step takes them off
-// the circuit the demo hung them on (owner request 2026-12-11) and keeps one
+// the circuit the demo hung them on and keeps one
 // on purpose, `DEMO_LIMIT_STATUS_TEST_STATIONS`, so testers still find a red
 // station limit status.
 //

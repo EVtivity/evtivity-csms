@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Departure-aware allocation of a depot site: builds the planner input from the
@@ -36,6 +36,7 @@ import {
   type StationPowerInfo,
 } from '@evtivity/load-rules/load-management-model';
 import { limitSettlesOnReplies } from '@evtivity/load-rules/load-limit-reservations';
+import { stationLimitRecordView } from '@evtivity/load-rules/load-limit-views';
 import { type AppliedAllocation } from '@evtivity/load-rules/load-limit-records';
 import {
   PROFILE_SETTLE_MS,
@@ -156,6 +157,26 @@ export function measurePlannedSessions(input: PlanMeasurementInput): PlanMeasure
   return result;
 }
 
+/** The measured draw of a session that does not follow its planned limit, null when it does. */
+function notFollowingKw(
+  entry: StoredPlanEntry,
+  measures: ReadonlyMap<string, PlanMeasureState>,
+): number | null {
+  const kw = (measures.get(entry.sessionId) ?? entry.measure)?.notFollowingKw;
+  return kw != null && kw > 0 ? kw : null;
+}
+
+/** The stations whose limit, as last sent, was refused. */
+function stationsRefusingLimit(previous: readonly AppliedAllocation[] | null): Set<string> {
+  return new Set(
+    (previous ?? [])
+      .filter((entry) =>
+        stationLimitRecordView(entry).records.some((record) => record.status === 'refused'),
+      )
+      .map((entry) => entry.stationDbId),
+  );
+}
+
 /**
  * The reservations the planner works with: the cycle's, plus the measured draw
  * of each session that does not follow its limit, held as fixed load on its
@@ -169,8 +190,8 @@ export function withNotFollowingDraws(
   const next = new Map(reservedKw);
   const drawByStation = new Map<string, number>();
   for (const entry of plannedEntries(entries)) {
-    const kw = (measures.get(entry.sessionId) ?? entry.measure)?.notFollowingKw;
-    if (kw == null || kw <= 0) continue;
+    const kw = notFollowingKw(entry, measures);
+    if (kw == null) continue;
     drawByStation.set(entry.stationDbId, (drawByStation.get(entry.stationDbId) ?? 0) + kw);
   }
   for (const [stationDbId, kw] of drawByStation) {
@@ -283,6 +304,17 @@ export async function departureAwarePlan(ctx: DepartureAwareContext): Promise<Pl
     sessions,
     binding,
     measures: measured.measures,
+    notFollowing: new Set(
+      storedEntries
+        .filter((entry) => notFollowingKw(entry, measured.measures) != null)
+        .map((entry) => entry.sessionId),
+    ),
+    refusedLimit: stationsRefusingLimit(ctx.previous),
+    chargingNow: new Set(
+      storedEntries
+        .filter((entry) => (entry.powerKw[storedIndex] ?? 0) > 0)
+        .map((entry) => entry.sessionId),
+    ),
   });
   const started = performance.now();
   const result = planDepotCharging(build.input);

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Guard (plan I4, Task 5.5): every module that sends a limit-setting OCPP
@@ -16,7 +16,7 @@ const SOURCES = [
   'packages/api/src',
   'packages/services/src',
   'packages/worker/src',
-  // The OCPP server also sends limits (CSMS review L6).
+  // The OCPP server also sends limits.
   'packages/ocpp/src',
 ];
 const ACTION = /'(SetChargingProfile|ClearChargingProfile|UsePriorityCharging)'/;

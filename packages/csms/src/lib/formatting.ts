@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
@@ -70,10 +70,10 @@ export function formatPercent(ratio: number): string {
 
 /**
  * Show a stored decimal string ("0.49") with the decimal separator of the UI
- * language, without rounding. Returns 'n/a' for null/undefined values.
+ * language, without rounding. Returns '-' for null/undefined values.
  */
 export function formatDecimal(value: string | null | undefined): string {
-  if (value == null) return 'n/a';
+  if (value == null) return '-';
   return formatDecimalString(value, uiLocale());
 }
 
@@ -106,21 +106,21 @@ export function formatConvertedPrice(
 
 /**
  * Format cents in the ISO 4217 currency the amount is denominated in.
- * Returns 'n/a' for null/undefined values and "CODE 12.34" for an invalid code.
+ * Returns '-' for null/undefined values and "CODE 12.34" for an invalid code.
  */
 export function formatCents(cents: number | null | undefined, currency: string): string {
-  if (cents == null) return 'n/a';
+  if (cents == null) return '-';
   return formatCurrencyAmount(cents, currency, uiLocale());
 }
 
 /**
  * Format an amount stored in major units as a decimal string (an OCPI roaming
- * cost, "4.76") in its currency, with 2 to 4 fraction digits. Returns 'n/a'
+ * cost, "4.76") in its currency, with 2 to 4 fraction digits. Returns '-'
  * for a missing or non-numeric amount and the plain number without a currency.
  */
 export function formatMajorAmount(amount: string | null, currency: string | null): string {
   const value = amount != null ? Number(amount) : NaN;
-  if (!Number.isFinite(value)) return 'n/a';
+  if (!Number.isFinite(value)) return '-';
   if (currency == null || currency === '') return formatNumber(value, 2);
   return formatUnitPrice(value, currency, uiLocale());
 }
@@ -152,10 +152,10 @@ export function formatRatePerKwh(rate: number, currency: string): string {
 /**
  * Format a duration between two timestamps as "Xh Ym" or "Xm".
  * Uses Date.now() when end is null (ongoing session).
- * Returns 'n/a' when start is null.
+ * Returns '-' when start is null.
  */
 export function formatDuration(start: string | null, end: string | null): string {
-  if (start == null) return 'n/a';
+  if (start == null) return '-';
   const startMs = new Date(start).getTime();
   const endMs = end != null ? new Date(end).getTime() : Date.now();
   const totalMinutes = Math.round((endMs - startMs) / 60000);
@@ -176,6 +176,24 @@ export function formatDurationMinutes(minutes: number): string {
     return m > 0 ? `${String(h)}h ${String(m)}m` : `${String(h)}h`;
   }
   return `${String(minutes)}m`;
+}
+
+/** A downtime in minutes: under one minute in seconds, so a short one never reads as none. */
+export function formatDowntime(minutes: number): string {
+  if (minutes > 0 && minutes < 1) return `${String(Math.max(1, Math.round(minutes * 60)))}s`;
+  return formatDurationMinutes(Math.round(minutes));
+}
+
+/**
+ * The share of the ended sessions that completed. The API answers 100 while none has
+ * ended: that is no success yet, so `none` shows.
+ */
+export function sessionSuccessText(
+  metrics: { sessionSuccessPercent: number; endedSessions: number },
+  none: string,
+): string {
+  if (metrics.endedSessions === 0) return none;
+  return `${formatNumberUpTo(metrics.sessionSuccessPercent, 0)}%`;
 }
 
 /**

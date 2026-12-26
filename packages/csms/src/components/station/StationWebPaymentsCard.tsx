@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -65,6 +65,8 @@ export interface WebPaymentConfig {
   totpLength: number | null;
   totpVersion: string | null;
   urlTemplate: string | null;
+  /** The station may hold another secret than the CSMS; absent from an older API. */
+  unconfirmed?: boolean;
   /** The URLTemplate Enable or Rotate would send now (the resolved portal URL). */
   currentUrlTemplate: string;
   /** The portal URL is localhost or a loopback address phones cannot open. */
@@ -128,6 +130,8 @@ export function StationWebPaymentsCard({
   });
 
   const onError = (err: unknown): void => {
+    // A change without a clear answer leaves the station unconfirmed.
+    void queryClient.invalidateQueries({ queryKey, exact: true });
     toast({
       title: t('stations.dynamicQrFailed'),
       description: getErrorMessage(err, t),
@@ -207,7 +211,11 @@ export function StationWebPaymentsCard({
         actionsPosition="inline"
         title={t('stations.dynamicQr')}
         actions={
-          <Badge variant={data?.enabled === true ? 'default' : 'outline'}>
+          <Badge
+            variant={
+              data?.enabled !== true ? 'outline' : data.unconfirmed === true ? 'warning' : 'default'
+            }
+          >
             {data?.enabled === true ? t('stations.dynamicQrOn') : t('stations.dynamicQrOff')}
           </Badge>
         }
@@ -223,6 +231,14 @@ export function StationWebPaymentsCard({
               <Alert variant="warning" data-testid="dynamic-qr-loopback">
                 <AlertTriangle className="h-4 w-4" />
                 <AlertDescription>{t('stations.dynamicQrPortalLoopback')}</AlertDescription>
+              </Alert>
+            )}
+            {data?.enabled === true && data.unconfirmed === true && (
+              <Alert variant="warning" data-testid="dynamic-qr-unconfirmed">
+                <AlertTriangle className="h-4 w-4" />
+                <AlertDescription>
+                  {t('stations.dynamicQrUnconfirmed', { rotate: t('stations.dynamicQrRotate') })}
+                </AlertDescription>
               </Alert>
             )}
             {templateOutdated && (

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance } from 'fastify';
@@ -10,6 +10,7 @@ import {
   transactionEventTypeEnum,
   sessionStatusEnum,
 } from '@evtivity/database';
+import { hideInvisibleUsers } from '../lib/user-management-scope.js';
 import * as transactionService from '../services/transaction.service.js';
 import { zodSchema } from '../lib/zod-schema.js';
 import { ID_PARAMS } from '../lib/id-validation.js';
@@ -226,7 +227,12 @@ export function transactionRoutes(app: FastifyInstance): void {
         return;
       }
 
-      return { ...session, currency: session.currency.toUpperCase() };
+      const [shown = session] = await hideInvisibleUsers(
+        request,
+        [session],
+        ['implausibleCheckedBy'],
+      );
+      return { ...shown, currency: session.currency.toUpperCase() };
     },
   );
 }

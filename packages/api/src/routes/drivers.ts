@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -31,9 +31,12 @@ import {
   driverAuditLog,
   pricingAssignmentAuditLog,
 } from '@evtivity/database';
+import { takeCurrentTimezone } from '../lib/saved-timezone.js';
 import {
   sessionChargingPointColumns,
   sessionChargingPointShape,
+  sessionListStateColumns,
+  sessionListStateShape,
   sessionConnector,
   sessionConnectorJoin,
   sessionEvse,
@@ -48,10 +51,9 @@ import {
   phoneToStore,
   readPhoneInput,
 } from '../lib/phone-input.js';
-import { sendSecurityNotice } from '../lib/security-notice.js';
 import { publishPricingChanged } from '../lib/pricing-events.js';
 import { pricingGroupExists } from '../lib/pricing-group-lookup.js';
-import { zodSchema } from '../lib/zod-schema.js';
+import { parseZodRequest, zodSchema } from '../lib/zod-schema.js';
 import { sessionListSort } from '../lib/sorts/session-list-sort.js';
 import { driverReservationListSort } from '../lib/sorts/reservation-list-sort.js';
 import { sessionCurrencySql } from '@evtivity/services/company-currency';
@@ -78,14 +80,15 @@ import type { JwtPayload } from '../plugins/auth.js';
 import {
   AppError,
   DISTANCE_UNITS,
-  isValidTimezone,
   newDriverPreferences,
   UI_LANGUAGES,
+  ValidationError,
 } from '@evtivity/lib';
 import { assertAssignableTemplate } from '@evtivity/services/invoice-template.service';
 import {
   paginatedResponse,
   itemResponse,
+  successResponse,
   arrayResponse,
   errorWith,
 } from '../lib/response-schemas.js';
@@ -94,10 +97,24 @@ import { ERROR_CODES } from '../lib/error-codes.generated.js';
 import { emailEquals } from '../lib/email-match.js';
 import { eraseDriver } from '../services/driver-erasure.service.js';
 import { changedFields } from '../lib/audit-diff.js';
+import { factorProof } from '../lib/mfa-factor-proof.js';
+import { sendSecurityNotice } from '../lib/security-notice.js';
+import {
+  requireSessionProof,
+  SESSION_PROOF_ERROR_CODES,
+  sessionProofErrorFields,
+} from '../lib/session-proof.js';
+import {
+  deleteRecoveryCodes,
+  deleteWebauthnCredentials,
+  mfaFactorCounts,
+} from '../services/mfa-factor.service.js';
+import { endDriverSessions } from '../services/refresh-token.service.js';
+import { writeDriverEmail } from '../services/driver-email.service.js';
 import { sendDriverEmailVerification } from '../lib/driver-email-verification.js';
 import {
   applyDriverDeactivation,
-  revokeDriverEmailLinks,
+  reactivateDriverTokens,
 } from '../services/driver-status.service.js';
 import * as vehicleService from '../services/vehicle.service.js';
 import {
@@ -119,6 +136,7 @@ import { withAvatars } from '../services/account-avatar.js';
 import { tokenLabelSchema } from '../lib/token-label.js';
 import { refuseDriverBinding } from '../lib/token-driver-binding.js';
 import { containsPattern } from '../lib/like-pattern.js';
+import { fullNameMatches } from '../lib/person-search.js';
 
 // Company-wide configuration: a site-restricted user gets this 404 before any
 // read or write (requireAllSiteAccess, features/site-access-control.md).
@@ -233,6 +251,18 @@ const driverDetailItem = driverItem
   .extend({
     portalAccess: portalAccessItem.describe('Driver portal access state'),
     billing: driverBillingItem.describe('Billing mode, billing fleet and pricing fleet'),
+    tokensRevokedWithDriver: z
+      .array(
+        z.object({
+          id: z.string().describe('Token identifier'),
+          idToken: z.string().describe('OCPP idToken value'),
+          tokenType: z.string().describe('OCPP token type'),
+          label: z.string().nullable().describe('Label of the token'),
+        }),
+      )
+      .describe(
+        'Tokens the deactivation of the driver turned off, which PATCH with reactivateTokenIds turns on again. Empty without tokens:read.',
+      ),
   })
   .loose();
 
@@ -284,6 +314,12 @@ const driverPricingGroupParams = z.object({
   pricingGroupId: ID_PARAMS.pricingGroupId.describe('Pricing group ID'),
 });
 
+const mfaResetBody = z.object({
+  proof: factorProof
+    .optional()
+    .describe('Fresh proof of the signed-in account, required from a session'),
+});
+
 const driverParams = z.object({
   id: ID_PARAMS.driverId.describe('Driver ID'),
 });
@@ -328,6 +364,11 @@ const driverReservationItem = z
     stationId: z.string().describe('Station UUID'),
     stationOcppId: z.string().describe('Station OCPP id (display label)'),
     siteName: z.string().nullable().describe('Site name'),
+    siteTimezone: z
+      .string()
+      .nullable()
+      .optional()
+      .describe('IANA time zone of the site; the times of this row are shown in it'),
     status: z.string().describe('Reservation status'),
     startsAt: z.coerce.date().nullable().describe('Reservation start (null = at-creation)'),
     expiresAt: z.coerce.date().describe('Reservation expiry'),
@@ -408,7 +449,14 @@ const updateDriverBody = z.object({
     .boolean()
     .optional()
     .describe(
-      'Whether the driver account is active. false also deactivates every active token of the driver, ends the portal sessions and revokes the open emailed links; true does not reactivate the tokens.',
+      'Whether the driver account is active. false also deactivates every active token of the driver, ends the portal sessions and revokes the open emailed links; true reactivates only the tokens in reactivateTokenIds, the others revoked with the driver stay revoked.',
+    ),
+  reactivateTokenIds: z
+    .array(ID_PARAMS.driverTokenId)
+    .max(1000)
+    .optional()
+    .describe(
+      'With isActive true: turns on these tokens again. Each must be one of tokensRevokedWithDriver, never one that was revoked by itself. Needs tokens:write.',
     ),
   timezone: z.string().max(50).optional().describe('IANA timezone (e.g. America/New_York)'),
   distanceUnit: driverDistanceUnit.optional(),
@@ -451,7 +499,13 @@ const driverSessionItem = z
     stationId: z.string().describe('Station identifier where the session occurred'),
     stationName: z.string().max(255).nullable().describe('Station OCPP id (display label)'),
     siteName: z.string().max(255).nullable().describe('Site name where the station is located'),
+    siteTimezone: z
+      .string()
+      .nullable()
+      .optional()
+      .describe('IANA time zone of the site; the times of this row are shown in it'),
     ...sessionChargingPointShape,
+    ...sessionListStateShape,
     driverId: z.string().nullable().describe('Driver identifier, null for guest sessions'),
     driverName: z.string().max(255).nullable().describe('Driver full name'),
     transactionId: z.string().nullable().describe('OCPP transaction identifier'),
@@ -510,6 +564,31 @@ const vehicleItem = z
       ),
     createdAt: z.coerce.date().describe('Timestamp when the vehicle was created'),
     updatedAt: z.coerce.date().describe('Timestamp when the vehicle was last updated'),
+  })
+  .loose();
+
+const vehicleUsageItem = z
+  .object({
+    plannedDepartures: z
+      .number()
+      .int()
+      .nullable()
+      .describe('Scheduled departures a delete removes; null without fleets:read'),
+    schedules: z
+      .number()
+      .int()
+      .nullable()
+      .describe('Weekly departure schedules a delete removes; null without fleets:read'),
+    sessions: z
+      .number()
+      .int()
+      .nullable()
+      .describe('Sessions that stay after a delete, with its name; null without sessions:read'),
+    usedAtOtherSites: z
+      .boolean()
+      .describe(
+        "The vehicle also has departures, schedules or sessions outside the caller's sites, of the kinds the caller may read",
+      ),
   })
   .loose();
 
@@ -668,6 +747,7 @@ export function driverRoutes(app: FastifyInstance): void {
             ilike(drivers.id, pattern),
             ilike(drivers.firstName, pattern),
             ilike(drivers.lastName, pattern),
+            fullNameMatches(drivers.firstName, drivers.lastName, pattern),
             ilike(drivers.email, pattern),
             ilike(drivers.phone, pattern),
           ),
@@ -732,14 +812,20 @@ export function driverRoutes(app: FastifyInstance): void {
       }
       const [driver] = await withAvatars([row]);
       if (driver == null) return;
-      const [portalAccess, billingFleet, pricing] = await Promise.all([
+      const [portalAccess, billingFleet, pricing, revokedWithDriver, factors] = await Promise.all([
         getPortalAccess(driver.id),
         resolveAccountBilling(client, driver.id),
         resolveDriverPricingSource(client, driver.id),
+        requestHasPermission(request, 'tokens:read').then((allowed) =>
+          allowed ? tokenService.tokensRevokedWithDriver(driver.id) : [],
+        ),
+        mfaFactorCounts({ driverId: driver.id }),
       ]);
       return {
         ...driver,
+        passkeyCount: factors.passkeyCount,
         portalAccess,
+        tokensRevokedWithDriver: revokedWithDriver,
         billing: {
           mode: billingFleet != null ? 'account' : 'card',
           billingFleet:
@@ -783,6 +869,87 @@ export function driverRoutes(app: FastifyInstance): void {
     async (request) => {
       const { id } = request.params as z.infer<typeof driverParams>;
       return inviteDriverToPortal(id, { actor: getAuditActor(request), log: request.log });
+    },
+  );
+
+  app.post(
+    '/drivers/:id/mfa/reset',
+    {
+      onRequest: [authorize('drivers:write')],
+      schema: {
+        tags: ['Drivers'],
+        summary: 'Turn off the MFA of a driver',
+        description:
+          'Clears the MFA method, TOTP secret, recovery codes and passkeys of the driver, ends every session of the driver and writes an mfa_reset audit row. For a driver who lost the second factor, or whose method was switched off and who has no recovery code. Optional JSON body `{ proof }`: from a signed-in session `proof` is required, a fresh proof of the account (a factor it holds, else its password; 400 VALIDATION_ERROR with proofKinds without it); an API key sends none. Never available to the AI assistant or MCP.',
+        operationId: 'resetDriverMfa',
+        security: [{ bearerAuth: [] }],
+        params: zodSchema(driverParams),
+        response: {
+          200: successResponse,
+          400: errorWith(
+            'A missing or wrong proof',
+            SESSION_PROOF_ERROR_CODES,
+            sessionProofErrorFields,
+          ),
+          404: errorWith('Driver not found', [ERROR_CODES.DRIVER_NOT_FOUND]),
+        },
+      },
+    },
+    async (request, reply) => {
+      const { id } = request.params as z.infer<typeof driverParams>;
+      // Optional JSON body { proof }: an API key sends none (parsed here, not by the schema).
+      const { proof } = parseZodRequest(mfaResetBody, request.body ?? {});
+      const [before] = await db
+        .select({ mfaEnabled: drivers.mfaEnabled, mfaMethod: drivers.mfaMethod })
+        .from(drivers)
+        .where(eq(drivers.id, id));
+      if (before == null) {
+        await reply.status(404).send({ error: 'Driver not found', code: 'DRIVER_NOT_FOUND' });
+        return;
+      }
+      // A stolen operator session must not strip the second factor of a driver.
+      if (!(await requireSessionProof(request, reply, proof))) return;
+      const { passkeyCount } = await mfaFactorCounts({ driverId: id });
+      await db.transaction(async (tx) => {
+        await tx
+          .update(drivers)
+          .set({
+            mfaEnabled: false,
+            mfaMethod: null,
+            totpSecretEnc: null,
+            totpLastStep: null,
+            mfaFailedCount: 0,
+            mfaLockedUntil: null,
+            updatedAt: new Date(),
+          })
+          .where(eq(drivers.id, id));
+        await deleteRecoveryCodes({ driverId: id }, tx);
+        await deleteWebauthnCredentials({ driverId: id }, tx);
+      });
+      await endDriverSessions(id);
+      if (before.mfaEnabled || passkeyCount > 0) {
+        sendSecurityNotice(
+          { driverId: id },
+          'security.FactorRemoved',
+          { mfaTurnedOff: true, byAdmin: true },
+          request.log,
+          { textAccountPhone: before.mfaEnabled && before.mfaMethod === 'sms' },
+        );
+      }
+      await writeAudit(
+        { table: driverAuditLog, idColumn: 'driver_id' },
+        {
+          entityId: id,
+          entityIdSnapshot: id,
+          action: 'mfa_reset',
+          ...getAuditActor(request),
+          before,
+          after: { mfaEnabled: false, mfaMethod: null },
+        },
+        db,
+        request.log,
+      );
+      return { success: true };
     },
   );
 
@@ -887,7 +1054,7 @@ export function driverRoutes(app: FastifyInstance): void {
     async (request, reply) => {
       const body = request.body as z.infer<typeof createDriverBody>;
 
-      if (body.timezone !== undefined && !isValidTimezone(body.timezone)) {
+      if (!takeCurrentTimezone(body)) {
         await reply.status(400).send({ error: 'Invalid IANA timezone', code: 'VALIDATION_ERROR' });
         return;
       }
@@ -965,9 +1132,10 @@ export function driverRoutes(app: FastifyInstance): void {
         response: {
           200: itemResponse(driverItem),
           400: errorWith('Validation error', [ERROR_CODES.VALIDATION_ERROR]),
-          403: errorWith('Choosing an invoice template needs more permissions', [
-            ERROR_CODES.INSUFFICIENT_PERMISSIONS,
-          ]),
+          403: errorWith(
+            'Choosing an invoice template or reactivating tokens needs more permissions',
+            [ERROR_CODES.INSUFFICIENT_PERMISSIONS],
+          ),
           404: errorWith('Driver or invoice template not found', [
             ERROR_CODES.DRIVER_NOT_FOUND,
             ERROR_CODES.INVOICE_TEMPLATE_NOT_FOUND,
@@ -983,9 +1151,31 @@ export function driverRoutes(app: FastifyInstance): void {
       const { id } = request.params as z.infer<typeof driverParams>;
       const body = request.body as z.infer<typeof updateDriverBody>;
 
-      if (body.timezone !== undefined && !isValidTimezone(body.timezone)) {
+      if (!takeCurrentTimezone(body)) {
         await reply.status(400).send({ error: 'Invalid IANA timezone', code: 'VALIDATION_ERROR' });
         return;
+      }
+      const reactivateTokenIds = body.reactivateTokenIds ?? [];
+      if (reactivateTokenIds.length > 0) {
+        if (body.isActive !== true) {
+          throw new ValidationError('reactivateTokenIds needs isActive true', {
+            field: 'reactivateTokenIds',
+          });
+        }
+        if (!(await requestHasPermission(request, 'tokens:write'))) {
+          await reply.status(403).send({
+            error: 'Reactivating the tokens of the driver needs tokens:write',
+            code: 'INSUFFICIENT_PERMISSIONS',
+          });
+          return;
+        }
+        const offered = new Set((await tokenService.tokensRevokedWithDriver(id)).map((r) => r.id));
+        if (reactivateTokenIds.some((tokenId) => !offered.has(tokenId))) {
+          throw new ValidationError(
+            'reactivateTokenIds holds a token that was not revoked with this driver',
+            { field: 'reactivateTokenIds' },
+          );
+        }
       }
       if (body.invoiceTemplateId !== undefined) {
         // Templates print on every site's invoices: only an all-site user picks one.
@@ -1075,12 +1265,6 @@ export function driverRoutes(app: FastifyInstance): void {
       // it. A case-only change is the same address and stays verified.
       const emailChanged =
         email !== undefined && (email ?? '') !== (before.email ?? '').toLowerCase();
-      if (email !== undefined) fields['email'] = email;
-      if (emailChanged) {
-        fields['emailVerified'] = false;
-        // The operator typed this address: no reset link goes there until verified.
-        fields['emailSetByOperator'] = email != null;
-      }
       if (phone !== undefined) fields['phone'] = phone;
       if (body.language !== undefined) fields['language'] = body.language;
       if (body.isActive !== undefined) fields['isActive'] = body.isActive;
@@ -1090,11 +1274,24 @@ export function driverRoutes(app: FastifyInstance): void {
         fields['invoiceTemplateId'] = body.invoiceTemplateId;
 
       let updated;
+      let previousEmail = before.email;
       try {
         [updated] = await db.transaction(async (tx) => {
           // Checked again under a share lock: an archive of the template waits for this update.
           if (typeof body.invoiceTemplateId === 'string') {
             await assertAssignableTemplate(body.invoiceTemplateId, tx);
+          }
+          if (email !== undefined && email !== before.email) {
+            // The operator typed a new address: no reset link goes there until verified.
+            const written = await writeDriverEmail(tx, id, {
+              email,
+              verified: emailChanged ? false : before.emailVerified,
+              setByOperator: emailChanged ? email != null : before.emailSetByOperator,
+            });
+            if (written == null) {
+              throw new AppError('The driver was erased', 409, 'DRIVER_ERASED');
+            }
+            previousEmail = written.emailBefore;
           }
           return tx
             .update(drivers)
@@ -1126,9 +1323,7 @@ export function driverRoutes(app: FastifyInstance): void {
 
       const ctx = { actor: getAuditActor(request), log: request.log };
 
-      // Links sent to the old address must not verify or take over the new one.
       if (emailChanged) {
-        await revokeDriverEmailLinks(id);
         // A driver with portal access gets a verification link at the new
         // address; one without gets it with the portal invitation.
         if (email != null && before.passwordHash != null) {
@@ -1147,9 +1342,9 @@ export function driverRoutes(app: FastifyInstance): void {
 
       // An operator changed the address or number the driver's links and codes go to:
       // tell the driver at the previous one.
-      if (emailChanged && before.email != null && before.email !== '') {
+      if (emailChanged && previousEmail != null && previousEmail !== '') {
         sendSecurityNotice({ driverId: id }, 'security.EmailChanged', {}, request.log, {
-          email: before.email,
+          email: previousEmail,
         });
       }
       if (phone !== undefined && normalizedPhone(before.phone) !== normalizedPhone(phone)) {
@@ -1162,10 +1357,7 @@ export function driverRoutes(app: FastifyInstance): void {
         );
       }
 
-      // Runs on every isActive: false, also for a driver already inactive, so
-      // a retry after a failed token step completes it.
-      if (body.isActive === false) await applyDriverDeactivation(id, ctx);
-
+      // Before the token steps: the stored change is in the history even when one of them fails.
       const diff = changedFields(pickPublic(before), pickPublic(updated));
       if (Object.keys(diff.after).length > 0) {
         let action = 'updated';
@@ -1186,6 +1378,11 @@ export function driverRoutes(app: FastifyInstance): void {
           request.log,
         );
       }
+
+      // Runs on every isActive: false, also for a driver already inactive, so
+      // a retry after a failed token step completes it. The same for true.
+      if (body.isActive === false) await applyDriverDeactivation(id, ctx);
+      if (body.isActive === true) await reactivateDriverTokens(id, reactivateTokenIds, ctx);
 
       return updated;
     },
@@ -1375,6 +1572,43 @@ export function driverRoutes(app: FastifyInstance): void {
       const { userId } = request.user as JwtPayload;
       const lastSeen = await vehicleLastSeen([vehicle.id], await getUserSiteIds(userId));
       return { ...vehicle, lastSeen: lastSeen.get(vehicle.id) ?? null };
+    },
+  );
+
+  app.get(
+    '/drivers/:id/vehicles/:vehicleId/usage',
+    {
+      onRequest: [authorize('drivers:write')],
+      schema: {
+        tags: ['Drivers'],
+        summary: 'What deleting a vehicle takes along',
+        description:
+          "Counted at the caller's sites. Read before a delete: the planned departures and weekly schedules go with the vehicle, its sessions stay with its name.",
+        operationId: 'getDriverVehicleUsage',
+        security: [{ bearerAuth: [] }],
+        params: zodSchema(vehicleParams),
+        response: {
+          200: itemResponse(vehicleUsageItem),
+          404: errorWith('Vehicle not found', [ERROR_CODES.VEHICLE_NOT_FOUND]),
+        },
+      },
+    },
+    async (request, reply) => {
+      const { id, vehicleId } = request.params as z.infer<typeof vehicleParams>;
+      const [vehicle] = await db
+        .select({ id: vehicles.id })
+        .from(vehicles)
+        .where(and(eq(vehicles.id, vehicleId), eq(vehicles.driverId, id)));
+      if (vehicle == null) {
+        await reply.status(404).send({ error: 'Vehicle not found', code: 'VEHICLE_NOT_FOUND' });
+        return;
+      }
+      const { userId } = request.user as JwtPayload;
+      return vehicleService.vehicleUsage(vehicle.id, {
+        siteIds: await getUserSiteIds(userId),
+        departures: await requestHasPermission(request, 'fleets:read'),
+        sessions: await requestHasPermission(request, 'sessions:read'),
+      });
     },
   );
 
@@ -1709,9 +1943,7 @@ export function driverRoutes(app: FastifyInstance): void {
         .returning({ id: drivers.id });
 
       const ctx = { actor: getAuditActor(request), log: request.log };
-      // Also for a driver already inactive: deactivates tokens left active.
-      await applyDriverDeactivation(id, ctx);
-
+      // Before the token step: the stored change is in the history even when that fails.
       if (changed != null) {
         await writeAudit(
           { table: driverAuditLog, idColumn: 'driver_id' },
@@ -1727,6 +1959,9 @@ export function driverRoutes(app: FastifyInstance): void {
           request.log,
         );
       }
+
+      // Also for a driver already inactive: deactivates tokens left active.
+      await applyDriverDeactivation(id, ctx);
 
       await reply.status(204).send();
     },
@@ -1776,7 +2011,9 @@ export function driverRoutes(app: FastifyInstance): void {
             stationId: chargingSessions.stationId,
             stationName: chargingStations.stationId,
             siteName: sites.name,
+            siteTimezone: sites.timezone,
             ...sessionChargingPointColumns,
+            ...sessionListStateColumns,
             driverId: chargingSessions.driverId,
             driverName: sql<
               string | null
@@ -1862,6 +2099,7 @@ export function driverRoutes(app: FastifyInstance): void {
             stationId: reservations.stationId,
             stationOcppId: chargingStations.stationId,
             siteName: sites.name,
+            siteTimezone: sites.timezone,
             status: reservations.status,
             startsAt: reservations.startsAt,
             expiresAt: reservations.expiresAt,

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -10,7 +10,9 @@ import { CancelButton } from '@/components/cancel-button';
 import { CreateButton } from '@/components/create-button';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent } from '@/components/ui/card';
-import { api, getApiErrorFieldDetails } from '@/lib/api';
+import { SaveError } from '@/components/ui/field-error';
+import { useFormErrors } from '@/hooks/use-form-errors';
+import { api } from '@/lib/api';
 import { useHasCompanyWidePermission } from '@/lib/auth';
 import { useCreatedToast } from '@/components/saved-message';
 import type { PricingGroup } from '@/lib/types';
@@ -45,12 +47,17 @@ export function PricingGroupCreate(): React.JSX.Element {
     return errors;
   }
 
-  const errors = { ...getValidationErrors(), ...getApiErrorFieldDetails(createMutation.error) };
+  const clientErrors = getValidationErrors();
+  const { errors, saveError } = useFormErrors(createMutation, clientErrors, {
+    name,
+    description,
+    isDefault,
+  });
 
   function handleSubmit(e: React.SyntheticEvent): void {
     e.preventDefault();
     setHasSubmitted(true);
-    if (Object.keys(errors).length > 0) return;
+    if (Object.keys(clientErrors).length > 0) return;
     const body: { name: string; description?: string; isDefault?: boolean } = { name };
     if (description.trim() !== '') body.description = description;
     if (isDefault) body.isDefault = true;
@@ -74,7 +81,11 @@ export function PricingGroupCreate(): React.JSX.Element {
                 }}
               />
             </FormField>
-            <FormField id="group-description" label={t('common.description')}>
+            <FormField
+              id="group-description"
+              label={t('common.description')}
+              error={hasSubmitted && errors.description}
+            >
               <Input
                 id="group-description"
                 value={description}
@@ -91,6 +102,7 @@ export function PricingGroupCreate(): React.JSX.Element {
                 setIsDefault(e.target.checked);
               }}
             />
+            {createMutation.isError && <SaveError error={saveError} />}
             <div className="flex justify-end gap-2">
               <CancelButton
                 onClick={() => {

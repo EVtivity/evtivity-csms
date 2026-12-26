@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The station picture of the 2D charger card: a small render of the
@@ -17,7 +17,9 @@ import {
   type ChargerMounting,
   type LayoutShape,
 } from '@evtivity/lib/site-layout';
+import type { SiteRegion } from '@evtivity/lib/site-region';
 import type { LayoutStation } from './StationCard';
+import type { ControllerThumbnailModel, StyleThumbnailModel } from './site-layout-charger-styles';
 import { freeChargerModel, stationConnectorTypes, stationLayoutKindOf } from './site-layout-free';
 
 /** The 3D charger models a card can show. */
@@ -31,7 +33,9 @@ export type ThumbnailModel =
   | 'split-satellite'
   | 'bus-dispenser'
   | 'pantograph'
-  | 'mcs-dispenser';
+  | 'mcs-dispenser'
+  | StyleThumbnailModel
+  | ControllerThumbnailModel;
 
 export const THUMBNAIL_MODELS: readonly ThumbnailModel[] = [
   'dc-dispenser',
@@ -55,10 +59,12 @@ export interface ThumbnailRequest {
   /** The charger plate color (`#rrggbb`). */
   plateColor: string;
   dark: boolean;
+  /** The site's region: the charger of that region (a German socket pedestal, its labels and displays). */
+  region: SiteRegion;
 }
 
 export function thumbnailKey(r: ThumbnailRequest): string {
-  return `${r.model}:${r.plateColor.toLowerCase()}:${r.dark ? 'dark' : 'light'}`;
+  return `${r.model}:${r.plateColor.toLowerCase()}:${r.dark ? 'dark' : 'light'}:${r.region}`;
 }
 
 /** The layout settings the model choice reads. */

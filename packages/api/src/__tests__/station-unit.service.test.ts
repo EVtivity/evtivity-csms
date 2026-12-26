@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -11,7 +11,6 @@ const m = vi.hoisted(() => ({
   readStationUnits: vi.fn(),
   writeAudit: vi.fn(),
   publishStationStatusChanged: vi.fn(),
-  refitStationRun: vi.fn(),
   isStationUnitsFeatureEnabled: vi.fn(),
   selectRows: [] as unknown[][],
 }));
@@ -37,7 +36,6 @@ vi.mock('@evtivity/database', () => {
       select: vi.fn(() => chain()),
       transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn({})),
     },
-    refitStationRun: m.refitStationRun,
     createStationUnit: m.createStationUnit,
     updateStationUnit: m.updateStationUnit,
     deleteStationUnit: m.deleteStationUnit,
@@ -78,7 +76,6 @@ beforeEach(() => {
   vi.clearAllMocks();
   m.selectRows = [];
   m.readStationUnits.mockResolvedValue([VIEW]);
-  m.refitStationRun.mockResolvedValue(null);
   m.isStationUnitsFeatureEnabled.mockResolvedValue(true);
 });
 
@@ -260,11 +257,10 @@ describe('station unit service', () => {
     expect(update.notes).toBe('Unit details changed');
     expect(update.before.unit.serialNumber).toBe('SN1');
     expect(update.after.unit).toMatchObject({ serialNumber: null, ipAddress: '10.0.0.6' });
-    // Admin metadata reaches neither partners nor drivers: dashboards only, no layout refit.
+    // Admin metadata reaches neither partners nor drivers: dashboards only.
     expect(m.publishStationStatusChanged).toHaveBeenLastCalledWith(expect.anything(), log, {
       dashboardsOnly: true,
     });
-    expect(m.refitStationRun).toHaveBeenCalledTimes(1);
   });
 
   it('names every field a combined update changed', async () => {
@@ -429,49 +425,6 @@ describe('station unit service', () => {
     m.selectRows = [];
     m.publishStationStatusChanged.mockResolvedValueOnce(undefined);
     await expect(updateUnit('sta_1', 'unt_1', { name: 'Box 2' }, ctx)).resolves.toEqual(VIEW);
-  });
-
-  it('moves the station on its layout when its run no longer fits, audited on the site', async () => {
-    m.selectRows = [[{ id: 'evs_1', evseId: 1 }], [{ siteId: 'sit_1' }]];
-    m.createStationUnit.mockResolvedValue({
-      ok: true,
-      value: UNIT,
-      changed: true,
-      before: null,
-      after: { id: 'unt_1', name: 'Box 1', evseIds: [1] },
-    });
-    const before = { stationId: 'sta_1', positionX: 1620, positionY: 20 };
-    const after = { stationId: 'sta_1', positionX: 20, positionY: 160 };
-    m.refitStationRun.mockResolvedValueOnce({ stationId: 'sta_1', siteId: 'sit_1', before, after });
-    await createUnit('sta_1', { name: 'Box 1', evseIds: [1] }, ctx);
-    expect(m.refitStationRun).toHaveBeenCalledWith({}, 'sta_1');
-    const site = m.writeAudit.mock.calls.find(
-      (c) => (c[0] as { idColumn: string }).idColumn === 'site_id',
-    );
-    expect(site?.[1]).toMatchObject({
-      entityId: 'sit_1',
-      action: 'updated',
-      before: { layoutPositions: [before] },
-      after: { layoutPositions: [after] },
-      notes: 'station layout moved for its units',
-    });
-  });
-
-  it('keeps the unit change when the layout refit fails', async () => {
-    m.selectRows = [[{ id: 'evs_1', evseId: 1 }], [{ siteId: 'sit_1' }]];
-    m.createStationUnit.mockResolvedValue({
-      ok: true,
-      value: UNIT,
-      changed: true,
-      before: null,
-      after: { id: 'unt_1', name: 'Box 1', evseIds: [1] },
-    });
-    m.refitStationRun.mockRejectedValueOnce(new Error('lock timeout'));
-    await expect(createUnit('sta_1', { name: 'Box 1', evseIds: [1] }, ctx)).resolves.toMatchObject({
-      id: 'unt_1',
-    });
-    expect(log.warn).toHaveBeenCalled();
-    expect(m.publishStationStatusChanged).toHaveBeenCalled();
   });
 });
 

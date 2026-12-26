@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
@@ -233,7 +233,7 @@ describe('GET /audit hides operators a restricted viewer may not see', () => {
         row({
           id: 3,
           entity_type: 'site',
-          before: { iccidEnteredBy: 'usr_hidden' },
+          before: { createdById: 'usr_hidden', approvedBy: 'driver' },
         }),
       ])
       .mockResolvedValueOnce([{ total: 3 }]);
@@ -249,6 +249,7 @@ describe('GET /audit hides operators a restricted viewer may not see', () => {
         'usr_seen',
         'usr_seen',
         'usr_seen',
+        'usr_hidden',
         'usr_hidden',
       ],
       VIEWER,
@@ -268,8 +269,8 @@ describe('GET /audit hides operators a restricted viewer may not see', () => {
     expect(second).toMatchObject({ actorUserId: 'usr_seen', actorName: 'Seen User' });
     expect(second?.['viaAi']).toMatchObject({ confirmedBy: 'usr_seen' });
     expect(second?.['after']).toEqual({ iccidEnteredBy: null, iccidEnteredWithAllSites: null });
-    // Only station snapshots name an ICCID entry.
-    expect(third?.['before']).toEqual({ iccidEnteredBy: 'usr_hidden' });
+    // Every snapshot that names a user is cut, not only the station's.
+    expect(third?.['before']).toEqual({ createdById: null, approvedBy: 'driver' });
   });
 
   it('answers an empty page for an actor filter on an operator the viewer cannot see', async () => {

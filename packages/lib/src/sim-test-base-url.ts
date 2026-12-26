@@ -1,5 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
+
+import { trimTrailingSlashes } from './trailing-slashes.js';
 
 /** The only NODE_ENV values under which a SIM provider test base URL is accepted. */
 const TEST_NODE_ENVS: ReadonlySet<string> = new Set(['development', 'test']);
@@ -38,13 +40,6 @@ export function resolveSimProviderTestBaseUrl(env: SimProviderTestBaseUrlEnv): s
     throw new Error('SIM_PROVIDER_TEST_BASE_URL must have no credentials, query or fragment');
   }
   return trimTrailingSlashes(url);
-}
-
-// A backwards scan, linear in the length (a regex would be quadratic on many slashes).
-function trimTrailingSlashes(value: string): string {
-  let end = value.length;
-  while (end > 0 && value.charCodeAt(end - 1) === 47) end--;
-  return value.slice(0, end);
 }
 
 let cached: { url: string | null } | undefined;

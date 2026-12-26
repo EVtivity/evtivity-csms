@@ -1,6 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { takeCurrentTimezone } from '../lib/saved-timezone.js';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { AuthenticationResponseJSON } from '@simplewebauthn/server';
 import type { JwtPayload } from '../plugins/auth.js';
@@ -54,6 +55,7 @@ import {
 } from '../services/mfa-factor.service.js';
 import { changedFields } from '../lib/audit-diff.js';
 import {
+  settingText,
   getNotificationSettings,
   sendEmail,
   wrapEmailHtml,
@@ -73,12 +75,11 @@ import QRCode from 'qrcode';
 import { clearAuthCookies, isSecureRequest, readRefreshCookie } from '../lib/auth-cookies.js';
 import { checkRecaptcha } from '../lib/recaptcha-check.js';
 import {
-  validateAndRotateRefreshToken,
   revokeRefreshToken,
   revokeAllUserRefreshTokens,
   revokeAllUserSessions,
-  sessionRefreshTokenUserId,
 } from '../services/refresh-token.service.js';
+import { renewableTokenOwner, renewSession } from '../services/session-renewal.service.js';
 import {
   announceSessionChange,
   bumpSessionVersion,
@@ -145,7 +146,7 @@ import {
   requireSessionProof,
   sessionProofErrorFields,
 } from '../lib/session-proof.js';
-import { isAdminEquivalent } from '@evtivity/lib/admin-equivalent';
+import { createUserNeedsProof, updateUserNeedsProof } from '@evtivity/lib/admin-equivalent';
 import {
   PHONE_CHANGE_METHOD,
   checkPhoneChange,
@@ -169,7 +170,7 @@ import {
   mfaPendingTokenCurrent,
   sendMfaTokenExpired,
 } from '../lib/mfa-enrollment.js';
-import { hasMfa, mfaMethodGate, passkeyGate, usableFactors } from '../lib/mfa-factors.js';
+import { hasMfa, mfaMethodGate, needsNewFactor } from '../lib/mfa-factors.js';
 import {
   authorize,
   invalidatePermissionCache,
@@ -206,7 +207,6 @@ import {
   requiresAllSites,
 } from '@evtivity/lib/user-access-scope';
 import { isFinanceUser, isFleetUser, userAccessFields } from '../lib/fleet-scope.js';
-import { isValidTimezone } from '@evtivity/lib/timezone';
 import {
   newPasswordSchema,
   validatePassword,
@@ -218,6 +218,7 @@ import { countAuthFailure } from '../plugins/metrics.js';
 import { storedSystemPrompt } from '../services/ai/engine/prompt-defaults.js';
 import type { AiSurface } from '../services/ai/tools/policy.js';
 import { containsPattern } from '../lib/like-pattern.js';
+import { fullNameMatches } from '../lib/person-search.js';
 
 /** Null for no personal prompt, including a saved but unchanged built-in one. */
 function personalSystemPrompt(surface: AiSurface, text: string | undefined): string | null {
@@ -404,7 +405,14 @@ const resendInviteBody = z.object({
   proof: accountProof.describe('Fresh proof of the signed-in account, required from a session'),
 });
 
-const mfaResetBody = z.object({
+/** The later of the locks that still hold, or null. */
+function lockedUntil(times: (Date | null)[]): Date | null {
+  const now = Date.now();
+  const holding = times.filter((time) => time != null && time.getTime() > now) as Date[];
+  return holding.length > 0 ? new Date(Math.max(...holding.map((time) => time.getTime()))) : null;
+}
+
+const proofOnlyBody = z.object({
   proof: accountProof.describe('Fresh proof of the signed-in account, required from a session'),
 });
 
@@ -503,6 +511,18 @@ const userItem = z
       .optional()
       .describe(
         'What the user reaches: sites (all sites or its sites) or fleets (its fleets only)',
+      ),
+    passkeyCount: z
+      .number()
+      .int()
+      .optional()
+      .describe('Passkeys and security keys of the user (GET /users/:id)'),
+    signInLockedUntil: z.coerce
+      .date()
+      .nullable()
+      .optional()
+      .describe(
+        'After repeated wrong passwords or codes, the time until which sign-in is refused (GET /users/:id); null while it is not locked',
       ),
     fleetIds: z
       .array(z.string())
@@ -1092,7 +1112,7 @@ export function userRoutes(app: FastifyInstance): void {
         tags: ['Users'],
         summary: 'Refresh access token using refresh token cookie',
         description:
-          'Rotates the refresh token and issues new session cookies. While required MFA (Settings > Security > MFA) covers the user and the account has no usable factor (MFA method, recovery code or passkey), the refresh token is revoked and the answer is 401 MFA_ENROLLMENT_REQUIRED with no new session: signing in again leads to the MFA setup. When the MFA settings cannot be read, a user without a factor gets 503 MFA_POLICY_UNAVAILABLE and the refresh token is kept.',
+          'Rotates the refresh token and issues new session cookies. While required MFA (Settings > Security > Two-Factor Authentication) covers the user and the account has no usable factor (MFA method, recovery code or passkey), the refresh token is revoked and the answer is 401 MFA_ENROLLMENT_REQUIRED with no new session: signing in again leads to the MFA setup. When the MFA settings cannot be read, a user without a factor gets 503 MFA_POLICY_UNAVAILABLE and the refresh token is kept.',
         operationId: 'refreshToken',
         security: [],
         response: {
@@ -1123,7 +1143,10 @@ export function userRoutes(app: FastifyInstance): void {
       // Required MFA reaches signed-in users here, before the token rotates, so a
       // settings read failure keeps the refresh token for the next try.
       if (refreshCookie.status === 'valid') {
-        const holderId = await sessionRefreshTokenUserId(refreshCookie.value);
+        const holderId = await renewableTokenOwner({
+          rawToken: refreshCookie.value,
+          realm: 'operator',
+        });
         const [holder] =
           holderId == null
             ? []
@@ -1158,11 +1181,11 @@ export function userRoutes(app: FastifyInstance): void {
         }
       }
 
-      const result =
+      const renewal =
         refreshCookie.status === 'valid'
-          ? await validateAndRotateRefreshToken(refreshCookie.value, { realm: 'operator' })
-          : null;
-      if (result == null || result.userId == null) {
+          ? await renewSession({ rawToken: refreshCookie.value, realm: 'operator' }, request)
+          : ({ status: 'refused' } as const);
+      if (renewal.status === 'refused') {
         clearAuthCookies('csms', reply, isSecureRequest(request));
         await reply
           .status(401)
@@ -1170,23 +1193,30 @@ export function userRoutes(app: FastifyInstance): void {
         return;
       }
 
-      const [user] = await db
-        .select({
-          id: users.id,
-          roleId: users.roleId,
-          isActive: users.isActive,
-          sessionVersion: users.sessionVersion,
-        })
-        .from(users)
-        .where(eq(users.id, result.userId));
-
-      if (!user || !user.isActive) {
+      const [user] =
+        renewal.status === 'renewed'
+          ? await db
+              .select({ roleId: users.roleId })
+              .from(users)
+              .where(eq(users.id, renewal.accountId))
+          : [];
+      if (renewal.status === 'account_disabled' || user == null) {
         clearAuthCookies('csms', reply, isSecureRequest(request));
         await reply.status(401).send({ error: 'Account disabled', code: 'ACCOUNT_DISABLED' });
         return;
       }
 
-      await issueOperatorSession(app, request, reply, user);
+      await issueOperatorSession(
+        app,
+        request,
+        reply,
+        {
+          id: renewal.accountId,
+          roleId: user.roleId,
+          sessionVersion: renewal.sessionVersion,
+        },
+        { refreshToken: renewal.refreshToken },
+      );
 
       return { success: true };
     },
@@ -1278,7 +1308,8 @@ export function userRoutes(app: FastifyInstance): void {
             `;
               const companyMap = new Map<string, string>();
               for (const row of companyRows) {
-                if (typeof row.value === 'string') companyMap.set(row.key as string, row.value);
+                const text = settingText(row.value);
+                if (text != null) companyMap.set(row.key as string, text);
               }
               const companyName = companyMap.get('company.name') ?? 'EVtivity CSMS';
               const language = user.language;
@@ -1437,6 +1468,11 @@ export function userRoutes(app: FastifyInstance): void {
         if (updated == null) return null;
         // Other open links of the user end with this one.
         await revokeUserEmailLinks(updated.id, tx);
+        // Forgot-password is the recovery path after credential compromise:
+        // revoke every refresh token and API key, so a stolen session cookie or
+        // key stops working after the legitimate user completes the reset. In
+        // this transaction, so no renewal gets in after the version moved.
+        await revokeAllUserRefreshTokens(updated.id, tx);
         return updated.id;
       });
 
@@ -1447,11 +1483,6 @@ export function userRoutes(app: FastifyInstance): void {
         return;
       }
 
-      // Forgot-password is the recovery path after credential compromise:
-      // revoke every refresh token and API key, so a stolen session cookie or
-      // key stops working after the legitimate user completes the reset.
-      // The session version moved in the transaction.
-      await revokeAllUserRefreshTokens(outcome);
       announceSessionChange(outcome);
 
       await recordAuthAudit(request, {
@@ -1478,7 +1509,11 @@ export function userRoutes(app: FastifyInstance): void {
         body: zodSchema(forceChangePasswordBody),
         response: {
           200: zodSchema(loginResponse),
-          400: errorWith('Weak password', [ERROR_CODES.WEAK_PASSWORD], weakPasswordFields),
+          400: errorWith(
+            'Weak password, or the current one',
+            [ERROR_CODES.WEAK_PASSWORD, ERROR_CODES.PASSWORD_UNCHANGED],
+            weakPasswordFields,
+          ),
           401: errorWith('Invalid credentials', [ERROR_CODES.INVALID_CREDENTIALS]),
           403: errorWith('Required MFA cannot be set up', [ERROR_CODES.MFA_SETUP_UNAVAILABLE]),
           503: errorWith('MFA settings unavailable', [ERROR_CODES.MFA_POLICY_UNAVAILABLE]),
@@ -1543,6 +1578,14 @@ export function userRoutes(app: FastifyInstance): void {
         return;
       }
       await clearSignInFailures({ userId: user.id }, 'password');
+
+      if (newPassword === currentPassword) {
+        await reply.status(400).send({
+          error: 'The new password must differ from the current one',
+          code: 'PASSWORD_UNCHANGED',
+        });
+        return;
+      }
 
       const weakPassword = await validatePassword(newPassword);
       if (weakPassword != null) {
@@ -1745,7 +1788,7 @@ export function userRoutes(app: FastifyInstance): void {
       const body = request.body as z.infer<typeof updateMeBody>;
 
       // An unknown zone would make every date in the user's notices throw.
-      if (body.timezone !== undefined && !isValidTimezone(body.timezone)) {
+      if (!takeCurrentTimezone(body)) {
         await reply.status(400).send({ error: 'Invalid IANA timezone', code: 'VALIDATION_ERROR' });
         return;
       }
@@ -2140,6 +2183,7 @@ export function userRoutes(app: FastifyInstance): void {
             ilike(users.email, pattern),
             ilike(users.firstName, pattern),
             ilike(users.lastName, pattern),
+            fullNameMatches(users.firstName, users.lastName, pattern),
           ),
         );
       }
@@ -2417,7 +2461,11 @@ export function userRoutes(app: FastifyInstance): void {
       // A stolen session alone must not create lasting admin or money access
       // (a Finance Manager, review AUTH-L1): checked last, so a refused request
       // never uses up a code.
-      const privileged = isAdminEquivalent(createPermissions) || requiresAllSites(role.name);
+      // The Create User page asks for the proof by the same rule.
+      const privileged = createUserNeedsProof({
+        roleName: role.name,
+        permissions: createPermissions,
+      });
       if (privileged && !(await requireSessionProof(request, reply, body.proof))) return;
 
       // Generate unknown random password — user must set via email link
@@ -2547,17 +2595,27 @@ export function userRoutes(app: FastifyInstance): void {
       const { id } = request.params as z.infer<typeof userParams>;
 
       const [row] = await db
-        .select({ ...userSelect, ...userAvatarColumns })
+        .select({
+          ...userSelect,
+          ...userAvatarColumns,
+          loginLockedUntil: users.loginLockedUntil,
+          mfaLockedUntil: users.mfaLockedUntil,
+        })
         .from(users)
         .where(eq(users.id, id));
-      const [user] = row == null ? [] : await withAvatars([row]);
+      const [found] = row == null ? [] : await withAvatars([row]);
+      if (found == null) {
+        await reply.status(404).send({ error: 'User not found', code: 'USER_NOT_FOUND' });
+        return;
+      }
+      const { loginLockedUntil, mfaLockedUntil, ...user } = found;
 
-      if (user == null || !(await canManageUser(await getUserManagementActor(request), id))) {
+      if (!(await canManageUser(await getUserManagementActor(request), id))) {
         await reply.status(404).send({ error: 'User not found', code: 'USER_NOT_FOUND' });
         return;
       }
 
-      const [assignments, permRows] = await Promise.all([
+      const [assignments, permRows, { passkeyCount }] = await Promise.all([
         db
           .select({ siteId: userSiteAssignments.siteId })
           .from(userSiteAssignments)
@@ -2566,10 +2624,13 @@ export function userRoutes(app: FastifyInstance): void {
           .select({ permission: userPermissions.permission })
           .from(userPermissions)
           .where(eq(userPermissions.userId, id)),
+        mfaFactorCounts({ userId: id }),
       ]);
 
       return {
         ...user,
+        passkeyCount,
+        signInLockedUntil: lockedUntil([loginLockedUntil, mfaLockedUntil]),
         siteIds: assignments.map((a) => a.siteId),
         fleetIds: await fleetIdsOf(user),
         permissions: permRows.map((r) => r.permission),
@@ -2624,7 +2685,7 @@ export function userRoutes(app: FastifyInstance): void {
       const body = parseZodRequest(updateUserBody, request.body);
 
       // An unknown zone would make every date in the user's notices throw.
-      if (body.timezone !== undefined && !isValidTimezone(body.timezone)) {
+      if (!takeCurrentTimezone(body)) {
         await reply.status(400).send({ error: 'Invalid IANA timezone', code: 'VALIDATION_ERROR' });
         return;
       }
@@ -2918,45 +2979,38 @@ export function userRoutes(app: FastifyInstance): void {
       const phoneChanged = adminPhone !== undefined && adminPhone !== normalizedPhone(before.phone);
       const reactivated = body.isActive === true && !before.isActive;
       const accountChanged = emailChanged || phoneChanged || reactivated;
-      if (ssoLinkGranted && !(body.roleId !== undefined || accountChanged)) {
-        if (!(await requireSessionProof(request, reply, body.proof))) return;
-      }
-      if (body.roleId !== undefined || accountChanged) {
+      const newRole =
+        body.roleId !== undefined ? { name: newRoleName ?? '', defaults: newRoleDefaults } : null;
+      let held: string[] = [];
+      // The role before the edit, read only where the rule looks at it.
+      let roleNameBefore = body.roleId === before.roleId ? (newRoleName ?? '') : '';
+      if (newRole != null || accountChanged) {
         const storedRows = await db
           .select({ permission: userPermissions.permission })
           .from(userPermissions)
           .where(eq(userPermissions.userId, id));
-        const storedPermissions = storedRows.map((r) => r.permission);
-        const held = new Set(storedPermissions);
-        if (body.roleId !== undefined) {
-          roleGranted = [...new Set(newRoleDefaults)].filter((p) => !held.has(p));
-        }
-        const afterPermissions = body.roleId !== undefined ? newRoleDefaults : storedPermissions;
-        // A Finance Manager before or after the change holds lasting money access:
-        // moving its email or phone or reactivating it takes the proof like an
-        // admin-equivalent account (review AUTH-L1 of beta.2).
-        let financeAccount = false;
-        if (accountChanged) {
-          const [storedRole] = await db
-            .select({ name: roles.name })
-            .from(roles)
-            .where(eq(roles.id, before.roleId));
-          financeAccount =
-            requiresAllSites(storedRole?.name ?? '') ||
-            (newRoleName != null && requiresAllSites(newRoleName));
-        }
-        const accountOfAdmin =
-          accountChanged &&
-          (isAdminEquivalent(storedPermissions) ||
-            isAdminEquivalent(afterPermissions) ||
-            financeAccount);
-        if (
-          (roleGranted.length > 0 || toFinanceRole || accountOfAdmin || ssoLinkGranted) &&
-          !(await requireSessionProof(request, reply, body.proof))
-        ) {
-          return;
-        }
+        held = storedRows.map((r) => r.permission);
       }
+      if (newRole != null) {
+        roleGranted = [...new Set(newRole.defaults)].filter((p) => !held.includes(p));
+      }
+      if (accountChanged) {
+        const [storedRole] = await db
+          .select({ name: roles.name })
+          .from(roles)
+          .where(eq(roles.id, before.roleId));
+        roleNameBefore = storedRole?.name ?? '';
+      }
+      // The user page asks for the proof by the same rule. A Finance Manager before or
+      // after the change holds lasting money access like an admin-equivalent account.
+      const needsProof = updateUserNeedsProof({
+        held,
+        roleName: roleNameBefore,
+        newRole,
+        accountChanged,
+        ssoLinkGranted,
+      });
+      if (needsProof && !(await requireSessionProof(request, reply, body.proof))) return;
 
       const fields: Record<string, unknown> = { updatedAt: new Date() };
       if (body.email !== undefined) fields['email'] = body.email;
@@ -3038,6 +3092,8 @@ export function userRoutes(app: FastifyInstance): void {
 
           // A role, scope or fleet change ends the access tokens issued before.
           if (body.roleId !== undefined || fleetAccessChange) await bumpSessionVersion(id, tx);
+          // In this transaction, so no renewal gets in after the version moved.
+          if (body.roleId !== undefined) await revokeAllUserSessions(id, tx);
 
           if (siteIdsAfter !== undefined) {
             await tx.delete(userSiteAssignments).where(eq(userSiteAssignments.userId, id));
@@ -3120,7 +3176,6 @@ export function userRoutes(app: FastifyInstance): void {
 
       if (body.roleId !== undefined) {
         invalidatePermissionCache(id);
-        await revokeAllUserSessions(id);
         announceSessionChange(id);
       }
       // A withdrawn SSO link voids a bind still waiting on an MFA step (its pending
@@ -3175,13 +3230,15 @@ export function userRoutes(app: FastifyInstance): void {
           entityIdSnapshot: updated.id,
           action,
           ...auditActor,
-          before: beforeAccess != null ? { ...before, ...beforeAccess } : before,
+          // The sites, fleets and permissions only when this edit can change them, on both sides.
+          before: { ...before, ...beforeAccess },
           after: {
             ...updated,
-            siteIds: assignments.map((a) => a.siteId),
-            ...(accessChange
-              ? { fleetIds: fleetIdsNow, permissions: permRows.map((r) => r.permission) }
-              : {}),
+            ...(beforeAccess != null && {
+              siteIds: assignments.map((a) => a.siteId),
+              fleetIds: fleetIdsNow,
+              permissions: permRows.map((r) => r.permission),
+            }),
           },
         },
         db,
@@ -3311,7 +3368,11 @@ export function userRoutes(app: FastifyInstance): void {
           200: successResponse,
           400: errorWith(
             'Weak password',
-            [ERROR_CODES.WEAK_PASSWORD, ERROR_CODES.INVALID_PASSWORD],
+            [
+              ERROR_CODES.WEAK_PASSWORD,
+              ERROR_CODES.INVALID_PASSWORD,
+              ERROR_CODES.PASSWORD_UNCHANGED,
+            ],
             weakPasswordFields,
           ),
           403: errorWith('API keys cannot change the password', [ERROR_CODES.SESSION_REQUIRED]),
@@ -3348,6 +3409,14 @@ export function userRoutes(app: FastifyInstance): void {
         await reply
           .status(400)
           .send({ error: 'Current password is incorrect', code: 'INVALID_PASSWORD' });
+        return;
+      }
+
+      if (newPassword === currentPassword) {
+        await reply.status(400).send({
+          error: 'The new password must differ from the current one',
+          code: 'PASSWORD_UNCHANGED',
+        });
         return;
       }
 
@@ -3827,10 +3896,7 @@ export function userRoutes(app: FastifyInstance): void {
         ...factorCounts,
         recoveryCodesRemaining: recoveryCodesRemaining ?? recoveryCodesBefore,
       };
-      const enrollmentRequired =
-        usableFactors(factorsAfter, mfaReading).length === 0 &&
-        (mfaMethodGate(factorsAfter, mfaReading) === 'enrollment_required' ||
-          passkeyGate(factorsAfter, mfaReading) === 'enrollment_required');
+      const enrollmentRequired = needsNewFactor(factorsAfter, mfaReading);
       const enrollment = enrollmentRequired
         ? operatorMfaEnrollment(app, user, mfaReading.config)
         : null;
@@ -4001,6 +4067,80 @@ export function userRoutes(app: FastifyInstance): void {
   // Admin MFA reset: for a user who lost the authenticator or phone. The
   // user signs in with the password alone and can set MFA up again.
   app.post(
+    '/users/:id/unlock',
+    {
+      onRequest: [authorize('users:write')],
+      schema: {
+        tags: ['Users'],
+        summary: 'Lift the sign-in lock of a user',
+        description:
+          'Resets the failed sign-in counts of the user and the lock they set (signInLockedUntil of GET /v1/users/{id}), and writes an account_unlocked audit row. Requires users:write and every permission of the target user. Optional JSON body `{ proof }`: from a signed-in session `proof` is required, a fresh proof of the account (a factor it holds, else its password; 400 VALIDATION_ERROR with proofKinds without it); an API key sends none.',
+        operationId: 'unlockUser',
+        security: [{ bearerAuth: [] }],
+        params: zodSchema(userParams),
+        response: {
+          200: successResponse,
+          400: errorWith(
+            'A missing or wrong proof',
+            SESSION_PROOF_ERROR_CODES,
+            sessionProofErrorFields,
+          ),
+          403: errorWith('Self edit forbidden', [ERROR_CODES.SELF_EDIT_FORBIDDEN]),
+          404: errorWith('User not found', [ERROR_CODES.USER_NOT_FOUND]),
+        },
+      },
+    },
+    async (request, reply) => {
+      const { id } = request.params as z.infer<typeof userParams>;
+      const { userId: actorUserId } = request.user as JwtPayload;
+      // Optional JSON body { proof }: an API key sends none (parsed here, not by the schema).
+      const { proof } = parseZodRequest(proofOnlyBody, request.body ?? {});
+      // A stolen session must not lift the lock on guesses of its own account's password.
+      if (id === actorUserId) {
+        await reply.status(403).send({
+          error: 'Another administrator unlocks your account',
+          code: 'SELF_EDIT_FORBIDDEN',
+        });
+        return;
+      }
+      const [before] = await db
+        .select({
+          loginLockedUntil: users.loginLockedUntil,
+          mfaLockedUntil: users.mfaLockedUntil,
+        })
+        .from(users)
+        .where(eq(users.id, id));
+      if (
+        before == null ||
+        !(await canAdministerUser(request, await getUserManagementActor(request), id))
+      ) {
+        await reply.status(404).send({ error: 'User not found', code: 'USER_NOT_FOUND' });
+        return;
+      }
+      // A stolen admin session must not lift the lock again and again to go on guessing.
+      if (!(await requireSessionProof(request, reply, proof))) return;
+      await clearSignInFailures({ userId: id }, 'password');
+      await clearSignInFailures({ userId: id }, 'mfa');
+      await writeAudit(
+        { table: userAuditLog, idColumn: 'user_id' },
+        {
+          entityId: id,
+          entityIdSnapshot: id,
+          action: 'account_unlocked',
+          ...getAuditActor(request),
+          before: {
+            lockedUntil: lockedUntil([before.loginLockedUntil, before.mfaLockedUntil]),
+          },
+          after: { lockedUntil: null },
+        },
+        db,
+        request.log,
+      );
+      return { success: true };
+    },
+  );
+
+  app.post(
     '/users/:id/mfa/reset',
     {
       onRequest: [authorize('users:write')],
@@ -4028,7 +4168,7 @@ export function userRoutes(app: FastifyInstance): void {
       const { id } = request.params as z.infer<typeof userParams>;
       const { userId: actorUserId } = request.user as JwtPayload;
       // Optional JSON body { proof }: an API key sends none (parsed here, not by the schema).
-      const { proof } = parseZodRequest(mfaResetBody, request.body ?? {});
+      const { proof } = parseZodRequest(proofOnlyBody, request.body ?? {});
 
       // An operator changes its own MFA on its profile, with its password.
       if (id === actorUserId) {
@@ -4119,7 +4259,7 @@ export function userRoutes(app: FastifyInstance): void {
       requiredByPolicy: z
         .boolean()
         .describe(
-          'True when required MFA (Settings > Security > MFA) covers the user role: MFA cannot be turned off',
+          'True when required MFA (Settings > Security > Two-Factor Authentication) covers the user role: MFA cannot be turned off',
         ),
       passkeyCount: z
         .number()
@@ -4132,7 +4272,9 @@ export function userRoutes(app: FastifyInstance): void {
         ),
       passkeyLoginEnabled: z
         .boolean()
-        .describe('Whether a passkey can sign in without a password (Settings > Security > MFA)'),
+        .describe(
+          'Whether a passkey can sign in without a password (Settings > Security > Two-Factor Authentication)',
+        ),
       factorProofKinds: z
         .array(z.enum(FACTOR_PROOF_KINDS))
         .describe(
@@ -4216,6 +4358,11 @@ export function userRoutes(app: FastifyInstance): void {
 
   const mfaSetupBody = z.object({
     method: z.enum(['email', 'totp', 'sms']).describe('MFA method to set up'),
+    proof: factorProof
+      .optional()
+      .describe(
+        'Checked here only when its kind is password, so a wrong password shows before the setup starts. POST /v1/users/me/mfa/confirm needs the proof again',
+      ),
   });
 
   const mfaSetupResponse = z
@@ -4263,7 +4410,7 @@ export function userRoutes(app: FastifyInstance): void {
     },
     async (request, reply) => {
       const { userId } = request.user as { userId: string; roleId: string };
-      const { method } = request.body as z.infer<typeof mfaSetupBody>;
+      const { method, proof } = request.body as z.infer<typeof mfaSetupBody>;
       const enrolling = isMfaEnrollmentRequest(request);
 
       const mfaConfig = await getMfaConfig();
@@ -4305,6 +4452,13 @@ export function userRoutes(app: FastifyInstance): void {
           .status(409)
           .send({ error: 'MFA is already enabled', code: 'MFA_ALREADY_ENABLED' });
         return;
+      }
+      if (!enrolling && proof?.kind === 'password') {
+        const refused = await checkFactorProof(request, { userId }, proof);
+        if (refused != null) {
+          await sendFactorProofRefusal(reply, refused);
+          return;
+        }
       }
 
       // A code sent to nothing would leave the user unable to confirm.
@@ -4536,29 +4690,34 @@ export function userRoutes(app: FastifyInstance): void {
       // while it is still the token's, so of two parallel confirms one wins
       // and the new version ends the token.
       const enrollmentVersion = enrolling ? (request.user as { sv?: unknown }).sv : undefined;
-      const [enabled] = await db
-        .update(users)
-        .set({
-          mfaEnabled: true,
-          mfaMethod: method,
-          totpLastStep: totpStep,
-          mfaFailedCount: 0,
-          mfaLockedUntil: null,
-          updatedAt: new Date(),
-          ...(enrolling ? { sessionVersion: sql`${users.sessionVersion} + 1` } : {}),
-        })
-        .where(
-          enrolling
-            ? and(
-                eq(users.id, userId),
-                eq(
-                  users.sessionVersion,
-                  typeof enrollmentVersion === 'number' ? enrollmentVersion : 0,
-                ),
-              )
-            : eq(users.id, userId),
-        )
-        .returning({ sessionVersion: users.sessionVersion });
+      const enabled = await db.transaction(async (tx) => {
+        const [row] = await tx
+          .update(users)
+          .set({
+            mfaEnabled: true,
+            mfaMethod: method,
+            totpLastStep: totpStep,
+            mfaFailedCount: 0,
+            mfaLockedUntil: null,
+            updatedAt: new Date(),
+            ...(enrolling ? { sessionVersion: sql`${users.sessionVersion} + 1` } : {}),
+          })
+          .where(
+            enrolling
+              ? and(
+                  eq(users.id, userId),
+                  eq(
+                    users.sessionVersion,
+                    typeof enrollmentVersion === 'number' ? enrollmentVersion : 0,
+                  ),
+                )
+              : eq(users.id, userId),
+          )
+          .returning({ sessionVersion: users.sessionVersion });
+        // With the version, so no renewal gets in between.
+        if (enrolling && row != null) await revokeAllUserSessions(userId, tx);
+        return row;
+      });
 
       // End every other session (session version and refresh tokens) and
       // give this browser a new one; API keys stay.
@@ -4569,7 +4728,6 @@ export function userRoutes(app: FastifyInstance): void {
           await reply.status(401).send({ error: 'Session ended', code: 'UNAUTHORIZED' });
           return;
         }
-        await revokeAllUserSessions(userId);
         announceSessionChange(userId);
         sessionVersion = enabled.sessionVersion;
       } else {
@@ -4683,7 +4841,7 @@ export function userRoutes(app: FastifyInstance): void {
         tags: ['Users'],
         summary: 'Disable MFA',
         description:
-          'Requires a fresh proof of a factor the account holds or a recovery code (proof, kinds in lastFactorProofKinds of GET /v1/users/me/mfa), then clears mfaEnabled, mfaMethod, the encrypted TOTP secret, the recovery codes and the passkeys and security keys. The next login will skip the MFA challenge. The password alone is not accepted while the account holds a factor. Returns 400 VALIDATION_ERROR with proofKinds for a missing proof, MFA_CODE_INVALID or MFA_CHALLENGE_EXHAUSTED for a wrong code, WEBAUTHN_CHALLENGE_EXPIRED or WEBAUTHN_VERIFICATION_FAILED for a passkey, 409 MFA_REQUIRED_BY_POLICY while required MFA (Settings > Security > MFA) covers the user role, and 503 MFA_POLICY_UNAVAILABLE when the MFA settings cannot be read.',
+          'Requires a fresh proof of a factor the account holds or a recovery code (proof, kinds in lastFactorProofKinds of GET /v1/users/me/mfa), then clears mfaEnabled, mfaMethod, the encrypted TOTP secret, the recovery codes and the passkeys and security keys. The next login will skip the MFA challenge. The password alone is not accepted while the account holds a factor. Returns 400 VALIDATION_ERROR with proofKinds for a missing proof, MFA_CODE_INVALID or MFA_CHALLENGE_EXHAUSTED for a wrong code, WEBAUTHN_CHALLENGE_EXPIRED or WEBAUTHN_VERIFICATION_FAILED for a passkey, 409 MFA_REQUIRED_BY_POLICY while required MFA (Settings > Security > Two-Factor Authentication) covers the user role, and 503 MFA_POLICY_UNAVAILABLE when the MFA settings cannot be read.',
         operationId: 'disableMfa',
         security: [{ bearerAuth: [] }],
         body: zodSchema(mfaDisableBody),

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The site layout demo as plain data (no database import), so the seed, its
@@ -23,17 +23,12 @@
 // the parking lot and the custom site draw their panels and links.
 //
 // Earlier releases of the demo mixed DC and AC chargers on both sites. A rerun
-// moves the stations of the earlier plan (`movedFrom`), renames its panels and
-// circuits (`renamedFrom`) and replaces the layout settings it seeded
-// (`LAYOUT_DEMO_PREVIOUS_SETTINGS`), each only while the row still holds what
-// that plan wrote, so an operator's own change stays.
+// moves the stations of the earlier plan (`movedFrom`) and renames its panels
+// and circuits (`renamedFrom`), each only while the row still holds what that
+// plan wrote, so an operator's own change stays. The layout is seeded once, as
+// the site's saved design.
 
-import {
-  bayToPosition,
-  freeSlotsFor,
-  groupedSpotOrder,
-  positionToBay,
-} from '@evtivity/lib/site-layout';
+import { bayToPosition, freeSlotsFor, positionToBay } from '@evtivity/lib/site-layout';
 import type {
   FreePlacement,
   LayoutBay,
@@ -227,13 +222,6 @@ export interface LayoutDemoStation {
   circuitFrom?: string;
   /** Custom site: where the station stands and its turn. */
   free?: FreePlacement;
-  /**
-   * Where the earlier plan stood the station (grid slot and, on a custom site,
-   * free position). A rerun moves it to this plan's position only while every
-   * station of the site with one still stands there (an operator's own edit
-   * stays).
-   */
-  before?: { col: number; row: number; free?: FreePlacement };
   /** An active display message the station accepted (shown on its screen in 3D). */
   message?: string;
   /** The connector type of every EVSE (default CCS2 for DC, Type2 for AC). */
@@ -365,7 +353,6 @@ type StationExtra = Pick<
   | 'faulted'
   | 'movedFrom'
   | 'free'
-  | 'before'
   | 'maxPowerKwBefore'
   | 'message'
   | 'connectorType'
@@ -1087,43 +1074,13 @@ function willowCurrent(base: DemoLayoutSettings): DemoLayoutSettings {
  * The transformer stands beside the DC group it feeds (the three DC
  * dispensers at the west end), and the battery on the same equipment pad
  * behind it, not alone at the far end of the stations, where it stood in the
- * way of the panelboard feeders (owner rule 2026-11-01: every equipment item
+ * way of the panelboard feeders (every equipment item
  * next to the group it feeds).
  */
 const WILLOW_TRANSFORMER = { x: -26.5, z: -21 };
 const WILLOW_SETTINGS = willowCurrent(
   willowSettings(-23, { x: -26.5, z: -25.5 }, WILLOW_TRANSFORMER),
 );
-
-/** Harbor Point's layout with its equipment 14 m out on the grass, before the pad moved to the lot edge. */
-const HARBOR_SETTINGS_FAR_EQUIPMENT: DemoLayoutSettings = {
-  ...HARBOR_SETTINGS_MIDDLE_CARPORT,
-  energyAssets: [
-    { id: 'bat-1', type: 'battery', name: 'Battery Storage', capacityKwh: 1000, x: 25, z: 4 },
-    { id: 'pv-1', type: 'solar', name: 'Solar Carport', capacityKwp: 180, row: 0 },
-  ],
-};
-
-/**
- * Harbor Point's layout: the equipment pad at the lot edge next to the front
- * row of fast chargers it feeds. The utility transformer stands
- * `TRANSFORMER_CLEARANCE_M` (2.5 m) from the lot edge beside the first spot,
- * its pad 1.05 m from the curb (more than the 3 ft a utility keeps clear at a
- * pad side; bollards guard the side within 5 ft of the lot), the switchboards
- * in line beyond it (`placePanels`); the solar carport tie-in transformer and
- * the battery in front of the carport's column line, clear of the cable lanes.
- */
-const HARBOR_SETTINGS_TIE_IN: DemoLayoutSettings = {
-  ...HARBOR_SETTINGS_MIDDLE_CARPORT,
-  transformers: [
-    { id: 'tx-1', name: 'Utility Transformer', ratedKva: 2500, x: -2.5, z: 2.5 },
-    { id: 'tx-2', name: 'Solar Carport Tie-In', ratedKva: 750, x: -2.5, z: -3.5 },
-  ],
-  energyAssets: [
-    { id: 'bat-1', type: 'battery', name: 'Battery Storage', capacityKwh: 1000, x: -7.5, z: -3.5 },
-    { id: 'pv-1', type: 'solar', name: 'Solar Carport', capacityKwp: 180, row: 0 },
-  ],
-};
 /**
  * Harbor Point's power equipment as the current plan rates and wires it:
  *   - Utility transformer 2500 kVA, `serviceTransformerKva` of 11 ABB Terra
@@ -1147,8 +1104,8 @@ const HARBOR_SETTINGS_TIE_IN: DemoLayoutSettings = {
  *     1.23 to 1.25), derived 35 / 1.2. Load-side on the main switchboard: 29
  *     kW is 35 A at 480 V, 44 A at 125 percent, within the 800 A (derived).
  *   - Twelve spots a row (six before): every ABB Terra 184 dual outlet stands
- *     on the line between two spots and serves both (`sharesSpotPair`, owner
- *     decision 2026-11-09), six on the front edge row and five on the back.
+ *     on the line between two spots and serves both (`sharesSpotPair`), six on the front edge
+ *     row and five on the back.
  */
 const HARBOR_SETTINGS_SIX_SPOTS: DemoLayoutSettings = {
   ...HARBOR_SETTINGS_MIDDLE_CARPORT,
@@ -1247,11 +1204,6 @@ const PATROON_SETTINGS: DemoLayoutSettings = {
   ],
   energyAssets: [],
 };
-/** Patroon Creek's layout before its transformer moved to the lot edge (5 m out). */
-const PATROON_SETTINGS_FAR_TRANSFORMER: DemoLayoutSettings = {
-  ...PATROON_SETTINGS,
-  transformers: [{ id: 'tx-1', name: 'Utility Transformer', ratedKva: 1000, x: -5, z: 2.5 }],
-};
 const PATROON_DC: readonly number[] = [50, 51, 52, 53];
 /**
  * The Patroon Creek DC dispensers drawn at the most cables one dispenser holds
@@ -1266,7 +1218,7 @@ const PATROON_AC: readonly number[] = [54, 55, 56, 57, 58, 59, 60, 61];
 export const PATROON_AC_PORTS = 2;
 /**
  * The DC dispensers on the line between two spots each, serving both
- * (`sharesSpotPair`, owner decision 2026-11-09): the whole first row, next to
+ * (`sharesSpotPair`): the whole first row, next to
  * the transformer, so the island of rows 1 and 2 holds only the AC group and
  * its panelboards stand at its row end nearest the pad.
  */
@@ -1279,17 +1231,6 @@ const PATROON_DC_SPOTS: readonly LayoutBay[] = [0, 2, 4, 6].map((col) => ({ col,
 const PATROON_AC_SPOTS: readonly LayoutBay[] = freeSlotsFor(
   PATROON_AC.map(() => ({ charging: 'ac' as const, depot: null, ports: PATROON_AC_PORTS })),
   PATROON_DC_SPOTS.map((b) => ({ ...bayToPosition(b), charging: 'dc' as const, pair: true })),
-  PATROON_SETTINGS,
-).map(positionToBay);
-/** Where the plan before the DC pairs stood the DC dispensers: one spot each, nearest the transformer. */
-const PATROON_DC_SPOTS_SINGLE: readonly LayoutBay[] = groupedSpotOrder(
-  PATROON_SETTINGS,
-  'dc',
-).slice(0, PATROON_DC.length);
-/** Where the plan before the DC pairs stood the dual-port pedestals: after the single-spot DC group. */
-const PATROON_AC_SPOTS_BEFORE_DC_PAIRS: readonly LayoutBay[] = freeSlotsFor(
-  PATROON_AC.map(() => ({ charging: 'ac' as const, depot: null, ports: PATROON_AC_PORTS })),
-  PATROON_DC_SPOTS_SINGLE.map((b) => ({ ...bayToPosition(b), charging: 'dc' as const })),
   PATROON_SETTINGS,
 ).map(positionToBay);
 
@@ -1617,7 +1558,7 @@ export const LAYOUT_DEMO: {
         ac(17, 6, 0, 'cir_demolayout04'),
         ac(18, 7, 0, 'cir_demolayout04'),
         // A two-port wall box on the line between spots 8 and 9, one car per
-        // port (owner decision 2026-11-10), so the demo shows a two-port wall
+        // port, so the demo shows a two-port wall
         // pair: one station with two EVSEs on its one 2-pole 40 A circuit with
         // power sharing, 32 A continuous shared by both ports (ChargePoint
         // CT4000 data sheet, dual port "Standard Power Share": "One 40 A
@@ -1625,7 +1566,7 @@ export const LAYOUT_DEMO: {
         // CT4027), so panel LP-2 keeps its loading. The box after it moves
         // from spot 9 to spot 10, keeping the run continuous.
         ac(19, 8, 0, 'cir_demolayout04', { evses: LAKESIDE_WALL_PAIR_PORTS }),
-        ac(20, 10, 0, 'cir_demolayout04', { before: { col: 9, row: 0 } }),
+        ac(20, 10, 0, 'cir_demolayout04'),
       ],
     },
     {
@@ -1672,7 +1613,7 @@ export const LAYOUT_DEMO: {
         ac(23, 1, 0, 'cir_demolayout05'),
         ac(24, 2, 0, 'cir_demolayout05', { cellular: true }),
         // The four posts in one run (the plan before left spot 3 empty between them).
-        ac(25, 3, 0, 'cir_demolayout05', { before: { col: 4, row: 0 } }),
+        ac(25, 3, 0, 'cir_demolayout05'),
       ],
     },
     {
@@ -1719,7 +1660,7 @@ export const LAYOUT_DEMO: {
         ac(27, 1, 0, 'cir_demolayout06'),
         ac(28, 2, 0, 'cir_demolayout06', { cellular: true }),
         // A two-port curb post on the line between spots 3 and 4, a car per port
-        // (owner decision 2026-11-12, `TWO_PORT_CURB_POST`), on one 2-pole 40 A
+        // (`TWO_PORT_CURB_POST`), on one 2-pole 40 A
         // circuit with power sharing like the dual-port pedestals (CT4000).
         ac(29, 3, 0, 'cir_demolayout06', { evses: 2 }),
         ac(30, 0, 1, 'cir_demolayout06'),
@@ -1776,16 +1717,13 @@ export const LAYOUT_DEMO: {
         dc(34, 0, 0, 'cir_demolayout07', { free: { x: -21.5, z: -11, rotationDeg: 297 } }),
         ac(35, 3, 0, 'cir_demolayout08', {
           free: { x: -4, z: -24, rotationDeg: 0 },
-          before: { col: 1, row: 0, free: { x: -17.5, z: -17.5, rotationDeg: 315 } },
         }),
         ac(36, 7, 0, 'cir_demolayout08', {
           cellular: true,
           free: { x: 16, z: -19, rotationDeg: 40 },
-          before: { col: 2, row: 0, free: { x: -11.5, z: -21, rotationDeg: 332 } },
         }),
         dc(37, 1, 0, 'cir_demolayout07', {
           free: { x: -17.5, z: -17.5, rotationDeg: 315 },
-          before: { col: 3, row: 0, free: { x: -4, z: -24, rotationDeg: 0 } },
           message: 'Welcome to Willow Creek. Idle fees apply 15 minutes after charging ends.',
         }),
         ac(38, 4, 0, 'cir_demolayout08', { free: { x: 1.5, z: -24, rotationDeg: 0 } }),
@@ -1793,7 +1731,6 @@ export const LAYOUT_DEMO: {
         ac(40, 6, 0, 'cir_demolayout08', { free: { x: 7.5, z: -24, rotationDeg: 0 } }),
         dc(41, 2, 0, 'cir_demolayout07', {
           free: { x: -11.5, z: -21, rotationDeg: 332 },
-          before: { col: 7, row: 0, free: { x: 16, z: -19, rotationDeg: 40 } },
         }),
       ],
     },
@@ -1862,8 +1799,8 @@ export const LAYOUT_DEMO: {
       ],
       // The bus bays (row 0): three depot pantograph poles, one bay each, a
       // one-outlet plug-in dispenser in bay 3 and a dual-outlet plug-in
-      // dispenser between bays 4 and 5, a bus per outlet (owner decision
-      // 2026-11-12, `DUAL_OUTLET_BUS_CHARGER`). The truck lanes (row 1): two
+      // dispenser between bays 4 and 5, a bus per outlet (`DUAL_OUTLET_BUS_CHARGER`). The truck
+      // lanes (row 1): two
       // megawatt dispensers and a box truck dispenser, one lane each. A depot
       // seeded before keeps CS-3045's second EVSE (the seed only adds rows);
       // its next bay is CS-3046's, so it serves its own bay.
@@ -1964,18 +1901,14 @@ export const LAYOUT_DEMO: {
       stations: [
         ...PATROON_DC.map((n, i) => {
           const spot = PATROON_DC_SPOTS[i] ?? { col: 0, row: 0 };
-          const single = PATROON_DC_SPOTS_SINGLE[i] ?? spot;
           return dc(n, spot.col, spot.row, evseCircuitId(n), {
             ...(PATROON_DC_FOUR_CABLES.includes(n) ? { extraConnectorTypes: ['CHAdeMO'] } : {}),
-            before: { col: single.col, row: single.row },
           });
         }),
         ...PATROON_AC.map((n, i) => {
           const spot = PATROON_AC_SPOTS[i] ?? { col: 0, row: 0 };
-          const earlier = PATROON_AC_SPOTS_BEFORE_DC_PAIRS[i] ?? spot;
           return ac(n, spot.col, spot.row, evseCircuitId(n), {
             evses: PATROON_AC_PORTS,
-            before: { col: earlier.col, row: earlier.row },
           });
         }),
       ],
@@ -1992,8 +1925,8 @@ export const LAYOUT_DEMO: {
       latitude: '47.995900',
       longitude: '7.852200',
       settings: LINDENHOF_SETTINGS,
-      // 400Y/230 V service. Load management stays per station (owner decision
-      // O1 A), and a station hangs on one circuit, so the station is on one
+      // 400Y/230 V service. Load management stays per station,
+      // and a station hangs on one circuit, so the station is on one
       // feeder circuit sized for its 8 boxes: 8 x 32 A = 256 A continuous, at
       // 125 percent 320 A, the next standard breaker 350 A (NFPA 70 2023,
       // 625.41, 240.6(A); `evseBreakerAmps`). Each box's own 32 A three-phase
@@ -2352,123 +2285,5 @@ export const LAYOUT_DEMO: {
     ...[1, 2, 3, 4, 5, 13, 15, 16, 21].map((n, i) => demoReader(8 + i, 'VP6825', n)),
     ...[34, 37, 41].map((n, i) => demoReader(17 + i, 'VP7200', n)),
     ...PATROON_DC.map((n, i) => demoReader(20 + i, 'VP6825', n)),
-  ],
-};
-
-/**
- * The layout settings earlier plans seeded, by site, oldest first: a rerun
- * replaces stored settings only while they are still one of these (an
- * operator's edit stays). The spot and lane sizes the earlier plans also
- * stored are no settings any more (standard dimensions) and are left out:
- * comparing ignores them. Harbor Point's second entry is the plan before the
- * battery and the solar canopy, its last the solar carport over the middle
- * row; Willow Creek's the solar carport with its column line inside the head
- * of the pedestals' spots; Lakeside's second the plan before charger counts
- * and mountings (one row of 12 spots turned 90 degrees); Northgate's the
- * custom site it was before the Depot site type.
- */
-export const LAYOUT_DEMO_PREVIOUS_SETTINGS: Readonly<Record<string, DemoLayoutSettings[]>> = {
-  [HARBOR]: [
-    {
-      spotsPerRow: 10,
-      rows: 2,
-      facingDeg: 0,
-      transformers: [
-        { id: 'tx-1', name: 'Utility Transformer', ratedKva: 2500, x: 36, z: 2.8 },
-        { id: 'tx-2', name: 'Solar Carport Tie-In', ratedKva: 750, x: 9.6, z: -6 },
-      ],
-    },
-    {
-      siteType: 'parking_lot',
-      spotsPerRow: 6,
-      rows: 2,
-      facingDeg: 0,
-      transformers: [
-        { id: 'tx-1', name: 'Utility Transformer', ratedKva: 2500, x: -14, z: 2.5 },
-        { id: 'tx-2', name: 'Solar Carport Tie-In', ratedKva: 750, x: -14, z: 16 },
-      ],
-    },
-    // The 2 by 6 lot with the battery and the solar canopy, before Lot Edge.
-    {
-      siteType: 'parking_lot',
-      spotsPerRow: 6,
-      rows: 2,
-      facingDeg: 0,
-      transformers: [
-        { id: 'tx-1', name: 'Utility Transformer', ratedKva: 2500, x: -14, z: 2.5 },
-        { id: 'tx-2', name: 'Solar Carport Tie-In', ratedKva: 750, x: -14, z: 16 },
-      ],
-      energyAssets: [
-        { id: 'bat-1', type: 'battery', name: 'Battery Storage', capacityKwh: 1000, x: 25, z: 4 },
-        { id: 'pv-1', type: 'solar', name: 'Solar Carport', capacityKwp: 180, row: 1 },
-      ],
-    },
-    // Lot Edge with the solar carport over the middle row, before it moved to the front edge row.
-    HARBOR_SETTINGS_MIDDLE_CARPORT,
-    // The equipment 14 m out on the grass, before the pad moved to the lot edge.
-    HARBOR_SETTINGS_FAR_EQUIPMENT,
-    // The pad at the lot edge with the 750 kVA solar carport tie-in transformer.
-    HARBOR_SETTINGS_TIE_IN,
-    // Six spots a row, each DC dispenser in one spot, before the DC pairs.
-    HARBOR_SETTINGS_SIX_SPOTS,
-  ],
-  // The transformer 5 m out, before it moved to the lot edge.
-  [PATROON]: [PATROON_SETTINGS_FAR_TRANSFORMER],
-  [MAPLE]: [MAPLE_SETTINGS_BEFORE_PAIR],
-  // The solar carport with its column line inside the head of the pedestals' spots.
-  [WILLOW]: [
-    willowSettings(-22),
-    // The battery at the far end of the stations, before it moved onto the equipment pad.
-    willowSettings(-23),
-    // The battery beside a transformer far from the DC group, before both moved next to it.
-    willowSettings(-23, { x: -25.5, z: -26 }),
-  ],
-  [LAKESIDE]: [
-    {
-      spotsPerRow: 6,
-      rows: 3,
-      facingDeg: 90,
-      transformers: [{ id: 'tx-1', name: 'Lakeside Substation', ratedKva: 1500, x: 26.1, z: 4 }],
-    },
-    {
-      siteType: 'office_retail',
-      spotsPerRow: 12,
-      rows: 1,
-      facingDeg: 90,
-      transformers: [],
-    },
-  ],
-  [DEPOT]: [
-    {
-      siteType: 'custom',
-      spotsPerRow: 8,
-      rows: 1,
-      facingDeg: 0,
-      transformers: [{ id: 'tx-1', name: 'Depot Substation', ratedKva: 5000, x: -14, z: 8 }],
-      energyAssets: [
-        {
-          id: 'bat-1',
-          type: 'battery',
-          name: 'Depot Battery Storage',
-          capacityKwh: 2000,
-          x: -14,
-          z: 20,
-        },
-      ],
-    },
-    // The depot with one 5000 kVA substation, before an equipment pad per charger group.
-    {
-      ...DEPOT_SETTINGS_FAR_EQUIPMENT,
-      transformers: [{ id: 'tx-1', name: 'Depot Substation', ratedKva: 5000, x: 8, z: -16 }],
-    },
-    // The truck transformer at 3000 kVA, before the 3750 kVA rating.
-    {
-      ...DEPOT_SETTINGS_FAR_EQUIPMENT,
-      transformers: DEPOT_SETTINGS_FAR_EQUIPMENT.transformers.map((t) =>
-        t.id === 'tx-2' ? { ...t, ratedKva: 3000 } : t,
-      ),
-    },
-    // The equipment out on the grass, before each pad moved next to its group.
-    DEPOT_SETTINGS_FAR_EQUIPMENT,
   ],
 };

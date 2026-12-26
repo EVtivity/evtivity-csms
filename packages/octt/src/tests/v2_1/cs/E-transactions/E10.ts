@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { CsTestCase, StepResult } from '../../../../cs-types.js';
@@ -37,7 +37,8 @@ export const TC_E_26_CS: CsTestCase = {
     const steps: StepResult[] = [];
     setupHandler(ctx);
 
-    // Before: StopTxOnEVSideDisconnect false, State is EnergyTransferStarted
+    // Before: TxStopPoint contains Authorized, StopTxOnEVSideDisconnect false, State is EnergyTransferStarted
+    ctx.station.setConfigValue('TxCtrlr.TxStopPoint', 'Authorized');
 
     // Configure StopTxOnEVSideDisconnect to false
     await ctx.server.sendCommand('SetVariables', {
@@ -106,7 +107,8 @@ export const TC_E_26_CS: CsTestCase = {
     });
 
     // Step 7: TransactionEvent Updated with ChargingStateChanged Charging (skip MeterValuePeriodic)
-    const tx7 = await waitForTriggerReason(ctx.server, 'ChargingStateChanged', 10000);
+    // The car may first report that it is ready but does not draw power yet (SuspendedEV).
+    const tx7 = await waitForChargingState(ctx.server, 'Charging', 10_000);
     const evt7 = tx7?.['eventType'] as string | undefined;
     const info7 = tx7?.['transactionInfo'] as Record<string, unknown> | undefined;
     const ch7 = info7?.['chargingState'] as string | undefined;
@@ -138,7 +140,8 @@ export const TC_E_27_CS: CsTestCase = {
     const steps: StepResult[] = [];
     setupHandler(ctx);
 
-    // Before: StopTxOnEVSideDisconnect false, EVConnectionTimeOut configured
+    // Before: TxStopPoint contains Authorized, StopTxOnEVSideDisconnect false, EVConnectionTimeOut configured
+    ctx.station.setConfigValue('TxCtrlr.TxStopPoint', 'Authorized');
 
     // Configure StopTxOnEVSideDisconnect false and a short EVConnectionTimeOut
     await ctx.server.sendCommand('SetVariables', {

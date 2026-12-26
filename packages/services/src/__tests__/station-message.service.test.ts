@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -81,6 +81,12 @@ const {
 // -- Mocks --
 
 vi.mock('@evtivity/database', () => ({
+  // Takes its turn in the queued results, like the query it stands for.
+  latestSessionPowerW: () =>
+    (makeChain() as unknown as Promise<{ value: string; unit?: string }[]>).then(([row]) =>
+      row == null ? null : Number(row.value) * (row.unit === 'kW' ? 1000 : 1),
+    ),
+  sessionPowerReadings: async () => (await makeChain()) as unknown,
   // AC and DC tariffs: the charging kind readers (tested in the database package).
   loadStationEvseKinds: vi.fn(() => Promise.resolve(new Map())),
   startChargingKinds: vi.fn(() => Promise.resolve([null])),
@@ -157,6 +163,7 @@ vi.mock('@evtivity/database', () => ({
 }));
 
 vi.mock('drizzle-orm', () => ({
+  isNull: vi.fn(),
   eq: vi.fn(),
   and: vi.fn(),
   gt: vi.fn(),

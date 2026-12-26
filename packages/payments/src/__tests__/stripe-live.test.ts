@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Contract test of StripePaymentProvider against real Stripe test mode. Runs
@@ -437,7 +437,7 @@ describe.skipIf(!isTestKey)('StripePaymentProvider against Stripe test mode', ()
 
     it('replays a spanning refund request without refunding twice', async () => {
       const { sessionId, intentId, topUpId } = await settled('topup_replay', 2600);
-      const parts = { refundedSoFarCents: 0, amountCents: 2300, ledgerEntries: 0 };
+      const parts = { refundedSoFarCents: 0, amountCents: 2300, ledgerEntries: 0, refusals: 0 };
       expect(await refundPaymentRecord({ sessionId, amountCents: 2300 }, ctx)).toMatchObject({
         refundedNowCents: 2300,
       });

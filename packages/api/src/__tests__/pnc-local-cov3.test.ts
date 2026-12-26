@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Local contract CA routes (read, create once, add the CPO Sub-CAs with a
@@ -231,7 +231,8 @@ describe('PnC local CA routes', () => {
       expect(set.value).toBe(`enc:${JSON.stringify({ createdAt: CREATED, cpo: true })}`);
       expect(vi.mocked(writeAudit).mock.calls[0]?.[1]).toMatchObject({
         entityId: 'pnc.local.caEnc',
-        after: { key: 'pnc.local.caEnc', configured: true, createdAt: CREATED },
+        after: { key: 'pnc.local.caEnc', configured: true },
+        facts: { createdAt: CREATED },
       });
       expect(state.publish).toHaveBeenCalledWith(
         'cache_invalidate',

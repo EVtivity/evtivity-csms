@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import * as React from 'react';
@@ -91,7 +91,7 @@ export function SegmentedControl<T extends string>({
             aria-checked={checked}
             tabIndex={index === focusIndex ? 0 : -1}
             className={cn(
-              'inline-flex min-h-8 min-w-0 items-center justify-center gap-1.5 rounded-sm border py-1 text-center font-medium leading-tight ring-offset-background transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 motion-reduce:transition-none',
+              'inline-flex min-h-8 min-w-0 hyphens-auto items-center justify-center gap-1.5 rounded-sm border py-1 text-center font-medium leading-tight ring-offset-background transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 motion-reduce:transition-none',
               // Compact labels are short (three-letter days): no side padding on phones and
               // never broken mid-word, or "MON" splits on a 360 px screen.
               size === 'compact'

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { iccidsMatch, normalizeIccid } from '@evtivity/lib/iccid';
@@ -25,7 +25,7 @@ import type { OneNceEvent, OneNceSim } from './fields.js';
 import { mapOneNceState, oneNceProviderState } from './states.js';
 
 // Every assumption about a real 1NCE SIM sits in the constants below, so the
-// live check of a real SIM (owner decision 2026-10-29, required before 1NCE
+// live check of a real SIM (required before 1NCE
 // ships in a release) can confirm or change each one. Confirmed on a real SIM
 // (2026-10-30): the SIM, status, quota and events reply shapes, events newest
 // first by time, event ids not in time order, a page past the last one
@@ -52,7 +52,7 @@ export const ONENCE_HISTORY_DAYS = 7;
 export const ONENCE_REPORTING_DELAY_HOURS = 1;
 /** The largest events page the v2 API allows (live: 1001 answers 400). */
 export const ONENCE_EVENT_PAGE_SIZE = 1000;
-/** At most this many event pages per Refresh (10000 events, owner decision 2026-10-29). */
+/** At most this many event pages per Refresh (10000 events). */
 export const ONENCE_EVENT_PAGE_CAP = 10;
 /**
  * Event type ids of the PDP context events, from the 1NCE v2 event type table
@@ -63,8 +63,8 @@ export const ONENCE_EVENT_PAGE_CAP = 10;
  */
 export const ONENCE_PDP_EVENT_TYPES = Object.freeze({ create: 3, delete: 5 });
 /**
- * The network name, radio type and cell id of a session (owner decision
- * 2026-10-29: hidden until the live check proves them). A real SIM's PDP
+ * The network name, radio type and cell id of a session (hidden until the live check proves
+ * them). A real SIM's PDP
  * events carried all three (2026-12-15), so they are on.
  */
 export const ONENCE_SESSION_DETAIL_FIELDS = true;

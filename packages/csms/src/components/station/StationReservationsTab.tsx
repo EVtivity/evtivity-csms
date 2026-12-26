@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -29,6 +29,7 @@ export function StationReservationsTab({
   const canWrite = useHasPermission('stations:write');
 
   const reservationToggleMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: (enabled: boolean) =>
       api.patch(`/v1/stations/${station.id}`, { reservationsEnabled: enabled }),
     onSuccess: () => {

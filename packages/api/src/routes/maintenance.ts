@@ -1,7 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { and, eq, inArray, gt, gte, isNull, lt, or, sql } from 'drizzle-orm';
 import {
@@ -17,6 +17,7 @@ import {
   isOperatorStation,
 } from '@evtivity/database';
 import { AppError, ValidationError, compileAllowedTemplate } from '@evtivity/lib';
+import { hideInvisibleUsers } from '../lib/user-management-scope.js';
 import { parseZodRequest, zodSchema } from '../lib/zod-schema.js';
 import { paginationQuery } from '../lib/pagination.js';
 import {
@@ -315,6 +316,7 @@ async function loadRolloutSummaries(eventIds: string[]): Promise<Map<string, Rol
 interface AffectedStationsEvent {
   siteId: string;
   affectedStationIds: string[] | null;
+  createdByUserId: string | null;
 }
 
 /**
@@ -322,9 +324,14 @@ interface AffectedStationsEvent {
  * event's site. A station that moved to another site after the event was
  * created stays in the stored list (the fan-outs skip it), but its id belongs
  * to the other site and is never returned. The caller has access to the
- * event's site, so every station in it is in the caller's scope.
+ * event's site, so every station in it is in the caller's scope. Who created it is
+ * left out when the caller may not see that user.
  */
-async function withSiteStations<T extends AffectedStationsEvent>(events: T[]): Promise<T[]> {
+async function withSiteStations<T extends AffectedStationsEvent>(
+  request: FastifyRequest,
+  all: T[],
+): Promise<T[]> {
+  const events = await hideInvisibleUsers(request, all, ['createdByUserId']);
   const ids = [...new Set(events.flatMap((e) => e.affectedStationIds ?? []))];
   if (ids.length === 0) return events;
   const rows = await db
@@ -342,8 +349,11 @@ async function withSiteStations<T extends AffectedStationsEvent>(events: T[]): P
   );
 }
 
-async function withSiteStationsOne<T extends AffectedStationsEvent>(event: T): Promise<T> {
-  const [scoped] = await withSiteStations([event]);
+async function withSiteStationsOne<T extends AffectedStationsEvent>(
+  request: FastifyRequest,
+  event: T,
+): Promise<T> {
+  const [scoped] = await withSiteStations(request, [event]);
   return scoped ?? event;
 }
 
@@ -418,7 +428,7 @@ export function maintenanceRoutes(app: FastifyInstance): void {
       ]);
       const [rolloutByEvent, scoped] = await Promise.all([
         loadRolloutSummaries(data.map((e) => e.id)),
-        withSiteStations(data),
+        withSiteStations(request, data),
       ]);
       return {
         data: scoped.map((e) => ({
@@ -591,7 +601,7 @@ export function maintenanceRoutes(app: FastifyInstance): void {
           },
           { detachSideEffects: true },
         );
-        return await withSiteStationsOne(created);
+        return await withSiteStationsOne(request, created);
       } catch (err) {
         if (err instanceof AppError) {
           if (err.statusCode === 400) {
@@ -648,7 +658,7 @@ export function maintenanceRoutes(app: FastifyInstance): void {
           .send({ error: 'Maintenance event not found', code: 'MAINTENANCE_NOT_FOUND' });
         return;
       }
-      return await withSiteStationsOne(row);
+      return await withSiteStationsOne(request, row);
     },
   );
 
@@ -720,6 +730,7 @@ export function maintenanceRoutes(app: FastifyInstance): void {
 
       try {
         return await withSiteStationsOne(
+          request,
           await updateEvent(
             id,
             {
@@ -792,6 +803,7 @@ export function maintenanceRoutes(app: FastifyInstance): void {
       }
       try {
         return await withSiteStationsOne(
+          request,
           await cancelEvent(id, { type: 'operator', userId }, request.log, {
             detachSideEffects: true,
           }),
@@ -851,6 +863,7 @@ export function maintenanceRoutes(app: FastifyInstance): void {
       }
       try {
         return await withSiteStationsOne(
+          request,
           await addStationsToMaintenance(
             id,
             body.stationIds,
@@ -924,6 +937,7 @@ export function maintenanceRoutes(app: FastifyInstance): void {
       }
       try {
         return await withSiteStationsOne(
+          request,
           await removeStationsFromMaintenance(
             id,
             body.stationIds,
@@ -1002,7 +1016,10 @@ export function maintenanceRoutes(app: FastifyInstance): void {
           .orderBy(maintenanceEvents.plannedStartAt)
           .limit(20),
       ]);
-      const current = currentRows[0] ?? null;
+      const [[current = null], upcoming] = await Promise.all([
+        withSiteStations(request, currentRows),
+        withSiteStations(request, upcomingRows),
+      ]);
       // Rollout summary lets the UI show a rolling-out indicator while the
       // worker fan-out is still commanding stations (no offline results yet).
       const rollout =
@@ -1015,7 +1032,7 @@ export function maintenanceRoutes(app: FastifyInstance): void {
           : null;
       return {
         current: current != null ? { ...current, rollout } : null,
-        upcoming: upcomingRows,
+        upcoming,
       };
     },
   );

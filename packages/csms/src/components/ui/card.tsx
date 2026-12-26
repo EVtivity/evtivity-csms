@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import * as React from 'react';
@@ -38,6 +38,7 @@ const Card = React.forwardRef<HTMLDivElement, CardProps>(
   ({ className, tone = 'default', accent, ...props }, ref) => (
     <div
       ref={ref}
+      data-slot="card"
       className={cn(
         'rounded-lg border bg-card text-card-foreground shadow-xs',
         CARD_TONES[tone],
@@ -61,7 +62,7 @@ const CARD_TITLE_VARIANTS: Record<Exclude<CardHeaderVariant, 'actions'>, string>
   default: 'text-2xl font-semibold leading-none tracking-tight',
   // A long label with no space ("Revenue/Session") wraps inside a narrow tile instead
   // of running past it: the title may shrink (min-w-0) and break anywhere.
-  stat: 'flex min-w-0 items-center gap-1 text-sm font-medium leading-tight tracking-tight [overflow-wrap:anywhere]',
+  stat: 'hyphens-auto flex min-w-0 items-center gap-1 text-sm font-medium leading-tight tracking-tight [overflow-wrap:anywhere]',
 };
 
 interface CardTitleProps extends React.HTMLAttributes<HTMLHeadingElement> {

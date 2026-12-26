@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance } from 'fastify';
@@ -771,7 +771,7 @@ export function legalDocumentRoutes(app: FastifyInstance): void {
         });
         return;
       }
-      // Owner decision OD-5: template placeholders go out only on an explicit confirmation.
+      // Template placeholders go out only on an explicit confirmation.
       const placeholders = legalTextsPlaceholders(texts);
       if (placeholders.length > 0 && body.confirmPlaceholders !== true) {
         await reply.status(400).send({

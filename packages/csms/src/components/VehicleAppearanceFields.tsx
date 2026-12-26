@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
@@ -70,13 +70,13 @@ export function VehicleAppearanceFields({
   );
 }
 
-/** The label of a stored color or body type, `n/a` when not set. */
+/** The label of a stored color or body type, `-` when not set. */
 export function vehicleAppearanceLabel(
   t: TFunction,
   kind: 'colors' | 'bodyTypes',
   value: string | null | undefined,
 ): string {
-  if (value == null) return 'n/a';
+  if (value == null) return '-';
   if (kind === 'colors') return isVehicleColor(value) ? t(`vehicles.colors.${value}`) : value;
   return isVehicleBodyType(value) ? t(`vehicles.bodyTypes.${value}`) : value;
 }

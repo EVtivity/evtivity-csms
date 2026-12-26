@@ -52,7 +52,8 @@
     "sheets": {
       "byDay": "依日",
       "bySite": "依充電站",
-      "payments": "付款"
+      "payments": "付款",
+      "notes": "說明"
     },
     "columns": {
       "revenue": "營收",
@@ -60,6 +61,7 @@
       "electricityCost": "電費成本",
       "profit": "利潤",
       "billedOnAccount": "車隊掛帳（未付）",
+      "uncollected": "無法收取（無可計費對象）",
       "paymentStatus": "付款狀態",
       "sessionsWithoutElectricityCost": "無電費成本的工作階段（不計入利潤）"
     },
@@ -70,9 +72,11 @@
       "totalElectricityCost": "總電費成本",
       "totalProfit": "總利潤",
       "totalBilledOnAccount": "車隊掛帳總額（未付）",
+      "totalUncollected": "無法收取總額（無可計費對象）",
       "totalSessions": "工作階段總數",
       "totalSessionsWithoutElectricityCost": "無電費成本的工作階段總數（不計入利潤）"
-    }
+    },
+    "profitNote": "利潤：未稅總收入減去總電力成本。沒有電力成本的工作階段，以及發票付款前未付款的帳戶工作階段，不計入。無法向任何人計費的工作階段也不計入。"
   },
   "energy": {
     "title": "電量報告",
@@ -302,7 +306,7 @@
     },
     "kinds": {
       "invoice": "發票",
-      "credit_note": "貸記單"
+      "credit_note": "貸項通知單"
     },
     "statuses": {
       "draft": "草稿",
@@ -329,7 +333,8 @@
       "card_external": "信用卡（EVtivity 外）",
       "provider": "支付服務商",
       "other": "其他",
-      "mixed": "混合"
+      "mixed": "混合",
+      "prepaid": "預付餘額"
     },
     "refundSources": {
       "provider": "支付提供商",

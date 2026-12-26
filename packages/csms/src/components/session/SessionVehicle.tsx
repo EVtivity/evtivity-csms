@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -81,19 +81,22 @@ export function SessionVehicle({
   sessionId,
   driverId,
   vehicle,
+  deletedVehicleName,
   capture,
   autocharge,
 }: {
   sessionId: string;
   driverId: string | null;
   vehicle: SessionVehicleInfo | null;
+  /** The name of a vehicle deleted since the session. */
+  deletedVehicleName?: string | null | undefined;
   capture: SessionVehicleCapture | null;
   autocharge: boolean;
 }): React.JSX.Element {
   const { t } = useTranslation();
   const canWrite = useHasPermission('drivers:write');
   const [open, setOpen] = useState(false);
-  if (vehicle == null && capture == null) return <span>n/a</span>;
+  if (vehicle == null && capture == null && deletedVehicleName == null) return <span>-</span>;
   const vehicleOwnsId = vehicle?.autochargeEnabled === true;
   return (
     <div className="space-y-1">
@@ -112,6 +115,9 @@ export function SessionVehicle({
             </Badge>
           )}
         </div>
+      )}
+      {vehicle == null && deletedVehicleName != null && (
+        <span>{t('sessions.deletedVehicle', { name: deletedVehicleName })}</span>
       )}
       {capture != null && (
         <div className="space-y-0.5">

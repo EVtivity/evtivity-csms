@@ -1,6 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { axisLabelRoom, timeLabelAnchor } from '@/lib/chart-labels';
 import { useTranslation } from 'react-i18next';
 import { formatClockTime, formatNumber } from '@/lib/utils';
 import { useDriverTimezone } from '@/lib/timezone';
@@ -29,7 +30,12 @@ export function EnergyChart({ data, height = 160 }: EnergyChartProps): React.JSX
     );
   }
 
-  const paddingLeft = 44;
+  const energyKwh = data.map((d) => d.energyWh / 1000);
+  const maxEnergy = Math.max(...energyKwh, 0.01);
+  const roundedMax = ceilToNice(maxEnergy);
+  const yTicks = [0, roundedMax / 2, roundedMax];
+
+  const paddingLeft = axisLabelRoom(yTicks.map((tick) => formatEnergy(tick)));
   const paddingRight = 8;
   const paddingTop = 8;
   const paddingBottom = 24;
@@ -37,10 +43,6 @@ export function EnergyChart({ data, height = 160 }: EnergyChartProps): React.JSX
 
   const chartWidth = width - paddingLeft - paddingRight;
   const chartHeight = height - paddingTop - paddingBottom;
-
-  const energyKwh = data.map((d) => d.energyWh / 1000);
-  const maxEnergy = Math.max(...energyKwh, 0.01);
-  const roundedMax = ceilToNice(maxEnergy);
 
   const times = data.map((d) => new Date(d.timestamp).getTime());
   const minTime = Math.min(...times);
@@ -67,7 +69,6 @@ export function EnergyChart({ data, height = 160 }: EnergyChartProps): React.JSX
   const lastTimestamp = data[data.length - 1]?.timestamp ?? '';
   const areaPath = `${linePath} L${String(xPos(lastTimestamp))},${String(paddingTop + chartHeight)} L${String(xPos(firstTimestamp))},${String(paddingTop + chartHeight)} Z`;
 
-  const yTicks = [0, roundedMax / 2, roundedMax];
   const totalMinutes = (maxTime - minTime) / 60000;
   const tickCount = totalMinutes > 30 ? 4 : totalMinutes > 10 ? 3 : 2;
   const xTicks: number[] = [];
@@ -109,12 +110,12 @@ export function EnergyChart({ data, height = 160 }: EnergyChartProps): React.JSX
           </text>
         </g>
       ))}
-      {xTicks.map((tick) => (
+      {xTicks.map((tick, i) => (
         <text
           key={tick}
           x={paddingLeft + ((tick - minTime) / timeRange) * chartWidth}
           y={height - 4}
-          textAnchor="middle"
+          textAnchor={timeLabelAnchor(i, xTicks.length)}
           className="fill-muted-foreground"
           fontSize="10"
         >

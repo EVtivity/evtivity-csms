@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Themes (Default, Soft, High Contrast) reach every page only when the page
@@ -39,11 +39,18 @@ const ALLOWED: Record<string, { max: number; reason: string }> = {
   'csms/src/components/AuthBranding.tsx': { max: 1, reason: BRAND },
   'portal/src/components/AuthBranding.tsx': { max: 1, reason: BRAND },
   'csms/src/components/settings/CompanySettings.tsx': { max: 2, reason: BRAND },
-  'csms/src/components/ui/dialog.tsx': { max: 1, reason: `${SCRIM}: the dialog backdrop` },
+  'csms/src/components/ui/dialog.tsx': {
+    max: 2,
+    reason: `${SCRIM}: the dialog backdrop and the lighter sheet backdrop`,
+  },
   'portal/src/components/ui/dialog.tsx': { max: 1, reason: `${SCRIM}: the sheet backdrop` },
   'portal/src/components/ImageCarousel.tsx': {
-    max: 12,
+    max: 3,
     reason: `${SCRIM}: the photo lightbox and its white controls`,
+  },
+  'portal/src/components/ui/round-icon-button.tsx': {
+    max: 3,
+    reason: `${SCRIM}: the round buttons on the photos of the lightbox`,
   },
   'csms/src/components/TemplateEditPanel.tsx': { max: 1, reason: EMAIL },
   'csms/src/components/notifications/EmailLogTab.tsx': { max: 1, reason: EMAIL },
@@ -52,39 +59,73 @@ const ALLOWED: Record<string, { max: number; reason: string }> = {
     max: 1,
     reason: 'the PDF logo preview sits on white like the printed invoice',
   },
-  'csms/src/components/layout/SiteLayout3D.tsx': {
-    max: 3,
+  'csms/src/components/layout/SceneLabels.tsx': {
+    max: 2,
     reason: 'the overhead badges are an opaque white disc in every theme (site layout standards)',
+  },
+  'csms/src/components/layout/site-layout-overhead.ts': {
+    max: 1,
+    reason: 'the overhead badge white disc (site layout standards)',
   },
   'csms/src/components/layout/StationStateIcon.tsx': {
     max: 1,
     reason: 'the overhead badge white disc (site layout standards)',
   },
   'csms/src/components/layout/site-layout-cable.ts': { max: 2, reason: SCENE },
-  'csms/src/components/layout/site-layout-colors.ts': { max: 90, reason: SCENE },
-  'csms/src/components/layout/site-layout-model-evse-plate.ts': { max: 2, reason: SCENE },
-  'csms/src/components/layout/site-layout-model-unit-plate.ts': { max: 2, reason: SCENE },
-  'csms/src/components/layout/site-layout-model-rfid-pad.ts': { max: 2, reason: SCENE },
+  'csms/src/components/layout/site-layout-colors.ts': { max: 126, reason: SCENE },
+  'csms/src/components/layout/site-layout-daylight.ts': { max: 6, reason: SCENE },
+  'csms/src/components/layout/site-layout-surface.ts': { max: 3, reason: SCENE },
+  'csms/src/components/layout/site-layout-station-thumbnail-webgl.ts': { max: 1, reason: SCENE },
+  'csms/src/components/layout/designer/road-sign-faces.ts': { max: 1, reason: SCENE },
+  'csms/src/components/layout/regions/generic/site-layout-model-evse-plate.ts': {
+    max: 2,
+    reason: SCENE,
+  },
+  'csms/src/components/layout/regions/generic/site-layout-model-unit-plate.ts': {
+    max: 2,
+    reason: SCENE,
+  },
+  'csms/src/components/layout/regions/generic/site-layout-model-rfid-pad.ts': {
+    max: 2,
+    reason: SCENE,
+  },
+  // The RAL 6018 green of German charging stalls (`stallGreen`), a ground paint.
+  'csms/src/components/layout/regions/de/profile.ts': { max: 1, reason: SCENE },
+  'csms/src/components/layout/regions/de/site-layout-model-eichrecht-display.ts': {
+    max: 4,
+    reason: SCENE,
+  },
+  'csms/src/components/layout/regions/eu/site-layout-model-en17186-label.ts': {
+    max: 4,
+    reason: SCENE,
+  },
+  'csms/src/components/layout/regions/eu/site-layout-model-price-display.ts': {
+    max: 3,
+    reason: SCENE,
+  },
+  'csms/src/components/layout/site-layout-scene-billing-displays.ts': { max: 7, reason: SCENE },
+  'csms/src/components/layout/designer/building-styles.ts': { max: 1, reason: SCENE },
+  'csms/src/components/layout/designer/builders.ts': { max: 7, reason: SCENE },
+  'csms/src/components/layout/designer/landscape-builders.ts': { max: 2, reason: SCENE },
+  'csms/src/components/layout/designer/surface-materials.ts': { max: 23, reason: SCENE },
   'csms/src/components/layout/site-layout-scene-cables.ts': { max: 1, reason: SCENE },
-  'csms/src/components/layout/site-layout-scene-evse-plates.ts': { max: 1, reason: SCENE },
-  'csms/src/components/layout/site-layout-scene-ground.ts': { max: 12, reason: SCENE },
+  'csms/src/components/layout/site-layout-scene-ground.ts': { max: 13, reason: SCENE },
   'csms/src/components/layout/site-layout-scene-rebuild.ts': { max: 2, reason: SCENE },
   'csms/src/components/layout/site-layout-scene-screen-text.ts': { max: 2, reason: SCENE },
   'csms/src/components/layout/site-layout-scene-signs.ts': { max: 3, reason: SCENE },
-  'csms/src/components/layout/site-layout-scene-solar.ts': { max: 1, reason: SCENE },
   'csms/src/components/layout/site-layout-scene-station-model.ts': { max: 1, reason: SCENE },
   'csms/src/components/layout/site-layout-scene-templates.ts': { max: 2, reason: SCENE },
   'csms/src/components/layout/site-layout-scene.ts': { max: 4, reason: SCENE },
   'csms/src/components/charts/PaymentBreakdownChart.tsx': { max: 1, reason: CHART },
   'csms/src/components/charts/PeakUsageChart.tsx': { max: 2, reason: CHART },
   'csms/src/components/charts/StationStatusChart.tsx': { max: 1, reason: CHART },
-  'csms/src/lib/chart-theme.ts': { max: 77, reason: CHART },
+  'csms/src/lib/chart-theme.ts': { max: 78, reason: CHART },
   'portal/src/lib/chart-theme.ts': { max: 3, reason: CHART },
   'csms/src/lib/station-display-state.ts': {
     max: 2,
     reason: 'turns a status token into a hex color for the 3D scene, with a gray fallback',
   },
-  'csms/src/lib/status-variants.ts': { max: 30, reason: STATUS },
+  'csms/src/lib/status-variants.ts': { max: 33, reason: STATUS },
   'portal/src/lib/connector-status.ts': { max: 21, reason: STATUS },
 };
 

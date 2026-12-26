@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // OCPI partner routes: list, detail, create with its registration token,
@@ -102,6 +102,7 @@ vi.mock('../middleware/rbac.js', () => ({
       }
     },
   invalidatePermissionCache: vi.fn(),
+  requestHasPermission: vi.fn().mockResolvedValue(true),
 }));
 
 import { writeAudit, issueOcpiRegistrationToken } from '@evtivity/database';
@@ -445,10 +446,14 @@ describe('OCPI partner routes', () => {
       queue([partner()]);
       const res = await send('POST', `/v1/ocpi/partners/${ID}/register`);
       expect(res.statusCode).toBe(200);
-      expect(state.publish).toHaveBeenCalledWith(
-        'ocpi_register',
-        JSON.stringify({ partnerId: ID, versionUrl: 'https://partner.example.com/versions' }),
-      );
+      const [channel, message] = state.publish.mock.calls[0] as [string, string];
+      expect(channel).toBe('ocpi_register');
+      // The request id lets one of several OCPI servers run it.
+      expect(JSON.parse(message)).toEqual({
+        partnerId: ID,
+        versionUrl: 'https://partner.example.com/versions',
+        requestId: expect.any(String),
+      });
       expect(vi.mocked(writeAudit).mock.calls[0]?.[1]).toMatchObject({
         notes: 'Outbound registration requested',
       });

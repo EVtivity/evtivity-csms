@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, afterEach, beforeAll } from 'vitest';
@@ -33,8 +33,8 @@ describe('formatCents', () => {
   });
 
   it('returns n/a for a missing amount', () => {
-    expect(formatCents(null, 'USD')).toBe('n/a');
-    expect(formatCents(undefined, 'USD')).toBe('n/a');
+    expect(formatCents(null, 'USD')).toBe('-');
+    expect(formatCents(undefined, 'USD')).toBe('-');
   });
 });
 
@@ -78,7 +78,7 @@ describe('formatting in the UI language', () => {
   it('shows stored decimals without rounding', async () => {
     await i18next.changeLanguage('de');
     expect(formatDecimal('0.4900')).toBe('0,4900');
-    expect(formatDecimal(null)).toBe('n/a');
+    expect(formatDecimal(null)).toBe('-');
   });
 
   it('formats up to the given decimals without trailing zeros', async () => {
@@ -165,7 +165,7 @@ describe('formatMajorAmount', () => {
 
   it('shows the number without a currency and n/a without an amount', () => {
     expect(formatMajorAmount('4.5', null)).toBe('4.50');
-    expect(formatMajorAmount(null, 'EUR')).toBe('n/a');
-    expect(formatMajorAmount('abc', 'EUR')).toBe('n/a');
+    expect(formatMajorAmount(null, 'EUR')).toBe('-');
+    expect(formatMajorAmount('abc', 'EUR')).toBe('-');
   });
 });

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -163,11 +163,11 @@ export function MatchingStationsCard({
               {matchingStations?.data.map((station) => (
                 <TableRow key={station.id}>
                   <TableCell className="font-medium">{station.stationId}</TableCell>
-                  <TableCell>{station.siteName ?? 'n/a'}</TableCell>
-                  <TableCell>{station.vendorName ?? 'n/a'}</TableCell>
-                  <TableCell>{station.model ?? 'n/a'}</TableCell>
+                  <TableCell>{station.siteName ?? '-'}</TableCell>
+                  <TableCell>{station.vendorName ?? '-'}</TableCell>
+                  <TableCell>{station.model ?? '-'}</TableCell>
                   {showFirmwareVersion && (
-                    <TableCell className="text-xs">{station.firmwareVersion ?? 'n/a'}</TableCell>
+                    <TableCell className="text-xs">{station.firmwareVersion ?? '-'}</TableCell>
                   )}
                   <TableCell>
                     <StationOnlineBadge isOnline={station.isOnline === true} />

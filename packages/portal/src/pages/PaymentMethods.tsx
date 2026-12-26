@@ -1,8 +1,9 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { formatCardBrand } from '@/lib/card-brand';
 import { useTranslation } from 'react-i18next';
 import { CreditCard } from 'lucide-react';
 import { PageHeader } from '@/components/PageHeader';
@@ -23,11 +24,6 @@ import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-st
 import { MakeDefaultButton } from '@/components/make-default-button';
 import { RemoveButton } from '@/components/remove-button';
 import { FieldError } from '@/components/ui/field-error';
-
-function formatBrand(brand: string | null): string {
-  if (brand == null || brand.length === 0) return '';
-  return brand.charAt(0).toUpperCase() + brand.slice(1);
-}
 
 export function PaymentMethods(): React.JSX.Element {
   const { t } = useTranslation();
@@ -161,7 +157,7 @@ export function PaymentMethods(): React.JSX.Element {
                 <div className="flex min-w-0 items-center gap-3">
                   <CreditCard className="h-5 w-5 shrink-0 text-muted-foreground" />
                   <p className="truncate text-sm font-medium">
-                    {`${formatBrand(pm.cardBrand)} •••• ${pm.cardLast4 ?? '----'}`.trim()}
+                    {`${formatCardBrand(pm.cardBrand)} •••• ${pm.cardLast4 ?? '----'}`.trim()}
                   </p>
                 </div>
                 {pm.isDefault && (
@@ -170,10 +166,9 @@ export function PaymentMethods(): React.JSX.Element {
                   </Badge>
                 )}
               </div>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 {!pm.isDefault && (
                   <MakeDefaultButton
-                    size="sm"
                     className="flex-1"
                     label={t('payments.setAsDefault')}
                     onClick={() => {
@@ -183,7 +178,6 @@ export function PaymentMethods(): React.JSX.Element {
                 )}
                 <RemoveButton
                   variant="outline"
-                  size="sm"
                   className="flex-1"
                   label={t('payments.remove')}
                   onClick={() => {

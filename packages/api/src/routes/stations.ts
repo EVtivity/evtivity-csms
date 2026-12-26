@@ -1,6 +1,13 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { stationStackLevelUnknown } from '../lib/station-stack-level.js';
+import { hideInvisibleUsers } from '../lib/user-management-scope.js';
+import {
+  endedSessionCountSql,
+  roundDowntimeMinutes,
+  sessionSuccessPercent,
+} from '../lib/session-success.js';
 import {
   assignToStationOrSite,
   SITE_LIMITED_GROUP_REPLY,
@@ -17,7 +24,7 @@ import {
   and,
   sql,
   gte,
-  lte,
+  lt,
   desc,
   count,
   inArray,
@@ -26,6 +33,9 @@ import {
 } from 'drizzle-orm';
 import type { SQL } from 'drizzle-orm';
 import { containsPattern } from '../lib/like-pattern.js';
+import { STATION_IDENTITY } from '@evtivity/lib/station-identity';
+import { readStationFaults } from '../lib/station-faults.js';
+import { stationIdMatches } from '../lib/station-id-search.js';
 import {
   db,
   client,
@@ -51,14 +61,16 @@ import {
   dataPlanSourceSql,
   effectiveDataPlanSql,
   readStationDataPlans,
-  placeStationOnLayout,
-  moveStationLayout,
+  markStationMoved,
   markSitePlanStale,
 } from '@evtivity/database';
+import { portOutageCtes, roundedUptime } from '@evtivity/services/port-outages';
 import type { StationInsightSuppressionSource } from '@evtivity/database';
 import {
   sessionChargingPointColumns,
   sessionChargingPointShape,
+  sessionListStateColumns,
+  sessionListStateShape,
   sessionConnector,
   sessionConnectorJoin,
   sessionEvse,
@@ -150,9 +162,9 @@ import {
   arrayResponse,
   errorWith,
 } from '../lib/response-schemas.js';
-import { inCompanyCurrency, sessionCurrencySql } from '@evtivity/services/company-currency';
+import { sessionCurrencySql } from '@evtivity/services/company-currency';
 import {
-  profitCents,
+  itemProfitCents,
   queryRevenue,
   queryRevenueTotal,
   revenueItem,
@@ -174,8 +186,7 @@ import {
   isRestrictedCompanyWideWrite,
   TEMPLATE_NOT_FOUND,
 } from '../lib/fleet-operation-scope.js';
-import { dateRangeQuery, parseDateRange } from '../lib/date-range.js';
-import { enumerateLocalDays, zeroFillDays } from '../lib/daily-series.js';
+import { dateRangeQuery, fillDates, resolveCalendarRange } from '../lib/date-range.js';
 import { sendOcppCommandAndWait } from '@evtivity/services/ocpp-command';
 import {
   announceMonitoringRulesChange,
@@ -216,7 +227,6 @@ import {
 } from '../services/station-security.service.js';
 import { confirmRealStation } from '../services/station-simulator.service.js';
 import { markStationLocalAuthListsChanged } from '../services/token.service.js';
-import { assertLocalControllerNotInUse } from '../lib/local-controller-in-use.js';
 import {
   retireEvse,
   restoreEvse,
@@ -227,13 +237,15 @@ import type { AuditActorInfo } from '../lib/audit-actor.js';
 import { createStationConfigTemplate } from '../lib/station-config-template.js';
 import { config } from '../lib/config.js';
 import {
+  blockStation,
   changeStationOnboarding,
+  deleteUnusedStation,
+  stationDeletableSql,
   type OnboardedStation,
   type OnboardingTransition,
 } from '../services/station-onboarding.service.js';
 import {
   publishOcppCommand,
-  publishStationDisconnect,
   STATION_PASSWORD_HASH_OPTIONS,
   validateStationPassword,
   CLEARABLE_PROFILE_PURPOSES,
@@ -275,6 +287,7 @@ import { setVariableTarget } from '../lib/config-push.js';
 import type { ConfigPushVariable } from '../lib/config-push.js';
 import { templateRefusalDetails } from './config-templates.js';
 import { chargingProfileOcpp201Refusal } from '../lib/template-protocols.js';
+import { meterMinuteSeries } from '../lib/meter-minute-series.js';
 import type { JwtPayload } from '../plugins/auth.js';
 
 // Statuses that mean a connector is actively in use and blocks deletion
@@ -388,7 +401,15 @@ const stationListQuery = paginationQuery.extend(
   z.object({
     siteId: ID_PARAMS.siteId.optional().describe('Filter by site ID'),
     status: z
-      .enum(['charging', 'reserved', 'faulted', 'available', 'unavailable', 'unknown'])
+      .enum([
+        'charging',
+        'ev_connected',
+        'reserved',
+        'faulted',
+        'available',
+        'unavailable',
+        'unknown',
+      ])
       .optional()
       .describe('Filter by derived station status'),
     onboardingStatus: z
@@ -419,7 +440,13 @@ const stationPassword = z
   );
 
 const createStationBody = z.object({
-  stationId: z.string().min(1).max(255).describe('OCPP station identifier'),
+  stationId: z
+    .string()
+    .min(1)
+    .regex(STATION_IDENTITY)
+    .describe(
+      'OCPP identity of the station, the last part of the address it connects to: 1 to 128 letters, digits and * - _ = : + | @ .',
+    ),
   model: z.string().max(255).optional(),
   serialNumber: z.string().max(255).optional(),
   vendorId: ID_PARAMS.vendorId.optional().describe('Vendor ID'),
@@ -600,6 +627,11 @@ const stationItem = z
       .describe('OCPP station identity used by the charging station to authenticate'),
     siteId: z.string().nullable().describe('Site this station belongs to, if any'),
     siteName: z.string().nullable().describe('Name of the site this station belongs to, if any'),
+    siteTimezone: z
+      .string()
+      .nullable()
+      .optional()
+      .describe('IANA time zone of the site; the times of this row are shown in it'),
     vendorId: z.string().nullable().describe('Vendor (manufacturer) identifier, if known'),
     model: z.string().max(100).nullable().describe('Manufacturer model name'),
     serialNumber: z.string().max(100).nullable().describe('Manufacturer serial number'),
@@ -681,7 +713,7 @@ const stationItem = z
       .string()
       .max(50)
       .describe(
-        'Derived station status across all connectors (charging, reserved, faulted, available, unavailable, unknown)',
+        'Derived station status across all connectors (charging, ev_connected, reserved, faulted, available, unavailable, unknown)',
       ),
     connectorCount: z
       .number()
@@ -823,6 +855,12 @@ const stationDetail = z
       .string()
       .nullable()
       .describe('OCPP identity of that Local Controller'),
+    stackLevelUnknown: z
+      .boolean()
+      .optional()
+      .describe(
+        'Station detail only: its Local Controller reads no highest charging profile stack level from it, counts it at its full power and gives the other stations less',
+      ),
     localControllerReportedAt: z.coerce
       .date()
       .nullable()
@@ -835,6 +873,13 @@ const stationDetail = z
       .min(1)
       .max(10)
       .describe('Load management priority (1 = lowest, 10 = highest)'),
+    loadMinPowerKw: z
+      .number()
+      .nullable()
+      .optional()
+      .describe(
+        'Station detail only: load management minimum power in kW of a DC charging session at this station, null for none',
+      ),
     securityProfile: z
       .number()
       .int()
@@ -865,7 +910,7 @@ const stationDetail = z
       .string()
       .max(50)
       .describe(
-        'Derived station status across all connectors (charging, reserved, faulted, available, unavailable, unknown)',
+        'Derived station status across all connectors (charging, ev_connected, reserved, faulted, available, unavailable, unknown)',
       ),
     siteHoursOfOperation: z
       .string()
@@ -883,6 +928,11 @@ const stationDetail = z
     underMaintenance: z
       .boolean()
       .describe('Whether an active maintenance event currently covers this station'),
+    deletable: z
+      .boolean()
+      .describe(
+        'True for a station that never connected and has no session, payment, log or other record: DELETE /v1/stations/{id}/permanent deletes it',
+      ),
     unitCount: z.number().int().min(0).describe('Number of units (physical boxes) of the station'),
     aiInsightsSuppressed: z
       .boolean()
@@ -1104,6 +1154,16 @@ const evseResponse = z
   })
   .loose();
 
+const stationFaultItem = z
+  .object({
+    evseId: z.number().int().describe('EVSE number, 0 for the station itself'),
+    code: z.string().nullable().describe('Fault code as the station sent it, null without one'),
+    detail: z.string().nullable().describe('Measured value and text the station sent'),
+    component: z.string().nullable().describe('OCPP component that reported it (2.0.1 and 2.1)'),
+    faultedAt: z.string().describe('When it went to Faulted (ISO 8601)'),
+  })
+  .loose();
+
 const deleteResponse = z
   .object({ status: z.string().describe('Result of the delete operation (e.g., "deleted")') })
   .loose();
@@ -1155,7 +1215,10 @@ const stationMetricsResponse = z
   .object({
     uptimePercent: z
       .number()
-      .describe('NEVI-formula uptime percentage averaged across all ports for the period'),
+      .nullable()
+      .describe(
+        'NEVI-formula uptime percentage averaged across all ports for the period, null when no port has a recorded status',
+      ),
     portCount: z.number().describe('Number of ports (EVSEs) on the station'),
     utilizationPercent: z
       .number()
@@ -1167,6 +1230,11 @@ const stationMetricsResponse = z
       .number()
       .describe('Number of sessions that completed successfully in the period'),
     faultedSessions: z.number().describe('Number of sessions that ended in a faulted state'),
+    endedSessions: z
+      .number()
+      .describe(
+        'Number of sessions that ended, the base of the success rate; the others still run',
+      ),
     sessionSuccessPercent: z
       .number()
       .describe('Percentage of sessions that completed successfully (0-100)'),
@@ -1234,6 +1302,39 @@ const stationMetricsResponse = z
       .min(0)
       .nullable()
       .describe('Revenue of those sessions in cents, tax included. Left out of profit.'),
+    uncollectedSessionCount: z
+      .number()
+      .int()
+      .min(0)
+      .describe(
+        'Ended sessions of the period with a cost that nobody can be billed for: no driver, no fleet account, no guest payment and no payment. Not part of revenue, tax or profit. GET /v1/sessions?status=uncollected lists them.',
+      ),
+    billedOnAccountCents: z
+      .number()
+      .int()
+      .min(0)
+      .nullable()
+      .describe(
+        'Final cost of account sessions of the period whose fleet invoice is not paid yet, tax included. Not part of revenue or profit until it is paid. Null without payments:read',
+      ),
+    billedOnAccountCount: z
+      .number()
+      .int()
+      .min(0)
+      .describe('Account sessions of the period whose fleet invoice is not paid yet'),
+    billedOnAccountElectricityCostCents: z
+      .number()
+      .int()
+      .nullable()
+      .describe(
+        'The electricity cost of those account sessions, not in totalElectricityCostCents. Profit leaves it out until the invoice is paid. Null without payments:read',
+      ),
+    uncollectedCents: z
+      .number()
+      .int()
+      .min(0)
+      .nullable()
+      .describe('Cost of those sessions in cents, tax included. Not part of revenue.'),
     periodMonths: z.number().describe('Number of months covered by these metrics'),
     currency: z
       .string()
@@ -1250,7 +1351,13 @@ const sessionItem = z
     stationId: z.string().describe('Internal station identifier (nanoid) the session belongs to'),
     stationName: z.string().nullable().describe('OCPP station identity for display'),
     siteName: z.string().nullable().describe('Name of the site this station belongs to'),
+    siteTimezone: z
+      .string()
+      .nullable()
+      .optional()
+      .describe('IANA time zone of the site; the times of this row are shown in it'),
     ...sessionChargingPointShape,
+    ...sessionListStateShape,
     driverId: z
       .string()
       .nullable()
@@ -1302,7 +1409,9 @@ const ocppLogItem = z
     direction: z
       .string()
       .describe('Message direction (inbound = from station to CSMS, outbound = CSMS to station)'),
-    messageType: z.number().describe('OCPP message type (2 = CALL, 3 = CALLRESULT, 4 = CALLERROR)'),
+    messageType: z
+      .number()
+      .describe('OCPP message type (2 = CALL, 3 = CALLRESULT, 4 = CALLERROR, 6 = SEND)'),
     messageId: z
       .string()
       .nullable()
@@ -1446,7 +1555,7 @@ export function stationRoutes(app: FastifyInstance): void {
         conditions.push(
           or(
             ilike(chargingStations.id, pattern),
-            ilike(chargingStations.stationId, pattern),
+            stationIdMatches(chargingStations.stationId, search),
             ilike(chargingStations.model, pattern),
             ilike(chargingStations.serialNumber, pattern),
             ilike(sites.name, pattern),
@@ -1481,6 +1590,7 @@ export function stationRoutes(app: FastifyInstance): void {
           stationId: chargingStations.stationId,
           siteId: chargingStations.siteId,
           siteName: sites.name,
+          siteTimezone: sites.timezone,
           vendorId: chargingStations.vendorId,
           vendorName: vendors.name,
           model: chargingStations.model,
@@ -1604,6 +1714,7 @@ export function stationRoutes(app: FastifyInstance): void {
           >`(SELECT lc.station_id FROM charging_stations lc WHERE lc.id = ${chargingStations.localControllerId})`,
           localControllerReportedAt: chargingStations.localControllerReportedAt,
           loadPriority: chargingStations.loadPriority,
+          loadMinPowerKw: chargingStations.loadMinPowerKw,
           securityProfile: chargingStations.securityProfile,
           pendingSecurityProfile: chargingStations.pendingSecurityProfile,
           ocppProtocol: chargingStations.ocppProtocol,
@@ -1630,6 +1741,7 @@ export function stationRoutes(app: FastifyInstance): void {
           effectiveDataPlan: effectiveDataPlanSql,
           dataPlanSource: dataPlanSourceSql,
           unitCount: stationUnitSummarySelect.unitCount,
+          deletable: stationDeletableSql(),
           aiInsightsSuppressed: sql<boolean>`${sql.raw(stationInsightsSuppressedSql('charging_stations'))}`,
           aiInsightsSuppressedByMaintenance: sql<boolean>`${sql.raw(stationUnderActiveMaintenanceSql('charging_stations'))}`,
           aiInsightsSuppressedSources: sql<
@@ -1664,6 +1776,8 @@ export function stationRoutes(app: FastifyInstance): void {
       const planState = (await readStationDataPlans([station.id])).get(station.id);
       return {
         ...station,
+        loadMinPowerKw: Number(station.loadMinPowerKw ?? 0) || null,
+        stackLevelUnknown: await stationStackLevelUnknown(station),
         chargingKind: planState?.chargingKind ?? 'ac',
         aiInsightsScope: await stationAiInsightsScopeStatus(station.id),
       };
@@ -2028,9 +2142,6 @@ export function stationRoutes(app: FastifyInstance): void {
           // The empty config template bound to this station.
           if (created != null) await createStationConfigTemplate(tx, created);
 
-          // A station with a site takes the first free slot of the site layout.
-          if (created?.siteId != null) await placeStationOnLayout(tx, created.siteId, created.id);
-
           return created;
         });
       } catch (err) {
@@ -2356,12 +2467,10 @@ export function stationRoutes(app: FastifyInstance): void {
 
           if (updated == null) return null;
 
-          // A site move drops the old site's layout position and places the
-          // station on a free slot of the new site.
           if (beforeStation != null && beforeStation.siteId !== updated.siteId) {
-            await moveStationLayout(tx, updated.id, updated.siteId);
+            await markStationMoved(tx, updated.id);
           }
-          // The SIM history so far stays with the old site (release review AZ-M2).
+          // The SIM history so far stays with the old site.
           if (siteBefore != null && siteBefore.siteId !== updated.siteId) {
             await handOffStationSimOnSiteMove(
               updated.id,
@@ -2407,7 +2516,12 @@ export function stationRoutes(app: FastifyInstance): void {
                   tx,
                 );
 
-          return { updated, simAttachment };
+          // The audit row's after, with every column its before has.
+          const [afterStation] = await tx
+            .select()
+            .from(chargingStations)
+            .where(eq(chargingStations.id, updated.id));
+          return { updated, afterStation, simAttachment };
         });
       let result: Awaited<ReturnType<typeof runUpdate>>;
       try {
@@ -2424,7 +2538,7 @@ export function stationRoutes(app: FastifyInstance): void {
         await reply.status(404).send({ error: 'Station not found', code: 'STATION_NOT_FOUND' });
         return;
       }
-      const { updated: station, simAttachment } = result;
+      const { updated: station, afterStation, simAttachment } = result;
 
       const actor = getAuditActor(request);
       // Determine the most specific action verb
@@ -2454,8 +2568,8 @@ export function stationRoutes(app: FastifyInstance): void {
             entityIdSnapshot: station.id,
             action,
             ...actor,
-            before: beforeStation ?? null,
-            after: station,
+            before: beforeStation,
+            after: afterStation,
           },
           db,
           request.log,
@@ -2510,15 +2624,45 @@ export function stationRoutes(app: FastifyInstance): void {
     },
   );
 
+  // The station a request names, when the user may see it (else 404).
+  async function stationInScope(
+    request: FastifyRequest,
+  ): Promise<typeof chargingStations.$inferSelect> {
+    const { id } = request.params as z.infer<typeof stationParams>;
+    const { userId } = request.user as JwtPayload;
+    const siteIds = await getUserSiteIds(userId);
+    const [station] = await db.select().from(chargingStations).where(eq(chargingStations.id, id));
+    if (station == null || !siteInScope(siteIds, station.siteId)) {
+      throw new AppError('Station not found', 404, 'STATION_NOT_FOUND');
+    }
+    return station;
+  }
+
+  async function blockRoute(request: FastifyRequest): Promise<Record<string, unknown>> {
+    const station = await blockStation(await stationInScope(request), {
+      actor: getAuditActor(request),
+      log: request.log,
+    });
+    // The response schema passes extra fields through, so the password hash
+    // is dropped here and only reported as hasPassword. Who entered the
+    // ICCID is in no station reply: it would name an all-site user to a
+    // site-restricted one, and the reply stays as it was before SIMs.
+    const { basicAuthPasswordHash, ...rest } = station;
+    const publicStation = Object.fromEntries(
+      Object.entries(rest).filter(([key]) => !ICCID_ORIGIN_KEYS.has(key)),
+    );
+    return { ...publicStation, hasPassword: basicAuthPasswordHash != null };
+  }
+
   app.delete(
     '/stations/:id',
     {
       onRequest: [authorize('stations:write')],
       schema: {
         tags: ['Stations'],
-        summary: 'Delete a station (marks as removed)',
+        summary: 'Block a station (the same as POST /v1/stations/{id}/block)',
         description:
-          'Blocks the station (onboarding status blocked) instead of deleting it, keeps its history, disables a paired simulator and closes the station connection. Returns 409 STATION_HAS_ACTIVE_SESSION while a charging session is active at the station: stop it first. Returns 409 LOCAL_CONTROLLER_IN_USE for a local controller that still has members or a delegated panel.',
+          'Blocks the station (onboarding status blocked) instead of deleting it, keeps its history, disables a paired simulator and closes the station connection. To delete a station that never connected, use DELETE /v1/stations/{id}/permanent. Returns 409 STATION_HAS_ACTIVE_SESSION while a charging session is active at the station: stop it first. Returns 409 LOCAL_CONTROLLER_IN_USE for a local controller that still has members or a delegated panel.',
         operationId: 'deleteStation',
         security: [{ bearerAuth: [] }],
         params: zodSchema(stationParams),
@@ -2532,85 +2676,62 @@ export function stationRoutes(app: FastifyInstance): void {
         },
       },
     },
-    async (request, reply) => {
-      const { id } = request.params as z.infer<typeof stationParams>;
-      const { userId } = request.user as JwtPayload;
-      const siteIds = await getUserSiteIds(userId);
-      // One SELECT serves both site-access check and audit before-snapshot.
-      const [beforeStation] = await db
-        .select()
-        .from(chargingStations)
-        .where(eq(chargingStations.id, id));
-      if (beforeStation == null) {
-        await reply.status(404).send({ error: 'Station not found', code: 'STATION_NOT_FOUND' });
-        return;
-      }
-      if (!siteInScope(siteIds, beforeStation.siteId)) {
-        await reply.status(404).send({ error: 'Station not found', code: 'STATION_NOT_FOUND' });
-        return;
-      }
-      // A blocked controller would take every member offline and strand its
-      // delegated panel: the controller page's guard applies here too.
-      if (beforeStation.kind === 'local_controller') {
-        await assertLocalControllerNotInUse(id);
-      }
-      // Blocking closes the station's connection, and a blocked station cannot
-      // reconnect, so an active session would never end: stop it first.
-      const [activeSession] = await db
-        .select({ id: chargingSessions.id })
-        .from(chargingSessions)
-        .where(and(eq(chargingSessions.stationId, id), eq(chargingSessions.status, 'active')))
-        .limit(1);
-      if (activeSession != null) {
-        await reply.status(409).send({
-          error: 'The station has an active charging session. Stop it before deleting the station.',
-          code: 'STATION_HAS_ACTIVE_SESSION',
-        });
-        return;
-      }
-      const station = await db.transaction(async (tx) => {
-        const [updated] = await tx
-          .update(chargingStations)
-          .set({ onboardingStatus: 'blocked', updatedAt: new Date() })
-          .where(eq(chargingStations.id, id))
-          .returning();
-        // A removed station's paired simulator stops: the CSMS refuses a blocked
-        // station, so an enabled pairing would reconnect and be refused forever.
-        if (updated != null) await disableCssPair(updated.stationId, tx);
-        return updated;
-      });
-      if (station == null) {
-        await reply.status(404).send({ error: 'Station not found', code: 'STATION_NOT_FOUND' });
-        return;
-      }
-      // Roaming partners get the station's EVSEs as REMOVED (OCPI 8.1): the
-      // location push renders a blocked station's EVSEs that way.
-      await publishStationStatusChanged({ id: station.id, siteId: station.siteId }, request.log);
-      // A blocked station is refused at its next connection; end the one it holds.
-      await publishStationDisconnect(getPubSub(), station.stationId, request.log);
-      const actor = getAuditActor(request);
-      await writeAudit(
-        { table: stationAuditLog, idColumn: 'station_id' },
-        {
-          entityId: station.id,
-          entityIdSnapshot: station.id,
-          action: 'deleted',
-          ...actor,
-          before: beforeStation,
-          after: station,
+    (request) => blockRoute(request),
+  );
+
+  app.post(
+    '/stations/:id/block',
+    {
+      onRequest: [authorize('stations:write')],
+      schema: {
+        tags: ['Stations'],
+        summary: 'Block a station',
+        description:
+          'The CSMS refuses the connections of a blocked station. Its history stays, a paired simulator stops and the open connection is closed. POST /v1/stations/{id}/unblock puts it back in pending approval. Returns 409 STATION_HAS_ACTIVE_SESSION while a charging session is active at the station: stop it first. Returns 409 LOCAL_CONTROLLER_IN_USE for a local controller that still has members or a delegated panel.',
+        operationId: 'blockStation',
+        security: [{ bearerAuth: [] }],
+        params: zodSchema(stationParams),
+        response: {
+          200: zodSchema(stationCreated),
+          404: errorWith('Station not found', [ERROR_CODES.STATION_NOT_FOUND]),
+          409: errorWith(
+            'The station has an active charging session, or it is a local controller with members or a delegated panel',
+            [ERROR_CODES.STATION_HAS_ACTIVE_SESSION, ERROR_CODES.LOCAL_CONTROLLER_IN_USE],
+          ),
         },
-        db,
-        request.log,
-      );
-      // The response schema passes extra fields through, so the password hash
-      // is dropped here and only reported as hasPassword. Who entered the
-      // ICCID is in no station reply: it would name an all-site user to a
-      // site-restricted one, and the reply stays as it was before SIMs.
-      const { basicAuthPasswordHash, ...rest } = station;
-      const publicStation = Object.fromEntries(
-        Object.entries(rest).filter(([key]) => !ICCID_ORIGIN_KEYS.has(key)),
-      );
-      return { ...publicStation, hasPassword: basicAuthPasswordHash != null };
+      },
+    },
+    (request) => blockRoute(request),
+  );
+
+  app.delete(
+    '/stations/:id/permanent',
+    {
+      onRequest: [authorize('stations:write')],
+      schema: {
+        tags: ['Stations'],
+        summary: 'Delete a station that never connected',
+        description:
+          'Deletes a station that was entered by mistake, with its EVSEs, settings and simulator pairing. Only a station that never connected and that no session, payment, log or other record refers to can be deleted (`deletable` in GET /v1/stations/{id}); any other station returns 409 STATION_HAS_RECORDS and is blocked instead. A member of a Local Controller returns 409 STATION_IN_LOCAL_CONTROLLER: remove it there first.',
+        operationId: 'deleteUnusedStation',
+        security: [{ bearerAuth: [] }],
+        params: zodSchema(stationParams),
+        response: {
+          200: zodSchema(deleteResponse),
+          404: errorWith('Station not found', [ERROR_CODES.STATION_NOT_FOUND]),
+          409: errorWith('The station has records or belongs to a Local Controller', [
+            ERROR_CODES.STATION_HAS_RECORDS,
+            ERROR_CODES.STATION_IN_LOCAL_CONTROLLER,
+          ]),
+        },
+      },
+    },
+    async (request) => {
+      await deleteUnusedStation(await stationInScope(request), {
+        actor: getAuditActor(request),
+        log: request.log,
+      });
+      return { status: 'deleted' };
     },
   );
 
@@ -2852,6 +2973,7 @@ export function stationRoutes(app: FastifyInstance): void {
         await reply.status(409).send({
           error: `EVSE ID ${String(body.evseId)} already exists on this station`,
           code: 'DUPLICATE_EVSE_ID',
+          details: { evseId: body.evseId },
         });
         return;
       }
@@ -2895,6 +3017,7 @@ export function stationRoutes(app: FastifyInstance): void {
           await reply.status(409).send({
             error: `EVSE ID ${String(body.evseId)} already exists on this station`,
             code: 'DUPLICATE_EVSE_ID',
+            details: { evseId: body.evseId },
           });
           return;
         }
@@ -3027,7 +3150,7 @@ export function stationRoutes(app: FastifyInstance): void {
       }
 
       // A NACS, GB/T or Tesla connector needs its maximum power: it decides
-      // AC or DC, and so the tariffs that price it (owner decision 2026-11-13).
+      // AC or DC, and so the tariffs that price it.
       for (const c of body.connectors) {
         const stored = existingConnectors.find((e) => e.connectorId === c.connectorId);
         const type = c.connectorType ?? stored?.connectorType ?? null;
@@ -3327,8 +3450,8 @@ export function stationRoutes(app: FastifyInstance): void {
           entityIdSnapshot: activeSession.id,
           action: 'stopped_by_csms',
           ...getAuditActor(request),
-          before: { status: 'active' },
-          after: {
+          // The session stays active until its end is processed (its own row).
+          facts: {
             action: 'RequestStopTransaction',
             transactionId: activeSession.transactionId,
             evseId: ocppEvseId,
@@ -3465,6 +3588,7 @@ export function stationRoutes(app: FastifyInstance): void {
         await reply.status(409).send({
           error: `Connector ID ${String(body.connectorId)} already exists on this EVSE`,
           code: 'DUPLICATE_CONNECTOR_ID',
+          details: { connectorId: body.connectorId },
         });
         return;
       }
@@ -3494,6 +3618,7 @@ export function stationRoutes(app: FastifyInstance): void {
           await reply.status(409).send({
             error: `Connector ID ${String(body.connectorId)} already exists on this EVSE`,
             code: 'DUPLICATE_CONNECTOR_ID',
+            details: { connectorId: body.connectorId },
           });
           return;
         }
@@ -3900,6 +4025,13 @@ export function stationRoutes(app: FastifyInstance): void {
       .max(168)
       .default(24)
       .describe('Number of hours to look back'),
+    measurand: z
+      .string()
+      .max(100)
+      .optional()
+      .describe(
+        'Limit to one measurand, one value per minute: the readings of an EVSE in the minute averaged, then added over the EVSEs',
+      ),
   });
 
   app.get(
@@ -3926,10 +4058,14 @@ export function stationRoutes(app: FastifyInstance): void {
         await reply.status(404).send({ error: 'Station not found', code: 'STATION_NOT_FOUND' });
         return;
       }
-      const { hours } = request.query as z.infer<typeof meterValuesQuery>;
+      const { hours, measurand } = request.query as z.infer<typeof meterValuesQuery>;
       const window = await stationLogSince(id, userId);
       if (window === 'closed') return [];
       const since = new Date(Date.now() - hours * 3600 * 1000);
+      if (measurand != null) {
+        const where = inStationLogWindow(sql`mv.created_at`, window);
+        return [await meterMinuteSeries(measurand, { stationId: id, where }, since)];
+      }
 
       const rows = await db
         .select({
@@ -3992,16 +4128,16 @@ export function stationRoutes(app: FastifyInstance): void {
         await reply.status(404).send({ error: 'Station not found', code: 'STATION_NOT_FOUND' });
         return;
       }
-      const { since, until } = parseDateRange(
-        request.query as { days?: string; from?: string; to?: string },
-      );
-
       const [stationRow] = await db
         .select({ siteTimezone: sites.timezone })
         .from(chargingStations)
         .leftJoin(sites, eq(chargingStations.siteId, sites.id))
         .where(eq(chargingStations.id, id));
       const tz = stationRow?.siteTimezone ?? 'America/New_York';
+      const { since, until } = resolveCalendarRange(
+        request.query as { days?: string; from?: string; to?: string },
+        tz,
+      );
 
       const rows = await db
         .select({
@@ -4014,7 +4150,7 @@ export function stationRoutes(app: FastifyInstance): void {
             eq(chargingSessions.stationId, id),
             await stationSessionScope(userId),
             gte(chargingSessions.startedAt, since),
-            until ? lte(chargingSessions.startedAt, until) : undefined,
+            lt(chargingSessions.startedAt, until),
           ),
         )
         .groupBy(sql`1`)
@@ -4048,24 +4184,24 @@ export function stationRoutes(app: FastifyInstance): void {
         await reply.status(404).send({ error: 'Station not found', code: 'STATION_NOT_FOUND' });
         return;
       }
-      const { since, until } = parseDateRange(
-        request.query as { days?: string; from?: string; to?: string },
-      );
-
       const [stationRow] = await db
         .select({ siteTimezone: sites.timezone })
         .from(chargingStations)
         .leftJoin(sites, eq(chargingStations.siteId, sites.id))
         .where(eq(chargingStations.id, id));
       const tz = stationRow?.siteTimezone ?? 'America/New_York';
+      const { since, until, dates } = resolveCalendarRange(
+        request.query as { days?: string; from?: string; to?: string },
+        tz,
+      );
 
       // Revenue per day (session-revenue.ts): ended sessions and reservation
       // fees billed in the company currency, minus refunds, tax included.
       const where = [
         sql`${revenueItem.stationId} = ${id}`,
         sql`${revenueItem.occurredAt} >= ${since.toISOString()}::timestamptz`,
+        sql`${revenueItem.occurredAt} < ${until.toISOString()}::timestamptz`,
       ];
-      if (until) where.push(sql`${revenueItem.occurredAt} <= ${until.toISOString()}::timestamptz`);
       where.push(...(await stationRevenueScope(userId)));
       const byDay = await queryRevenue({
         companyCurrency: await getCompanyCurrency(),
@@ -4075,8 +4211,8 @@ export function stationRoutes(app: FastifyInstance): void {
 
       // Revenue needs payments:read (null without it); the counts stay.
       const moneyVisible = await canReadMoney(request);
-      return zeroFillDays(
-        enumerateLocalDays(since, until, tz),
+      return fillDates(
+        dates,
         [...byDay]
           .filter((entry): entry is [string, (typeof entry)[1]] => entry[0] != null)
           .map(([date, revenue]) => ({
@@ -4155,61 +4291,34 @@ export function stationRoutes(app: FastifyInstance): void {
           )::date AS day
         ),
         ports AS (
-          SELECT DISTINCT evse_id FROM evses WHERE station_id = ${id} AND retired_at IS NULL
+          SELECT DISTINCT station_id, evse_id FROM evses WHERE station_id = ${id} AND retired_at IS NULL
         ),
-        pre_period_status AS (
-          SELECT DISTINCT ON (psl.evse_id)
-            psl.evse_id,
-            psl.new_status,
-            ${sinceIso}::timestamptz AS timestamp
-          FROM port_status_log psl
-          INNER JOIN ports p ON p.evse_id = psl.evse_id
-          WHERE psl.station_id = ${id} AND psl.timestamp < ${sinceIso}::timestamptz
-          ORDER BY psl.evse_id, psl.timestamp DESC
-        ),
-        seeded_log AS (
-          SELECT evse_id, new_status, timestamp FROM pre_period_status
-          UNION ALL
-          SELECT psl.evse_id, psl.new_status, psl.timestamp
-          FROM port_status_log psl
-          INNER JOIN ports p ON p.evse_id = psl.evse_id
-          WHERE psl.station_id = ${id} AND psl.timestamp >= ${sinceIso}::timestamptz
-        ),
-        port_transitions AS (
-          SELECT
-            evse_id,
-            new_status,
-            timestamp AT TIME ZONE ${tz} AS local_ts,
-            LEAD(timestamp AT TIME ZONE ${tz}) OVER (PARTITION BY evse_id ORDER BY timestamp) AS next_local_ts
-          FROM seeded_log
-        ),
-        daily_outages AS (
-          SELECT
-            ds.day,
-            pt.evse_id,
-            SUM(
-              EXTRACT(EPOCH FROM (
-                LEAST(COALESCE(pt.next_local_ts, now() AT TIME ZONE ${tz}), (ds.day + '1 day'::interval))
-                - GREATEST(pt.local_ts, ds.day::timestamp)
-              )) / 60
-            ) AS down_minutes
+        ${portOutageCtes({ from: sql`${sinceIso}::timestamptz`, to: sql`now()` })},
+        port_days AS (
+          -- What counts of each day: from the port's counted start until now.
+          SELECT ds.day, ps.evse_id,
+            GREATEST(ds.day::timestamp AT TIME ZONE ${tz}, ps.counted_from) AS day_from,
+            LEAST((ds.day + 1)::timestamp AT TIME ZONE ${tz}, now()) AS day_to
           FROM date_series ds
-          INNER JOIN port_transitions pt
-            ON pt.new_status IN ('faulted', 'unavailable')
-            AND pt.local_ts < (ds.day + '1 day'::interval)
-            AND COALESCE(pt.next_local_ts, now() AT TIME ZONE ${tz}) > ds.day::timestamp
-          GROUP BY ds.day, pt.evse_id
+          CROSS JOIN port_since ps
+          WHERE ps.counted_from IS NOT NULL
         ),
+        -- A day before the outages are known has no figure and is left out.
         daily_uptime AS (
-          SELECT
-            ds.day,
-            COALESCE(AVG(
-              GREATEST(0, (1440 - COALESCE(do2.down_minutes, 0)) / 1440) * 100
-            ), 100) AS uptime_percent
-          FROM date_series ds
-          CROSS JOIN ports p
-          LEFT JOIN daily_outages do2 ON do2.day = ds.day AND do2.evse_id = p.evse_id
-          GROUP BY ds.day
+          SELECT pd.day,
+            AVG((1 - COALESCE(o.down_seconds, 0) / EXTRACT(EPOCH FROM (pd.day_to - pd.day_from)))
+              * 100) AS uptime_percent
+          FROM port_days pd
+          LEFT JOIN LATERAL (
+            SELECT SUM(EXTRACT(EPOCH FROM (
+              LEAST(po.ended_at, pd.day_to) - GREATEST(po.started_at, pd.day_from)
+            ))) AS down_seconds
+            FROM port_outages po
+            WHERE po.evse_id = pd.evse_id AND po.started_at < pd.day_to
+              AND po.ended_at > pd.day_from
+          ) o ON true
+          WHERE pd.day_from < pd.day_to
+          GROUP BY pd.day
         )
         SELECT day::text AS date, uptime_percent
         FROM daily_uptime
@@ -4342,71 +4451,28 @@ export function stationRoutes(app: FastifyInstance): void {
       since.setMonth(since.getMonth() - months);
 
       const periodMinutes = Math.floor((Date.now() - since.getTime()) / 60000);
-      const periodMinutesLiteral = sql.raw(String(periodMinutes));
       const sinceIso = since.toISOString();
 
       const uptimeRows = await db.execute(sql`
         WITH ports AS (
-          SELECT DISTINCT evse_id FROM evses WHERE station_id = ${id} AND retired_at IS NULL
+          SELECT DISTINCT station_id, evse_id FROM evses WHERE station_id = ${id} AND retired_at IS NULL
         ),
-        pre_period_status AS (
-          SELECT DISTINCT ON (psl.evse_id)
-            psl.evse_id,
-            psl.new_status,
-            ${sinceIso}::timestamptz AS timestamp
-          FROM port_status_log psl
-          INNER JOIN ports p ON p.evse_id = psl.evse_id
-          WHERE psl.station_id = ${id} AND psl.timestamp < ${sinceIso}::timestamptz
-          ORDER BY psl.evse_id, psl.timestamp DESC
-        ),
-        seeded_log AS (
-          SELECT evse_id, new_status, timestamp FROM pre_period_status
-          UNION ALL
-          SELECT psl.evse_id, psl.new_status, psl.timestamp
-          FROM port_status_log psl
-          INNER JOIN ports p ON p.evse_id = psl.evse_id
-          WHERE psl.station_id = ${id} AND psl.timestamp >= ${sinceIso}::timestamptz
-        ),
-        port_transitions AS (
-          SELECT
-            evse_id,
-            new_status,
-            timestamp,
-            LEAD(timestamp) OVER (PARTITION BY evse_id ORDER BY timestamp) AS next_timestamp
-          FROM seeded_log
-        ),
-        outage_minutes AS (
-          SELECT
-            evse_id,
-            SUM(
-              EXTRACT(EPOCH FROM (COALESCE(next_timestamp, now()) - timestamp)) / 60
-            ) AS down_minutes
-          FROM port_transitions
-          WHERE new_status IN ('faulted', 'unavailable')
-          GROUP BY evse_id
-        )
+        ${portOutageCtes({ from: sql`${sinceIso}::timestamptz`, to: sql`now()` })}
         SELECT
-          COALESCE(AVG(
-            CASE WHEN ${periodMinutesLiteral} > 0
-              THEN GREATEST(0, ((${periodMinutesLiteral} - COALESCE(down_minutes, 0)) / ${periodMinutesLiteral}) * 100)
-              ELSE 100
-            END
-          ), 100) AS uptime_percent,
-          COUNT(DISTINCT ports.evse_id) AS port_count
-        FROM ports
-        LEFT JOIN outage_minutes USING (evse_id)
+          (SELECT AVG(uptime_pct) FROM port_uptime) AS uptime_percent,
+          (SELECT COUNT(*) FROM ports) AS port_count
       `);
 
       const currency = await getCompanyCurrency();
-      const billed = inCompanyCurrency(chargingSessions.currency, currency);
       const sessionScope = await stationSessionScope(userId);
-      // Three independent aggregations against the same WHERE — run in parallel.
-      const [[sessionStats], [utilizationStats], [financialStats]] = await Promise.all([
+      // Two independent aggregations against the same WHERE — run in parallel.
+      const [[sessionStats], [utilizationStats]] = await Promise.all([
         db
           .select({
             totalSessions: count(),
             completedSessions: sql<number>`count(*) filter (where ${chargingSessions.status} = 'completed')`,
             faultedSessions: sql<number>`count(*) filter (where ${chargingSessions.status} = 'faulted')`,
+            endedSessions: endedSessionCountSql,
             totalEnergyWh: sql<number>`coalesce(sum(${chargingSessions.energyDeliveredWh}::numeric), 0)`,
             avgDurationMinutes: sql<number>`coalesce(avg(extract(epoch from (${chargingSessions.endedAt} - ${chargingSessions.startedAt})) / 60) filter (where ${chargingSessions.endedAt} is not null), 0)`,
           })
@@ -4422,21 +4488,6 @@ export function stationRoutes(app: FastifyInstance): void {
           .select({
             sessionHours: sql<number>`coalesce(sum(extract(epoch from (coalesce(${chargingSessions.endedAt}, now()) - ${chargingSessions.startedAt})) / 3600), 0)`,
             portCount: sql<number>`(select count(*) from evses where station_id = ${id} and retired_at is null)`,
-          })
-          .from(chargingSessions)
-          .where(
-            and(
-              eq(chargingSessions.stationId, id),
-              sessionScope,
-              gte(chargingSessions.startedAt, since),
-            ),
-          ),
-        db
-          .select({
-            totalElectricityCostCents:
-              sql<number>`coalesce(sum(${chargingSessions.electricityCostCents}) filter (where ${billed}), 0)`.mapWith(
-                Number,
-              ),
           })
           .from(chargingSessions)
           .where(
@@ -4468,7 +4519,9 @@ export function stationRoutes(app: FastifyInstance): void {
       const total = sessionStats?.totalSessions ?? 0;
       const completed = sessionStats?.completedSessions ?? 0;
 
-      const uptimeRow = uptimeRows[0] as { uptime_percent: string; port_count: string } | undefined;
+      const uptimeRow = uptimeRows[0] as
+        | { uptime_percent: string | null; port_count: string }
+        | undefined;
 
       const disconnectRows = await db.execute(sql`
         WITH ordered_events AS (
@@ -4495,30 +4548,36 @@ export function stationRoutes(app: FastifyInstance): void {
       // Revenue, tax, cost and profit need payments:read (null without it).
       return maskMoneyFields(
         {
-          uptimePercent: Math.round(Number(uptimeRow?.uptime_percent ?? 100) * 100) / 100,
+          uptimePercent: roundedUptime(uptimeRow?.uptime_percent),
           portCount: Number(uptimeRow?.port_count ?? 0),
           utilizationPercent: utilization,
           totalSessions: total,
           completedSessions: completed,
           faultedSessions: sessionStats?.faultedSessions ?? 0,
-          sessionSuccessPercent: total > 0 ? Math.round((completed / total) * 100) : 100,
+          endedSessions: sessionStats?.endedSessions ?? 0,
+          sessionSuccessPercent: sessionSuccessPercent(completed, sessionStats?.endedSessions ?? 0),
           totalEnergyWh: sessionStats?.totalEnergyWh ?? 0,
           avgSessionDurationMinutes: Math.round(sessionStats?.avgDurationMinutes ?? 0),
           disconnectCount: Number(disconnectRow?.disconnect_count ?? 0),
-          avgDowntimeMinutes: Math.round(Number(disconnectRow?.avg_downtime_minutes ?? 0)),
-          maxDowntimeMinutes: Math.round(Number(disconnectRow?.max_downtime_minutes ?? 0)),
+          avgDowntimeMinutes: roundDowntimeMinutes(disconnectRow?.avg_downtime_minutes),
+          maxDowntimeMinutes: roundDowntimeMinutes(disconnectRow?.max_downtime_minutes),
           totalRevenueCents: revenue.grossCents,
           avgRevenueCentsPerSession:
             revenue.sessionCount > 0
               ? Math.round(revenue.sessionGrossCents / revenue.sessionCount)
               : 0,
           totalTransactions: revenue.itemCount,
-          totalElectricityCostCents: financialStats?.totalElectricityCostCents ?? 0,
+          totalElectricityCostCents: revenue.sessionElectricityCostCents,
           totalNetRevenueCents: revenue.netCents,
           totalTaxCents: revenue.taxCents,
-          totalProfitCents: profitCents(revenue, financialStats?.totalElectricityCostCents ?? 0),
+          totalProfitCents: itemProfitCents(revenue),
           costMissingSessionCount: revenue.costMissingCount,
           costMissingRevenueCents: revenue.costMissingGrossCents,
+          billedOnAccountCents: revenue.billedOnAccountCents,
+          billedOnAccountCount: revenue.billedOnAccountCount,
+          billedOnAccountElectricityCostCents: revenue.billedOnAccountElectricityCostCents,
+          uncollectedSessionCount: revenue.uncollectedCount,
+          uncollectedCents: revenue.uncollectedCents,
           periodMonths: months,
           currency,
         },
@@ -4584,7 +4643,9 @@ export function stationRoutes(app: FastifyInstance): void {
             stationId: chargingSessions.stationId,
             stationName: chargingStations.stationId,
             siteName: sites.name,
+            siteTimezone: sites.timezone,
             ...sessionChargingPointColumns,
+            ...sessionListStateColumns,
             driverId: chargingSessions.driverId,
             driverName: sql<
               string | null
@@ -4840,7 +4901,7 @@ export function stationRoutes(app: FastifyInstance): void {
       const { id } = request.params as z.infer<typeof stationParams>;
       const { userId } = request.user as JwtPayload;
       // OCPP security event rows need securityEvents:read; without it the feed
-      // holds the connection rows only (owner decision 2026-11-10).
+      // holds the connection rows only.
       const canReadSecurityEvents = await requestHasPermission(request, 'securityEvents:read');
       if (!(await checkStationSiteAccess(id, userId))) {
         await reply.status(404).send({ error: 'Station not found', code: 'STATION_NOT_FOUND' });
@@ -5712,6 +5773,32 @@ export function stationRoutes(app: FastifyInstance): void {
       createdAt: z.string().describe('When the row was inserted'),
     })
     .loose();
+
+  app.get(
+    '/stations/:id/faults',
+    {
+      onRequest: [authorize('stations:read')],
+      schema: {
+        tags: ['Stations'],
+        summary: 'Get the last fault of a station and of each of its EVSEs',
+        description:
+          'The last time the station (evseId 0) and each EVSE went to Faulted in the last 30 days, newest first, with the cause the station gave: the error code of an OCPP 1.6 StatusNotification, or the alert of an OCPP 2.0.1 or 2.1 NotifyEvent that arrived with the fault. `code` is null when the station named no cause.',
+        operationId: 'listStationFaults',
+        security: [{ bearerAuth: [] }],
+        params: zodSchema(stationParams),
+        response: {
+          200: arrayResponse(stationFaultItem),
+          404: errorWith('Station not found', [ERROR_CODES.STATION_NOT_FOUND]),
+        },
+      },
+    },
+    async (request) => {
+      const station = await stationInScope(request);
+      const { userId } = request.user as JwtPayload;
+      const since = await stationLogSince(station.id, userId);
+      return since === 'closed' ? [] : readStationFaults(station.id, since);
+    },
+  );
 
   app.get(
     '/stations/:id/events',
@@ -7416,7 +7503,12 @@ export function stationRoutes(app: FastifyInstance): void {
 
   const monitoringRuleIdParams = z.object({
     id: z.string().describe('Station ID'),
-    ruleId: z.coerce.number().int().describe('Monitoring rule ID'),
+    ruleId: z.coerce
+      .number()
+      .int()
+      .describe(
+        'The id of the monitoring rule, as the list of rules returns it. Not its monitoringId, the number the station gave the monitor',
+      ),
   });
 
   app.delete(
@@ -7524,17 +7616,17 @@ export function stationRoutes(app: FastifyInstance): void {
       void announceMonitoringRulesChange(id);
 
       await auditStationChange(request, id, 'monitoring_changed', {
-        before: {
+        before: { status: rule.status },
+        after: { status: 'cleared' },
+        facts: {
           ruleId: rule.id,
           component: rule.component,
           variable: rule.variable,
           type: rule.type,
           value: rule.value,
           severity: rule.severity,
-          status: rule.status,
           monitoringId: rule.monitoringId,
         },
-        after: { ruleId: rule.id, status: 'cleared' },
         notes: `Monitoring rule ${String(rule.id)} cleared`,
       });
 
@@ -7625,7 +7717,7 @@ export function stationRoutes(app: FastifyInstance): void {
       const limit = query.limit;
       const offset = (page - 1) * limit;
 
-      const [data, countResult] = await Promise.all([
+      const [alerts, countResult] = await Promise.all([
         db
           .select()
           .from(eventAlerts)
@@ -7636,6 +7728,7 @@ export function stationRoutes(app: FastifyInstance): void {
         db.select({ total: count() }).from(eventAlerts).where(where),
       ]);
 
+      const data = await hideInvisibleUsers(request, alerts, ['acknowledgedBy']);
       return { data, total: countResult[0]?.total ?? 0 } satisfies PaginatedResponse<
         typeof data extends (infer U)[] ? U : never
       >;

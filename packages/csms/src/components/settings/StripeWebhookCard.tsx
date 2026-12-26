@@ -1,8 +1,10 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
+import { AlertTriangle } from 'lucide-react';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Collapsible } from '@/components/ui/collapsible';
@@ -34,6 +36,20 @@ export interface StripeWebhookSetup {
   connectSecretConfigured: boolean;
   events: { platform: string[]; connect: string[] };
   apiVersion: string;
+}
+
+/**
+ * Events the endpoints at this deployment's URL do not send, for example
+ * because an earlier release created them. Endpoints are not changed by
+ * EVtivity itself: it does not know which one of the account is its own until
+ * an operator names the URL.
+ */
+function missingWebhookEvents({ endpoints, events }: StripeWebhookSetup): string[] {
+  return (['platform', 'connect'] as const).flatMap((scope) => {
+    const sent = endpoints.filter((e) => e.scope === scope).map((e) => e.enabledEvents);
+    if (sent.length === 0 || sent.some((list) => list.includes('*'))) return [];
+    return events[scope].filter((event) => !sent.some((list) => list.includes(event)));
+  });
 }
 
 function SecretState({
@@ -85,6 +101,7 @@ export function StripeWebhookCard({
   const notConfigured =
     secretKeyConfigured === false ||
     getApiErrorCode(setup.error) === 'PAYMENT_PROVIDER_NOT_CONFIGURED';
+  const missingEvents = setup.data == null ? [] : missingWebhookEvents(setup.data);
   const listenUrl = defaultWebhookUrl(STRIPE_WEBHOOK_PATH);
 
   return (
@@ -141,6 +158,14 @@ export function StripeWebhookCard({
                   configured={setup.data.connectSecretConfigured}
                 />
               </div>
+              {missingEvents.length > 0 && (
+                <Alert variant="warning">
+                  <AlertTriangle />
+                  <AlertDescription>
+                    {t('settings.stripeWebhookMissingEvents', { events: missingEvents.join(', ') })}
+                  </AlertDescription>
+                </Alert>
+              )}
               <WebhookEndpointsTable
                 endpoints={setup.data.endpoints}
                 emptyText={t('settings.stripeWebhookNoEndpoints')}

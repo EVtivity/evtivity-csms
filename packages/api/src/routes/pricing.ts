@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance, FastifyReply } from 'fastify';
@@ -17,6 +17,7 @@ import {
   pgErrorCode,
   PG_FOREIGN_KEY_VIOLATION,
   PG_UNIQUE_VIOLATION,
+  sites,
 } from '@evtivity/database';
 import {
   pricingGroups,
@@ -70,6 +71,10 @@ import { ERROR_CODES } from '../lib/error-codes.generated.js';
 import { authorize } from '../middleware/rbac.js';
 import { checkStationSiteAccess, requireAllSiteAccess } from '../lib/site-access.js';
 import { publishPricingChanged } from '../lib/pricing-events.js';
+import {
+  publishedSitesOfPricingGroup,
+  publishOcpiLocationPush,
+} from '../lib/ocpi-location-push.js';
 import { getAuditActor } from '../lib/audit-actor.js';
 
 // Company-wide configuration: a site-restricted user gets this 404 before any
@@ -215,12 +220,17 @@ const scheduleItem = z
     isCurrent: z
       .boolean()
       .describe(
-        'Whether this tariff is the one resolved as active right now for an AC session, a DC session or a session whose kind is not known yet, evaluated in the `timezone` query parameter or, without it, the system timezone setting (a pricing group has no site of its own). GET /v1/stations/:id/active-tariff resolves in the station site timezone.',
+        'Whether this tariff is the one resolved as active right now for an AC session, a DC session or a session whose kind is not known yet, evaluated in the `timezone` query parameter or, without it, in the timezone of every site: true only when it is active at all of them (see currentAtSomeSites). GET /v1/stations/:id/active-tariff resolves in the station site timezone.',
       ),
     currentFor: z
       .array(z.enum(['ac', 'dc']))
       .describe(
         'The charging kinds (ac, dc) this tariff is the active one for right now; empty when it is active only while the kind is not known (a mixed EVSE before the connector is named) or not active',
+      ),
+    currentAtSomeSites: z
+      .boolean()
+      .describe(
+        'Whether the tariff is active right now at some sites but not at all, because their timezones put different tariffs in force. Always false with the `timezone` query parameter',
       ),
   })
   .loose();
@@ -289,7 +299,7 @@ const scheduleQuery = z.object({
     .max(100)
     .optional()
     .describe(
-      'IANA timezone to evaluate the current tariff in, e.g. the site timezone (default: the system timezone setting)',
+      'IANA timezone to evaluate the current tariff in, e.g. the site timezone (default: the timezone of every site)',
     ),
 });
 
@@ -826,6 +836,8 @@ export function pricingRoutes(app: FastifyInstance): void {
       }
 
       const groupTariffs = await db.select().from(tariffs).where(eq(tariffs.pricingGroupId, id));
+      // Read before the assignments go with the group.
+      const pricedSites = await publishedSitesOfPricingGroup(id);
       try {
         await db.delete(tariffs).where(eq(tariffs.pricingGroupId, id));
         await db.delete(pricingGroups).where(eq(pricingGroups.id, id));
@@ -872,6 +884,8 @@ export function pricingRoutes(app: FastifyInstance): void {
         request.log,
       );
       await publishPricingChanged({ pricingGroupId: id, action: 'group.deleted' });
+      // Their connectors name another tariff now, or none.
+      for (const siteId of pricedSites) await publishOcpiLocationPush(siteId, null, request.log);
 
       await reply.status(204).send();
     },
@@ -946,7 +960,7 @@ export function pricingRoutes(app: FastifyInstance): void {
     },
     async (request, reply) => {
       const { id, tariffId } = request.params as z.infer<typeof tariffParams>;
-      // The tariff must belong to the group in the path (security review AZ-L5).
+      // The tariff must belong to the group in the path.
       const [tariff] = await db
         .select()
         .from(tariffs)
@@ -1015,9 +1029,9 @@ export function pricingRoutes(app: FastifyInstance): void {
       const chargingType = body.chargingType;
       const siteIds = body.siteIds ?? null;
       const scope = { chargingType, siteIds };
-      // The default rule (owner decision 2026-10-09): an active tariff without
+      // The default rule: an active tariff without
       // restrictions is the group's default, and only it can be. The default
-      // is always Both at All Sites (owner decision 2026-11-13).
+      // is always Both at All Sites.
       const isDefault =
         body.isActive && isDefaultCapableTariff({ restrictions: restrictions ?? null, ...scope });
       if (body.isDefault !== undefined && body.isDefault !== isDefault) {
@@ -1166,7 +1180,7 @@ export function pricingRoutes(app: FastifyInstance): void {
       const { id, tariffId } = request.params as z.infer<typeof tariffParams>;
       const body = parseZodRequest(updateTariffBody, request.body);
 
-      // The tariff must belong to the group in the path (security review AZ-L5).
+      // The tariff must belong to the group in the path.
       const [existing] = await db
         .select()
         .from(tariffs)
@@ -1372,7 +1386,7 @@ export function pricingRoutes(app: FastifyInstance): void {
       if (!(await requireAllSiteAccess(request, reply, ALL_SITES_TARIFF_NOT_FOUND))) return;
       const { id, tariffId } = request.params as z.infer<typeof tariffParams>;
 
-      // The tariff must belong to the group in the path (security review AZ-L5).
+      // The tariff must belong to the group in the path.
       const [tariff] = await db
         .select()
         .from(tariffs)
@@ -1448,6 +1462,13 @@ export function pricingRoutes(app: FastifyInstance): void {
     },
   );
 
+  /** The time zones sessions are priced in: every site's, else the company's. */
+  async function pricingTimezones(): Promise<string[]> {
+    const rows = await db.select({ timezone: sites.timezone }).from(sites).groupBy(sites.timezone);
+    const zones = rows.map((row) => row.timezone).filter((zone) => isValidTimezone(zone));
+    return zones.length > 0 ? zones : [await getSystemTimezone()];
+  }
+
   // Schedule endpoint
   app.get(
     '/pricing-groups/:id/schedule',
@@ -1484,22 +1505,26 @@ export function pricingRoutes(app: FastifyInstance): void {
         return;
       }
 
-      // A group has no site of its own: the caller names the timezone (a site's,
-      // when shown for a site or station), else the system timezone setting.
-      const timezone = query.timezone ?? (await getSystemTimezone());
+      // A session is priced in the time zone of its site. The caller names one
+      // (a site's, when shown for a site or station); a group on its own asks
+      // for every site's zone, and a tariff is current only when all agree.
+      const timezones = query.timezone !== undefined ? [query.timezone] : await pricingTimezones();
       const at = new Date();
-      const { tariffs: activeTariffs, current: currentTariff } = await resolveGroupTariffs(
+      const { tariffs: activeTariffs } = await resolveGroupTariffs(
         id,
-        { at, timezone },
+        { at, timezone: timezones[0] ?? null },
         client,
       );
       // The tariff in force for each charging kind: an AC or DC tariff applies
       // only to sessions of its kind, the Both tariffs while the kind is unknown.
       const holidays = await getPricingHolidays(client);
-      const currentByKind = (['ac', 'dc'] as const).map((chargingKind) => ({
-        chargingKind,
-        id: pickTariff(activeTariffs, { at, timezone, chargingKind }, holidays)?.id ?? null,
-      }));
+      const currentByZone = timezones.map((timezone) => {
+        const pick = (chargingKind: 'ac' | 'dc' | null): string | null =>
+          pickTariff(activeTariffs, { at, timezone, chargingKind }, holidays)?.id ?? null;
+        return { any: pick(null), ac: pick('ac'), dc: pick('dc') };
+      });
+      const isCurrentIn = (tariffId: string, zone: (typeof currentByZone)[number]): boolean =>
+        zone.any === tariffId || zone.ac === tariffId || zone.dc === tariffId;
 
       const schedule = activeTariffs
         .map((t) => ({
@@ -1515,8 +1540,13 @@ export function pricingRoutes(app: FastifyInstance): void {
           isDefault: t.isDefault,
           chargingType: t.chargingType,
           siteScope: t.siteIds != null ? ('selected' as const) : ('all' as const),
-          isCurrent: currentTariff?.id === t.id || currentByKind.some((c) => c.id === t.id),
-          currentFor: currentByKind.filter((c) => c.id === t.id).map((c) => c.chargingKind),
+          isCurrent: currentByZone.every((zone) => isCurrentIn(t.id, zone)),
+          currentFor: (['ac', 'dc'] as const).filter((kind) =>
+            currentByZone.every((zone) => zone[kind] === t.id),
+          ),
+          currentAtSomeSites:
+            currentByZone.some((zone) => isCurrentIn(t.id, zone)) &&
+            !currentByZone.every((zone) => isCurrentIn(t.id, zone)),
         }))
         .sort((a, b) => b.priority - a.priority);
 

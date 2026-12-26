@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { readFileSync } from 'node:fs';
@@ -40,10 +40,23 @@ export function redisTlsOptions(
 }
 
 /**
+ * The wire protocol of every client: RESP2, as ioredis spoke before version 6. Its new default,
+ * RESP3, sends HELLO and CLIENT commands on every connection, untested with our Redis users.
+ */
+export const REDIS_PROTOCOL = 2;
+
+/**
  * Creates an ioredis client for the URL with the TLS options of
  * {@link redisTlsOptions} and connection errors logged at warn. Every process
  * creates its Redis clients through this (or through helpers that call it).
  */
 export function createRedisClient(url: string, name: string, options: RedisOptions = {}): Redis {
-  return logRedisErrors(new Redis(url, { ...options, ...redisTlsOptions(url) }), name);
+  const client = new Redis(url, {
+    protocol: REDIS_PROTOCOL,
+    ...options,
+    ...redisTlsOptions(url),
+    // The options type leaves the mapping open, the client type does not. It has no effect in RESP2.
+    replyMapping: 'legacy',
+  });
+  return logRedisErrors(client, name);
 }

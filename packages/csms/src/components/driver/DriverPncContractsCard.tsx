@@ -1,8 +1,11 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { AlertTriangle } from 'lucide-react';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { EntityLink } from '@/components/entity-link';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -20,7 +23,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { useToast } from '@/components/ui/toast';
-import { api } from '@/lib/api';
+import { api, ApiError } from '@/lib/api';
 import { useFeatureFlags } from '@/hooks/use-feature-flags';
 import { useHasPermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
@@ -43,6 +46,15 @@ export interface DriverPncContractsCardProps {
 }
 
 const PCID_PATTERN = /^[A-Za-z0-9-]{1,64}$/;
+
+/** Refusals that name one missing setting each; the page names all of them at once. */
+const SETUP_CODES = new Set(['LOCAL_CA_NOT_CONFIGURED', 'EMAID_PREFIX_NOT_CONFIGURED']);
+
+function needsSetup(error: unknown): boolean {
+  if (!(error instanceof ApiError)) return false;
+  const code = (error.body as { code?: unknown } | null)?.code;
+  return typeof code === 'string' && SETUP_CODES.has(code);
+}
 
 /**
  * ISO 15118 contracts of a driver for the local contract CA: each one is an
@@ -93,6 +105,7 @@ export function DriverPncContractsCard({
       setPcid('');
     },
     onError: (err) => {
+      if (needsSetup(err)) return;
       toast({
         title: t('drivers.pncContractCreateFailed'),
         description: getErrorMessage(err, t),
@@ -225,6 +238,21 @@ export function DriverPncContractsCard({
             placeholder="WMIV1234567890ABC"
           />
         </FormField>
+        {needsSetup(createMutation.error) && (
+          <Alert variant="warning" role="alert" className="items-start">
+            <AlertTriangle className="h-4 w-4" />
+            <AlertDescription>
+              <p>{t('drivers.pncContractNeedsSetup')}</p>
+              <EntityLink
+                fallback={null}
+                to="/settings?tab=integrations&sub=pnc"
+                className="text-link hover:underline"
+              >
+                {t('drivers.pncOpenSettings')}
+              </EntityLink>
+            </AlertDescription>
+          </Alert>
+        )}
       </ConfirmDialog>
       <ConfirmDialog
         open={revokeTarget != null}

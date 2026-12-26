@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyReply, FastifyRequest } from 'fastify';
@@ -384,7 +384,10 @@ export async function sendSignInMfaCode(
   await dispatchSystemNotification(
     client,
     'mfa.VerificationCode',
-    mfaCodeRecipient(method, contact),
+    {
+      ...mfaCodeRecipient(method, contact),
+      ...('driverId' in account ? { driverId: account.driverId } : {}),
+    },
     { code: challenge.code },
     templatesDir,
   );

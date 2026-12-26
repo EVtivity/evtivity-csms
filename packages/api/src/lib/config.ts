@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { z } from 'zod';
@@ -46,6 +46,12 @@ const schema = z.object({
     (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),
     z.string().optional(),
   ),
+  // The way back in for an operator reCAPTCHA locks out: true switches it off for every
+  // sign-in, whatever Settings > Security > reCAPTCHA says, until it is removed again.
+  RECAPTCHA_DISABLED: z
+    .enum(['', 'true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
   // Proxies in front of the API (Fastify trustProxy): empty (default) trusts
   // none, else a comma-separated list of proxy IPs or CIDRs. Behind it, the client
   // address (rate limits, audit and access logs) and the protocol come from
@@ -107,8 +113,8 @@ const schema = z.object({
   ),
   // Allows simulated battery and solar readings (`telemetry = 'simulated'`,
   // features/load-management.md): a supply credit no real equipment gives, which
-  // an operator with load management access must not turn on (owner decision
-  // D13). Default: on when NODE_ENV is development or test, off otherwise (unset
+  // an operator with load management access must not turn on.
+  // Default: on when NODE_ENV is development or test, off otherwise (unset
   // included). Helm sets false, CDK refuses it in prod.
   ENERGY_ASSETS_ALLOW_SIMULATED: z
     .enum(['true', 'false'])

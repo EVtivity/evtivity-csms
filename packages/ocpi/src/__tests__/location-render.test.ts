@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -16,6 +16,7 @@ function chain(): Record<string, unknown> {
   return c;
 }
 
+vi.mock('../services/site-voltage.js', () => ({ siteLineToNeutral: vi.fn(async () => new Map()) }));
 vi.mock('@evtivity/database', () => ({
   db: { select: () => chain() },
   sites: {},

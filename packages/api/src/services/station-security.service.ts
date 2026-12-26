@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { hash } from 'argon2';
@@ -29,7 +29,7 @@ import { syncCssStationSecurity } from '../lib/css-pairing.js';
 
 // The only writer of a station's Basic Auth password and security profile.
 // Credentials switch only after the station accepts them (OCPP 2.1 A01.FR.03),
-// and an upgrade stays pending until the station connects with the new profile
+// an upgrade is accepted before the station hears of it, and stays pending until the station connects with the new profile
 // (A05), so a failed change never locks a station out.
 
 interface Logger {
@@ -380,15 +380,30 @@ export async function changeSecurityProfile(
   }
   const passwordForUpgrade = needsPassword && !currentUsesPassword ? password : undefined;
 
+  // Sends the command after which the station may use the new profile at any moment: a 1.6 station
+  // disconnects on it (A05.FR.06), a 2.x one may restart by itself. So the profile and its password
+  // are accepted before it goes out. Refused, the station keeps what it has. Without an answer the
+  // new profile stays accepted beside the old one.
+  const offer = async (send: () => Promise<void>): Promise<void> => {
+    if (passwordForUpgrade != null) await storePasswordHash(station, passwordForUpgrade, ctx);
+    await setPendingProfile(station, profile);
+    try {
+      await send();
+    } catch (err) {
+      if (err instanceof AppError && err.code === 'STATION_SECURITY_CHANGE_REJECTED') {
+        // An earlier upgrade may have arrived: a station refuses a value it has (A05.FR.01).
+        await setPendingProfile(station, station.pendingSecurityProfile);
+      }
+      throw err;
+    }
+  };
   if (protocolOf(station) === 'ocpp1.6') {
-    await upgrade16(station, profile, passwordForUpgrade);
+    await upgrade16(station, profile, passwordForUpgrade, offer);
   } else if (network201 != null) {
-    await upgrade201(station, profile, passwordForUpgrade, network201);
+    await upgrade201(station, profile, passwordForUpgrade, network201, offer);
   } else {
-    await upgrade21(station, profile, passwordForUpgrade);
+    await upgrade21(station, profile, passwordForUpgrade, offer);
   }
-  if (passwordForUpgrade != null) await storePasswordHash(station, passwordForUpgrade, ctx);
-  await setPendingProfile(station, profile);
   await logConnectionEvent(
     station,
     'security_profile_change_sent',
@@ -399,15 +414,18 @@ export async function changeSecurityProfile(
   return { status: 'pending' };
 }
 
+type Offer = (send: () => Promise<void>) => Promise<void>;
+
 // OCPP 1.6 Security Whitepaper: set AuthorizationKey when needed, then
 // ChangeConfiguration(SecurityProfile), then a Hard reset (OCTT 1.6 security tests).
 async function upgrade16(
   station: StationRow,
   profile: number,
   password: string | undefined,
+  offer: Offer,
 ): Promise<void> {
   if (password != null) await sendPassword(station, password);
-  await setVariable(station, 'SecurityCtrlr', 'SecurityProfile', String(profile));
+  await offer(() => setVariable(station, 'SecurityCtrlr', 'SecurityProfile', String(profile)));
   await reset(station, 'Immediate');
 }
 
@@ -513,6 +531,7 @@ async function applyNetworkProfile(
   station: StationRow,
   slots: string[],
   connectionData: Record<string, unknown>,
+  offer: Offer = (send) => send(),
 ): Promise<void> {
   let newSlot = 1;
   while (slots.includes(String(newSlot))) newSlot++;
@@ -526,13 +545,15 @@ async function applyNetworkProfile(
 
   // Rejected here when the station lacks a CSMS root certificate (profiles 2-3)
   // or a station certificate (profile 3), A05.FR.02-03: the message says so.
-  await setVariable(
-    station,
-    'OCPPCommCtrlr',
-    'NetworkConfigurationPriority',
-    [String(newSlot), ...slots].join(','),
-    ['Accepted', 'RebootRequired'],
-    missingCertificateHint(Number(connectionData['securityProfile'])),
+  await offer(() =>
+    setVariable(
+      station,
+      'OCPPCommCtrlr',
+      'NetworkConfigurationPriority',
+      [String(newSlot), ...slots].join(','),
+      ['Accepted', 'RebootRequired'],
+      missingCertificateHint(Number(connectionData['securityProfile'])),
+    ),
   );
   await reset(station, 'OnIdle');
 }
@@ -542,6 +563,7 @@ async function upgrade21(
   station: StationRow,
   profile: number,
   password: string | undefined,
+  offer: Offer,
 ): Promise<void> {
   const [priority] = await getVariables(station, [
     { component: 'OCPPCommCtrlr', variable: 'NetworkConfigurationPriority' },
@@ -563,16 +585,21 @@ async function upgrade21(
     );
   }
 
-  await applyNetworkProfile(station, slots, {
-    // Ignored by 2.1 stations; required by OCTT TC_A_19.
-    ocppVersion: 'OCPP20',
-    ocppInterface: ocppInterface ?? 'Wired0',
-    ocppTransport: 'JSON',
-    messageTimeout: messageTimeoutSeconds(messageTimeout),
-    ocppCsmsUrl,
-    securityProfile: profile,
-    ...(password != null ? basicAuthCredentials(station.stationId, password) : {}),
-  });
+  await applyNetworkProfile(
+    station,
+    slots,
+    {
+      // Ignored by 2.1 stations; required by OCTT TC_A_19.
+      ocppVersion: 'OCPP20',
+      ocppInterface: ocppInterface ?? 'Wired0',
+      ocppTransport: 'JSON',
+      messageTimeout: messageTimeoutSeconds(messageTimeout),
+      ocppCsmsUrl,
+      securityProfile: profile,
+      ...(password != null ? basicAuthCredentials(station.stationId, password) : {}),
+    },
+    offer,
+  );
 }
 
 interface Ocpp201NetworkTarget {
@@ -611,6 +638,7 @@ async function upgrade201(
   profile: number,
   password: string | undefined,
   target: Ocpp201NetworkTarget,
+  offer: Offer,
 ): Promise<void> {
   const [priority, messageTimeout] = await getVariables(station, [
     { component: 'OCPPCommCtrlr', variable: 'NetworkConfigurationPriority' },
@@ -618,14 +646,19 @@ async function upgrade201(
   ]);
   const slots = prioritySlots(priority);
   if (password != null) await sendPassword(station, password);
-  await applyNetworkProfile(station, slots, {
-    ocppVersion: 'OCPP20',
-    ocppTransport: 'JSON',
-    ocppCsmsUrl: target.ocppCsmsUrl,
-    messageTimeout: messageTimeoutSeconds(messageTimeout),
-    securityProfile: profile,
-    ocppInterface: target.ocppInterface,
-  });
+  await applyNetworkProfile(
+    station,
+    slots,
+    {
+      ocppVersion: 'OCPP20',
+      ocppTransport: 'JSON',
+      ocppCsmsUrl: target.ocppCsmsUrl,
+      messageTimeout: messageTimeoutSeconds(messageTimeout),
+      securityProfile: profile,
+      ocppInterface: target.ocppInterface,
+    },
+    offer,
+  );
 }
 
 export type EndpointMoveResult =

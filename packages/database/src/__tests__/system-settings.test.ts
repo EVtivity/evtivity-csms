@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -323,13 +323,16 @@ describe('getCompanyName', () => {
     expect(await getCompanyName()).toBe('Acme Charging');
   });
 
-  it('falls back to the default for a missing, empty or non-string value', async () => {
+  it('falls back to the default for a missing or empty value, and reads a number as text', async () => {
     const { getCompanyName, clearSystemSettingsCache } = await import('../lib/system-settings.js');
-    for (const rows of [[], [{ value: '  ' }], [{ value: 42 }]]) {
+    for (const rows of [[], [{ value: '  ' }], [{ value: true }]]) {
       clearSystemSettingsCache();
       mockSelect.mockReturnValue(makeChain(rows));
       expect(await getCompanyName()).toBe('EVtivity');
     }
+    clearSystemSettingsCache();
+    mockSelect.mockReturnValue(makeChain([{ value: 1890 }]));
+    expect(await getCompanyName()).toBe('1890');
   });
 
   it('serves the cached name until the cache is cleared, and on a failed read', async () => {
@@ -358,11 +361,14 @@ describe('getCompanySupportPhone', () => {
       await import('../lib/system-settings.js');
     mockSelect.mockReturnValue(makeChain([{ value: ' +1 555 0100 ' }]));
     expect(await getCompanySupportPhone()).toBe('+1 555 0100');
-    for (const rows of [[], [{ value: 42 }]]) {
+    for (const rows of [[], [{ value: true }]]) {
       clearSystemSettingsCache();
       mockSelect.mockReturnValue(makeChain(rows));
       expect(await getCompanySupportPhone()).toBe('');
     }
+    clearSystemSettingsCache();
+    mockSelect.mockReturnValue(makeChain([{ value: 5550100 }]));
+    expect(await getCompanySupportPhone()).toBe('5550100');
   });
 
   it('serves the cached phone until the cache is cleared, and on a failed read', async () => {

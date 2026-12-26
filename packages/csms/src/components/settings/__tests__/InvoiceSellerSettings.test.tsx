@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
@@ -15,7 +15,10 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
 }));
 
-vi.mock('@/lib/api', () => ({ api: { put } }));
+vi.mock('@/lib/api', () => ({
+  api: { get: () => Promise.resolve(undefined), put },
+  ApiError: class extends Error {},
+}));
 
 vi.mock('@/lib/auth', async () => {
   const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
@@ -125,13 +128,12 @@ describe('InvoiceSellerSettings', () => {
     });
     save();
     await waitFor(() => {
-      expect(put).toHaveBeenCalledTimes(9);
+      expect(put).toHaveBeenCalledTimes(1);
     });
     expect(put).toHaveBeenCalledWith('/v1/settings/company.taxNumberLabel', { value: 'EIN' });
-    expect(put).toHaveBeenCalledWith('/v1/settings/company.vatIdLabel', { value: '' });
   });
 
-  it('saves every field normalized, empty ones included', async () => {
+  it('saves the changed fields normalized, and no other', async () => {
     renderWith({});
     fireEvent.change(screen.getByLabelText('settings.invoiceSellerVatId'), {
       target: { value: ' de 123 456 789 ' },
@@ -141,13 +143,10 @@ describe('InvoiceSellerSettings', () => {
     });
     save();
     await waitFor(() => {
-      expect(put).toHaveBeenCalledTimes(9);
+      expect(put).toHaveBeenCalledTimes(2);
     });
     expect(put).toHaveBeenCalledWith('/v1/settings/company.vatId', { value: 'DE123456789' });
     expect(put).toHaveBeenCalledWith('/v1/settings/company.taxNumber', { value: '12/345/67890' });
-    expect(put).not.toHaveBeenCalledWith('/v1/settings/company.taxId', expect.anything());
-    expect(put).toHaveBeenCalledWith('/v1/settings/company.invoiceEmail', { value: '' });
-    expect(put).toHaveBeenCalledWith('/v1/settings/company.einvoiceEndpointScheme', { value: '' });
     expect(await screen.findByText('settings.invoiceSellerSaved')).toBeTruthy();
   });
 

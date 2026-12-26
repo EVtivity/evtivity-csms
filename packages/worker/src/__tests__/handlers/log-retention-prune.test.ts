@@ -1,12 +1,13 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { Logger } from 'pino';
 import * as logRetentionPruneModule from '../../handlers/log-retention-prune.js';
 
-const { mockPruneOldRows, mockPruneEndedDepartures } = vi.hoisted(() => ({
+const { mockPruneOldRows, mockPrunePortStatusLog, mockPruneEndedDepartures } = vi.hoisted(() => ({
   mockPruneOldRows: vi.fn(),
+  mockPrunePortStatusLog: vi.fn(),
   mockPruneEndedDepartures: vi.fn(),
 }));
 
@@ -39,11 +40,15 @@ vi.mock('../../lib/prune-old-rows.js', () => ({
   pruneOldRows: mockPruneOldRows,
 }));
 
+vi.mock('../../lib/prune-port-status-log.js', () => ({
+  prunePortStatusLog: (args: unknown) => mockPrunePortStatusLog(args) as unknown,
+}));
+
 function makeLog(): Logger {
   return { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } as unknown as Logger;
 }
 
-// The handler's LOG_TABLES, in order, with their default day values + cutoff columns.
+// The handler's LOG_TABLES without port_status_log (its own prune), in order, with their default day values + cutoff columns.
 const TABLE_DEFAULTS = [
   {
     table: 'access_logs',
@@ -77,13 +82,6 @@ const TABLE_DEFAULTS = [
     cutoffColumn: 'created_at',
   },
   {
-    table: 'port_status_log',
-    settingKey: 'logs.portStatus.retentionDays',
-    defaultDays: 30,
-    // The receipt time, never the station-reported time.
-    cutoffColumn: 'created_at',
-  },
-  {
     table: 'worker_job_logs',
     settingKey: 'logs.workerJob.retentionDays',
     defaultDays: 30,
@@ -100,6 +98,12 @@ const TABLE_DEFAULTS = [
     settingKey: 'logs.meterValues.retentionDays',
     defaultDays: 90,
     cutoffColumn: 'timestamp',
+  },
+  {
+    table: 'periodic_event_streams',
+    settingKey: 'logs.meterValues.retentionDays',
+    defaultDays: 90,
+    cutoffColumn: 'created_at',
   },
   {
     table: 'load_allocation_entries',
@@ -149,6 +153,8 @@ beforeEach(() => {
   settingRows = [];
   mockPruneOldRows.mockReset();
   mockPruneOldRows.mockResolvedValue(0);
+  mockPrunePortStatusLog.mockReset();
+  mockPrunePortStatusLog.mockResolvedValue(0);
   mockPruneEndedDepartures.mockReset();
   mockPruneEndedDepartures.mockResolvedValue(0);
 });
@@ -296,16 +302,22 @@ describe('logRetentionPruneHandler', () => {
     );
   });
 
+  it('prunes the status log with its own prune, which keeps the outages', async () => {
+    mockPrunePortStatusLog.mockResolvedValueOnce(12);
+    const log = makeLog();
+    await logRetentionPruneModule.logRetentionPruneHandler(log);
+    expect(mockPrunePortStatusLog).toHaveBeenCalledWith({ retentionDays: 30, log });
+    expect(log.info).toHaveBeenCalledWith({ totalDeleted: 12 }, 'log-retention-prune complete');
+  });
+
   it('skips a table whose retention is negative', async () => {
     settingRows = [{ key: 'logs.portStatus.retentionDays', value: -10 }];
-    const { logRetentionPruneHandler } = logRetentionPruneModule;
-    await logRetentionPruneHandler(makeLog());
-    const targeted = mockPruneOldRows.mock.calls.map((c) => (c[0] as { table: string }).table);
-    expect(targeted).not.toContain('port_status_log');
+    await logRetentionPruneModule.logRetentionPruneHandler(makeLog());
+    expect(mockPrunePortStatusLog).not.toHaveBeenCalled();
   });
 
   it('logs per-table deletions only for tables that deleted rows and a grand total', async () => {
-    // access:100, ocpp:0, connection:0, notifications:50, security:0, port:0, worker:0
+    // access:100, ocpp:0, connection:0, notifications:50, security:0, worker:0, domain:0
     mockPruneOldRows
       .mockResolvedValueOnce(100)
       .mockResolvedValueOnce(0)

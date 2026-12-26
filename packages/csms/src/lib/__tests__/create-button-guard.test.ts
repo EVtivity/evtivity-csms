@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect } from 'vitest';
@@ -9,7 +9,7 @@ import ts from 'typescript';
  * component in each app, `CreateButton` (`components/create-button.tsx`, the
  * CSMS and the portal copies are identical but for the CSMS `access` check of
  * `lib/write-access.ts`); `AddIconButton` draws the
- * icon-only form. One blue action per area (owner decision 2026-10-30): page,
+ * icon-only form. One blue action per area: page,
  * card and tab create actions and create submits are blue (`variant` default),
  * a button that adds a row or entry inside a form is `variant="outline"`, so
  * the form's submit stays the one blue button. Green (`success`) is for

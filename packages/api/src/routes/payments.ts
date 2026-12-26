@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { isIP } from 'node:net';
@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { PRE_AUTH_AMOUNT_MAX_CENTS, PRE_AUTH_AMOUNT_MIN_CENTS } from '@evtivity/lib/currency';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { eq, desc, sql, and, inArray, like, isNull } from 'drizzle-orm';
+import { eq, desc, sql, and, getTableColumns, inArray, like, isNull } from 'drizzle-orm';
 import {
   db,
   client,
@@ -53,6 +53,9 @@ import {
   startDriverMethodSetup,
   STRIPE_CONNECT_EVENTS,
   STRIPE_PLATFORM_EVENTS,
+  dispatchPaymentWebhookNotices,
+  settleStoppedCall,
+  operatorQuestion,
   STRIPE_WEBHOOK_API_VERSION,
   submitDriverMethodSetup,
   WebhookExistsError,
@@ -76,6 +79,11 @@ import {
 import { originMismatchError, shopperBrowserContext } from '../lib/shopper-browser.js';
 import { ID_PARAMS } from '../lib/id-validation.js';
 import { paginationQuery } from '../lib/pagination.js';
+import {
+  PAYMENT_ATTENTION_DESCRIPTION,
+  PAYMENT_ATTENTION_REASONS,
+  paymentAttentionSql,
+} from '@evtivity/services/payment-attention';
 import { ALL_TEMPLATES_DIRS } from '@evtivity/services/template-dirs';
 import type { JwtPayload } from '../plugins/auth.js';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
@@ -86,6 +94,14 @@ import {
 } from '../lib/payment-site-scope.js';
 import { revokePayoutInvites } from '../services/payout-onboarding.service.js';
 import { config as apiConfig } from '../lib/config.js';
+import {
+  openRequestField,
+  openRequestOf,
+  settleCentsField,
+  settleRequestedAtField,
+} from '../lib/payment-attention-fields.js';
+import { paymentReplies, paymentReply } from '../lib/payment-reply.js';
+import { storeLateCancellationFee } from '@evtivity/services/reservation-cancel';
 import { portalUrl } from '../lib/portal-url.js';
 import type { PaginatedResponse } from '../lib/pagination.js';
 import {
@@ -335,6 +351,18 @@ const feePaymentItem = paymentRecordItem
   })
   .loose();
 
+const feePaymentListItem = feePaymentItem
+  .extend({
+    attentionReason: z
+      .enum(PAYMENT_ATTENTION_REASONS)
+      .nullable()
+      .describe(`Why an operator has to act. ${PAYMENT_ATTENTION_DESCRIPTION}`),
+    openRequest: openRequestField,
+    settleCents: settleCentsField,
+    settleRequestedAt: settleRequestedAtField,
+  })
+  .loose();
+
 const feeRefundResponseItem = feePaymentItem
   .extend({ refundStatus: refundResponseItem.shape.refundStatus })
   .loose();
@@ -420,6 +448,7 @@ import {
   checkPaymentWebhookUrl,
   splitWebhookEndpoints,
 } from '../lib/payment-webhook-url.js';
+import { sendCaptureFailure, sendRefundFailure } from '../lib/provider-failure.js';
 import { isStoredSecret } from '../lib/settings-crypto.js';
 import { siteInScope } from '../lib/site-scope.js';
 
@@ -470,6 +499,25 @@ async function sendRefundRefusal(
         code: 'MISSING_PAYMENT_INTENT',
       });
       return;
+    case 'prepaid_card_moved':
+      await reply.status(409).send({
+        error: 'The RFID card of this session belongs to another driver now',
+        code: 'PREPAID_CARD_MOVED',
+      });
+      return;
+    case 'prepaid_card_unusable':
+      await reply.status(409).send({
+        error: 'The RFID card of this session cannot be used now',
+        code: 'PREPAID_CARD_UNUSABLE',
+        details: outcome.card,
+      });
+      return;
+    case 'prepaid_balance_gone':
+      await reply.status(409).send({
+        error: 'The RFID card of this session has no prepaid balance any more',
+        code: 'PREPAID_BALANCE_GONE',
+      });
+      return;
     case 'not_configured':
       await reply.status(400).send({
         error: 'No payment provider configured',
@@ -500,6 +548,10 @@ async function sendRefundRefusal(
           "The payment has an operation waiting for the provider's confirmation. Try again later.",
         code: 'PAYMENT_OPERATION_PENDING',
       });
+      return;
+    case 'provider_refused':
+    case 'provider_unavailable':
+      await sendRefundFailure(reply, outcome);
       return;
   }
 }
@@ -712,6 +764,42 @@ const captureBody = z.object({
     ),
 });
 
+/** Two replies of the routes that charge a payment. */
+const SESSION_ON_INVOICE = {
+  error: 'The session is on an invoice, which collects the cost',
+  code: 'SESSION_ON_INVOICE',
+} as const;
+const REQUEST_NOT_SETTLED = {
+  error: 'An earlier request may have gone through; say first whether it was taken',
+  code: 'PAYMENT_REQUEST_NOT_SETTLED',
+} as const;
+
+const settleRequestBody = z.object({
+  outcome: z
+    .enum(['taken', 'not_taken'])
+    .describe('taken: the payment provider carried the request out; not_taken: it did not'),
+  requestedAt: z.iso
+    .datetime()
+    .describe('When the request was made (openRequest.requestedAt): it names the request'),
+  amountCents: z
+    .number()
+    .int()
+    .min(1)
+    .optional()
+    .describe(
+      'Required for taken, not for attention reason taken_refused: what was taken, in cents, at most what was asked (attention.settleCents)',
+    ),
+  reference: z
+    .string()
+    .min(1)
+    .max(64)
+    .regex(/^[A-Za-z0-9_.:-]+$/)
+    .optional()
+    .describe(
+      'Required for taken, not for attention reason taken_refused: the reference of this charge at the payment provider (Adyen: PSP reference)',
+    ),
+});
+
 const refundBody = z.object({
   amountCents: z
     .number()
@@ -724,6 +812,12 @@ const refundBody = z.object({
     .max(500)
     .optional()
     .describe('Free-text reason recorded on the audit trail for this refund'),
+  acceptUnusableCard: z
+    .boolean()
+    .optional()
+    .describe(
+      'Refund a prepaid session to its RFID card although that card is inactive or expired (409 PREPAID_CARD_UNUSABLE without it)',
+    ),
 });
 
 // --- System Stripe settings ---
@@ -1527,7 +1621,7 @@ export function paymentRoutes(app: FastifyInstance): void {
         tags: ['Payments'],
         summary: 'Create the Stripe webhooks',
         description:
-          'Creates two webhook endpoints in the Stripe account at the given URL: the platform endpoint (payment_intent.payment_failed, charge.refunded, charge.dispute.created) and the Connect endpoint (account.updated of connected accounts), and stores their signing secrets encrypted (stripe.webhookSecretEnc, stripe.connectWebhookSecretEnc). The URL must be https and end in exactly /v1/webhooks/payments/stripe. Existing EVtivity endpoints at the same URL (same origin and path) are replaced only with replace: true (deleted after the new ones exist). EVtivity endpoints of other deployments sharing the Stripe account (another URL) are never deleted; the 409 lists them in otherEndpoints. The response carries no secrets (GET /v1/settings/stripe returns them).',
+          'Creates two webhook endpoints in the Stripe account at the given URL: the platform endpoint (payment_intent.payment_failed, charge.refunded, refund.updated, refund.failed, charge.dispute.created) and the Connect endpoint (account.updated of connected accounts), and stores their signing secrets encrypted (stripe.webhookSecretEnc, stripe.connectWebhookSecretEnc). The URL must be https and end in exactly /v1/webhooks/payments/stripe. Existing EVtivity endpoints at the same URL (same origin and path) are replaced only with replace: true (deleted after the new ones exist). EVtivity endpoints of other deployments sharing the Stripe account (another URL) are never deleted; the 409 lists them in otherEndpoints. The response carries no secrets (GET /v1/settings/stripe returns them).',
         operationId: 'createStripeWebhook',
         security: [{ bearerAuth: [] }],
         body: zodSchema(createStripeWebhookBody),
@@ -2056,6 +2150,20 @@ export function paymentRoutes(app: FastifyInstance): void {
     return userCanAccessSite(userId, row.siteId);
   }
 
+  /**
+   * Whether the operator may act on a payment: one made at their sites (a session's or a
+   * reservation's station). A payment that does not exist answers in the service.
+   */
+  async function paymentAccessible(userId: string, id: number): Promise<boolean> {
+    const siteIds = await getUserSiteIds(userId);
+    if (siteIds == null) return true;
+    const [row] = await db
+      .select({ id: paymentRecords.id })
+      .from(paymentRecords)
+      .where(and(eq(paymentRecords.id, id), paymentRecordsAtSites(siteIds)));
+    return row != null;
+  }
+
   app.post(
     '/sessions/:id/pre-authorize',
     {
@@ -2120,7 +2228,7 @@ export function paymentRoutes(app: FastifyInstance): void {
       const recordOf = async (recordId: number | null): Promise<unknown> => {
         if (recordId == null) return null;
         const [row] = await db.select().from(paymentRecords).where(eq(paymentRecords.id, recordId));
-        return row ?? null;
+        return paymentReply(request, row);
       };
       switch (outcome.outcome) {
         case 'authorized':
@@ -2147,14 +2255,14 @@ export function paymentRoutes(app: FastifyInstance): void {
             await reply.status(409).send({
               error: "The site's payout account cannot receive payments yet",
               code: 'PAYOUT_ACCOUNT_NOT_READY',
-              paymentRecord: record ?? null,
+              paymentRecord: await paymentReply(request, record),
             });
             return;
           }
           await reply.status(400).send({
             error: outcome.reason,
             code: 'PRE_AUTH_FAILED',
-            paymentRecord: record ?? null,
+            paymentRecord: await paymentReply(request, record),
           });
           return;
         }
@@ -2187,7 +2295,7 @@ export function paymentRoutes(app: FastifyInstance): void {
         tags: ['Payments'],
         summary: 'Capture a pre-authorized payment for a session',
         description:
-          'Captures a previously pre-authorized PaymentIntent in Stripe up to the supplied amount and updates the payment record to captured. When the requested amount is zero, the PaymentIntent is cancelled instead. Returns 400 if the payment is not in pre_authorized state.',
+          'Captures a previously pre-authorized PaymentIntent in Stripe up to the supplied amount and updates the payment record to captured. When the requested amount is zero, the PaymentIntent is cancelled instead. Returns 404 NO_PRE_AUTH without a held payment, 409 PAYMENT_CAPTURE_REFUSED when the provider refuses, 409 SESSION_ON_INVOICE for a capture of a session on an invoice (a cancel stays possible), 409 PAYMENT_REQUEST_NOT_SETTLED while an earlier capture nobody can look up waits for POST /v1/payments/{id}/settle-request, and 503 PAYMENT_CAPTURE_NOT_CONFIRMED when it does not answer.',
         operationId: 'captureSessionPayment',
         security: [{ bearerAuth: [] }],
         params: zodSchema(sessionIdParams),
@@ -2200,6 +2308,17 @@ export function paymentRoutes(app: FastifyInstance): void {
             ERROR_CODES.VALIDATION_ERROR,
           ]),
           404: errorWith('No pre auth', [ERROR_CODES.NO_PRE_AUTH]),
+          409: errorWith(
+            'The payment provider refused, the session is on an invoice, or an earlier request waits for an operator; the held amount did not change',
+            [
+              ERROR_CODES.PAYMENT_CAPTURE_REFUSED,
+              ERROR_CODES.SESSION_ON_INVOICE,
+              ERROR_CODES.PAYMENT_REQUEST_NOT_SETTLED,
+            ],
+          ),
+          503: errorWith('The payment provider did not answer', [
+            ERROR_CODES.PAYMENT_CAPTURE_NOT_CONFIRMED,
+          ]),
         },
       },
     },
@@ -2248,8 +2367,18 @@ export function paymentRoutes(app: FastifyInstance): void {
             details: { amountCents: 'Above the held amount' },
           });
           return;
+        case 'on_invoice':
+          await reply.status(409).send(SESSION_ON_INVOICE);
+          return;
+        case 'not_settled':
+          await reply.status(409).send(REQUEST_NOT_SETTLED);
+          return;
+        case 'provider_refused':
+        case 'provider_unavailable':
+          await sendCaptureFailure(reply, outcome);
+          return;
         default:
-          return outcome.record;
+          return paymentReply(request, outcome.record);
       }
     },
   );
@@ -2262,7 +2391,7 @@ export function paymentRoutes(app: FastifyInstance): void {
         tags: ['Payments'],
         summary: 'Refund a captured payment for a session',
         description:
-          'Refunds the payment record for the session through the provider it was made with. Supports partial refunds via amountCents; defaults to a full refund of the remaining captured balance. Validates that the requested refund does not exceed the unrefunded captured amount (refunds still pending at the provider count as refunded). Locks the payment record row with SELECT FOR UPDATE so a concurrent capture or refund cannot interleave. refundStatus is succeeded when the refund is done, or pending when an asynchronous provider (Adyen) confirms it later by webhook; the driver is notified when it is done. Returns 409 REFUND_EXCEEDS_REMAINING when the requested amount is greater than what is still refundable, 409 REFUND_TOP_UP_UNKNOWN when the refund reaches a top-up charge with no recorded payment id (a retry top-up made before v0.1.37), and 409 PAYMENT_OPERATION_PENDING while the provider has not confirmed the capture.',
+          'Refunds the payment record for the session through the provider it was made with; a session paid from a prepaid RFID card goes back to the prepaid balance (409 PREPAID_BALANCE_GONE when the RFID card has none any more, 409 PREPAID_CARD_MOVED when it belongs to another driver now). Supports partial refunds via amountCents; defaults to a full refund of the remaining captured balance. Validates that the requested refund does not exceed the unrefunded captured amount (refunds still pending at the provider count as refunded). Locks the payment record row with SELECT FOR UPDATE so a concurrent capture or refund cannot interleave. refundStatus is succeeded when the refund is done, or pending when an asynchronous provider (Adyen) confirms it later by webhook; the driver is notified when it is done. Returns 409 REFUND_EXCEEDS_REMAINING when the requested amount is greater than what is still refundable, 409 REFUND_TOP_UP_UNKNOWN when the refund reaches a top-up charge with no recorded payment id (a retry top-up made before v0.1.37), 409 PAYMENT_OPERATION_PENDING while the provider has not confirmed the capture, 409 REFUND_REFUSED when the provider refuses the refund (nothing was refunded), 409 REFUND_PARTLY_REFUSED when it refuses a later charge of the payment (the refunds made are recorded), and 503 REFUND_NOT_CONFIRMED when it does not answer.',
         operationId: 'refundSessionPayment',
         security: [{ bearerAuth: [] }],
         params: zodSchema(sessionIdParams),
@@ -2281,8 +2410,17 @@ export function paymentRoutes(app: FastifyInstance): void {
               ERROR_CODES.REFUND_EXCEEDS_REMAINING,
               ERROR_CODES.REFUND_TOP_UP_UNKNOWN,
               ERROR_CODES.PAYMENT_OPERATION_PENDING,
+              ERROR_CODES.PREPAID_BALANCE_GONE,
+              ERROR_CODES.PREPAID_CARD_MOVED,
+              ERROR_CODES.PREPAID_CARD_UNUSABLE,
+              ERROR_CODES.REFUND_REFUSED,
+              ERROR_CODES.REFUND_PARTLY_REFUSED,
             ],
           ),
+          503: errorWith('The payment provider did not answer', [
+            ERROR_CODES.REFUND_NOT_CONFIRMED,
+            ERROR_CODES.REFUND_PARTLY_NOT_CONFIRMED,
+          ]),
         },
       },
     },
@@ -2306,6 +2444,7 @@ export function paymentRoutes(app: FastifyInstance): void {
         {
           sessionId: id,
           ...(body.amountCents != null ? { amountCents: body.amountCents } : {}),
+          ...(body.acceptUnusableCard === true ? { acceptUnusableCard: true } : {}),
           actorUserId: userId,
           actionReason: (full) => body.reason ?? (full ? 'Full refund' : 'Partial refund'),
         },
@@ -2342,7 +2481,7 @@ export function paymentRoutes(app: FastifyInstance): void {
         });
       }
 
-      return { ...updated, refundStatus: outcome.refundStatus };
+      return { ...(await paymentReply(request, updated)), refundStatus: outcome.refundStatus };
     },
   );
 
@@ -2375,7 +2514,7 @@ export function paymentRoutes(app: FastifyInstance): void {
         security: [{ bearerAuth: [] }],
         params: zodSchema(reservationIdParams),
         response: {
-          200: arrayResponse(feePaymentItem),
+          200: arrayResponse(feePaymentListItem),
           404: errorWith('Reservation not found', [ERROR_CODES.RESERVATION_NOT_FOUND]),
         },
       },
@@ -2389,9 +2528,14 @@ export function paymentRoutes(app: FastifyInstance): void {
           .send({ error: 'Reservation not found', code: 'RESERVATION_NOT_FOUND' });
         return;
       }
-      return db
-        .select()
+      const fees = await db
+        .select({
+          ...getTableColumns(paymentRecords),
+          attentionReason: paymentAttentionSql('charging_sessions', 'payment_records'),
+        })
         .from(paymentRecords)
+        // A fee has no session: the join gives the attention rule its (empty) session row.
+        .leftJoin(chargingSessions, eq(chargingSessions.id, paymentRecords.sessionId))
         .where(
           and(
             eq(paymentRecords.reservationId, id),
@@ -2399,6 +2543,17 @@ export function paymentRoutes(app: FastifyInstance): void {
           ),
         )
         .orderBy(paymentRecords.createdAt, paymentRecords.id);
+      const shown = await paymentReplies(request, fees);
+      return fees.map((fee, i) => {
+        const question =
+          fee.attentionReason == null ? null : operatorQuestion({ ...fee, finalCostCents: null });
+        return {
+          ...shown[i],
+          openRequest: openRequestOf(fee.openCall),
+          settleCents: question?.amountCents ?? null,
+          settleRequestedAt: question?.requestedAt ?? null,
+        };
+      });
     },
   );
 
@@ -2410,7 +2565,7 @@ export function paymentRoutes(app: FastifyInstance): void {
         tags: ['Payments'],
         summary: 'Refund a reservation fee payment',
         description:
-          'Refunds a cancellation or no-show fee of the reservation through the provider it was charged with, with the rules of a session refund: partial refunds via amountCents (default: everything still refundable), refunds still pending at the provider count as refunded, the payment record row is locked, and the idempotency key refund_<paymentId>_<refundedSoFar>_<amount>_<ledgerEntries> makes a retry reuse the provider refund. refundStatus is pending when an asynchronous provider (Adyen) confirms the refund later by webhook; the driver is notified (payment.FeeRefunded) when it is done. Returns 404 PAYMENT_NOT_FOUND when the payment is not a fee of this reservation, 409 REFUND_EXCEEDS_REMAINING when the amount is greater than what is still refundable, and 409 PAYMENT_OPERATION_PENDING while the provider has not confirmed an operation.',
+          'Refunds a cancellation or no-show fee of the reservation through the provider it was charged with, with the rules of a session refund: partial refunds via amountCents (default: everything still refundable), refunds still pending at the provider count as refunded, the payment record row is locked, and the idempotency key refund_<paymentId>_<refundedSoFar>_<amount>_<ledgerEntries> makes a retry reuse the provider refund. refundStatus is pending when an asynchronous provider (Adyen) confirms the refund later by webhook; the driver is notified (payment.FeeRefunded) when it is done. Returns 404 PAYMENT_NOT_FOUND when the payment is not a fee of this reservation, 409 REFUND_EXCEEDS_REMAINING when the amount is greater than what is still refundable, 409 PAYMENT_OPERATION_PENDING while the provider has not confirmed an operation, 409 REFUND_REFUSED when the provider refuses the refund, and 503 REFUND_NOT_CONFIRMED when it does not answer.',
         operationId: 'refundReservationFeePayment',
         security: [{ bearerAuth: [] }],
         params: zodSchema(feePaymentParams),
@@ -2427,6 +2582,12 @@ export function paymentRoutes(app: FastifyInstance): void {
             ERROR_CODES.REFUND_EXCEEDS_REMAINING,
             ERROR_CODES.REFUND_TOP_UP_UNKNOWN,
             ERROR_CODES.PAYMENT_OPERATION_PENDING,
+            ERROR_CODES.REFUND_REFUSED,
+            ERROR_CODES.REFUND_PARTLY_REFUSED,
+          ]),
+          503: errorWith('The payment provider did not answer', [
+            ERROR_CODES.REFUND_NOT_CONFIRMED,
+            ERROR_CODES.REFUND_PARTLY_NOT_CONFIRMED,
           ]),
         },
       },
@@ -2476,7 +2637,10 @@ export function paymentRoutes(app: FastifyInstance): void {
           );
         });
       }
-      return { ...outcome.record, refundStatus: outcome.refundStatus };
+      return {
+        ...(await paymentReply(request, outcome.record)),
+        refundStatus: outcome.refundStatus,
+      };
     },
   );
 
@@ -2520,7 +2684,7 @@ export function paymentRoutes(app: FastifyInstance): void {
         });
         return;
       }
-      return record;
+      return paymentReply(request, record);
     },
   );
 
@@ -2532,7 +2696,7 @@ export function paymentRoutes(app: FastifyInstance): void {
         tags: ['Payments'],
         summary: 'Retry capture or top-up for a payment record',
         description:
-          'Re-attempts capture for a payment record where the final cost exceeded the pre-auth and the top-up PaymentIntent previously failed (status=captured AND captured_amount_cents < session.final_cost_cents). Creates a new PaymentIntent for the unpaid delta and captures it. Returns 409 PAYMENT_RECORD_NOT_RECOVERABLE when the record has no shortfall or is in an unsupported state.',
+          'Re-attempts capture for a payment record where the final cost exceeded the pre-auth and the top-up PaymentIntent previously failed (status=captured AND captured_amount_cents < session.final_cost_cents). Charges the unpaid rest on the same payment method. Returns 409 PAYMENT_RECORD_NOT_RECOVERABLE when the record has no shortfall or is not captured, 409 SESSION_ON_INVOICE while its session is on an invoice, 409 PAYMENT_REQUEST_NOT_SETTLED while an earlier charge nobody can look up waits for POST /v1/payments/{id}/settle-request, and 503 PAYMENT_TOP_UP_NOT_CONFIRMED when the payment provider does not answer: the same charge is asked again automatically with the same idempotency key, so the driver is never charged twice.',
         operationId: 'retryPaymentCapture',
         security: [{ bearerAuth: [] }],
         params: zodSchema(z.object({ id: z.coerce.number().int().min(1) })),
@@ -2542,9 +2706,14 @@ export function paymentRoutes(app: FastifyInstance): void {
           409: errorWith('Payment record cannot be recovered or Stripe not configured', [
             ERROR_CODES.PAYMENT_RECORD_NOT_RECOVERABLE,
             ERROR_CODES.PAYMENT_PROVIDER_NOT_CONFIGURED,
+            ERROR_CODES.SESSION_ON_INVOICE,
+            ERROR_CODES.PAYMENT_REQUEST_NOT_SETTLED,
           ]),
           502: errorWith('Stripe rejected the top-up payment intent', [
             ERROR_CODES.PAYMENT_TOP_UP_FAILED,
+          ]),
+          503: errorWith('The payment provider did not answer', [
+            ERROR_CODES.PAYMENT_TOP_UP_NOT_CONFIRMED,
           ]),
         },
       },
@@ -2553,22 +2722,13 @@ export function paymentRoutes(app: FastifyInstance): void {
       const { id } = request.params as { id: number };
       const { userId } = request.user as JwtPayload;
 
-      // Site access: operators with restricted site access can only retry
-      // payments made at their sites (a session's or a reservation's station).
-      const siteIds = await getUserSiteIds(userId);
-      if (siteIds != null) {
-        const [row] = await db
-          .select({ id: paymentRecords.id })
-          .from(paymentRecords)
-          .where(and(eq(paymentRecords.id, id), paymentRecordsAtSites(siteIds)));
-        if (row == null) {
-          await reply.status(404).send({ error: 'Payment not found', code: 'PAYMENT_NOT_FOUND' });
-          return;
-        }
+      if (!(await paymentAccessible(userId, id))) {
+        await reply.status(404).send({ error: 'Payment not found', code: 'PAYMENT_NOT_FOUND' });
+        return;
       }
 
       // Same card and payout account, the platform fee of the increment, key
-      // topup_retry_<paymentId>_<captured> shared with the daily retry.
+      // topup_retry_<paymentId>_<captured>_<refused tries> shared with the daily retry.
       const outcome = await retryShortfallForRecord(
         { recordId: id, actorUserId: userId },
         paymentContext(request.log, getAuditActor(request)),
@@ -2576,6 +2736,12 @@ export function paymentRoutes(app: FastifyInstance): void {
       switch (outcome.status) {
         case 'not_found':
           await reply.status(404).send({ error: 'Payment not found', code: 'PAYMENT_NOT_FOUND' });
+          return;
+        case 'on_invoice':
+          await reply.status(409).send(SESSION_ON_INVOICE);
+          return;
+        case 'not_settled':
+          await reply.status(409).send(REQUEST_NOT_SETTLED);
           return;
         case 'not_recoverable':
           await reply.status(409).send({
@@ -2595,9 +2761,133 @@ export function paymentRoutes(app: FastifyInstance): void {
             code: 'PAYMENT_TOP_UP_FAILED',
           });
           return;
+        case 'unconfirmed':
+          await reply.status(503).send({
+            error: `The payment provider did not answer: ${outcome.reason}`,
+            code: 'PAYMENT_TOP_UP_NOT_CONFIRMED',
+          });
+          return;
         case 'recovered':
-          return outcome.record;
+          return paymentReply(request, outcome.record);
       }
+    },
+  );
+
+  app.post(
+    '/payments/:id/settle-request',
+    {
+      onRequest: [authorize('payments:write')],
+      schema: {
+        tags: ['Payments'],
+        summary: 'Say what became of a payment request without an answer',
+        description:
+          'Ends a request the payment provider never answered and can no longer be asked about (a capture, a top-up, or the lookup of a payment of an earlier release), after an operator looked the payment up in the dashboard of the payment provider. taken records the amount with the reference of the payment provider; not_taken closes the request, and the amount is owed again. A payment recorded as taken that the payment provider refused afterwards (attention reason taken_refused) is answered the same way once more: taken leaves it as it is recorded (no amount and no reference), not_taken takes exactly that part off the payment, 409 PAYMENT_PART_REFUNDED when that part was refunded. Nothing is sent to the payment provider. requestedAt names the request: 409 PAYMENT_REQUEST_CLOSED when an answer arrived meanwhile, when it is another request, or when the CSMS can still ask the payment provider by itself (Stripe, unless the payment is not in the account whose key is saved now). 400 VALIDATION_ERROR when the amount is above what was asked, 409 PAYMENT_REFERENCE_IN_USE when another payment has the reference.',
+        operationId: 'settlePaymentRequest',
+        security: [{ bearerAuth: [] }],
+        params: zodSchema(z.object({ id: z.coerce.number().int().min(1) })),
+        body: zodSchema(settleRequestBody),
+        response: {
+          200: itemResponse(paymentRecordItem),
+          400: errorWith('The amount is above what was asked, or the body is not valid', [
+            ERROR_CODES.VALIDATION_ERROR,
+          ]),
+          404: errorWith('Payment not found', [ERROR_CODES.PAYMENT_NOT_FOUND]),
+          409: errorWith('The request is not open any more, or another payment has the reference', [
+            ERROR_CODES.PAYMENT_REQUEST_CLOSED,
+            ERROR_CODES.PAYMENT_REFERENCE_IN_USE,
+            ERROR_CODES.PAYMENT_PART_REFUNDED,
+          ]),
+        },
+      },
+    },
+    async (request, reply) => {
+      const { id } = request.params as { id: number };
+      const body = request.body as z.infer<typeof settleRequestBody>;
+      const { userId } = request.user as JwtPayload;
+      if (!(await paymentAccessible(userId, id))) {
+        await reply.status(404).send({ error: 'Payment not found', code: 'PAYMENT_NOT_FOUND' });
+        return;
+      }
+      const { amountCents, reference } = body;
+      const taken = body.outcome === 'taken';
+      const outcome = await settleStoppedCall(
+        {
+          recordId: id,
+          requestedAt: body.requestedAt,
+          answer: taken ? { taken, amountCents, reference } : { taken: false },
+          actorUserId: userId,
+        },
+        paymentContext(request.log, getAuditActor(request)),
+      );
+      switch (outcome.status) {
+        case 'not_found':
+          await reply.status(404).send({ error: 'Payment not found', code: 'PAYMENT_NOT_FOUND' });
+          return;
+        case 'not_open':
+          await reply.status(409).send({
+            error: 'This request is not open any more',
+            code: 'PAYMENT_REQUEST_CLOSED',
+          });
+          return;
+        case 'reference_taken':
+          await reply.status(409).send({
+            error: 'Another payment already has this payment reference',
+            code: 'PAYMENT_REFERENCE_IN_USE',
+          });
+          return;
+        case 'refunded':
+          await reply.status(409).send({
+            error: 'This part of the payment was refunded, so it was taken',
+            code: 'PAYMENT_PART_REFUNDED',
+          });
+          return;
+        case 'incomplete':
+          await reply.status(400).send({
+            error: 'The amount and the reference of the payment provider are required',
+            code: 'VALIDATION_ERROR',
+            details: {
+              ...(amountCents == null ? { amountCents: 'Required' } : {}),
+              ...(reference == null ? { reference: 'Required' } : {}),
+            },
+          });
+          return;
+        case 'exceeds_request':
+          await reply.status(400).send({
+            error: `The amount is above what was asked (${String(outcome.askedCents)} cents)`,
+            code: 'VALIDATION_ERROR',
+            details: { amountCents: 'Above the amount that was asked' },
+          });
+          return;
+        case 'settled':
+          break;
+      }
+      const { record } = outcome;
+      if (
+        taken &&
+        record.chargeType === 'reservation_cancellation' &&
+        record.reservationId != null
+      ) {
+        // As a fee whose answer came late: the reservation shows it.
+        await storeLateCancellationFee({
+          reservationId: record.reservationId,
+          grossCents: record.capturedAmountCents ?? 0,
+        });
+      }
+      // The receipt that waited for the answer, and the open pages. Fail-open.
+      await dispatchPaymentWebhookNotices(
+        [
+          taken && record.chargeType === 'session'
+            ? { kind: 'capture_confirmed', record }
+            : { kind: 'record_changed', record },
+        ],
+        {
+          templatesDirs: ALL_TEMPLATES_DIRS,
+          csmsUrl: apiConfig.CSMS_URL,
+          pubsub: getPubSub(),
+          logger: request.log,
+        },
+      );
+      return paymentReply(request, record);
     },
   );
 
@@ -2689,9 +2979,7 @@ export function paymentRoutes(app: FastifyInstance): void {
       // session's station, a reservation fee through its reservation's.
       const siteIds = await getUserSiteIds(userId);
       if (siteIds != null && siteIds.length === 0) {
-        return { data: [], total: 0 } satisfies PaginatedResponse<
-          typeof paymentRecords.$inferSelect
-        >;
+        return { data: [], total: 0 } satisfies PaginatedResponse<never>;
       }
 
       // Records of conformance (OCTT) stations are left out.
@@ -2700,7 +2988,7 @@ export function paymentRoutes(app: FastifyInstance): void {
         siteIds != null ? paymentRecordsAtSites(siteIds) : undefined,
       );
 
-      const [data, countRows] = await Promise.all([
+      const [records, countRows] = await Promise.all([
         db
           .select()
           .from(paymentRecords)
@@ -2714,6 +3002,7 @@ export function paymentRoutes(app: FastifyInstance): void {
           .where(whereClause),
       ]);
 
+      const data = await paymentReplies(request, records);
       return { data, total: countRows[0]?.count ?? 0 } satisfies PaginatedResponse<
         (typeof data)[number]
       >;

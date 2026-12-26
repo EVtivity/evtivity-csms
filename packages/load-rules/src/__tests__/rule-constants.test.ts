@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Every constant the load management rules decide with, pinned to its value as
@@ -31,6 +31,8 @@ import {
   OCPP_COMMAND_RESPONSE_TIMEOUT_MS,
 } from '../load-limit-records.js';
 import {
+  ABOVE_LIMIT_AFTER_MS,
+  ABOVE_LIMIT_VOLTAGE_SHARE,
   EVSE_FOLLOW_TOLERANCE_KW,
   EVSE_LIMIT_REPLY_BOUND_MS,
   REFUSAL_BACKOFF_FIRST_MS,
@@ -70,6 +72,8 @@ describe('load management rule constants', () => {
     ['REFUSAL_BACKOFF_MAX_MS (R7: 5 minutes)', REFUSAL_BACKOFF_MAX_MS, 300_000],
     ['EVSE_LIMIT_REPLY_BOUND_MS', EVSE_LIMIT_REPLY_BOUND_MS, 600_000],
     ['EVSE_FOLLOW_TOLERANCE_KW', EVSE_FOLLOW_TOLERANCE_KW, 0.69],
+    ['ABOVE_LIMIT_AFTER_MS (R9: two cycles)', ABOVE_LIMIT_AFTER_MS, 20_000],
+    ['ABOVE_LIMIT_VOLTAGE_SHARE (EN 50160)', ABOVE_LIMIT_VOLTAGE_SHARE, 0.1],
     ['EPSILON_KW (model)', EPSILON_KW, 1e-9],
     ['EPSILON_KW (limit records)', RECORD_EPSILON_KW, 1e-6],
     ['OCPP_COMMAND_RESPONSE_TIMEOUT_MS', OCPP_COMMAND_RESPONSE_TIMEOUT_MS, 35_000],

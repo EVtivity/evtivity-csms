@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState, useCallback, useEffect } from 'react';
@@ -10,10 +10,13 @@ import { useListPage } from '@/hooks/use-list-page';
 interface PaginatedResponse<T> {
   data: T[];
   total: number;
+  /** What a list of one currency leaves out (`GET /v1/sessions?status=uncollected`). */
+  otherCurrencies?: { currency: string; sessionCount: number }[];
 }
 
 interface UsePaginatedQueryResult<T> {
   data: T[] | undefined;
+  otherCurrencies: { currency: string; sessionCount: number }[] | undefined;
   total: number;
   page: number;
   totalPages: number;
@@ -105,6 +108,7 @@ export function usePaginatedQuery<T>(
 
   return {
     data: response?.data,
+    otherCurrencies: response?.otherCurrencies,
     total,
     page,
     totalPages,

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -132,7 +132,7 @@ describe('sessionCapKw (tariff current limits)', () => {
     });
     expect(sessionCapKw(station)).toBeCloseTo(3.68 * 0.8, 9);
     // On EVSE defaults in A, the box holds its A on every phase, as its defaults count it.
-    // A typed AC connector: a station reporting no unit takes A only with one (review M1).
+    // A typed AC connector: a station reporting no unit takes A only with one.
     const onDefaults = {
       ...station,
       limitMethod: 'evse_defaults_l0' as const,

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { lazy, Suspense, useEffect } from 'react';
@@ -7,6 +7,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { queryClient } from '@/lib/query';
 import { useAuth } from '@/lib/auth';
 import { ServerDown } from '@/components/ServerDown';
+import { AnalyticsConsent } from '@/components/AnalyticsConsent';
 import { useGtag } from '@/hooks/use-gtag';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { ToastProvider } from '@/components/ui/toast';
@@ -161,8 +162,9 @@ export function App(): React.JSX.Element {
     <ErrorBoundary>
       <QueryClientProvider client={queryClient}>
         <ToastProvider>
-          <GtagLoader />
           <BrowserRouter>
+            <GtagLoader />
+            <AnalyticsConsent />
             <Suspense fallback={SuspenseFallback}>
               <Routes>
                 {/* Public routes */}

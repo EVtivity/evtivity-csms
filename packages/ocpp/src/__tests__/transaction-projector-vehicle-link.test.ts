@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The vehicle a driver session is linked to without a captured vehicle id:
@@ -52,7 +52,7 @@ describe('linkSessionVehicle', () => {
       vehicleId: 'veh_bus',
       rule: 'depot_only_vehicle',
     });
-    expect(calls[1]?.text).toContain("layout_settings->>'siteType' = 'depot'");
+    expect(calls[1]?.text).toContain("st.site_type = 'depot'");
     expect(updates(calls)[0]?.values).toEqual(['veh_bus', 'ses_1']);
   });
 

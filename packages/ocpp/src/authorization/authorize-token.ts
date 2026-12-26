@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
@@ -23,25 +23,29 @@ import {
   usageLimitAuthorizeStatus,
 } from '@evtivity/lib/fleet-usage-limits';
 import { SESSIONS_AT_ONCE_MAX, sessionsAtOnce } from '@evtivity/lib/sessions-at-once';
+import { paymentContext } from '../lib/payments.js';
+import { sendMissingPaymentMethodNotice } from '../server/missing-payment-method-notice.js';
 import { pickStationTokenRows, stationTokenCondition } from './station-token-match.js';
 import {
   client,
   db,
   loadDriverAccountCredit,
   loadFleetCardAccountCredit,
-  readCardMonthlyLimit,
+  readStartRefusal,
   readUsageLimits,
   getSessionsAtOncePerCard,
-  spendLeftCents,
+  stationStartWorthCents,
   loadCardChargePlace,
   resolveAccountBilling,
   driverTokens,
   drivers,
+  evses,
   resolveOcpiTokenOwner,
   chargingSessions,
   chargingStations,
   guestSessions,
   isRoamingEnabled,
+  isPgUnreachable,
   isSiteFreeVendEnabledByStation,
   findAutochargeVehicle,
   findBlockedVehicle,
@@ -49,9 +53,17 @@ import {
   isAutochargeEnabledForStation,
 } from '@evtivity/database';
 import type { OcpiTokenOwnerResult } from '@evtivity/database';
+import {
+  PAYMENT_SYSTEM_ACTOR,
+  dispatchTooLittleLeftNotice,
+  startPaymentProblem,
+  tooLittleLeft,
+} from '@evtivity/payments';
+import type { MoneyLimitKind } from '@evtivity/database';
 import type { Logger } from '@evtivity/lib';
 import { logAuthorizeAttempt, parseOcpiValidThru } from './authorize-log.js';
 import { sendCardMonthlyLimitNotice } from '../server/card-limit-notice.js';
+import { ALL_TEMPLATES_DIRS } from '../server/notification-dispatcher.js';
 import { prepaidCredit } from './prepaid.js';
 import { isIssuedCentralToken } from './issued-central-tokens.js';
 import {
@@ -78,6 +90,14 @@ export const CARD_MONTHLY_LIMIT_REASON = CARD_MONTHLY_LIMIT;
 
 /** The authorize reason of a fleet card no member holds while its fleet cannot bill it. */
 export const FLEET_CARD_NOT_BILLABLE_REASON = 'fleet_card_not_billable';
+
+/** The authorize reason of a driver who has to pay and has no payment method. */
+export const NO_PAYMENT_METHOD_REASON = 'no_payment_method';
+/** The selected payment provider cannot be used: the operator's fault, so no notice to the driver. */
+export const PAYMENT_PROVIDER_UNAVAILABLE_REASON = 'provider_unavailable';
+
+/** The authorize reason of a token whose lookup failed although the database answered. */
+export const LOOKUP_FAILED_REASON = 'lookup_failed';
 
 /** The token type logged for an untyped (1.6) idTag, as the 1.6 handlers name it in events. */
 const UNTYPED_LOG_TOKEN_TYPE = 'ISO14443';
@@ -106,8 +126,24 @@ export async function authorizeToken(
         ? await resolveUntyped(input, rules, logger)
         : await resolveTyped(input, type, rules, logger);
   } catch (err) {
-    // Fail-open: a station must not be refused because the CSMS database is
-    // unreachable. The outcome db_error records the security event.
+    // Only an unreachable database accepts (fail-open): a station must not be
+    // refused because of an outage. Any other failure is about this token or
+    // this lookup and refuses it: PostgreSQL refusing the value must never
+    // accept a card nobody issued (finding F8).
+    if (!isPgUnreachable(err)) {
+      logger.error(
+        { err, ...log },
+        'Token lookup failed for another reason than the connection; refusing the token',
+      );
+      return {
+        ...NO_MATCH,
+        status: 'invalid',
+        outcome: 'db_error',
+        reason: LOOKUP_FAILED_REASON,
+        source: 'db_error',
+      };
+    }
+    // The outcome db_error records the security event.
     logger[rules.dbErrorLogLevel]({ err, ...log }, 'Token lookup failed; accepting by default');
     return {
       ...NO_MATCH,
@@ -122,9 +158,10 @@ export async function authorizeToken(
   decision = await checkConcurrentTransaction(input, rules, decision, logger);
   decision = applyPrepaidCredit(decision);
   decision = await checkAccountCredit(input, rules, decision, logger);
-  decision = await checkCardMonthlyLimit(input, rules, decision, logger);
+  decision = await checkMoneyLimits(input, rules, decision, logger);
   decision = await checkChargeScope(input, rules, decision, logger);
-  return checkUsageLimitsStep(input, rules, decision, logger);
+  decision = await checkUsageLimitsStep(input, rules, decision, logger);
+  return checkPaymentMethod(input, rules, decision, logger);
 }
 
 /** The authorize reason of a simulator test driver's card at a station that is not a simulator. */
@@ -179,7 +216,7 @@ export function recordAuthorizeDecision(
   logger: Logger,
 ): void {
   const tokenType = input.token.type ?? UNTYPED_LOG_TOKEN_TYPE;
-  logAuthorizeAttempt(
+  const recorded = logAuthorizeAttempt(
     {
       stationId: input.stationId,
       idToken: input.token.value,
@@ -200,16 +237,43 @@ export function recordAuthorizeDecision(
       'Recording the authorize attempt failed; the decision stands',
     );
   });
+  if (decision.reason === NO_PAYMENT_METHOD_REASON && decision.matchedDriverId != null) {
+    // After the attempt is stored: the notice goes out for the first one only.
+    const driverId = decision.matchedDriverId;
+    void recorded.then((attemptId) =>
+      attemptId == null
+        ? undefined
+        : sendMissingPaymentMethodNotice({ sql: client, logger }, driverId, {
+            stationId: input.stationId,
+            attemptId,
+          }),
+    );
+  }
   if (
     decision.reason === CARD_MONTHLY_LIMIT_REASON &&
     decision.status === 'no_credit' &&
-    decision.matchedTokenId != null
+    decision.matchedTokenId != null &&
+    !tooLittleLeft(decision.startRefusal)
   ) {
     // Fail-open in the background: the notice never delays the answer.
     void sendCardMonthlyLimitNotice(
       { sql: client, logger },
       decision.matchedTokenId,
       input.stationId,
+    );
+  }
+  if (decision.startRefusal != null) {
+    const { fleetId, ...refusal } = decision.startRefusal;
+    void dispatchTooLittleLeftNotice(
+      refusal,
+      {
+        tokenId: decision.matchedTokenId,
+        fleetId,
+        driverId: decision.matchedDriverId,
+        cardFleetId: decision.fleetCardFleetId ?? null,
+      },
+      { templatesDirs: ALL_TEMPLATES_DIRS },
+      logger,
     );
   }
 }
@@ -221,7 +285,11 @@ export function authorizeDecisionMessage(decision: AuthorizeDecision): string {
   if (decision.source === 'ocpi') return `OCPI external token ${decision.status}`;
   if (decision.source === 'not_found') return 'Token not found';
   if (decision.source === 'issued_central') return 'Central token the CSMS issued, accepting';
-  if (decision.source === 'db_error') return 'Token lookup failed, accepting by default';
+  if (decision.source === 'db_error') {
+    return decision.status === 'accepted'
+      ? 'Database unreachable, accepting by default'
+      : 'Token lookup failed, refusing the token';
+  }
   if (decision.source === 'driver_id') {
     return decision.status === 'accepted' ? 'Driver-id token accepted' : 'Driver-id token blocked';
   }
@@ -234,6 +302,10 @@ export function authorizeDecisionMessage(decision: AuthorizeDecision): string {
   if (decision.reason === CARD_MONTHLY_LIMIT_REASON) return 'Fleet card monthly limit reached';
   if (decision.reason === FLEET_CARD_NOT_BILLABLE_REASON) {
     return 'Fleet card refused: its fleet does not bill on account';
+  }
+  if (decision.reason === NO_PAYMENT_METHOD_REASON) return 'Driver without a payment method';
+  if (decision.reason === PAYMENT_PROVIDER_UNAVAILABLE_REASON) {
+    return 'The selected payment provider cannot be used, nobody can pay';
   }
   if (decision.status === 'no_credit') return 'Prepaid token without credit';
   if (decision.status !== 'accepted') return 'Token rejected by status';
@@ -950,9 +1022,9 @@ function applyPrepaidCredit(decision: AuthorizeDecision): AuthorizeDecision {
 /**
  * Fleet credit limit: a driver who charges on account with a fleet
  * that has a credit limit. With `refuse` (Authorize, 1.6 StartTransaction)
- * an accepted token that is not prepaid becomes no_credit when the fleet has
- * no credit left: its exposure, with the running sessions at their reserved
- * ceiling, is at the limit (2.1 NoCredit, 1.6 Blocked). Otherwise, and with
+ * an accepted token that is not prepaid becomes no_credit when the fleet's
+ * credit really leaves less than a start is worth: the session fee and about
+ * one kWh, running sessions at their cost so far (2.1 NoCredit, 1.6 Blocked). Otherwise, and with
  * `annotate` (2.1 TransactionEvent Started), the decision names the fleet.
  * The session of the message's own transaction is left out of the exposure
  * in the same query: the projection writes it, and the payment gate its
@@ -1003,15 +1075,6 @@ async function checkAccountCredit(
       };
     }
     if (credit == null) return decision;
-    if (rules.accountCredit === 'refuse' && credit.remainingCents <= 0) {
-      return {
-        ...decision,
-        status: 'no_credit',
-        outcome: 'no_credit',
-        reason: ACCOUNT_CREDIT_LIMIT_REASON,
-        echoGroupId: false,
-      };
-    }
     return { ...decision, accountFleetId: credit.fleetId };
   } catch (err) {
     logger.warn(
@@ -1022,51 +1085,85 @@ async function checkAccountCredit(
   }
 }
 
+/** The refusal reason of each money limit. */
+const MONEY_LIMIT_REASONS: Record<MoneyLimitKind, string> = {
+  card_spend: CARD_MONTHLY_LIMIT_REASON,
+  fleet_spend: USAGE_LIMIT_REASON,
+  member_spend: USAGE_LIMIT_REASON,
+  fleet_credit: ACCOUNT_CREDIT_LIMIT_REASON,
+};
+
+/** The EVSE a start names (1.6: its connector); null for an Authorize, which names none. */
+async function evseUuidOf(stationDbId: string, evseId: number | null): Promise<string | null> {
+  if (evseId == null || evseId <= 0) return null;
+  const [evse] = await db
+    .select({ id: evses.id })
+    .from(evses)
+    .where(and(eq(evses.stationId, stationDbId), eq(evses.evseId, evseId)))
+    .limit(1);
+  return evse?.id ?? null;
+}
+
 /**
- * A fleet RFID card with a monthly spending limit: in a context that checks
- * credit, an accepted card whose sessions of this month (this transaction
- * left out) reached the limit is refused (2.1 NoCredit, 1.6 Blocked, reason
- * card_monthly_limit); the 2.1 Started context only marks the decision so
- * the response sends the session's ceiling as maxCost. Read without a lock;
- * the payment gate checks again under the fleet row lock. A failed read
- * keeps the decision (warn).
+ * The money limits of the fleet that bills the session, its member and the RFID card, in a
+ * context that refuses (Authorize, 1.6 StartTransaction): without the room for a start (R5,
+ * `features/fleet-billing.md`) an accepted token is refused (2.1 NoCredit, 1.6 Blocked). Priced
+ * at the tariff the start would get, a fleet's RFID card no member holds at its fleet's. Read
+ * without a lock; the payment gate decides under it. A failed read keeps the decision (warn).
  */
-async function checkCardMonthlyLimit(
+async function checkMoneyLimits(
   input: AuthorizeTokenInput,
   rules: AuthorizeContextRules,
   decision: AuthorizeDecision,
   logger: Logger,
 ): Promise<AuthorizeDecision> {
+  const { stationDbId } = input;
+  const { matchedDriverId: driverId, fleetCardFleetId: cardFleetId = null } = decision;
   if (
-    rules.accountCredit === 'off' ||
+    rules.accountCredit !== 'refuse' ||
     decision.status !== 'accepted' ||
-    decision.cardMonthlyLimited !== true ||
-    decision.matchedTokenId == null
+    decision.prepaid ||
+    stationDbId == null ||
+    (driverId == null && cardFleetId == null)
   ) {
     return decision;
   }
   try {
-    const card = await readCardMonthlyLimit(client, decision.matchedTokenId, {
+    const billing = driverId != null ? await resolveAccountBilling(client, driverId) : null;
+    const fleetId = cardFleetId ?? billing?.fleetId ?? null;
+    if (fleetId == null) return decision;
+    const worthCents = await stationStartWorthCents(
+      {
+        stationUuid: stationDbId,
+        evseUuid: await evseUuidOf(stationDbId, input.evseId),
+        driverUuid: driverId,
+        fleetUuid: cardFleetId,
+      },
+      client,
+    );
+    const refusal = await readStartRefusal(client, {
+      fleetId,
+      driverId,
+      tokenId: cardFleetId != null ? decision.matchedTokenId : null,
+      worthCents,
       excludeTransaction:
         input.transactionId != null
           ? { stationId: input.stationId, transactionId: input.transactionId }
           : undefined,
     });
-    if (card == null) return decision;
-    if (rules.accountCredit === 'refuse' && card.remainingCents <= 0) {
-      return {
-        ...decision,
-        status: 'no_credit',
-        outcome: 'no_credit',
-        reason: CARD_MONTHLY_LIMIT_REASON,
-        echoGroupId: false,
-      };
-    }
-    return decision;
+    if (refusal == null) return decision;
+    return {
+      ...decision,
+      status: 'no_credit',
+      outcome: 'no_credit',
+      reason: MONEY_LIMIT_REASONS[refusal.kind],
+      echoGroupId: false,
+      startRefusal: { ...refusal, fleetId },
+    };
   } catch (err) {
     logger.warn(
       { err, stationId: input.stationId, idToken: input.token.value },
-      'Fleet card monthly limit lookup failed; keeping the decision',
+      'Money limit lookup failed; keeping the decision',
     );
     return decision;
   }
@@ -1162,7 +1259,10 @@ async function checkUsageLimitsStep(
     );
     if (usage == null) return decision;
     if (rules.accountCredit === 'annotate') {
-      return fleetId != null && decision.accountFleetId == null && spendLeftCents(usage) != null
+      const spending = usage.states.some(
+        (s) => s.kind === 'pool_spend' || s.kind === 'member_spend',
+      );
+      return fleetId != null && decision.accountFleetId == null && spending
         ? { ...decision, accountFleetId: fleetId }
         : decision;
     }
@@ -1173,6 +1273,55 @@ async function checkUsageLimitsStep(
     logger.warn(
       { err, stationId: input.stationId, idToken: input.token.value },
       'Fleet usage limit lookup failed; keeping the decision',
+    );
+    return decision;
+  }
+}
+
+/**
+ * A driver who has to pay and has no payment method is refused before the
+ * start: stopped after it, the car charges unpaid until the station follows
+ * the stop. Asked for the driver's own RFID card or Autocharge vehicle; a
+ * driver id token comes from a start the portal checked. A failed read keeps
+ * the decision (warn): the payment gate decides at the start.
+ */
+async function checkPaymentMethod(
+  input: AuthorizeTokenInput,
+  rules: AuthorizeContextRules,
+  decision: AuthorizeDecision,
+  logger: Logger,
+): Promise<AuthorizeDecision> {
+  if (
+    !rules.requirePaymentMethod ||
+    decision.status !== 'accepted' ||
+    decision.prepaid ||
+    decision.fleetCardFleetId != null ||
+    decision.accountFleetId != null ||
+    decision.matchedDriverId == null ||
+    (decision.source !== 'driver_token' && decision.source !== 'vehicle')
+  ) {
+    return decision;
+  }
+  try {
+    const problem = await startPaymentProblem(
+      { stationOcppId: input.stationId, driverId: decision.matchedDriverId },
+      paymentContext(logger, PAYMENT_SYSTEM_ACTOR),
+    );
+    if (problem == null) return decision;
+    return {
+      ...decision,
+      status: 'no_credit',
+      outcome: 'no_credit',
+      reason:
+        problem === 'provider_unavailable'
+          ? PAYMENT_PROVIDER_UNAVAILABLE_REASON
+          : NO_PAYMENT_METHOD_REASON,
+      echoGroupId: false,
+    };
+  } catch (err) {
+    logger.warn(
+      { err, stationId: input.stationId, idToken: input.token.value },
+      'Payment method lookup failed; the payment gate decides at the start',
     );
     return decision;
   }

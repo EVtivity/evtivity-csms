@@ -1,7 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it } from 'vitest';
+import { regionProfile } from '../regions';
 import { SURFACE_M } from '../site-layout-cable-surface';
 import * as THREE from 'three';
 import {
@@ -11,24 +12,40 @@ import {
   acHolsterCable,
   acHolsterEntry,
   catenaryPoints,
+  DC_CABLE_M,
+  DC_HOLSTER,
   dcGlandOut,
   dcHolsterCable,
   dcDispenserCableM,
   dcHolsterEntry,
   routeLength,
 } from '../site-layout-charger-cables';
-import { AC_PEDESTAL, acGland, acGlandX, acHookSides } from '../site-layout-model-ac-pedestal';
+import {
+  AC_PEDESTAL,
+  acGland,
+  acGlandX,
+  acHookSides,
+} from '../regions/generic/site-layout-model-ac-pedestal';
 import {
   CONNECTOR_SPECS,
   chargerCableDiameterM,
+  handleCableEntry,
+  holsterPose,
   holsterSlots,
   type ConnectorKind,
 } from '../site-layout-connectors';
-import { cableGlandSize } from '../site-layout-model-cable-gland';
-import { DC_DISPENSER, DC_SIDE_VENTS, dcGland } from '../site-layout-model-dc-dispenser';
+import { cableGlandSize } from '../regions/generic/site-layout-model-cable-gland';
+import {
+  DC_DISPENSER,
+  DC_SIDE_VENTS,
+  dcGland,
+} from '../regions/generic/site-layout-model-dc-dispenser';
 import type { Vec3 } from '../site-layout-model-kit';
 
 const DC_KINDS: ConnectorKind[] = ['ccs1', 'ccs2', 'chademo', 'nacs'];
+const HOLSTER_HEIGHTS = [
+  ...new Set(['us', 'de', 'eu'].map((r) => regionProfile(r as 'us').dcHolsterYM)),
+];
 
 /** The smooth curve the scene draws through a route, sampled densely. */
 function sample(route: readonly Vec3[]): THREE.Vector3[] {
@@ -41,15 +58,25 @@ function dcLayouts(): Array<{
   cables: Array<{ kind: ConnectorKind; route: Vec3[] }>;
 }> {
   const layouts: Array<number[]> = [[1], [2], [3], [4], [1, 1], [2, 2]];
-  return layouts.flatMap((evse) =>
-    DC_KINDS.map((kind) => ({
-      name: `${JSON.stringify(evse)} ${kind}`,
-      cables: holsterSlots(evse).map((h) => ({
-        kind,
-        // A two-EVSE dispenser carries the 6 m dual-outlet cable (`dcDispenserCableM`).
-        route: dcHolsterCable(h.side, h.backM, kind, undefined, dcDispenserCableM(evse.length)),
+  // Every region's holster height (`RegionProfile.dcHolsterYM`: the US 1.1 m, Germany and the EU 1.05 m).
+  return HOLSTER_HEIGHTS.flatMap((holsterY) =>
+    layouts.flatMap((evse) =>
+      DC_KINDS.map((kind) => ({
+        name: `${JSON.stringify(evse)} ${kind} at ${String(holsterY)} m`,
+        cables: holsterSlots(evse).map((h) => ({
+          kind,
+          // A two-EVSE dispenser carries the 6 m dual-outlet cable (`dcDispenserCableM`).
+          route: dcHolsterCable(
+            h.side,
+            h.backM,
+            kind,
+            undefined,
+            dcDispenserCableM(evse.length),
+            holsterY,
+          ),
+        })),
       })),
-    })),
+    ),
   );
 }
 
@@ -160,7 +187,7 @@ describe('catenary loop', () => {
 });
 
 // Every cable runs unbroken from its anchor (a gland, or a coil whose cable
-// comes from a gland over a hook) to its handle: no free ends (owner rule 2026-11-02).
+// comes from a gland over a hook) to its handle: no free ends.
 describe('cable continuity, every charger model', () => {
   const near = (a: Vec3, b: Vec3, tol: number): boolean =>
     Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) <= tol;
@@ -177,9 +204,18 @@ describe('cable continuity, every charger model', () => {
           // Inside the gland: 10 mm behind its mouth on the axis.
           expect(near(first, [g.at[0] - g.axis[0] * 0.01, g.at[1], g.at[2]], 1e-6)).toBe(true);
         }
-        const idle = dcHolsterCable(h.side, h.backM, 'ccs1');
-        const entry = dcHolsterEntry(h.side, h.backM, 'ccs1');
-        expect(idle[idle.length - 1]).toEqual(entry.end);
+        for (const holsterY of HOLSTER_HEIGHTS) {
+          const idle = dcHolsterCable(h.side, h.backM, 'ccs1', undefined, undefined, holsterY);
+          const entry = dcHolsterEntry(h.side, h.backM, 'ccs1', holsterY);
+          expect(idle[idle.length - 1]).toEqual(entry.end);
+          // The handle hangs in its holster at the region's height.
+          const pose = holsterPose(
+            { x: h.side * DC_HOLSTER.x, y: holsterY, z: DC_HOLSTER.z - h.backM },
+            { x: h.side, z: 0 },
+          );
+          expect(entry.end).toEqual(handleCableEntry(pose.handle, pose.handleYaw, 'ccs1').end);
+          expect(routeLength(idle)).toBeCloseTo(DC_CABLE_M, 1);
+        }
       }
     }
   });
@@ -230,7 +266,7 @@ describe('cable continuity, every charger model', () => {
 });
 
 // A two-EVSE dispenser with four cables, its EVSEs carrying different
-// connector kinds (independent review 2026-11-10, I1): the two idle cables on
+// connector kinds: the two idle cables on
 // one side never touch, for every mix.
 describe('four-cable DC dispenser with mixed connector kinds', () => {
   it('keeps the two idle cables of each side apart', () => {

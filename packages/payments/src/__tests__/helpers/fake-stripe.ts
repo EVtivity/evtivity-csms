@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { vi } from 'vitest';
@@ -16,8 +16,8 @@ export interface FakeStripeClient {
   setupIntents: { create: Fn };
   ephemeralKeys: { create: Fn };
   paymentMethods: { retrieve: Fn; detach: Fn };
-  paymentIntents: { create: Fn; retrieve: Fn; capture: Fn; cancel: Fn };
-  refunds: { create: Fn };
+  paymentIntents: { create: Fn; retrieve: Fn; list: Fn; capture: Fn; cancel: Fn };
+  refunds: { create: Fn; list: Fn };
   webhooks: Stripe['webhooks'];
 }
 
@@ -45,6 +45,7 @@ export function fakeClient(): FakeStripeClient {
         amount: 5000,
         amount_capturable: 5000,
       }),
+      list: vi.fn().mockResolvedValue({ data: [], has_more: false }),
       retrieve: vi.fn().mockResolvedValue({
         id: 'pi_1',
         status: 'requires_capture',
@@ -58,7 +59,7 @@ export function fakeClient(): FakeStripeClient {
       capture: vi.fn().mockResolvedValue({ id: 'pi_1' }),
       cancel: vi.fn().mockResolvedValue({ id: 'pi_1' }),
     },
-    refunds: { create: vi.fn().mockResolvedValue({ id: 're_1', amount: 700 }) },
+    refunds: { create: vi.fn().mockResolvedValue({ id: 're_1', amount: 700 }), list: vi.fn() },
     webhooks: realStripe.webhooks,
   };
 }

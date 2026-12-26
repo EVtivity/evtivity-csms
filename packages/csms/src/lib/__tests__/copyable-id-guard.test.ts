@@ -1,11 +1,10 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect } from 'vitest';
 
 /**
- * Every ID in a Details card is `CopyableId` (owner decision 14 of the UI
- * consolidation). `IdText` stays only in the label and value lists outside
+ * Every ID in a Details card is `CopyableId`. `IdText` stays only in the label and value lists outside
  * Details cards named in `ID_TEXT_FILES`; `CopyableId` has one style (no
  * `variant`).
  */

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import dns from 'node:dns';
@@ -16,7 +16,7 @@ import {
 } from '../storage/index.js';
 
 // Link-local and cloud metadata, the EC2 IPv6 metadata address, unspecified,
-// multicast and an IPv4-mapped metadata address (security review case 278).
+// multicast and an IPv4-mapped metadata address.
 const UNROUTABLE_HOSTS = [
   '169.254.169.254',
   'fd00:ec2::254',

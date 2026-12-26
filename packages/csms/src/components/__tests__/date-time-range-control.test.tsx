@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The shared date-time window: a start and an end DateTimeInput with the
@@ -11,6 +11,7 @@ import { useState } from 'react';
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
 }));
+vi.mock('@/lib/timezone', () => ({ useUserTimezone: () => 'America/New_York' }));
 
 import { DateTimeRangeControl } from '../ui/date-time-range-control';
 

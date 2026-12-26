@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { defineConfig } from 'vite';
@@ -59,6 +59,11 @@ export default defineConfig({
       '/v1': {
         target: `http://localhost:${process.env['API_PORT'] || '7102'}`,
         changeOrigin: true,
+      },
+      // The bus depot interface (VDV 463), as nginx.dev.conf passes it on.
+      '/vdv463': {
+        target: `ws://localhost:${process.env['API_PORT'] || '7102'}`,
+        ws: true,
       },
     },
   },

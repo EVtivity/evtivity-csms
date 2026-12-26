@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useNavigate } from 'react-router';
@@ -69,13 +69,13 @@ export function FirmwareCampaignsTab({ campaignId }: Props): React.JSX.Element {
   // shows "completed" while any station is still in a non-terminal state.
   // The backend status field is updated by the FirmwareStatusNotification
   // projection and can lag, especially when stations never report back.
-  const completedCount = campaign != null ? campaign.installedCount + campaign.failedCount : 0;
+  const endedCount = campaign != null ? campaign.installedCount + campaign.failedCount : 0;
   const displayStatus =
     campaign == null
       ? ''
       : campaign.status === 'cancelled' || campaign.status === 'draft'
         ? campaign.status
-        : completedCount < campaign.stationsTotal
+        : endedCount < campaign.stationsTotal
           ? 'active'
           : 'completed';
 
@@ -98,7 +98,7 @@ export function FirmwareCampaignsTab({ campaignId }: Props): React.JSX.Element {
                 <TableHead>{t('common.timestamp')}</TableHead>
                 <TableHead>{t('common.status')}</TableHead>
                 <TableHead>{t('firmwareCampaigns.totalStations')}</TableHead>
-                <TableHead>{t('firmwareCampaigns.completedStations')}</TableHead>
+                <TableHead>{t('firmwareCampaigns.installedStations')}</TableHead>
                 <TableHead>{t('firmwareCampaigns.failedStations')}</TableHead>
               </TableRow>
             </TableHeader>
@@ -121,7 +121,7 @@ export function FirmwareCampaignsTab({ campaignId }: Props): React.JSX.Element {
                   </Badge>
                 </TableCell>
                 <TableCell>{campaign.stationsTotal}</TableCell>
-                <TableCell>{completedCount}</TableCell>
+                <TableCell>{campaign.installedCount}</TableCell>
                 <TableCell>
                   {campaign.failedCount > 0 ? (
                     <span className="text-destructive">{campaign.failedCount}</span>

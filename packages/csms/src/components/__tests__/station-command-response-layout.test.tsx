@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -34,6 +34,7 @@ import { StationCommands } from '../StationCommands';
 
 // Every command is shown to a user who holds every permission.
 beforeEach(() => {
+  apiMock.get.mockResolvedValue({ action: 'ClearCache', version: 'ocpp2.1', fields: [] });
   useAuth.setState({ permissions: permissionCatalog.defaultsFor('admin') });
 });
 
@@ -62,7 +63,10 @@ function expectBoundedResponse(dialog: HTMLElement, bodyTestId: string, blockTes
   // The dialog body is a grid child: min-w-0 lets it shrink to the dialog width on phones.
   expect(within(dialog).getByTestId(bodyTestId).className).toContain('min-w-0');
   // The wrapper never widens its parent, and the shared CodeBlock scrolls both ways inside it.
-  const block = within(dialog).getByTestId(blockTestId);
+  fireEvent.click(
+    within(within(dialog).getByTestId(blockTestId)).getByRole('button', { name: 'common.details' }),
+  );
+  const block = within(dialog).getByTestId('command-result-json');
   expect(block.className).toContain('w-0');
   expect(block.className).toContain('min-w-full');
   const pre = block.querySelector('pre');
@@ -74,10 +78,17 @@ function expectBoundedResponse(dialog: HTMLElement, bodyTestId: string, blockTes
 
 describe('command response JSON stays inside the dialog', () => {
   it('quick command response scrolls inside a bounded CodeBlock', async () => {
-    apiMock.post.mockResolvedValue(LONG_RESPONSE);
+    apiMock.post.mockResolvedValue({ status: 'accepted', response: LONG_RESPONSE });
     renderCommands();
     fireEvent.click(screen.getByRole('button', { name: 'commands.clearCache' }));
     const dialog = screen.getByRole('dialog');
+    // Send waits for the OCPP schema of the command.
+    await waitFor(() => {
+      expect(within(dialog).getByRole('button', { name: 'common.send' })).toHaveProperty(
+        'disabled',
+        false,
+      );
+    });
     fireEvent.click(within(dialog).getByRole('button', { name: 'common.send' }));
     // Clear Cache asks for a confirmation first.
     const confirms = await screen.findAllByRole('dialog');
@@ -90,7 +101,7 @@ describe('command response JSON stays inside the dialog', () => {
   it('advanced command response scrolls inside a bounded CodeBlock', async () => {
     // No schema: the payload falls back to the raw JSON textarea.
     apiMock.get.mockRejectedValue(new Error('no schema'));
-    apiMock.post.mockResolvedValue(LONG_RESPONSE);
+    apiMock.post.mockResolvedValue({ status: 'accepted', response: LONG_RESPONSE });
     renderCommands();
     fireEvent.change(screen.getByLabelText('commands.action'), {
       target: { value: 'ClearCache' },

@@ -1,8 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { sql, type SQL } from 'drizzle-orm';
-import { db, paymentRecords, operatorStationIdSql } from '@evtivity/database';
+import { db, paymentRecords, operatorStationIdSql, standingPaymentSql } from '@evtivity/database';
 import { revenueFromGrossGroups } from '@evtivity/lib';
 import type { TaxTotals } from '@evtivity/lib';
 import { inCompanyCurrency } from './company-currency.js';
@@ -15,6 +15,26 @@ import { inCompanyCurrency } from './company-currency.js';
  */
 export function paymentsKeptCentsSql(companyCurrency: string): SQL {
   return sql`coalesce(sum(greatest(coalesce(${paymentRecords.capturedAmountCents}, 0) - ${paymentRecords.refundedAmountCents}, 0)) filter (where ${inCompanyCurrency(paymentRecords.currency, companyCurrency)}), 0)`;
+}
+
+/**
+ * Condition: an ended session with a cost that nobody can be billed for, over
+ * `charging_sessions` under the given alias, only while EVtivity collects
+ * payments. The one definition for revenue and the session list filter.
+ */
+export function nobodyToBillSql(alias: string): SQL {
+  const cs = sql.raw(alias);
+  return sql`(${cs}.final_cost_cents > 0
+    AND EXISTS (SELECT 1 FROM settings nps WHERE nps.key = 'payments.provider'
+      AND nps.value #>> '{}' NOT IN ('', 'none'))
+    AND ${cs}.free_vend IS NOT TRUE
+    AND ${cs}.rebill_status IS DISTINCT FROM 'manual'
+    AND ${cs}.driver_id IS NULL
+    AND ${cs}.billing_mode IS DISTINCT FROM 'account'
+    AND ${cs}.is_roaming IS NOT TRUE
+    AND ${cs}.invoice_id IS NULL
+    AND NOT EXISTS (SELECT 1 FROM payment_records nb WHERE nb.session_id = ${cs}.id)
+    AND NOT EXISTS (SELECT 1 FROM guest_sessions ng WHERE ng.charging_session_id = ${cs}.id))`;
 }
 
 /**
@@ -40,6 +60,15 @@ export function paymentsKeptCentsSql(companyCurrency: string): SQL {
  *   released by a credit note) a session with a cost is "billed on account":
  *   counted in billedOnAccountCents, not in revenue. A zero-cost account
  *   session counts like any free session.
+ * - A session nobody can be billed for (`nobodyToBillSql`: no driver, no fleet
+ *   account, no guest payment, no roaming partner and no payment, such as a
+ *   refused RFID card that still made a session with a session fee) was never
+ *   billed: "uncollected", counted in uncollected*, not in revenue, tax or
+ *   profit. A failed or open payment of a known driver or fleet stays revenue:
+ *   they owe it. Only while a payment provider is chosen: with payments off the
+ *   operator bills outside EVtivity (RFID cards without a driver included), so
+ *   every session with a cost is revenue. So are a free vend session and one
+ *   left to manual billing.
  *
  * A session on a reverse charge fleet invoice counts what that invoice
  * billed: the net of its lines (after any discount) and no tax, whatever tax
@@ -57,15 +86,17 @@ export function paymentsKeptCentsSql(companyCurrency: string): SQL {
  * energy but has no electricity cost (its site has no rate periods, none
  * matched its end time, or its station has no site) is "cost missing":
  * counted in revenue as usual, and in costMissing* so profit can leave it out
- * (profitCents). A session without energy costs nothing, so it is never cost
+ * (itemProfitCents). A session without energy costs nothing, so it is never cost
  * missing. Fees have no electricity cost.
  *
  * Sessions and reservation fees of conformance test stations are never
  * revenue: every caller aggregates, so the items leave them out.
  */
 function sessionItemsSql(companyCurrency: string, extraWhere: SQL): SQL {
+  // On the fleet invoice, unless a payment of its own stands (`standingPaymentSql`).
+  const onAccount = sql`cs.billing_mode = 'account' AND (pr.id IS NULL OR NOT ${sql.raw(standingPaymentSql('pr'))})`;
   return sql`
-    SELECT CASE WHEN cs.billing_mode = 'account' AND pr.id IS NULL AND inv.status = 'paid'
+    SELECT CASE WHEN ${onAccount} AND inv.status = 'paid'
                 THEN coalesce(inv.paid_at, cs.started_at) ELSE cs.started_at END AS occurred_at,
            cs.station_id,
            cs.site_id,
@@ -80,9 +111,11 @@ function sessionItemsSql(companyCurrency: string, extraWhere: SQL): SQL {
            CASE WHEN rc.reverse_charge THEN 0
                 WHEN coalesce(pr.refunded_amount_cents, 0) = 0 AND cs.net_cents IS NOT NULL
                 THEN cs.tax_cents - coalesce(disc.tax_off, 0) END AS tax_cents,
-           CASE WHEN cs.billing_mode = 'account' AND pr.id IS NULL AND cs.final_cost_cents > 0
+           CASE WHEN ${onAccount} AND cs.final_cost_cents > 0
                      AND inv.status IS DISTINCT FROM 'paid'
-                THEN 'account' ELSE 'session' END AS source,
+                THEN 'account'
+                WHEN ${nobodyToBillSql('cs')} THEN 'uncollected'
+                ELSE 'session' END AS source,
            (cs.electricity_cost_cents IS NULL
              AND coalesce(cs.energy_delivered_wh, 0) > 0) AS cost_missing,
            cs.electricity_cost_cents
@@ -201,9 +234,15 @@ export interface RevenueTotals extends TaxTotals {
   billedOnAccountCount: number;
   /**
    * Electricity cost of those account sessions. Profit leaves it out until
-   * the invoice is paid, as it leaves out their revenue (profitCents).
+   * the invoice is paid, as it leaves out their revenue (itemProfitCents).
    */
   billedOnAccountElectricityCostCents: number;
+  /** Cost of the sessions nobody can be billed for, tax included: not revenue. */
+  uncollectedCents: number;
+  /** The number of those sessions. */
+  uncollectedCount: number;
+  /** Electricity cost of those sessions. Profit leaves it out with their cost. */
+  uncollectedElectricityCostCents: number;
   /**
    * Electricity cost of the billed sessions in sessionCount (paid account
    * sessions included, fees have none): the cost of the same items the
@@ -212,7 +251,7 @@ export interface RevenueTotals extends TaxTotals {
   sessionElectricityCostCents: number;
   /**
    * Billed sessions (in sessionCount) that delivered energy but have no
-   * electricity cost. Profit leaves them out (profitCents).
+   * electricity cost. Profit leaves them out (itemProfitCents).
    */
   costMissingCount: number;
   /** Revenue of those sessions, tax included. */
@@ -231,6 +270,9 @@ export const EMPTY_REVENUE: RevenueTotals = {
   billedOnAccountCents: 0,
   billedOnAccountCount: 0,
   billedOnAccountElectricityCostCents: 0,
+  uncollectedCents: 0,
+  uncollectedCount: 0,
+  uncollectedElectricityCostCents: 0,
   sessionElectricityCostCents: 0,
   costMissingCount: 0,
   costMissingGrossCents: 0,
@@ -274,6 +316,22 @@ function netOfRows(rows: readonly RevenueRow[]): TaxTotals {
   return split;
 }
 
+/** The items of a source that is not revenue. */
+function notRevenue(
+  rows: readonly RevenueRow[],
+  source: 'account' | 'uncollected',
+): { cents: number; count: number; electricityCostCents: number } {
+  const sum = { cents: 0, count: 0, electricityCostCents: 0 };
+  for (const r of rows) {
+    if (r.source !== source) continue;
+    const count = Number(r.count);
+    sum.count += count;
+    sum.cents += Number(r.grossCents) * count;
+    sum.electricityCostCents += Number(r.electricityCostCents ?? 0);
+  }
+  return sum;
+}
+
 /** Revenue per key from grouped revenue rows. */
 export function aggregateRevenueRows(
   rows: readonly RevenueRow[],
@@ -286,18 +344,11 @@ export function aggregateRevenueRows(
   }
   const result = new Map<string | null, RevenueTotals>();
   for (const [key, all] of byKey) {
-    // Unpaid account sessions are billed on account, not revenue.
-    const list = all.filter((r) => r.source !== 'account');
-    let billedOnAccountCents = 0;
-    let billedOnAccountCount = 0;
-    let billedOnAccountElectricityCostCents = 0;
-    for (const r of all) {
-      if (r.source !== 'account') continue;
-      const count = Number(r.count);
-      billedOnAccountCount += count;
-      billedOnAccountCents += Number(r.grossCents) * count;
-      billedOnAccountElectricityCostCents += Number(r.electricityCostCents ?? 0);
-    }
+    // Unpaid account sessions are billed on account, and a session nobody can be billed
+    // for is uncollected: neither is revenue.
+    const list = all.filter((r) => r.source !== 'account' && r.source !== 'uncollected');
+    const account = notRevenue(all, 'account');
+    const uncollected = notRevenue(all, 'uncollected');
     const split = netOfRows(list);
     const costMissing = list.filter((r) => r.source === 'session' && r.costMissing === true);
     const missing = netOfRows(costMissing);
@@ -321,9 +372,12 @@ export function aggregateRevenueRows(
       sessionCount,
       sessionGrossCents,
       itemCount,
-      billedOnAccountCents,
-      billedOnAccountCount,
-      billedOnAccountElectricityCostCents,
+      billedOnAccountCents: account.cents,
+      billedOnAccountCount: account.count,
+      billedOnAccountElectricityCostCents: account.electricityCostCents,
+      uncollectedCents: uncollected.cents,
+      uncollectedCount: uncollected.count,
+      uncollectedElectricityCostCents: uncollected.electricityCostCents,
       sessionElectricityCostCents,
       costMissingCount,
       costMissingGrossCents: missing.grossCents,
@@ -346,6 +400,9 @@ export function sumRevenue(totals: Iterable<RevenueTotals>): RevenueTotals {
     sum.billedOnAccountCents += t.billedOnAccountCents;
     sum.billedOnAccountCount += t.billedOnAccountCount;
     sum.billedOnAccountElectricityCostCents += t.billedOnAccountElectricityCostCents;
+    sum.uncollectedCents += t.uncollectedCents;
+    sum.uncollectedCount += t.uncollectedCount;
+    sum.uncollectedElectricityCostCents += t.uncollectedElectricityCostCents;
     sum.sessionElectricityCostCents += t.sessionElectricityCostCents;
     sum.costMissingCount += t.costMissingCount;
     sum.costMissingGrossCents += t.costMissingGrossCents;
@@ -355,40 +412,14 @@ export function sumRevenue(totals: Iterable<RevenueTotals>): RevenueTotals {
 }
 
 /**
- * Profit in cents: revenue excluding tax minus electricity cost, over the
- * revenue items with a known electricity cost. Sessions without one
- * (costMissing*) are left out, so their revenue is not counted as profit.
- * Unpaid account sessions are not revenue yet, so their electricity cost is
- * left out too until the invoice is paid. `electricityCostCents` is the cost
- * of the same sessions the revenue covers (same sites, period by session
- * start, company currency). May be negative.
- */
-export function profitCents(revenue: RevenueTotals, electricityCostCents: number): number {
-  return profitOf({ ...revenue, electricityCostCents });
-}
-
-/** profitCents from its parts, for a caller that keeps them in its own rows (revenue report). */
-export function profitOf(parts: {
-  netCents: number;
-  costMissingNetCents: number;
-  electricityCostCents: number;
-  billedOnAccountElectricityCostCents: number;
-}): number {
-  return (
-    parts.netCents -
-    parts.costMissingNetCents -
-    (parts.electricityCostCents - parts.billedOnAccountElectricityCostCents)
-  );
-}
-
-/**
  * Profit in cents of the revenue items alone: revenue excluding tax minus the
  * electricity cost of the same billed sessions, cost missing sessions left
  * out. Revenue and cost come from the same items and the same date (a paid
  * account session counts its cost when its invoice is paid, with its
  * revenue), so a payment in a later period never moves cost and revenue apart.
- * The Finance Manager's session revenue and the operator Dashboard money row
- * use it. May be negative.
+ * The one profit of the Dashboard, the site and station metrics, the daily
+ * snapshot, the Finance Manager's session revenue and the revenue report. May
+ * be negative.
  */
 export function itemProfitCents(revenue: RevenueTotals): number {
   return revenue.netCents - revenue.costMissingNetCents - revenue.sessionElectricityCostCents;
@@ -456,4 +487,32 @@ export async function queryRevenueTotal(input: {
 }): Promise<RevenueTotals> {
   const byKey = await queryRevenue(input);
   return byKey.get(null) ?? EMPTY_REVENUE;
+}
+
+/** The ended sessions billed in a currency, which figures in the company currency leave out. */
+export interface OtherCurrencySessions {
+  currency: string;
+  sessionCount: number;
+}
+
+/**
+ * The currencies other than the company's that ended sessions with a cost are billed in, the
+ * most sessions first: what every revenue figure leaves out after a change of the company
+ * currency. `siteIds` null reads every site.
+ */
+export async function otherCurrencySessions(
+  companyCurrency: string,
+  siteIds: readonly string[] | null,
+): Promise<OtherCurrencySessions[]> {
+  if (siteIds != null && siteIds.length === 0) return [];
+  const rows = await db.execute<{ currency: string; count: string | number }>(sql`
+    SELECT upper(cs.currency) AS currency, count(*) AS count
+    FROM charging_sessions cs
+    WHERE cs.final_cost_cents > 0
+      AND upper(cs.currency) <> ${companyCurrency}
+      AND ${sql.raw(operatorStationIdSql('cs.station_id'))}
+      ${siteIds == null ? sql`` : sql`AND cs.site_id IN ${siteIds}`}
+    GROUP BY 1
+    ORDER BY 2 DESC, 1`);
+  return [...rows].map((row) => ({ currency: row.currency, sessionCount: Number(row.count) }));
 }

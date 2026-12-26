@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -132,6 +132,9 @@ vi.mock('@evtivity/database', () => ({
     pendingOperationRef: 'pr.pending_operation_ref',
     pendingOperationAt: 'pr.pending_operation_at',
     providerRefunds: 'pr.provider_refunds',
+    openCall: 'pr.open_call',
+    capturedAmountCents: 'pr.captured_amount_cents',
+    operatorTold: 'pr.operator_told',
     invoiceId: 'pr.invoice_id',
   },
 }));
@@ -141,6 +144,7 @@ vi.mock('drizzle-orm', () => ({
   eq: (col: unknown, value: unknown) => ({ op: 'eq', col, value }),
   inArray: (col: unknown, values: unknown) => ({ op: 'inArray', col, values }),
   isNull: (col: unknown) => ({ op: 'isNull', col }),
+  isNotNull: (col: unknown) => ({ op: 'isNotNull', col }),
   lte: (col: unknown, value: unknown) => ({ op: 'lte', col, value }),
   or: (...args: unknown[]) => ({ op: 'or', args }),
   sql: (strings: TemplateStringsArray, ...values: unknown[]) => ({
@@ -151,7 +155,6 @@ vi.mock('drizzle-orm', () => ({
 }));
 
 import {
-  addPendingRefunds,
   claimFeeRecordsForInvoice,
   releaseInvoiceFeeRecords,
   claimRebillRecord,
@@ -160,7 +163,9 @@ import {
   rebillChargeRequest,
   clearPendingAdjustment,
   isRebillRecord,
+  claimTold,
   confirmOperation,
+  correctFailedPayment,
   markAdjustmentPending,
   reclaimStaleAdjustment,
   matchPendingAdjustment,
@@ -168,7 +173,8 @@ import {
   failPendingCapture,
   markAuthorisationEnded,
   recordsAwaitingConfirmation,
-  settleRefund,
+  recordRefunds,
+  recordsRefundedSince,
   findByChargePaymentId,
   findByPaymentId,
   findRecord,
@@ -183,9 +189,11 @@ import {
   markChargeFailed,
   markHoldFailed,
   markOpenPaymentFailed,
-  markRefunded,
-  markShortfallRecovered,
-  markShortfallRetryFailed,
+  markShortfallReason,
+  markTopUpCharged,
+  markTopUpDeclined,
+  openPaymentCall,
+  reopenFailedHold,
   recordFailedHold,
   recordGuestHold,
   HoldDriverInactiveError,
@@ -215,8 +223,6 @@ function guard(id: number, statuses: string[]): unknown {
 }
 
 const LONG = 'x'.repeat(600);
-
-const PREV = { status: 'captured' as const, refundedAmountCents: 0 };
 
 const AUDIT = {
   logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
@@ -268,6 +274,8 @@ describe('inserts', () => {
       currency: 'EUR',
       preAuthAmountCents: 5000,
       status: 'pre_authorized',
+      // Set when the session had ended already (274-payment-watch).
+      metadata: expect.objectContaining({ op: 'sql' }) as unknown,
     });
     expect(call.conflict).toEqual({ target: 'pr.session_id' });
     expect(call.returning).toEqual({ id: 'pr.id' });
@@ -547,46 +555,39 @@ describe('reads', () => {
 });
 
 describe('status updates are guarded by their from-states', () => {
-  it('markCaptured moves only pre_authorized and writes no metadata without a top-up', async () => {
-    h.results.push([{ id: 1 }]);
+  it('markCaptured moves only pre_authorized and leaves what the open capture says', async () => {
+    h.results.push([{ id: 1, refunds: [], failureReason: null, openCall: null }]);
     expect(await markCaptured(1, { capturedCents: 1200, failureReason: null }, AUDIT)).toBe(true);
     const call = last();
-    expect(call.set).toMatchObject({
-      status: 'captured',
-      capturedAmountCents: 1200,
-      failureReason: null,
-    });
-    expect(call.set).not.toHaveProperty('metadata');
+    expect(call.set).toMatchObject({ status: 'captured', capturedAmountCents: 1200 });
+    // The top-up of the open capture becomes the open call in the same
+    // statement, so a capture is always recorded before its top-up is asked.
+    const next = call.set?.['openCall'] as { text: string; values: unknown[] };
+    expect(next.text).toContain("-> 'next'");
+    expect(next.values).toContain(1200);
+    expect((call.set?.['failureReason'] as { text: string }).text).toContain("'failureReason'");
+    expect((call.set?.['preAuthAmountCents'] as { text: string }).text).toContain(
+      "'authorizedCents'",
+    );
     expect(call.set?.['updatedAt']).toBeInstanceOf(Date);
     expect(call.where).toEqual(guard(1, ['pre_authorized']));
 
     h.results.push([]);
-    expect(
-      await markCaptured(1, { capturedCents: 1200, failureReason: null, topUp: null }, AUDIT),
-    ).toBe(false);
-    expect(last().set).not.toHaveProperty('metadata');
+    expect(await markCaptured(1, { capturedCents: 1200, failureReason: null }, AUDIT)).toBe(false);
   });
 
-  it('markCaptured appends the top-up to metadata.topUps unless it is listed', async () => {
-    h.results.push([{ id: 1 }]);
-    expect(
-      await markCaptured(
-        1,
-        {
-          capturedCents: 5000,
-          failureReason: null,
-          topUp: { paymentId: 'pi_top', amountCents: 3000 },
-        },
-        AUDIT,
-      ),
-    ).toBe(true);
-    const metadata = last().set?.['metadata'] as { text: string; values: unknown[] };
-    expect(metadata.text).toContain("'{topUps}'");
-    expect(metadata.text).toContain('@> jsonb_build_array');
-    expect(metadata.values).toContain('pi_top');
-    expect(metadata.values).toContain(
-      JSON.stringify({ paymentId: 'pi_top', amountCents: 3000, refundedCents: 0 }),
+  it('markCaptured keeps the reference of a capture the webhook confirmed', async () => {
+    h.results.push([{ id: 1, refunds: [], failureReason: null }]);
+    await markCaptured(
+      1,
+      { capturedCents: 1200, failureReason: 'why', confirmedRef: 'CAP1' },
+      AUDIT,
     );
+    expect(last().set).toMatchObject({
+      failureReason: 'why',
+      pendingOperation: null,
+      pendingOperationRef: 'CAP1',
+    });
   });
 
   it('markCancelled moves only pre_authorized', async () => {
@@ -635,127 +636,120 @@ describe('status updates are guarded by their from-states', () => {
     expect(await markOpenPaymentFailed(6, 'r', 'pending', AUDIT)).toBe(false);
   });
 
-  it('markRefunded moves only refundable records and never lowers the refunded total', async () => {
-    h.results.push([{ id: 7, status: 'refunded' }]);
-    expect(
-      await markRefunded(7, { refundedTotalCents: 1000, full: true, previous: PREV }, AUDIT),
-    ).toEqual({
-      id: 7,
-      status: 'refunded',
-    });
-    const call = last();
-    expect(call.set).toMatchObject({ status: 'refunded', refundedAmountCents: 1000 });
-    expect(call.set).not.toHaveProperty('lastActorUserId');
-    expect(call.set).not.toHaveProperty('lastActionReason');
-    expect(call.returning).toBe('all');
-    expect(call.where).toEqual({
-      op: 'and',
-      args: [
-        { op: 'eq', col: 'pr.id', value: 7 },
-        { op: 'inArray', col: 'pr.status', values: ['captured', 'partially_refunded'] },
-        { op: 'lte', col: 'pr.refunded_amount_cents', value: 1000 },
-      ],
-    });
-    expect(
-      await markRefunded(7, { refundedTotalCents: 500, full: false, previous: PREV }, AUDIT),
-    ).toBeNull();
-    expect(last().set?.['status']).toBe('partially_refunded');
+  const byKey = (id: number, ...args: unknown[]) => ({
+    op: 'and',
+    args: [
+      { op: 'eq', col: 'pr.id', value: id },
+      ...args,
+      { op: 'sql', text: "? ->> 'key' = ?", values: ['pr.open_call', 'topup_1'] },
+    ],
   });
+  const CHARGED = {
+    key: 'topup_1',
+    capturedCents: 6000,
+    actorUserId: 'u1',
+    actionReason: 'Shortfall retried',
+    topUp: { paymentId: 'pi_retry', amountCents: 1000 },
+    previousCapturedCents: 5000,
+  };
 
-  it('markRefunded records the actor and reason and uses the given executor', async () => {
-    const tx = { update: (table: unknown) => h.builder('update', table) };
-    h.results.push([{ id: 8 }]);
-    await markRefunded(
-      8,
-      {
-        refundedTotalCents: 300,
-        full: false,
-        actorUserId: 'u1',
-        actionReason: 'Goodwill',
-        previous: PREV,
-      },
-      AUDIT,
-      tx as never,
-    );
-    expect(last().set).toMatchObject({ lastActorUserId: 'u1', lastActionReason: 'Goodwill' });
-  });
-
-  it('markRefunded replaces metadata.topUps', async () => {
-    h.results.push([{ id: 8 }]);
-    const topUps = [{ paymentId: 'pi_top', amountCents: 600, refundedCents: 600 }];
-    await markRefunded(8, { refundedTotalCents: 2600, full: true, topUps, previous: PREV }, AUDIT);
-    const metadata = last().set?.['metadata'] as { text: string; values: unknown[] };
-    expect(metadata.text).toContain("'{topUps}'");
-    expect(metadata.text).not.toContain('topUpIntentId');
-    expect(metadata.values).toEqual(['pr.metadata', JSON.stringify(topUps)]);
-
-    h.results.push([{ id: 8 }]);
-    await markRefunded(8, { refundedTotalCents: 2600, full: true, previous: PREV }, AUDIT);
-    expect(last().set).not.toHaveProperty('metadata');
-  });
-
-  it('markShortfallRecovered updates only a captured record and clears the reason', async () => {
+  it('markTopUpCharged records the open top-up, whatever a refund did to the status', async () => {
     h.results.push([{ id: 9 }]);
-    expect(
-      await markShortfallRecovered(
-        9,
-        {
-          capturedCents: 6000,
-          actorUserId: 'u1',
-          actionReason: 'Shortfall retried',
-          topUp: { paymentId: 'pi_retry', amountCents: 1000 },
-          previousCapturedCents: 5000,
-        },
-        AUDIT,
-      ),
-    ).toEqual({ id: 9 });
+    expect(await markTopUpCharged(9, CHARGED, AUDIT)).toEqual({ id: 9 });
     const metadata = last().set?.['metadata'] as { text: string; values: unknown[] };
     expect(metadata.text).toContain("'{topUps}'");
+    expect(metadata.text).toContain('@> jsonb_build_array');
     expect(metadata.values).toContain(
       JSON.stringify({ paymentId: 'pi_retry', amountCents: 1000, refundedCents: 0 }),
     );
     expect(last().set).toMatchObject({
-      capturedAmountCents: 6000,
-      failureReason: null,
+      openCall: null,
       lastActorUserId: 'u1',
       lastActionReason: 'Shortfall retried',
     });
+    expect(last().where).toEqual(
+      byKey(9, {
+        op: 'inArray',
+        col: 'pr.status',
+        // `failed`: the capture of the hold failed later, and the top-up was taken.
+        values: ['captured', 'partially_refunded', 'refunded', 'failed'],
+      }),
+    );
+    expect(
+      await markTopUpCharged(9, { ...CHARGED, actorUserId: null, actionReason: null }, AUDIT),
+    ).toBeNull();
+    expect(last().set).not.toHaveProperty('lastActorUserId');
+    expect(last().set).not.toHaveProperty('lastActionReason');
+  });
+
+  it('markTopUpDeclined counts the refused try and clears the open top-up', async () => {
+    h.results.push([{ id: 10 }]);
+    expect(await markTopUpDeclined(10, 'topup_1', LONG)).toEqual({ id: 10 });
+    expect(last().set).toMatchObject({ failureReason: LONG.slice(0, 500), openCall: null });
+    expect((last().set?.['metadata'] as { text: string }).text).toContain("'{topUpTries}'");
+    expect(last().where).toEqual(byKey(10));
+    expect(await markTopUpDeclined(10, 'topup_1', 'r')).toBeNull();
+  });
+
+  it('openPaymentCall stores a call only while none is open and the record is unchanged', async () => {
+    const call = { operation: 'check' as const, key: 'k', requestedAt: '', triedAt: '' };
+    const read = {
+      id: 9,
+      sessionId: 'ses_1',
+      status: 'captured' as const,
+      capturedAmountCents: 5000,
+      refundedAmountCents: 0,
+    };
+    h.results.push([{ id: 9 }]);
+    expect(await openPaymentCall(read, call)).toEqual({ id: 9 });
+    expect(last().set).toMatchObject({ openCall: call });
     expect(last().where).toEqual({
       op: 'and',
       args: [
         { op: 'eq', col: 'pr.id', value: 9 },
         { op: 'eq', col: 'pr.status', value: 'captured' },
+        { op: 'isNull', col: 'pr.open_call' },
+        {
+          op: 'sql',
+          text: '? IS NOT DISTINCT FROM ?',
+          values: ['pr.captured_amount_cents', 5000],
+        },
+        { op: 'eq', col: 'pr.refunded_amount_cents', value: 0 },
       ],
     });
-    expect(
-      await markShortfallRecovered(
-        9,
-        {
-          capturedCents: 6000,
-          actorUserId: null,
-          actionReason: 'r',
-          topUp: { paymentId: 'pi_retry', amountCents: 1000 },
-          previousCapturedCents: 5000,
-        },
-        AUDIT,
-      ),
-    ).toBeNull();
-    expect(last().set).not.toHaveProperty('lastActorUserId');
+    // Another process was first.
+    expect(await openPaymentCall(read, call)).toBeNull();
   });
 
-  it('markShortfallRetryFailed updates only a captured record and cuts the reason', async () => {
+  it('claimTold returns a payment once for each state', async () => {
+    h.results.push([{ id: 2 }], []);
+    const items = [
+      { paymentRecordId: 2, state: 'call:k:1' },
+      { paymentRecordId: 3, state: 'fee' },
+    ];
+    expect(await claimTold(items)).toEqual([2]);
+    expect(last().set).toEqual({ operatorTold: 'fee' });
+    expect(last().where).toEqual({
+      op: 'and',
+      args: [
+        { op: 'eq', col: 'pr.id', value: 3 },
+        { op: 'sql', text: '? IS DISTINCT FROM ?', values: ['pr.operator_told', 'fee'] },
+      ],
+    });
+  });
+
+  it('markShortfallReason updates only a captured record without an open call', async () => {
     h.results.push([{ id: 10 }]);
-    expect(await markShortfallRetryFailed(10, LONG)).toBe(true);
-    expect(last().set).toMatchObject({ failureReason: 'x'.repeat(500) });
-    expect(last().set).not.toHaveProperty('status');
+    expect(await markShortfallReason(10, LONG)).toBe(true);
     expect(last().where).toEqual({
       op: 'and',
       args: [
         { op: 'eq', col: 'pr.id', value: 10 },
         { op: 'eq', col: 'pr.status', value: 'captured' },
+        { op: 'isNull', col: 'pr.open_call' },
       ],
     });
-    expect(await markShortfallRetryFailed(10, 'r')).toBe(false);
+    expect(await markShortfallReason(10, 'r')).toBe(false);
   });
 });
 
@@ -764,7 +758,7 @@ describe('recordTerminalSettlement', () => {
 
   it('inserts a captured terminal record unique per session', async () => {
     h.results.push([{ id: 1 }]);
-    expect(await recordTerminalSettlement(input, AUDIT)).toBe(true);
+    expect(await recordTerminalSettlement(input, AUDIT)).toBe('recorded');
     const call = last();
     expect(call.values).toEqual({
       sessionId: 's1',
@@ -777,9 +771,29 @@ describe('recordTerminalSettlement', () => {
     expect(call.conflict).toEqual({ target: 'pr.session_id' });
   });
 
-  it('returns false on a replay', async () => {
-    h.results.push([]);
-    expect(await recordTerminalSettlement({ ...input, driverId: null }, AUDIT)).toBe(false);
+  const own = {
+    paymentSource: 'ocpp_terminal',
+    status: 'captured',
+    capturedAmountCents: 1500,
+    metadata: { pspRef: 'psp-1' },
+  };
+  it.each([
+    ['this settlement', own, 'repeated'],
+    ['an online card hold', { ...own, paymentSource: 'web_portal', metadata: null }, 'duplicate'],
+    ['another reference', { ...own, metadata: { pspRef: 'psp-2' } }, 'duplicate'],
+    ['another amount', { ...own, capturedAmountCents: 1 }, 'duplicate'],
+    ['another outcome', { ...own, status: 'failed' }, 'duplicate'],
+  ] as const)('a session that holds %s is told apart', async (_name, stored, result) => {
+    h.results.push([], [stored]);
+    expect(await recordTerminalSettlement({ ...input, pspRef: 'psp-1' }, AUDIT)).toBe(result);
+  });
+
+  it('stores the reference the station sent', async () => {
+    h.results.push([{ id: 1 }]);
+    await recordTerminalSettlement({ ...input, pspRef: 'psp-1' }, AUDIT);
+    expect(h.calls.find((c) => c.values != null)?.values).toMatchObject({
+      metadata: { pspRef: 'psp-1' },
+    });
   });
 
   it('stores a Settled status as captured', async () => {
@@ -825,6 +839,8 @@ describe('terminalSettlementOutcome', () => {
     expect(terminalSettlementOutcome('Canceled')).toBe('cancelled');
   });
 });
+
+const ON_NO_INVOICE = [{ invoiceId: null }];
 
 describe('settlePrepaidSession', () => {
   const ROW = {
@@ -873,13 +889,15 @@ describe('settlePrepaidSession', () => {
   });
 
   it('records the prepaid payment, debits the balance and audits it', async () => {
-    h.results.push([ROW], [{ id: 9 }], [{ balanceCents: 3800 }]);
+    h.results.push([ROW], ON_NO_INVOICE, [{ id: 9 }], [{ balanceCents: 3800 }]);
     expect(await settlePrepaidSession('s1', { logger })).toEqual({
       tokenId: 't1',
       debitedCents: 1200,
       balanceCents: 3800,
     });
-    const [select, insert, update] = h.calls;
+    const [select, lock, insert, update] = h.calls;
+    // The invoice locks the session too, so one of the two sees the other.
+    expect(lock?.lock).toBe('share');
     expect(select?.join).toEqual([
       { id: 't.id', driverId: 't.driver_id', prepaidBalanceCents: 't.prepaid_balance_cents' },
       { op: 'eq', col: 't.id', value: 'cs.token_id' },
@@ -900,7 +918,15 @@ describe('settlePrepaidSession', () => {
       text: '? - ?',
       values: ['t.prepaid_balance_cents', 1200],
     });
-    expect(update?.where).toEqual({ op: 'eq', col: 't.id', value: 't1' });
+    expect(update?.where).toEqual({
+      op: 'and',
+      args: [
+        { op: 'eq', col: 't.id', value: 't1' },
+        { op: 'isNotNull', col: 't.prepaid_balance_cents' },
+        // Only the balance of the session's own driver.
+        { op: 'sql', text: '? IS NOT DISTINCT FROM ?::text', values: ['t.driver_id', 'd1'] },
+      ],
+    });
     expect(h.transaction).toHaveBeenCalledOnce();
 
     expect(h.writeAudit).toHaveBeenCalledTimes(2);
@@ -952,14 +978,19 @@ describe('settlePrepaidSession', () => {
     expect(logger.warn).toHaveBeenLastCalledWith({ detail: null }, 'null obj');
   });
 
-  it('uses the token driver and audits with the caller actor', async () => {
-    h.results.push([{ ...ROW, driverId: null }], [{ id: 9 }], [{ balanceCents: -200 }]);
+  it('debits a card and session without a driver, and audits with the caller actor', async () => {
+    h.results.push(
+      [{ ...ROW, driverId: null }],
+      ON_NO_INVOICE,
+      [{ id: 9 }],
+      [{ balanceCents: -200 }],
+    );
     expect(await settlePrepaidSession('s1', AUDIT)).toEqual({
       tokenId: 't1',
       debitedCents: 1200,
       balanceCents: -200,
     });
-    expect(h.calls[1]?.values?.['driverId']).toBe('d_token');
+    expect(h.calls[2]?.values?.['driverId']).toBeNull();
     expect(h.writeAudit.mock.calls[0]?.[1]).toMatchObject({
       action: 'captured',
       actor: 'operator',
@@ -968,7 +999,7 @@ describe('settlePrepaidSession', () => {
   });
 
   it('returns null without a debit when the conflicting record cannot be read', async () => {
-    h.results.push([ROW], []);
+    h.results.push([ROW], ON_NO_INVOICE, []);
     expect(await settlePrepaidSession('s1', { logger })).toBeNull();
     expect(h.calls.filter((c) => c.kind === 'update')).toHaveLength(0);
     expect(h.writeAudit).not.toHaveBeenCalled();
@@ -978,6 +1009,7 @@ describe('settlePrepaidSession', () => {
     // A rerun after a lost connection: the first run committed the debit.
     h.results.push(
       [ROW],
+      ON_NO_INVOICE,
       [],
       [{ capturedCents: 1200, source: 'prepaid', status: 'captured' }],
       [{ balanceCents: 3800 }],
@@ -992,8 +1024,19 @@ describe('settlePrepaidSession', () => {
     expect(h.writeAudit).not.toHaveBeenCalled();
   });
 
+  it('debits nothing for a session an invoice took meanwhile', async () => {
+    h.results.push([ROW], [{ invoiceId: 'inv_1' }], []);
+    expect(await settlePrepaidSession('s1', { logger })).toBeNull();
+    expect(h.calls.filter((c) => c.kind !== 'select')).toHaveLength(0);
+  });
+
   it('returns null when the session was settled another way', async () => {
-    h.results.push([ROW], [], [{ capturedCents: 1200, source: 'card', status: 'captured' }]);
+    h.results.push(
+      [ROW],
+      ON_NO_INVOICE,
+      [],
+      [{ capturedCents: 1200, source: 'card', status: 'captured' }],
+    );
     expect(await settlePrepaidSession('s1', { logger })).toBeNull();
     expect(h.writeAudit).not.toHaveBeenCalled();
   });
@@ -1001,7 +1044,12 @@ describe('settlePrepaidSession', () => {
   it.each([['refunded'], ['partially_refunded']])(
     'returns null for a recorded debit that was %s',
     async (status) => {
-      h.results.push([ROW], [], [{ capturedCents: 1200, source: 'prepaid', status }]);
+      h.results.push(
+        [ROW],
+        ON_NO_INVOICE,
+        [],
+        [{ capturedCents: 1200, source: 'prepaid', status }],
+      );
       expect(await settlePrepaidSession('s1', { logger })).toBeNull();
     },
   );
@@ -1009,7 +1057,7 @@ describe('settlePrepaidSession', () => {
   it.each([[[]], [[{ balanceCents: null }]]])(
     'returns null when the balance update returns nothing (%j)',
     async (updated) => {
-      h.results.push([ROW], [{ id: 9 }], updated);
+      h.results.push([ROW], ON_NO_INVOICE, [{ id: 9 }], updated);
       expect(await settlePrepaidSession('s1', { logger })).toBeNull();
       expect(h.writeAudit).not.toHaveBeenCalled();
     },
@@ -1129,21 +1177,9 @@ describe('authorisation adjustment (P10 Part D)', () => {
     expect(await clearPendingAdjustment(4)).toBe(false);
   });
 
-  it('markCaptured stores the adjusted hold as the authorized amount', async () => {
-    h.results.push([{ id: 6 }], [{ id: 6 }]);
-    await markCaptured(
-      6,
-      { capturedCents: 7000, failureReason: null, authorizedCents: 7000 },
-      AUDIT,
-    );
-    expect(last().set).toMatchObject({ preAuthAmountCents: 7000 });
-    await markCaptured(6, { capturedCents: 7000, failureReason: null }, AUDIT);
-    expect(last().set).not.toHaveProperty('preAuthAmountCents');
-  });
-
   it('every move out of the hold ends a pending adjustment', async () => {
     const cleared = { pendingOperation: null, pendingOperationRef: null, pendingOperationAt: null };
-    h.results.push([{ id: 5 }], [{ id: 5 }], [{ id: 5 }], [{ id: 5 }], [{ id: 5 }]);
+    h.results.push([{ id: 5, refunds: [] }], [{ id: 5 }], [{ id: 5 }], [{ id: 5 }], [{ id: 5 }]);
     await markCaptured(5, { capturedCents: 7000, failureReason: null }, AUDIT);
     expect(last().set).toMatchObject(cleared);
     await markCancelled(5, {}, AUDIT);
@@ -1185,7 +1221,7 @@ describe('async operations (P10a)', () => {
   }
 
   it('markCaptured with a pending reference records the pending capture', async () => {
-    h.results.push([{ id: 1 }]);
+    h.results.push([{ id: 1, refunds: [] }]);
     await markCaptured(1, { capturedCents: 1200, failureReason: null, pendingRef: 'CAP1' }, AUDIT);
     expect(last().set).toMatchObject({
       status: 'captured',
@@ -1229,26 +1265,67 @@ describe('async operations (P10a)', () => {
     expect(await confirmOperation(3, 'cancel', 'OTHER')).toBe(false);
   });
 
-  it('failPendingCapture moves only the captured, unrefunded record of that capture', async () => {
-    h.results.push([{ id: 4, status: 'failed' }]);
-    expect(await failPendingCapture(4, 'CAP1', LONG, AUDIT)).toEqual({ id: 4, status: 'failed' });
-    const call = last();
-    expect(call.set).toMatchObject({
-      status: 'failed',
-      failureReason: LONG.slice(0, 500),
-      pendingOperation: null,
-      pendingOperationAt: null,
+  describe('failPendingCapture', () => {
+    const TOP = { paymentId: 'TOP1', amountCents: 600, refundedCents: 0 };
+    const REFUND = { refundId: 'R1', amountCents: 100, state: 'succeeded' };
+    const record = (more: Record<string, unknown> = {}) => ({
+      id: 4,
+      status: 'captured',
+      providerPaymentId: 'PSP1',
+      pendingOperation: 'capture',
+      pendingOperationRef: 'CAP1',
+      capturedAmountCents: 1200,
+      refundedAmountCents: 0,
+      providerRefunds: [],
+      metadata: null,
+      ...more,
     });
-    const where = call.where as { args: unknown[] };
-    expect(where.args).toEqual([
-      { op: 'eq', col: 'pr.id', value: 4 },
-      { op: 'eq', col: 'pr.status', value: 'captured' },
-      { op: 'eq', col: 'pr.pending_operation_ref', value: 'CAP1' },
-      expect.objectContaining({ op: 'sql' }),
-      { op: 'eq', col: 'pr.refunded_amount_cents', value: 0 },
-    ]);
-    expect((where.args[3] as { text: string }).text).toContain("IS NULL OR ? = 'capture'");
-    expect(await failPendingCapture(4, 'CAP1', 'x', AUDIT)).toBeNull();
+
+    it.each([
+      ['the hold alone', {}, { status: 'failed' }],
+      [
+        'the hold beside a top-up',
+        { capturedAmountCents: 1800, metadata: { topUps: [TOP] } },
+        { status: 'captured', capturedAmountCents: 600 },
+      ],
+      [
+        'the hold beside a refunded top-up',
+        {
+          capturedAmountCents: 1800,
+          refundedAmountCents: 600,
+          status: 'partially_refunded',
+          metadata: { topUps: [{ ...TOP, refundedCents: 600 }] },
+          providerRefunds: [{ ...REFUND, amountCents: 600, paymentId: 'TOP1' }],
+        },
+        { status: 'refunded', capturedAmountCents: 600 },
+      ],
+    ])('takes off %s', async (_, more, expected) => {
+      h.results.push([record(more)], [{ id: 4, status: expected.status }]);
+      expect(await failPendingCapture(4, 'CAP1', LONG, AUDIT)).toMatchObject({ id: 4 });
+      const { set } = last();
+      expect(set).toMatchObject({
+        ...expected,
+        pendingOperation: null,
+        pendingOperationRef: 'CAP1',
+      });
+      expect((set?.['failureReason'] as string).length).toBe(500);
+    });
+
+    it.each([
+      ['another capture', { pendingOperationRef: 'CAP2' }],
+      ['another operation', { pendingOperation: 'adjust' }],
+      ['a refunded hold', { refundedAmountCents: 100 }],
+      [
+        'a hold with a refund of its own',
+        { refundedAmountCents: 100, providerRefunds: [{ ...REFUND, paymentId: 'PSP1' }] },
+      ],
+      ['a hold that is off already', { capturedAmountCents: 600, metadata: { topUps: [TOP] } }],
+      ['a failed payment', { status: 'failed' }],
+    ])('leaves %s', async (_, more) => {
+      h.results.push([record(more)]);
+      expect(await failPendingCapture(4, 'CAP1', 'x', AUDIT)).toBeNull();
+      expect(h.calls.filter((c) => c.kind === 'update')).toHaveLength(0);
+    });
   });
 
   it('markAuthorisationEnded cancels an open hold with the reason', async () => {
@@ -1277,236 +1354,105 @@ describe('async operations (P10a)', () => {
     expect(await markAuthorisationEnded(5, 'expired', AUDIT)).toBe(false);
   });
 
-  it('addPendingRefunds appends pending entries, skipping a listed refund id', async () => {
-    h.results.push([{ refunds: [entry('RF1', 'pending')] }], [{ id: 9 }]);
-    expect(
-      await addPendingRefunds(
-        9,
-        [
-          { refundId: 'RF1', paymentId: 'PSP1', amountCents: 500 },
-          { refundId: 'RF2', paymentId: 'TOP1', amountCents: 300 },
+  describe('recordRefunds', () => {
+    const tx = { update: (table: unknown) => h.builder('update', table) } as never;
+    const row = (overrides: Record<string, unknown> = {}) => ({
+      ...locked(),
+      openCall: null,
+      currency: 'EUR',
+      updatedAt: new Date('2026-10-01T00:00:00Z'),
+      ...overrides,
+    });
+    const settled = { refundId: 'RF1', paymentId: 'PSP1', amountCents: 500 };
+
+    it('writes the list and everything that follows from it in one statement', async () => {
+      const piece = { paymentId: 'PSP1', kind: 'hold' as const, amountCents: 500, key: 'k1' };
+      const record = row({
+        capturedAmountCents: 1500,
+        metadata: { topUps: [{ paymentId: 'TOP1', amountCents: 500, refundedCents: 0 }] },
+        openCall: {
+          operation: 'refund',
+          key: 'k1',
+          request: { amountCents: 500, pieces: [piece] },
+        },
+      });
+      h.results.push([{ id: 9, status: 'partially_refunded', refundedAmountCents: 1000 }]);
+      const { changes } = await recordRefunds(
+        tx,
+        record as never,
+        {
+          refunds: [
+            { ...settled, state: 'succeeded', key: 'k1' },
+            { refundId: 'RF2', paymentId: 'TOP1', amountCents: 500, state: 'succeeded' },
+          ],
+          actorUserId: 'u1',
+          actionReason: 'Goodwill',
+        },
+        AUDIT,
+      );
+      expect(changes).toMatchObject([{ from: 'pending' }, { from: null }]);
+      expect(h.calls.filter((c) => c.kind === 'update')).toHaveLength(1);
+      expect(last().set).toMatchObject({
+        status: 'partially_refunded',
+        refundedAmountCents: 1000,
+        providerRefunds: [
+          { refundId: 'RF1', state: 'succeeded', key: 'k1' },
+          { refundId: 'RF2', state: 'succeeded' },
         ],
-        { actorUserId: 'u1', actionReason: 'Partial' },
-      ),
-    ).toEqual({ id: 9 });
-    const set = last().set as { providerRefunds: Array<Record<string, unknown>> };
-    expect(set.providerRefunds).toHaveLength(2);
-    expect(set.providerRefunds[1]).toMatchObject({
-      refundId: 'RF2',
-      paymentId: 'TOP1',
-      amountCents: 300,
-      state: 'pending',
+        openCall: null,
+        lastActorUserId: 'u1',
+        lastActionReason: 'Goodwill',
+      });
+      const metadata = last().set?.['metadata'] as { text: string; values: unknown[] };
+      expect(metadata.values).toContain(
+        JSON.stringify({ topUps: [{ paymentId: 'TOP1', amountCents: 500, refundedCents: 500 }] }),
+      );
+      expect(last().where).toEqual({ op: 'eq', col: 'pr.id', value: 9 });
     });
-    expect(last().set).toMatchObject({ lastActorUserId: 'u1', lastActionReason: 'Partial' });
 
-    h.results.push([]);
-    expect(await addPendingRefunds(10, [], {})).toBeNull();
-  });
-
-  it('settleRefund raises the total and the status once for a confirmed pending refund', async () => {
-    h.results.push([locked()], [{ id: 9, status: 'partially_refunded' }]);
-    const result = await settleRefund(
-      9,
-      {
-        refundId: 'RF1',
-        paymentId: 'PSP1',
-        amountCents: 999,
-        outcome: 'succeeded',
-      },
-      AUDIT,
-    );
-    expect(result).toMatchObject({
-      status: 'applied',
-      record: { id: 9 },
-      entry: { refundId: 'RF1', state: 'succeeded', amountCents: 500 },
+    it('writes nothing when nothing is new', async () => {
+      const record = row({
+        status: 'partially_refunded',
+        refundedAmountCents: 500,
+        providerRefunds: [entry('RF1', 'succeeded')],
+      });
+      const recorded = await recordRefunds(
+        tx,
+        record as never,
+        { refunds: [{ ...settled, state: 'pending' }] },
+        AUDIT,
+      );
+      expect(recorded).toEqual({ record, changes: [] });
+      expect(h.calls).toHaveLength(0);
     });
-    const call = last();
-    expect(call.set).toMatchObject({ status: 'partially_refunded', refundedAmountCents: 500 });
-    expect(call.set).not.toHaveProperty('metadata');
-    expect((call.set?.['providerRefunds'] as unknown[])[0]).toMatchObject({
-      refundId: 'RF1',
-      state: 'succeeded',
-      settledAt: expect.any(String) as unknown,
+
+    it('counts a refusal, also when nothing else changed', async () => {
+      h.results.push([{ id: 9, status: 'captured', refundedAmountCents: 0 }]);
+      await recordRefunds(
+        tx,
+        row({ metadata: { refundRefusals: 1 } }) as never,
+        { refunds: [], refused: true },
+        AUDIT,
+      );
+      const metadata = last().set?.['metadata'] as { values: unknown[] };
+      expect(metadata.values).toContain(JSON.stringify({ refundRefusals: 2 }));
     });
-    expect(call.where).toEqual({
-      op: 'and',
-      args: [
-        { op: 'eq', col: 'pr.id', value: 9 },
-        { op: 'inArray', col: 'pr.status', values: ['captured', 'partially_refunded'] },
-        { op: 'lte', col: 'pr.refunded_amount_cents', value: 500 },
-      ],
+
+    it('fails when the locked record is gone', async () => {
+      h.results.push([]);
+      await expect(
+        recordRefunds(tx, row() as never, { refunds: [{ ...settled, state: 'failed' }] }, AUDIT),
+      ).rejects.toThrow('Payment record 9 is gone');
     });
-  });
 
-  it('settleRefund marks the record refunded at the captured total and raises the top-up', async () => {
-    h.results.push(
-      [
-        locked({
-          capturedAmountCents: 1500,
-          refundedAmountCents: 1000,
-          metadata: { topUps: [{ paymentId: 'TOP1', amountCents: 500, refundedCents: 0 }] },
-          providerRefunds: [entry('RF2', 'pending', 'TOP1', 500)],
-        }),
-      ],
-      [{ id: 9, status: 'refunded' }],
-    );
-    await settleRefund(
-      9,
-      {
-        refundId: 'RF2',
-        paymentId: 'TOP1',
-        amountCents: 500,
-        outcome: 'succeeded',
-      },
-      AUDIT,
-    );
-    const set = last().set as Record<string, unknown>;
-    expect(set['status']).toBe('refunded');
-    expect(set['refundedAmountCents']).toBe(1500);
-    const metadata = set['metadata'] as { values: unknown[] };
-    expect(metadata.values).toContain(
-      JSON.stringify([{ paymentId: 'TOP1', amountCents: 500, refundedCents: 500 }]),
-    );
-  });
-
-  it('settleRefund of one of two pending refunds settles only its entry', async () => {
-    const both = [entry('RF1', 'pending', 'PSP1', 60), entry('RF2', 'pending', 'PSP1', 1940)];
-    h.results.push([locked({ providerRefunds: both })], [{ id: 9 }]);
-    await settleRefund(
-      9,
-      {
-        refundId: 'RF2',
-        paymentId: 'PSP1',
-        amountCents: 1940,
-        outcome: 'succeeded',
-      },
-      AUDIT,
-    );
-    expect(last().set).toMatchObject({ status: 'partially_refunded', refundedAmountCents: 1940 });
-    expect(last().set?.['providerRefunds']).toEqual([
-      expect.objectContaining({ refundId: 'RF1', state: 'pending' }),
-      expect.objectContaining({ refundId: 'RF2', state: 'succeeded' }),
-    ]);
-
-    h.results.push(
-      [
-        locked({
-          status: 'partially_refunded',
-          refundedAmountCents: 1940,
-          providerRefunds: [both[0], { ...both[1], state: 'succeeded' }],
-        }),
-      ],
-      [{ id: 9 }],
-    );
-    await settleRefund(
-      9,
-      {
-        refundId: 'RF1',
-        paymentId: 'PSP1',
-        amountCents: 60,
-        outcome: 'succeeded',
-      },
-      AUDIT,
-    );
-    expect(last().set).toMatchObject({ status: 'refunded', refundedAmountCents: 2000 });
-    expect(last().set?.['providerRefunds']).toEqual([
-      expect.objectContaining({ refundId: 'RF1', state: 'succeeded' }),
-      expect.objectContaining({ refundId: 'RF2', state: 'succeeded' }),
-    ]);
-  });
-
-  it('settleRefund applies a duplicate once', async () => {
-    h.results.push([locked({ providerRefunds: [entry('RF1', 'succeeded')] })]);
-    expect(
-      await settleRefund(
-        9,
-        {
-          refundId: 'RF1',
-          paymentId: 'PSP1',
-          amountCents: 500,
-          outcome: 'succeeded',
-        },
-        AUDIT,
-      ),
-    ).toEqual({ status: 'already_settled' });
-    expect(h.calls.filter((c) => c.kind === 'update')).toHaveLength(0);
-  });
-
-  it('settleRefund marks a failed refund in the ledger without touching the totals', async () => {
-    h.results.push([locked()], [{ id: 9, status: 'captured' }]);
-    const result = await settleRefund(
-      9,
-      {
-        refundId: 'RF1',
-        paymentId: 'PSP1',
-        amountCents: 500,
-        outcome: 'failed',
-      },
-      AUDIT,
-    );
-    expect(result).toMatchObject({ status: 'applied', entry: { state: 'failed' } });
-    expect(last().set).not.toHaveProperty('refundedAmountCents');
-    expect(last().set).not.toHaveProperty('status');
-  });
-
-  it('settleRefund appends a refund made outside EVtivity', async () => {
-    h.results.push([locked({ providerRefunds: [] })], [{ id: 9 }]);
-    await settleRefund(
-      9,
-      {
-        refundId: 'CA1',
-        paymentId: 'PSP1',
-        amountCents: 700,
-        outcome: 'succeeded',
-      },
-      AUDIT,
-    );
-    expect(last().set).toMatchObject({ refundedAmountCents: 700 });
-    expect(last().set?.['providerRefunds']).toEqual([
-      expect.objectContaining({ refundId: 'CA1', amountCents: 700, state: 'succeeded' }),
-    ]);
-  });
-
-  it('settleRefund keeps the totals of a record that cannot take the refund', async () => {
-    h.results.push([locked({ status: 'failed' })], [{ id: 9 }]);
-    expect(
-      await settleRefund(
-        9,
-        {
-          refundId: 'RF1',
-          paymentId: 'PSP1',
-          amountCents: 500,
-          outcome: 'succeeded',
-        },
-        AUDIT,
-      ),
-    ).toEqual({ status: 'not_refundable', recordStatus: 'failed' });
-    expect(last().set).not.toHaveProperty('refundedAmountCents');
-
-    h.results.push([locked({ refundedAmountCents: 1800 })], [{ id: 9 }]);
-    expect(
-      await settleRefund(
-        9,
-        {
-          refundId: 'RF1',
-          paymentId: 'PSP1',
-          amountCents: 500,
-          outcome: 'succeeded',
-        },
-        AUDIT,
-      ),
-    ).toMatchObject({ status: 'not_refundable' });
-  });
-
-  it('settleRefund returns not_found for an unknown record', async () => {
-    h.results.push([]);
-    expect(
-      await settleRefund(
-        1,
-        { refundId: 'x', paymentId: 'y', amountCents: 1, outcome: 'failed' },
-        AUDIT,
-      ),
-    ).toEqual({ status: 'not_found' });
+    it('recordsRefundedSince reads the payments with a recent refund', async () => {
+      h.results.push([{ id: 1 }]);
+      const since = new Date('2026-11-01T00:00:00Z');
+      expect(await recordsRefundedSince('stripe', since)).toEqual([{ id: 1 }]);
+      const where = last().where as { text: string; values: unknown[] };
+      expect(where.text).toContain("r ->> 'state' = 'succeeded'");
+      expect(where.values).toEqual(expect.arrayContaining(['stripe', since]));
+    });
   });
 
   it('recordsAwaitingConfirmation reads old pending operations and old pending refunds', async () => {
@@ -1538,6 +1484,7 @@ describe('settlePrepaidSession for a re-bill', () => {
           currency: 'EUR',
         },
       ],
+      ON_NO_INVOICE,
       [{ id: 9 }],
       [{ balanceCents: 4100 }],
     );
@@ -1961,7 +1908,7 @@ describe('payment audit rows', () => {
   });
 
   it('markCaptured audits captured from pre_authorized', async () => {
-    h.results.push([{ id: 1 }]);
+    h.results.push([{ id: 1, refunds: [] }]);
     await markCaptured(1, { capturedCents: 1200, failureReason: null, pendingRef: 'CAP1' }, AUDIT);
     expect(auditRow()).toMatchObject({
       entityId: '1',
@@ -1980,10 +1927,10 @@ describe('payment audit rows', () => {
     await markChargeFailed(1, 'x', AUDIT);
     await markOpenPaymentFailed(1, 'x', 'pending', AUDIT);
     await failPendingCapture(1, 'CAP1', 'x', AUDIT);
-    await markRefunded(1, { refundedTotalCents: 1, full: true, previous: PREV }, AUDIT);
-    await markShortfallRecovered(
+    await markTopUpCharged(
       1,
       {
+        key: 'k',
         capturedCents: 1,
         actorUserId: null,
         actionReason: 'r',
@@ -1992,6 +1939,8 @@ describe('payment audit rows', () => {
       },
       AUDIT,
     );
+    await correctFailedPayment(1, { capturedCents: 1 }, AUDIT);
+    await reopenFailedHold(1, AUDIT);
     expect(h.writeAudit).not.toHaveBeenCalled();
   });
 
@@ -2027,28 +1976,17 @@ describe('payment audit rows', () => {
     });
   });
 
-  it('markRefunded audits refunded or partially_refunded with the reason in notes', async () => {
-    h.results.push([{ id: 7, status: 'refunded', refundedAmountCents: 1000 }]);
-    await markRefunded(
-      7,
-      { refundedTotalCents: 1000, full: true, actionReason: 'Goodwill', previous: PREV },
-      AUDIT,
-    );
-    expect(auditRow()).toMatchObject({
-      entityId: '7',
-      action: 'refunded',
-      before: { status: 'captured', refundedAmountCents: 0 },
-      after: { status: 'refunded', refundedAmountCents: 1000 },
-      notes: 'Goodwill',
-    });
-
-    h.results.push([{ id: 7, status: 'partially_refunded', refundedAmountCents: 300 }]);
-    await markRefunded(7, { refundedTotalCents: 300, full: false, previous: PREV }, AUDIT);
-    expect(auditRow(1)).toMatchObject({ action: 'partially_refunded', notes: null });
-  });
-
   it('failPendingCapture audits failed from captured', async () => {
-    h.results.push([{ id: 4, status: 'failed', capturedAmountCents: 1200, failureReason: 'cap' }]);
+    const captured = {
+      id: 4,
+      status: 'captured',
+      providerPaymentId: 'PSP1',
+      pendingOperationRef: 'CAP1',
+      capturedAmountCents: 1200,
+      refundedAmountCents: 0,
+      providerRefunds: [],
+    };
+    h.results.push([captured], [{ ...captured, status: 'failed', failureReason: 'cap' }]);
     await failPendingCapture(4, 'CAP1', 'cap', AUDIT);
     expect(auditRow()).toMatchObject({
       entityId: '4',
@@ -2091,11 +2029,12 @@ describe('payment audit rows', () => {
     });
   });
 
-  it('markShortfallRecovered audits captured with the old and new captured totals', async () => {
-    h.results.push([{ id: 9 }]);
-    await markShortfallRecovered(
+  it('markTopUpCharged audits captured with the old and new captured totals', async () => {
+    h.results.push([{ id: 9, status: 'captured', capturedAmountCents: 6000 }]);
+    await markTopUpCharged(
       9,
       {
+        key: 'topup_1',
         capturedCents: 6000,
         actorUserId: 'u1',
         actionReason: 'Shortfall retried',
@@ -2116,6 +2055,8 @@ describe('payment audit rows', () => {
   const lockedRow = {
     id: 9,
     status: 'captured',
+    openCall: null,
+    updatedAt: new Date('2026-10-01T00:00:00Z'),
     providerPaymentId: 'PSP1',
     capturedAmountCents: 2000,
     refundedAmountCents: 0,
@@ -2131,30 +2072,60 @@ describe('payment audit rows', () => {
     ],
   };
 
-  it('settleRefund audits a raise after the transaction', async () => {
-    h.results.push(
-      [lockedRow],
-      [{ id: 9, status: 'partially_refunded', refundedAmountCents: 500 }],
-    );
-    await settleRefund(
-      9,
-      { refundId: 'RF1', paymentId: 'PSP1', amountCents: 500, outcome: 'succeeded' },
+  it.each([
+    [
+      'a confirmed refund',
+      lockedRow,
+      { state: 'succeeded' as const, reason: null },
+      { status: 'partially_refunded', refundedAmountCents: 500 },
+      'Refund RF1 confirmed by the provider',
+    ],
+    [
+      'a refund the bank returned',
+      {
+        ...lockedRow,
+        status: 'partially_refunded',
+        refundedAmountCents: 500,
+        providerRefunds: [{ ...lockedRow.providerRefunds[0], state: 'succeeded' }],
+      },
+      { state: 'failed' as const, reason: null },
+      { status: 'captured', refundedAmountCents: 0 },
+      'Refund RF1 failed at the provider after it was done',
+    ],
+    [
+      'a refund an operator made',
+      { ...lockedRow, providerRefunds: [] },
+      { state: 'succeeded' as const, reason: 'Goodwill' },
+      { status: 'partially_refunded', refundedAmountCents: 500 },
+      '5.00 EUR refunded, reason: Goodwill',
+    ],
+  ])('recordRefunds audits %s', async (_name, row, { state, reason }, after, notes) => {
+    h.results.push([{ id: 9, currency: 'EUR', ...after }]);
+    await recordRefunds(
+      { update: (table: unknown) => h.builder('update', table) } as never,
+      row as never,
+      {
+        refunds: [{ refundId: 'RF1', paymentId: 'PSP1', amountCents: 500, state }],
+        actionReason: reason,
+      },
       AUDIT,
     );
+    const { status, refundedAmountCents } = row;
     expect(auditRow()).toMatchObject({
       entityId: '9',
-      action: 'partially_refunded',
-      before: { status: 'captured', refundedAmountCents: 0 },
-      after: { status: 'partially_refunded', refundedAmountCents: 500 },
-      notes: 'Refund RF1 confirmed by the provider',
+      action: after.status,
+      before: { status, refundedAmountCents },
+      after,
+      notes,
     });
   });
 
-  it('settleRefund of a failed refund writes no audit row', async () => {
-    h.results.push([lockedRow], [{ id: 9, status: 'captured', refundedAmountCents: 0 }]);
-    await settleRefund(
-      9,
-      { refundId: 'RF1', paymentId: 'PSP1', amountCents: 500, outcome: 'failed' },
+  it('recordRefunds of a failed refund writes no audit row', async () => {
+    h.results.push([{ id: 9, status: 'captured', refundedAmountCents: 0 }]);
+    await recordRefunds(
+      { update: (table: unknown) => h.builder('update', table) } as never,
+      lockedRow as never,
+      { refunds: [{ refundId: 'RF1', paymentId: 'PSP1', amountCents: 500, state: 'failed' }] },
       AUDIT,
     );
     expect(h.writeAudit).not.toHaveBeenCalled();

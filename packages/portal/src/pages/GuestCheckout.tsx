@@ -1,12 +1,14 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState, useEffect } from 'react';
-import { useParams, useNavigate, useSearchParams } from 'react-router';
+import { Navigate, useParams, useNavigate, useSearchParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { ArrowLeft, Info } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import { PricingDisplay, type PricingInfo } from '@/components/PricingDisplay';
+import { usePriceDisplay } from '@/hooks/use-price-display';
+import { EmailField } from '@/components/EmailField';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { ErrorCard } from '@/components/ui/error-card';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -14,9 +16,11 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { EvPlugAnimation } from '@/components/EvPlugAnimation';
 import { AuthBranding, AuthFooter, useAuthBranding } from '@/components/AuthBranding';
 import { api, ApiError } from '@/lib/api';
+import { isEmailAddress } from '@/lib/email-address';
 import { getErrorMessage } from '@/lib/error-message';
 import { checkGuestConnectorStatus, qrTransactionLimits } from '@/lib/charger-utils';
 import { guestStartExtras } from '@/lib/guest-start';
+import { useGuestStart, useOwnGuestSession } from '@/hooks/use-guest-start';
 import { legalAcceptancesFor } from '@/lib/legal';
 import {
   GuestLegalConsent,
@@ -26,13 +30,15 @@ import {
 } from '@/components/legal/GuestLegalConsent';
 import { useCableCheck } from '@/hooks/use-cable-check';
 import { ProviderHost } from '@/payments/ProviderHost';
-import { submitGuestPaymentDetails, type GuestStartResponse } from '@/payments/api';
+import type { GuestStartResponse } from '@/payments/api';
 import type { ClientConfig, GuestPayResult, ShopperBrowser } from '@/payments/types';
 import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
 import { FormField } from '@/components/ui/form-field';
-import { FieldError, SaveError } from '@/components/ui/field-error';
+import { SaveError } from '@/components/ui/field-error';
 
 interface ChargerConfig {
+  /** What the guest can be charged; null when no tariff is assigned. */
+  pricing?: PricingInfo | null;
   isFree: boolean;
   isSimulator?: boolean;
   /** Client config of the active payment provider; null when payments are off. */
@@ -65,8 +71,6 @@ function paidCheckout(config: ChargerConfig): PaidCheckout | null {
     preAuthAmountCents: config.preAuthAmountCents,
   };
 }
-
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /**
  * The payout account (Stripe on_behalf_of) the provider's card form was built
@@ -119,21 +123,19 @@ function FreeStartForm({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const { isCheckingStatus, showEvWarning, setShowEvWarning, runWithCableCheck } = useCableCheck();
+  const guestStart = useGuestStart(stationId, evseId, false);
 
   async function doStart(): Promise<void> {
     setLoading(true);
     setError('');
     try {
       const extras = await guestStartExtras(stationId, evseId, i18n.language);
-      const result = await api.post<{ sessionToken: string }>(
-        `/v1/portal/guest/start/${stationId}/${evseId}`,
-        {
-          ...qrTransactionLimits(searchParams),
-          ...extras,
-          legalAcceptances: legalAcceptancesFor(legal.owed),
-        },
-      );
-      void navigate(`/guest-session/${result.sessionToken}`);
+      const result = await guestStart.start({
+        ...qrTransactionLimits(searchParams),
+        ...extras,
+        legalAcceptances: legalAcceptancesFor(legal.owed),
+      });
+      if (result != null) void navigate(`/guest-session/${result.sessionToken}`);
     } catch (err: unknown) {
       setError(getErrorMessage(err, t, 'guest.paymentFailed'));
     } finally {
@@ -154,6 +156,7 @@ function FreeStartForm({
   return (
     <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
       {error !== '' && <SaveError>{error}</SaveError>}
+      {guestStart.notice}
       <p className="text-sm text-muted-foreground">{t('charger.freeCharging')}</p>
       <GuestLegalConsent legal={legal} />
       <Button
@@ -212,13 +215,14 @@ function CheckoutForm({
   const [emailError, setEmailError] = useState('');
   const [error, setError] = useState('');
   const { isCheckingStatus, showEvWarning, setShowEvWarning, runWithCableCheck } = useCableCheck();
+  const guestStart = useGuestStart(stationId, evseId, true);
 
   function validateEmail(): boolean {
     if (email.trim() === '') {
       setEmailError(t('guest.emailRequired'));
       return false;
     }
-    if (!EMAIL_PATTERN.test(email)) {
+    if (!isEmailAddress(email)) {
       setEmailError(t('guest.emailInvalid'));
       return false;
     }
@@ -233,7 +237,9 @@ function CheckoutForm({
   }
 
   /** Navigates to the session once charging started, or hands the 3D Secure action back. */
-  function guestOutcome(result: GuestStartResponse): GuestPayResult {
+  function guestOutcome(result: GuestStartResponse | null): GuestPayResult {
+    // The notice above the form says the rest.
+    if (result == null) return { status: 'done' };
     if (result.status === 'action_required' && result.action != null) {
       return {
         status: 'action_required',
@@ -263,21 +269,18 @@ function CheckoutForm({
       async () => {
         try {
           const extras = await guestStartExtras(stationId, evseId, i18n.language);
-          const result = await api.post<GuestStartResponse>(
-            `/v1/portal/guest/start/${stationId}/${evseId}`,
-            {
-              paymentMethod: {
-                provider: checkout.provider.provider,
-                payload,
-                ...(browser != null ? { browser } : {}),
-              },
-              ...paymentSetupFields(checkout.provider),
-              guestEmail: email,
-              ...qrTransactionLimits(searchParams),
-              ...extras,
-              legalAcceptances: legalAcceptancesFor(legal.owed),
+          const result = await guestStart.start({
+            paymentMethod: {
+              provider: checkout.provider.provider,
+              payload,
+              ...(browser != null ? { browser } : {}),
             },
-          );
+            ...paymentSetupFields(checkout.provider),
+            guestEmail: email.trim(),
+            ...qrTransactionLimits(searchParams),
+            ...extras,
+            legalAcceptances: legalAcceptancesFor(legal.owed),
+          });
           start.result = guestOutcome(result);
         } catch (err: unknown) {
           if (isSetupChanged(err)) {
@@ -299,33 +302,23 @@ function CheckoutForm({
 
   /** GuestPaymentProps.payDetails: the 3D Secure result of a started guest session. */
   async function payDetails(sessionToken: string, details: unknown): Promise<GuestPayResult> {
-    return guestOutcome(await submitGuestPaymentDetails(sessionToken, details));
+    return guestOutcome(await guestStart.confirm(sessionToken, details));
   }
 
   return (
     <div className="space-y-4">
       {error !== '' && <SaveError>{error}</SaveError>}
+      {guestStart.notice}
       <FormField id="guestEmail" label={t('guest.emailForReceipt')} as="custom">
-        <Input
+        <EmailField
           id="guestEmail"
-          type="text"
-          inputMode="email"
           value={email}
-          onChange={(e) => {
-            setEmail(e.target.value);
+          error={emailError}
+          onChange={(value) => {
+            setEmail(value);
             if (emailError !== '') setEmailError('');
           }}
-          autoComplete="email"
-          placeholder="you@example.com"
-          aria-invalid={emailError !== '' || undefined}
-          aria-describedby={emailError !== '' ? 'guest-email-error' : undefined}
-          invalid={emailError !== ''}
         />
-        {emailError !== '' && (
-          <FieldError id="guest-email-error" className="mt-1">
-            {emailError}
-          </FieldError>
-        )}
       </FormField>
       <GuestLegalConsent legal={legal} />
       <ProviderHost
@@ -373,9 +366,12 @@ export function GuestCheckout(): React.JSX.Element {
   const navigate = useNavigate();
   const { companyName, companyLogo, branding } = useAuthBranding();
   const [config, setConfig] = useState<ChargerConfig | null>(null);
+  const priceDisplay = usePriceDisplay();
   const [reloadCount, setReloadCount] = useState(0);
   const [error, setError] = useState('');
   const { legal, query: legalVersions } = useGuestLegalState();
+  // The code scanned again, or the page opened again: back to the running session.
+  const own = useOwnGuestSession(stationId, evseId);
 
   useEffect(() => {
     if (stationId == null || evseId == null) return;
@@ -394,6 +390,10 @@ export function GuestCheckout(): React.JSX.Element {
         setError(getErrorMessage(err, t, 'charger.notFound'));
       });
   }, [stationId, evseId, t, navigate, reloadCount]);
+
+  if (own.sessionToken != null) {
+    return <Navigate to={`/guest-session/${own.sessionToken}`} replace />;
+  }
 
   if (error !== '') {
     return (
@@ -418,7 +418,12 @@ export function GuestCheckout(): React.JSX.Element {
   }
 
   const checkout = config != null && !config.isFree ? paidCheckout(config) : null;
-  if (config == null || legalVersions.isLoading || (!config.isFree && checkout == null)) {
+  if (
+    own.checking ||
+    config == null ||
+    legalVersions.isLoading ||
+    (!config.isFree && checkout == null)
+  ) {
     return (
       <div className="flex min-h-screen items-center justify-center">
         <p className="text-muted-foreground">{t('guest.loadingPayment')}</p>
@@ -453,7 +458,12 @@ export function GuestCheckout(): React.JSX.Element {
             </div>
           </div>
         </CardHeader>
-        <CardContent>
+        <CardContent className="space-y-4">
+          {own.notice}
+          {config.pricing != null && priceDisplay != null && (
+            // The page before showed all of it.
+            <PricingDisplay pricing={config.pricing} priceDisplay={priceDisplay} summary />
+          )}
           {config.isFree ? (
             <FreeStartForm
               stationId={stationId ?? ''}

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // OCPI registration tokens (CREDENTIALS_TOKEN_A, OCPI 2.3.0 7.1). The one
@@ -12,7 +12,8 @@ import { randomBytes } from 'node:crypto';
 import * as argon2 from 'argon2';
 import { and, eq } from 'drizzle-orm';
 import type { db as defaultDb } from '../config.js';
-import { ocpiCredentialsTokens } from '../schema/ocpi.js';
+import { ocpiCredentialsTokens, ocpiPartners } from '../schema/ocpi.js';
+import { endsRunningRegistration } from './ocpi-registration-guard.js';
 
 type TokenDb = Pick<typeof defaultDb, 'insert' | 'update'>;
 
@@ -30,7 +31,7 @@ export function isOcpiRegistrationTokenExpired(createdAt: Date, now: number = Da
 
 /**
  * Retires the partner's open registration tokens and stores a new one, bound
- * to the partner. Returns the plaintext token: shown once, never stored.
+ * to the partner. A registration that is running ends refused. Returns the plaintext token: shown once, never stored.
  */
 export async function issueOcpiRegistrationToken(
   partnerId: string,
@@ -39,6 +40,11 @@ export async function issueOcpiRegistrationToken(
   const token = randomBytes(32).toString('hex');
   const tokenHash = await argon2.hash(token);
 
+  // The partner row first: every change of a partner and its tokens locks it.
+  await database
+    .update(ocpiPartners)
+    .set(endsRunningRegistration())
+    .where(eq(ocpiPartners.id, partnerId));
   await database
     .update(ocpiCredentialsTokens)
     .set({ isActive: false })

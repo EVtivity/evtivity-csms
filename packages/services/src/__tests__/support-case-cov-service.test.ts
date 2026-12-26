@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The support case writer (`support-case.service.ts`): creation with consent,
@@ -450,7 +450,7 @@ describe('updateSupportCase status guard', () => {
 describe('operator messages, reads and refunds', () => {
   it('notifies the driver of a public reply and audits it', async () => {
     h.fake.queue('insert:support_case_messages', [{ id: 41 }]);
-    const msg = await svc.addOperatorMessage({
+    const { message: msg } = await svc.addOperatorMessage({
       supportCase: caseRow(),
       userId: 'usr_1',
       body: 'We are on it',
@@ -467,6 +467,7 @@ describe('operator messages, reads and refunds', () => {
   });
 
   it('keeps an internal note from the driver', async () => {
+    h.fake.queue('insert:support_case_messages', [{ id: 42 }]);
     await svc.addOperatorMessage({
       supportCase: caseRow(),
       userId: 'usr_1',
@@ -476,7 +477,7 @@ describe('operator messages, reads and refunds', () => {
     });
     expect(h.driverNotices).toHaveLength(0);
     expect(h.events[0]).toEqual(['supportCase.newMessage', 'cas_1', null]);
-    expect(h.audits[0]).toMatchObject({ after: { messageId: undefined, isInternal: true } });
+    expect(h.audits[0]).toMatchObject({ after: { messageId: 42, isInternal: true } });
   });
 
   it('upserts the read marker', async () => {
@@ -680,7 +681,8 @@ describe('addDriverMessage', () => {
     expect(h.audits.map((a) => a['action'])).toEqual(['message_added', 'escalated_from_ai']);
     expect(h.audits[1]).toMatchObject({
       before: { status: 'ai_assist', aiState: 'awaiting_feedback' },
-      after: { status: 'open', aiState: 'escalated', reason: 'driver_replied' },
+      after: { status: 'open', aiState: 'escalated' },
+      facts: { reason: 'driver_replied' },
     });
     expect(h.operatorNotices.map((n) => n[0])).toEqual(['new_case']);
     expect(h.events.at(-1)).toEqual([
@@ -807,7 +809,8 @@ describe('driver AI steps', () => {
       action: 'ai_failed',
       actor: 'system',
       before: { status: 'ai_assist', aiState: null },
-      after: { status: 'open', aiState: 'failed', reason: null },
+      after: { status: 'open', aiState: 'failed' },
+      facts: { reason: null },
     });
     expect(h.operatorNotices).toHaveLength(1);
     expect(

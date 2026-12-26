@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import * as React from 'react';
@@ -65,7 +65,7 @@ interface EmptyStateProps {
 }
 
 /**
- * Nothing to show in a card body, list or table (owner decision 2026-12-12):
+ * Nothing to show in a card body, list or table:
  * centered, with an optional small icon, a title, one help sentence and an
  * action. With only `children` it is one centered muted line.
  */

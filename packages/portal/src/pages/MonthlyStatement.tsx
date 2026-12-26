@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useSearchParams } from 'react-router';
@@ -17,6 +17,11 @@ import {
 import { useDriverTimezone } from '@/lib/timezone';
 import { useAuth } from '@/lib/auth';
 import { costContainsTax } from '@evtivity/lib/price-display';
+import {
+  reservationChargeAmount,
+  reservationChargeLabel,
+  type ReservationCharge,
+} from '@/lib/reservation-charges';
 import type { SessionAccountBilling } from '@/lib/fleet-billing';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-state';
 import {
@@ -40,6 +45,7 @@ interface StatementSession {
   siteName: string | null;
   siteCity: string | null;
   co2AvoidedKg: number | null;
+  payment?: { status: string; refundedCents: number } | null;
   accountBilling: SessionAccountBilling | null;
 }
 
@@ -47,8 +53,14 @@ interface StatementResponse {
   month: string;
   driverName: string;
   sessions: StatementSession[];
+  /** Absent from an API of the release before. */
+  reservationCharges?: ReservationCharge[];
   totals: {
     totalCostCents: number;
+    /** What was refunded of the sessions, taken off totalChargedCents. */
+    refundedCents?: number;
+    /** Sessions and reservation charges less refunds: what the driver pays for the month. */
+    totalChargedCents?: number;
     currency: string;
     totalEnergyWh: number;
     sessionCount: number;
@@ -93,6 +105,7 @@ export function MonthlyStatement(): React.JSX.Element {
     queryKey: ['portal-vehicle-efficiency'],
     queryFn: () => api.get<{ efficiencyMiPerKwh: number }>('/v1/portal/vehicles/efficiency'),
   });
+  const reservationCharges = data?.reservationCharges ?? [];
   const efficiency = efficiencyData?.efficiencyMiPerKwh ?? 3.5;
   const hasCo2Data = data?.sessions.some((s) => s.co2AvoidedKg != null) === true;
   // The cost column (and its total) reads "incl. tax" only when a session's
@@ -123,7 +136,7 @@ export function MonthlyStatement(): React.JSX.Element {
             </p>
           </div>
 
-          {data.sessions.length === 0 ? (
+          {data.sessions.length === 0 && reservationCharges.length === 0 ? (
             <EmptyState>{t('statement.noSessions')}</EmptyState>
           ) : (
             <div>
@@ -155,7 +168,7 @@ export function MonthlyStatement(): React.JSX.Element {
                   {data.sessions.map((s) => (
                     <TableRow key={s.id}>
                       <TableCell>
-                        {s.siteName ?? 'n/a'}
+                        {s.siteName ?? '-'}
                         {s.siteCity != null && (
                           <span className="text-xs text-muted-foreground">, {s.siteCity}</span>
                         )}
@@ -178,14 +191,41 @@ export function MonthlyStatement(): React.JSX.Element {
                             ? t('fleetBilling.billedTo', { fleet: s.accountBilling.fleetName })
                             : t('fleetBilling.billedOnAccount')
                           : formatCents(s.finalCostCents, s.currency)}
+                        {(s.payment?.refundedCents ?? 0) > 0 && (
+                          <span className="block text-xs">
+                            {t('activity.refunded', {
+                              amount: formatCents(s.payment?.refundedCents ?? 0, s.currency),
+                            })}
+                          </span>
+                        )}
                       </TableCell>
                       {hasCo2Data && (
                         <TableCell className="hidden md:table-cell text-right text-success">
-                          {s.co2AvoidedKg != null ? `${formatNumber(s.co2AvoidedKg, 2)} kg` : 'n/a'}
+                          {s.co2AvoidedKg != null ? `${formatNumber(s.co2AvoidedKg, 2)} kg` : '-'}
                         </TableCell>
                       )}
                       <TableCell className="hidden md:table-cell text-right text-xs whitespace-nowrap">
                         {formatDate(s.startedAt, timezone)}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                  {reservationCharges.map((charge) => (
+                    <TableRow key={`charge-${String(charge.id)}`} data-testid="statement-charge">
+                      <TableCell>
+                        {reservationChargeLabel(charge, t)}
+                        {charge.siteName != null && (
+                          <span className="text-xs text-muted-foreground">, {charge.siteName}</span>
+                        )}
+                      </TableCell>
+                      <TableCell />
+                      <TableCell className="hidden md:table-cell" />
+                      <TableCell className="hidden md:table-cell" />
+                      <TableCell className="text-right">
+                        {reservationChargeAmount(charge, t)}
+                      </TableCell>
+                      {hasCo2Data && <TableCell className="hidden md:table-cell" />}
+                      <TableCell className="hidden md:table-cell text-right text-xs whitespace-nowrap">
+                        {formatDate(charge.chargedAt, timezone)}
                       </TableCell>
                     </TableRow>
                   ))}
@@ -196,21 +236,24 @@ export function MonthlyStatement(): React.JSX.Element {
                     <TableCell className="text-right">
                       {formatEnergy(data.totals.totalEnergyWh)}
                     </TableCell>
-                    <TableCell className="hidden md:table-cell text-right">n/a</TableCell>
+                    <TableCell className="hidden md:table-cell text-right">-</TableCell>
                     <TableCell className="hidden md:table-cell text-right">
                       {formatDistance(data.totals.totalEnergyWh, efficiency, distanceUnit)}
                     </TableCell>
                     <TableCell className="text-right">
-                      {formatCents(data.totals.totalCostCents, data.totals.currency)}
+                      {formatCents(
+                        data.totals.totalChargedCents ?? data.totals.totalCostCents,
+                        data.totals.currency,
+                      )}
                     </TableCell>
                     {hasCo2Data && (
                       <TableCell className="hidden md:table-cell text-right text-success">
                         {data.totals.totalCo2AvoidedKg != null
                           ? `${formatNumber(data.totals.totalCo2AvoidedKg, 2)} kg`
-                          : 'n/a'}
+                          : '-'}
                       </TableCell>
                     )}
-                    <TableCell className="hidden md:table-cell text-right">n/a</TableCell>
+                    <TableCell className="hidden md:table-cell text-right">-</TableCell>
                   </TableRow>
                 </TableFooter>
               </Table>

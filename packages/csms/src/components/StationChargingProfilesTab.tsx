@@ -1,6 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { stateText } from '@/lib/state-text';
 import { useState } from 'react';
 import { EntityLink } from '@/components/entity-link';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -175,6 +176,7 @@ export function StationChargingProfilesTab({
 
   // Refresh mutation
   const refreshMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: async () => {
       setSpinning(true);
       const minSpin = new Promise<void>((r) => setTimeout(r, 1000));
@@ -224,6 +226,7 @@ export function StationChargingProfilesTab({
 
   // Clear mutation
   const clearMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: (body: Record<string, unknown>) =>
       api.post(`/v1/stations/${stationId}/charging-profiles/clear`, body),
     onSuccess: () => {
@@ -448,7 +451,7 @@ export function StationChargingProfilesTab({
                 <div className="flex items-center gap-2">
                   <span className="text-sm font-medium">{t('stations.pushResult')}:</span>
                   <Badge variant={pushResult.success ? 'success' : 'destructive'}>
-                    {pushResult.status}
+                    {stateText(t, pushResult.status)}
                   </Badge>
                   {pushResult.errorInfo != null && (
                     <span className="text-xs text-muted-foreground">{pushResult.errorInfo}</span>
@@ -573,7 +576,7 @@ export function StationChargingProfilesTab({
                     {status != null && status !== 'Accepted' && (
                       <div className="flex items-center gap-2">
                         <span className="text-sm font-medium">{t('common.status')}:</span>
-                        <Badge variant="destructive">{status}</Badge>
+                        <Badge variant="destructive">{stateText(t, status)}</Badge>
                       </div>
                     )}
                     {anchorIso == null && (

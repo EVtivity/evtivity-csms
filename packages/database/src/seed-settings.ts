@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import {
@@ -9,8 +9,15 @@ import {
   isDataRetentionSettingKey,
   aiProviderApiKeySettingKey,
   encryptString,
+  typedSettingValue,
 } from '@evtivity/lib';
 import type { DataRetentionDefinition } from '@evtivity/lib';
+import {
+  numberProblem,
+  numberSettingError,
+  numberSettingRule,
+  parseNumberText,
+} from '@evtivity/lib/number-settings';
 
 // seed.config.json uses plaintext key names (no Enc suffix) for secrets. The
 // seed maps each to its `Enc` settings key and encrypts the value, so a
@@ -24,6 +31,8 @@ function aiProviderApiKeyInputs(): Record<string, string> {
   }
   return map;
 }
+
+const RECAPTCHA_ENABLED_KEY = 'security.recaptcha.enabled';
 
 /** seed.config.json secret name -> encrypted settings key. */
 export const SEED_ENCRYPTED_KEY_MAP: Readonly<Record<string, string>> = {
@@ -70,13 +79,15 @@ export const REMOVED_SEED_SETTING_KEYS: Readonly<Record<string, string>> = {
   'company.taxIdLabel': 'company.vatIdLabel or company.taxNumberLabel',
 };
 
-/** Settings removed in v0.1.53 because nothing read them; no replacement. */
-export const REMOVED_UNUSED_SEED_SETTING_KEYS: ReadonlySet<string> = new Set([
-  'system.name',
-  'notifications.emailEnabled',
-  'ocpp.commandRetryMaxAttempts',
-  'ocpp.commandRetryBaseDelayMs',
-  'ocpp.commandRetryMaxDelayMs',
+/** Settings removed because nothing read them, with the release that removed them; no replacement. */
+export const REMOVED_UNUSED_SEED_SETTING_KEYS: ReadonlyMap<string, string> = new Map([
+  ['system.name', 'v0.1.53'],
+  ['notifications.emailEnabled', 'v0.1.53'],
+  ['ocpp.commandRetryMaxAttempts', 'v0.1.53'],
+  ['ocpp.commandRetryBaseDelayMs', 'v0.1.53'],
+  ['ocpp.commandRetryMaxDelayMs', 'v0.1.53'],
+  ['ocpp.connectionTimeout', 'v0.1.57'],
+  ['ocpp.resetRetries', 'v0.1.57'],
 ]);
 
 // The last segment of a key that names a credential. Publishable values
@@ -118,13 +129,22 @@ export function mapSeedSettings(overrides: Record<string, unknown>): MappedSeedS
       warnings.push(`seed.config.json: ${key} was removed, use ${replacement}. Skipped.`);
       continue;
     }
-    if (REMOVED_UNUSED_SEED_SETTING_KEYS.has(key)) {
-      warnings.push(`seed.config.json: ${key} was removed in v0.1.53: nothing read it. Skipped.`);
+    const removedIn = REMOVED_UNUSED_SEED_SETTING_KEYS.get(key);
+    if (removedIn !== undefined) {
+      warnings.push(
+        `seed.config.json: ${key} was removed in ${removedIn}: nothing read it. Skipped.`,
+      );
       continue;
     }
     if (isPlaintextSecretSettingKey(dbKey)) {
       warnings.push(
         `seed.config.json: ${key} looks like a secret but has no encrypted settings key. Skipped, so it is never stored in plaintext.`,
+      );
+      continue;
+    }
+    if (dbKey === RECAPTCHA_ENABLED_KEY && value !== false && value !== 'false') {
+      warnings.push(
+        `seed.config.json: ${key} stays off. reCAPTCHA is switched on in Settings > Security > reCAPTCHA only, where the keys are checked first: wrong keys would refuse every sign-in.`,
       );
       continue;
     }
@@ -157,6 +177,14 @@ export function seedSettingRows(
         throw new Error(`Refusing to seed ${key}: use a whole number of days, ${range}.`);
       }
     }
+    const rule = numberSettingRule(key);
+    if (rule != null && value !== '') {
+      const typed = typedSettingValue(key, value);
+      const number = typeof typed === 'string' ? parseNumberText(typed) : typed;
+      if (numberProblem(rule, number) != null) {
+        throw new Error(`Refusing to seed: ${numberSettingError(key, rule)}.`);
+      }
+    }
     if (key.endsWith('Enc') && typeof value === 'string' && value !== '') {
       if (encryptionKey === '') {
         throw new Error(
@@ -167,7 +195,8 @@ export function seedSettingRows(
       rows.push({ key, value: encryptString(value, encryptionKey) });
       continue;
     }
-    rows.push({ key, value });
+    // seed.config.json may spell a switch or a number as text; the readers accept the type only.
+    rows.push({ key, value: typedSettingValue(key, value) });
   }
   return rows;
 }

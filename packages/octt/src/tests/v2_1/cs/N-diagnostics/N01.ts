@@ -1,7 +1,20 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { CsTestCase, StepResult } from '../../../../cs-types.js';
+import { waitForMatchingMessage } from '../../../../cs-test-helpers.js';
+import type { OcppTestServer } from '../../../../cs-server.js';
+
+/** The status a log upload ends with. A station may report Uploading before it. */
+async function uploadEnd(server: OcppTestServer, requestId: number): Promise<string> {
+  const end = await waitForMatchingMessage(
+    server,
+    'LogStatusNotification',
+    (msg) => msg['requestId'] === requestId && msg['status'] !== 'Uploading',
+    120000,
+  );
+  return (end?.['status'] as string | undefined) ?? 'no end of the upload';
+}
 
 export const TC_N_25_CS: CsTestCase = {
   id: 'TC_N_25_CS',
@@ -101,31 +114,15 @@ export const TC_N_26_CS: CsTestCase = {
       actual: `status = ${res['status']}`,
     });
 
-    try {
-      const msg = await ctx.server.waitForMessage('LogStatusNotification', 120000);
-      const s = msg['status'] as string;
-      const validFailure = [
-        'UploadFailure',
-        'BadMessage',
-        'PermissionDenied',
-        'NotSupportedOperation',
-      ].includes(s);
-      steps.push({
-        step: 2,
-        description: 'LogStatusNotification with failure status',
-        status: validFailure ? 'passed' : 'failed',
-        expected: 'status = UploadFailure/BadMessage/PermissionDenied/NotSupportedOperation',
-        actual: `status = ${s}`,
-      });
-    } catch (err) {
-      steps.push({
-        step: 2,
-        description: 'LogStatusNotification failure',
-        status: 'failed',
-        expected: 'Failure status',
-        actual: err instanceof Error ? err.message : String(err),
-      });
-    }
+    const end = await uploadEnd(ctx.server, 2);
+    const failures = ['UploadFailure', 'BadMessage', 'PermissionDenied', 'NotSupportedOperation'];
+    steps.push({
+      step: 2,
+      description: 'LogStatusNotification with failure status',
+      status: failures.includes(end) ? 'passed' : 'failed',
+      expected: 'status = UploadFailure/BadMessage/PermissionDenied/NotSupportedOperation',
+      actual: `status = ${end}`,
+    });
 
     const allPassed = steps.every((s) => s.status === 'passed');
     return { status: allPassed ? 'passed' : 'failed', durationMs: 0, steps };
@@ -252,6 +249,15 @@ export const TC_N_36_CS: CsTestCase = {
       actual: `status = ${res2['status']}`,
     });
 
+    const end = await uploadEnd(ctx.server, 6);
+    steps.push({
+      step: 3,
+      description: 'LogStatusNotification Uploaded for the second request',
+      status: end === 'Uploaded' ? 'passed' : 'failed',
+      expected: 'status = Uploaded',
+      actual: `status = ${end}`,
+    });
+
     const allPassed = steps.every((s) => s.status === 'passed');
     return { status: allPassed ? 'passed' : 'failed', durationMs: 0, steps };
   },
@@ -348,24 +354,14 @@ export const TC_N_101_CS: CsTestCase = {
       actual: `status = ${res['status']}`,
     });
 
-    try {
-      const msg = await ctx.server.waitForMessage('LogStatusNotification', 120000);
-      steps.push({
-        step: 2,
-        description: 'LogStatusNotification UploadFailure',
-        status: (msg['status'] as string) === 'UploadFailure' ? 'passed' : 'failed',
-        expected: 'status = UploadFailure',
-        actual: `status = ${msg['status']}`,
-      });
-    } catch (err) {
-      steps.push({
-        step: 2,
-        description: 'LogStatusNotification UploadFailure',
-        status: 'failed',
-        expected: 'status = UploadFailure',
-        actual: err instanceof Error ? err.message : String(err),
-      });
-    }
+    const end = await uploadEnd(ctx.server, 8);
+    steps.push({
+      step: 2,
+      description: 'LogStatusNotification UploadFailure',
+      status: end === 'UploadFailure' ? 'passed' : 'failed',
+      expected: 'status = UploadFailure',
+      actual: `status = ${end}`,
+    });
 
     const allPassed = steps.every((s) => s.status === 'passed');
     return { status: allPassed ? 'passed' : 'failed', durationMs: 0, steps };

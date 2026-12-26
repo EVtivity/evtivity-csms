@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
@@ -54,6 +54,13 @@ vi.mock('../lib/session-limit.js', () => ({ sessionLimitReached: vi.fn(async () 
 const fleetSwitch = vi.hoisted(() => ({ on: true }));
 
 vi.mock('@evtivity/database', async () => ({
+  standingPaymentSql: (alias: string) => `STANDING(${alias})`,
+  // Takes its turn in the queued results, like the query it stands for.
+  latestSessionPowerW: () =>
+    (makeChain() as unknown as Promise<{ value: string; unit?: string }[]>).then(([row]) =>
+      row == null ? null : Number(row.value) * (row.unit === 'kW' ? 1000 : 1),
+    ),
+  sessionPowerReadings: async () => (await makeChain()) as unknown,
   isFleetEnabled: async () => fleetSwitch.on,
   evses: {},
   connectors: {},
@@ -77,6 +84,7 @@ vi.mock('@evtivity/database', async () => ({
       return fn(tx);
     }),
   },
+  sessionTariffSegments: {},
   chargingSessions: {},
   chargingStations: {},
   sites: {},
@@ -91,11 +99,12 @@ vi.mock('@evtivity/database', async () => ({
 vi.mock('drizzle-orm', () => {
   const sqlTag = (...args: unknown[]) => ({ __brand: 'SQL', args });
   return {
+    isNull: vi.fn(),
     eq: vi.fn(),
     and: vi.fn(),
     or: vi.fn(),
     ilike: vi.fn(),
-    sql: sqlTag,
+    sql: Object.assign(sqlTag, { raw: vi.fn() }),
     desc: vi.fn(),
     count: vi.fn(),
     asc: vi.fn(),
@@ -177,6 +186,10 @@ describe('Portal sessions routes - handler logic', () => {
             siteCity: 'Austin',
             siteState: 'TX',
             co2AvoidedKg: null,
+            currentPrice: null,
+            pausedBy: null,
+            payment: null,
+            stoppedReason: null,
             reservationId: null,
             autocharge: false,
           },
@@ -222,6 +235,10 @@ describe('Portal sessions routes - handler logic', () => {
         siteCity: null,
         siteState: null,
         co2AvoidedKg: null,
+        currentPrice: null,
+        pausedBy: null,
+        payment: null,
+        stoppedReason: null,
         reservationId: null,
         autocharge: false,
       };
@@ -300,6 +317,10 @@ describe('Portal sessions routes - handler logic', () => {
               siteCity: null,
               siteState: null,
               co2AvoidedKg: null,
+              currentPrice: null,
+              pausedBy: null,
+              payment: null,
+              stoppedReason: null,
               reservationId: null,
               autocharge: false,
               id: 'ses_a',
@@ -464,6 +485,8 @@ describe('Portal sessions routes - handler logic', () => {
             updatedAt: '2024-01-01T01:00:00Z',
             idleStartedAt: null,
             co2AvoidedKg: null,
+            currentPrice: null,
+            pausedBy: null,
             reservationId: null,
             autocharge: false,
           },
@@ -540,6 +563,8 @@ describe('Portal sessions routes - handler logic', () => {
             updatedAt: '2024-01-01T01:00:00Z',
             idleStartedAt: null,
             co2AvoidedKg: null,
+            currentPrice: null,
+            pausedBy: null,
             reservationId: null,
             autocharge: false,
           },
@@ -588,6 +613,8 @@ describe('Portal sessions routes - handler logic', () => {
             updatedAt: '2024-01-01T01:00:00Z',
             idleStartedAt: null,
             co2AvoidedKg: null,
+            currentPrice: null,
+            pausedBy: null,
             reservationId: null,
             autocharge: false,
           },
@@ -635,6 +662,8 @@ describe('Portal sessions routes - handler logic', () => {
             updatedAt: '2024-01-01T01:00:00Z',
             idleStartedAt: null,
             co2AvoidedKg: null,
+            currentPrice: null,
+            pausedBy: null,
             reservationId: null,
             autocharge: false,
             billingMode: 'account',

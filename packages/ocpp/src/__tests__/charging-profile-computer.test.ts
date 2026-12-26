@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -174,7 +174,7 @@ describe('computeAndSendChargingProfile', () => {
 
     const command = sentCommand(pubsub);
     expect(command.action).toBe('SetChargingProfile');
-    // Recorded on the station entry, so never queued for a later reconnect (review M2).
+    // Recorded on the station entry, so never queued for a later reconnect.
     expect(command.noQueue).toBe(true);
     const id = chargingNeedsProfileId('CS-1', 'tx-1');
     expect(command.payload).toEqual({

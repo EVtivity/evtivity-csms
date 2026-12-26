@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useNavigate } from 'react-router';
@@ -32,6 +32,7 @@ import { api } from '@/lib/api';
 import { FLEET_INVITATIONS_QUERY_KEY } from '@/lib/fleet-invitations';
 import type { FleetInvitationView } from '@/lib/fleet-invitations';
 import { CountBadge } from '@/components/ui/count-badge';
+import { PressArea } from '@/components/ui/press-area';
 
 interface RowProps {
   icon: React.ReactNode;
@@ -46,12 +47,11 @@ function Row({ icon, title, to, divider, count }: RowProps): React.JSX.Element {
   const navigate = useNavigate();
 
   return (
-    <button
-      type="button"
+    <PressArea
       onClick={() => {
         void navigate(to);
       }}
-      className={`flex w-full items-center gap-3 px-5 py-4 text-left transition-colors hover:bg-accent ${
+      className={`flex w-full items-center gap-3 px-5 py-4 text-left transition-colors hover:bg-accent focus-visible:ring-inset ${
         divider ? 'border-t border-border' : ''
       }`}
     >
@@ -59,7 +59,7 @@ function Row({ icon, title, to, divider, count }: RowProps): React.JSX.Element {
       <span className="flex-1 text-sm font-medium">{title}</span>
       {count != null && <CountBadge count={count} tone="count" testId="account-row-count" />}
       <ChevronRight className="h-4 w-4 text-muted-foreground" />
-    </button>
+    </PressArea>
   );
 }
 
@@ -89,9 +89,8 @@ export function Account(): React.JSX.Element {
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-4">
-        <button
-          type="button"
-          className="rounded-full focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+        <PressArea
+          className="rounded-full"
           aria-label={t('account.editAvatar')}
           onClick={() => {
             void navigate('/account/personal');
@@ -103,12 +102,14 @@ export function Account(): React.JSX.Element {
             lastName={driver?.lastName}
             size="lg"
           />
-        </button>
+        </PressArea>
         <div className="min-w-0">
           <h1 className="text-xl font-bold">
             {fullName.length > 0 ? fullName : t('account.title')}
           </h1>
-          {driver?.email != null && <p className="text-sm text-muted-foreground">{driver.email}</p>}
+          {driver?.email != null && (
+            <p className="text-sm text-muted-foreground wrap-anywhere">{driver.email}</p>
+          )}
         </div>
       </div>
 

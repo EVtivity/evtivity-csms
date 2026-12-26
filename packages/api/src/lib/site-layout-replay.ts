@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The day replay of a site layout (GET /v1/sites/:id/layout/replay): what each
@@ -29,8 +29,10 @@
 // user of the new site never sees the station's data from the old one.
 // Sessions are taken by their own site (`charging_sessions.site_id`).
 
-import { sql } from 'drizzle-orm';
-import { db, operatorStationSql } from '@evtivity/database';
+import { eq, sql } from 'drizzle-orm';
+import { db, operatorStationSql, settings } from '@evtivity/database';
+import { readStationSiteWindows } from '@evtivity/services/station-site-windows';
+import { effectiveRetentionDays } from '@evtivity/lib/data-retention';
 import { zonedMidnight } from '@evtivity/lib/timezone';
 import {
   readLayoutDrivers,
@@ -172,87 +174,6 @@ export function onlineTimeline(
   return { initialOnline, onlineChanges };
 }
 
-export interface StationSiteHistory {
-  /** When the station's layout row was placed at this site (the layout writer recreates it at every move). */
-  placedAt: Date | null;
-  /** The newest audited site change of the station (`before.siteId` differs from `after.siteId`). */
-  lastMove: { at: Date; siteId: string | null } | null;
-  /** The end (or now, while active) of the newest session the station ran at another site. */
-  foreignSessionUntil: Date | null;
-}
-
-/**
- * From when a station's rows belong to the site: the latest of its layout
- * placement at the site, its newest audited move to the site and the end of
- * its newest session at another site. `closed` (no rows) when its newest
- * audited move went to another site, so where it stood since cannot be told;
- * null (no bound) when nothing shows it ever stood elsewhere.
- */
-export function stationReplaySince(
-  history: StationSiteHistory,
-  siteId: string,
-): Date | null | 'closed' {
-  if (history.lastMove != null && history.lastMove.siteId !== siteId) return 'closed';
-  const bounds = [history.placedAt, history.lastMove?.at ?? null, history.foreignSessionUntil]
-    .filter((d): d is Date => d != null)
-    .map((d) => d.getTime());
-  return bounds.length === 0 ? null : new Date(Math.max(...bounds));
-}
-
-/**
- * From when each station's rows belong to the site (`stationReplaySince`),
- * read from its layout placement, its newest audited site change and its
- * sessions at other sites. A station missing from the map counts as closed.
- */
-export async function readStationSiteWindows(
-  siteId: string,
-  ids: readonly string[],
-): Promise<Map<string, Date | null | 'closed'>> {
-  const sinceByStation = new Map<string, Date | null | 'closed'>();
-  if (ids.length === 0) return sinceByStation;
-  const idList = sql.join(
-    ids.map((id) => sql`${id}`),
-    sql`, `,
-  );
-  const historyRows = (await db.execute(sql`
-    SELECT s.id,
-      (SELECT p.created_at FROM station_layout_positions p
-        WHERE p.station_id = s.id AND p.site_id = ${siteId}) AS placed_at,
-      mv.created_at AS move_at, mv.site_id AS move_site_id,
-      (SELECT max(coalesce(c.ended_at, now())) FROM charging_sessions c
-        WHERE c.station_id = s.id AND c.site_id IS NOT NULL AND c.site_id <> ${siteId})
-        AS foreign_until
-    FROM charging_stations s
-    LEFT JOIN LATERAL (
-      SELECT a.created_at, a.after->>'siteId' AS site_id FROM station_audit_log a
-      WHERE a.station_id = s.id AND a.before ? 'siteId' AND a.after ? 'siteId'
-        AND (a.before->>'siteId') IS DISTINCT FROM (a.after->>'siteId')
-      ORDER BY a.created_at DESC, a.id DESC LIMIT 1
-    ) mv ON true
-    WHERE s.id IN (${idList})
-  `)) as unknown as Array<{
-    id: string;
-    placed_at: unknown;
-    move_at: unknown;
-    move_site_id: string | null;
-    foreign_until: unknown;
-  }>;
-  for (const h of historyRows) {
-    sinceByStation.set(
-      h.id,
-      stationReplaySince(
-        {
-          placedAt: h.placed_at == null ? null : toDate(h.placed_at),
-          lastMove: h.move_at == null ? null : { at: toDate(h.move_at), siteId: h.move_site_id },
-          foreignSessionUntil: h.foreign_until == null ? null : toDate(h.foreign_until),
-        },
-        siteId,
-      ),
-    );
-  }
-  return sinceByStation;
-}
-
 /** Whether the station stood at the site from the day start on, so its current state may stand in for a missing event. */
 function currentStateApplies(since: Date | null | 'closed' | undefined, from: Date): boolean {
   return since === null || (since instanceof Date && since.getTime() <= from.getTime());
@@ -304,6 +225,17 @@ function connectorKey(evseId: number, connectorId: number | null): string {
   return `${String(evseId)}:${connectorId == null ? '-' : String(connectorId)}`;
 }
 
+/** From when `port_status_log` holds every change (`logs.portStatus.retentionDays`). */
+async function readFullStatusLogFrom(): Promise<Date> {
+  const key = 'logs.portStatus.retentionDays';
+  const [row] = await db
+    .select({ value: settings.value })
+    .from(settings)
+    .where(eq(settings.key, key));
+  const days = effectiveRetentionDays(key, row?.value);
+  return days <= 0 ? new Date(0) : new Date(Date.now() - days * 86_400_000);
+}
+
 /** The replay of the operator stations of a site for one day. */
 export async function readSiteLayoutReplay(
   siteId: string,
@@ -320,6 +252,10 @@ export async function readSiteLayoutReplay(
     LIMIT ${REPLAY_MAX_STATIONS}
   `)) as unknown as Array<{ id: string; is_online: boolean }>;
   if (stationRows.length === 0) return [];
+  // Older than the retention, the status log holds only the statuses around outages: such a
+  // time shows no status rather than one that may be missing the changes after it.
+  const statusFrom = await readFullStatusLogFrom();
+  const statusBeforeKnown = day.from.getTime() >= statusFrom.getTime();
   const ids = stationRows.map((s) => s.id);
   const idList = sql.join(
     ids.map((id) => sql`${id}`),
@@ -362,7 +298,7 @@ export async function readSiteLayoutReplay(
         SELECT p.station_id, p.evse_id, p.connector_id, p.new_status, p.timestamp
         FROM port_status_log p JOIN ${windows} ON w.station_id = p.station_id
         WHERE p.timestamp >= ${fromIso}::timestamptz AND p.timestamp < ${toIso}::timestamptz
-          AND p.timestamp >= w.since
+          AND p.timestamp >= GREATEST(w.since, ${statusFrom.toISOString()}::timestamptz)
         ORDER BY p.station_id, p.timestamp, p.id
       `),
       // The last row before the day of every connector the station has now.
@@ -376,6 +312,7 @@ export async function readSiteLayoutReplay(
           WHERE p.station_id = e.station_id AND p.evse_id = e.evse_id
             AND (p.connector_id = c.connector_id OR p.connector_id IS NULL)
             AND p.timestamp < ${fromIso}::timestamptz AND p.timestamp >= w.since
+            AND ${statusBeforeKnown}::boolean
           ORDER BY p.timestamp DESC LIMIT 1
         ) last
       `),

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { DetailPage } from '@/components/ui/detail-page';
@@ -30,6 +30,7 @@ import {
 } from '@/components/ui/dialog';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { useToast } from '@/components/ui/toast';
+import { SaveError } from '@/components/ui/field-error';
 import { api } from '@/lib/api';
 import { useHasCompanyWidePermission } from '@/lib/auth';
 import { LoadingLogo } from '@/components/loading-logo';
@@ -116,6 +117,7 @@ export function PricingHolidays(): React.JSX.Element {
   });
 
   const deleteMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: (id: number) => api.delete(`/v1/pricing-holidays/${String(id)}`),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['pricing-holidays'] });
@@ -161,6 +163,7 @@ export function PricingHolidays(): React.JSX.Element {
               label={t('pricing.bulkAdd')}
               variant="outline"
               onClick={() => {
+                bulkMutation.reset();
                 setBulkOpen(true);
               }}
             />
@@ -168,6 +171,7 @@ export function PricingHolidays(): React.JSX.Element {
               access={canWrite}
               label={t('pricing.addHoliday')}
               onClick={() => {
+                createMutation.reset();
                 setCreateOpen(true);
               }}
             />
@@ -253,6 +257,7 @@ export function PricingHolidays(): React.JSX.Element {
                 />
               </FormField>
             </div>
+            {createMutation.isError && <SaveError error={createMutation.error} />}
             <DialogFooter>
               <CancelButton
                 onClick={() => {
@@ -296,6 +301,7 @@ export function PricingHolidays(): React.JSX.Element {
                 placeholder={t('pricing.bulkAddPlaceholder')}
               />
             </FormField>
+            {bulkMutation.isError && <SaveError error={bulkMutation.error} />}
             <DialogFooter>
               <CancelButton
                 onClick={() => {

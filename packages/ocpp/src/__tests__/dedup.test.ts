@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
@@ -28,7 +28,7 @@ function createMockContext(stationId: string, messageId: string): HandlerContext
       answeredPing: false,
     },
     messageId,
-    action: 'Heartbeat',
+    action: 'StatusNotification',
     protocolVersion: 'ocpp2.1',
     payload: {},
     logger: {
@@ -170,7 +170,7 @@ describe('Dedup middleware: message identity', () => {
     await run(middleware, first, { currentTime: '2024-01-01T00:00:00Z' });
 
     const second = createMockContext('DEDUP-ACT', 'msg-reused');
-    second.action = 'StatusNotification';
+    second.action = 'MeterValues';
     const called = await run(middleware, second, {});
 
     expect(called).toBe(true);
@@ -198,6 +198,55 @@ describe('Dedup middleware: message identity', () => {
     retry.payload = { idToken: { idToken: 'B', type: 'ISO14443' } };
     expect(await run(middleware, retry, {})).toBe(false);
     expect(retry.response).toEqual({ idTokenInfo: { status: 'Invalid' } });
+  });
+
+  // Finding F1: a station that lost power counts its message ids from 1 again.
+  describe('a new connection of the station', () => {
+    const on = (
+      protocolVersion: 'ocpp1.6' | 'ocpp2.0.1' | 'ocpp2.1',
+      action: string,
+      session: HandlerContext['session'] = createMockContext('DEDUP-CONN', '2').session,
+    ): HandlerContext => ({
+      ...createMockContext('DEDUP-CONN', '2'),
+      session: { ...session, ocppProtocol: protocolVersion },
+      protocolVersion,
+      action,
+      payload: { connectorId: 1, status: 'Available' },
+    });
+
+    it.each([
+      // 1.6 message ids are unique on one WebSocket connection only (4.1.4).
+      ['ocpp1.6', 'StatusNotification', true],
+      ['ocpp1.6', 'MeterValues', true],
+      // A transaction message sent again on a new connection counts once.
+      ['ocpp1.6', 'StartTransaction', false],
+      ['ocpp1.6', 'StopTransaction', false],
+      // 2.x ids are unique over all connections, and a retry may keep its id.
+      ['ocpp2.0.1', 'StatusNotification', false],
+      ['ocpp2.1', 'TransactionEvent', false],
+      ['ocpp2.1', 'NotifySettlement', false],
+      // The reply carries the current time, and a boot always runs.
+      ['ocpp1.6', 'BootNotification', true],
+      ['ocpp2.1', 'BootNotification', true],
+      ['ocpp2.1', 'Heartbeat', true],
+    ] as const)(
+      '%s %s with the id of the old one runs its handler: %s',
+      async (v, action, runs) => {
+        const middleware = createDedupMiddleware();
+        await run(middleware, on(v, action), { first: true });
+        expect(await run(middleware, on(v, action), { first: false })).toBe(runs);
+      },
+    );
+
+    it('answers a 1.6 retry on the same connection from the cache', async () => {
+      const middleware = createDedupMiddleware();
+      const first = on('ocpp1.6', 'StatusNotification');
+      await run(middleware, first, { first: true });
+      const retry = { ...first };
+      delete retry.response;
+      expect(await run(middleware, retry, { first: false })).toBe(false);
+      expect(retry.response).toEqual({ first: true });
+    });
   });
 
   it('keeps at most MAX_DEDUP_ENTRIES_PER_STATION entries, dropping the oldest', async () => {

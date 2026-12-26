@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import crypto from 'node:crypto';
@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import type { FastifyInstance } from 'fastify';
 import { readMfaConfig } from '@evtivity/database';
 import { sendSignInMfaCode } from './sign-in-backoff.js';
+import { maskedMfaContact } from './mfa-contact.js';
 import { hasMfa, mfaSignInFactors, type MfaFactor } from './mfa-factors.js';
 import { mfaFactorCounts } from '../services/mfa-factor.service.js';
 import {
@@ -39,6 +40,8 @@ export interface OperatorMfaPending {
   mfaMethod: string;
   mfaToken: string;
   challengeId: number | undefined;
+  /** Where the code went, masked (`a***@example.com`); unset when none was sent. */
+  sentTo?: string;
   /** The factors the challenge may use: the method while it is usable, recovery codes while any are left, and passkeys. */
   factors: MfaFactor[];
   /** Set when an admin switched the method off and another factor remains: no code was sent. */
@@ -96,12 +99,14 @@ export async function beginOperatorMfa(
     challengeId = await sendSignInMfaCode({ userId: user.id }, user.mfaMethod, user, TEMPLATES_DIR);
   }
 
+  const sentTo = challengeId != null ? maskedMfaContact(user.mfaMethod ?? '', user) : undefined;
   return {
     mfaRequired: true,
     // An account whose only factor is a passkey or security key has no primary method.
     mfaMethod: user.mfaEnabled && user.mfaMethod != null ? user.mfaMethod : 'passkey',
     mfaToken,
     challengeId,
+    ...(sentTo != null ? { sentTo } : {}),
     factors,
     ...(methodDisabled ? { mfaMethodDisabled: true as const } : {}),
   };

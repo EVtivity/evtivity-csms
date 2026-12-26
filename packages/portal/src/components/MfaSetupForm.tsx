@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -26,6 +26,8 @@ export interface MfaSetupResponse {
   qrDataUri?: string;
   secret?: string;
   challengeId?: string | number;
+  /** The email address or phone number the code went to, shortened. */
+  sentTo?: string;
 }
 
 export interface MfaConfirmBody {
@@ -74,12 +76,15 @@ export function MfaSetupForm<T>({
   const [error, setError] = useState('');
   const [hasSubmitted, setHasSubmitted] = useState(false);
   const [codeSubmitted, setCodeSubmitted] = useState(false);
+  const [resent, setResent] = useState(false);
   const methodError = method === '' ? t('validation.selectRequired') : null;
   const codeError = /^\d{6}$/.test(code) ? null : t('profile.mfaEnterCode');
 
   const setupMutation = useMutation({
     mutationFn: (selected: string) => setup(selected),
     onSuccess: (data) => {
+      // A second one while the first is open is the answer to Resend.
+      setResent(setupData != null);
       setSetupData(data);
       setCode('');
       setError('');
@@ -168,6 +173,11 @@ export function MfaSetupForm<T>({
       }}
     >
       {error !== '' && <SaveError>{error}</SaveError>}
+      {setupData.sentTo != null && (
+        <p className="text-sm text-muted-foreground" role="status">
+          {t(resent ? 'auth.mfaCodeResentTo' : 'auth.mfaCodeSent', { sentTo: setupData.sentTo })}
+        </p>
+      )}
       {setupData.qrDataUri != null && (
         <div className="space-y-2">
           <p className="text-sm text-muted-foreground">{t('profile.mfaScanQr')}</p>
@@ -214,6 +224,22 @@ export function MfaSetupForm<T>({
             {t('profile.mfaVerify')}
           </ButtonPendingLabel>
         </Button>
+        {setupData.qrDataUri == null && (
+          <Button
+            type="button"
+            variant="outline"
+            className="relative"
+            disabled={setupMutation.isPending}
+            onClick={() => {
+              setCodeSubmitted(false);
+              setupMutation.mutate(method);
+            }}
+          >
+            <ButtonPendingLabel pending={setupMutation.isPending}>
+              {t('auth.mfaResend')}
+            </ButtonPendingLabel>
+          </Button>
+        )}
         <CancelButton
           onClick={() => {
             setSetupData(null);

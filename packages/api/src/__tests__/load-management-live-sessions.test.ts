@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it, vi } from 'vitest';
@@ -53,13 +53,16 @@ describe('Station Live View sessions', () => {
   it('names the tariff and driver of each session, in EVSE order, with the pause mark', async () => {
     const { sql } = fakeSql();
     const names = await loadLiveSessionNames(sql, sessions, ALL);
-    expect(liveSessions(sessions, new Set(['ses_2']), names, ALL)).toEqual([
+    expect(
+      liveSessions(sessions, new Map([['ses_2', Date.parse('2026-12-02T10:20:00Z')]]), names, ALL),
+    ).toEqual([
       {
         sessionId: 'ses_1',
         evseNumber: 1,
         startedAt: '2026-12-02T10:00:00.000Z',
         drawKw: 7.4,
         paused: false,
+        pauseHeldUntil: null,
         tariff: { id: 'trf_premium', name: 'Premium', loadPriority: 8, maxCurrentA: 16 },
         driver: { id: 'drv_1', name: 'Lena Berg' },
       },
@@ -69,6 +72,7 @@ describe('Station Live View sessions', () => {
         startedAt: '2026-12-02T10:00:00.000Z',
         drawKw: null,
         paused: true,
+        pauseHeldUntil: '2026-12-02T10:20:00.000Z',
         tariff: null,
         driver: { id: 'drv_2', name: null },
       },
@@ -80,7 +84,7 @@ describe('Station Live View sessions', () => {
     const none = { pricing: false, drivers: false };
     const names = await loadLiveSessionNames(sql, sessions, none);
     expect(texts).toEqual([]);
-    const out = liveSessions(sessions, new Set(), names, none);
+    const out = liveSessions(sessions, new Map(), names, none);
     for (const s of out) {
       expect(s).not.toHaveProperty('tariff');
       expect(s).not.toHaveProperty('driver');

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -17,7 +17,7 @@ vi.mock('@evtivity/database', () => ({
     insert: () => ({
       values: (values: Record<string, unknown>) => {
         inserted.push(values);
-        return Promise.resolve([]);
+        return { returning: () => Promise.resolve([{ id: inserted.length }]) };
       },
     }),
   },

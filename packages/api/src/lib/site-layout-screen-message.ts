@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // What each charger screen of the site layout shows, as the real charger
@@ -140,12 +140,13 @@ export async function viewerScreenLanguage(userId: string): Promise<StationMessa
 }
 
 /**
- * The prices each station shows on its idle screen. Stations of one site
- * differ only by a station-level pricing group and their charging kinds, so
- * the prices are resolved once per group and kinds. Fail-open: a failed
- * resolution shows no prices.
+ * The prices each station shows on its idle screen (and its price display,
+ * `site-layout-price-display.ts`). Stations of one site differ only by a
+ * station-level pricing group and their charging kinds, so the prices are
+ * resolved once per group and kinds. Fail-open: a failed resolution shows
+ * no prices.
  */
-async function idleTariffs(
+export async function layoutIdleTariffs(
   stationIds: readonly string[],
   log: ServiceLogger,
 ): Promise<Map<string, StationDisplayPricing>> {
@@ -237,7 +238,7 @@ export async function resolveLayoutScreenMessages(
       getCompanyCurrency(),
       getCompanyPriceDisplay(),
       getCompanyTaxBasis(),
-      idleTariffs(
+      layoutIdleTariffs(
         priced.map((t) => t.station.id),
         log,
       ),

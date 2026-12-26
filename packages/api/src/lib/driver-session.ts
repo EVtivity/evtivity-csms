@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -94,27 +94,32 @@ export async function issueDriverTokens(
   request: FastifyRequest,
   reply: FastifyReply,
   driverId: string,
-  opts?: { client?: DriverClient },
+  opts?: {
+    client?: DriverClient;
+    /** A renewal passes the refresh token it stored and the version it read (`renewSession`). */
+    renewed?: { refreshToken: string; sessionVersion: number };
+  },
 ): Promise<DriverMobileTokens | null> {
   const lifetimes = await getSessionLifetimes();
   const accessSeconds = lifetimes.driverAccessMinutes * 60;
   const lifetimeDays = lifetimes.driverRefreshDays;
-  const { sessionVersion } = await getDriverSessionState(driverId);
+  const { sessionVersion } = opts?.renewed ?? (await getDriverSessionState(driverId));
   const client = opts?.client !== undefined ? opts.client : issuedDriverClient(request);
   const token = signDriverAccessToken(app, { id: driverId, sessionVersion }, accessSeconds, client);
 
-  if (isMobileClient(request)) {
-    const refresh = await createRefreshToken({
-      driverId,
-      deviceId: deviceIdFromRequest(request),
-      client,
-      lifetimeDays,
-    });
-    return { token, refreshToken: refresh.rawToken, expiresIn: accessSeconds };
-  }
+  const mobile = isMobileClient(request);
+  const refreshToken =
+    opts?.renewed?.refreshToken ??
+    (
+      await createRefreshToken({
+        driverId,
+        ...(mobile ? { deviceId: deviceIdFromRequest(request), client } : {}),
+        lifetimeDays,
+      })
+    ).rawToken;
+  if (mobile) return { token, refreshToken, expiresIn: accessSeconds };
 
-  const refresh = await createRefreshToken({ driverId, lifetimeDays });
-  setAuthCookies('portal', reply, token, refresh.rawToken, isSecureRequest(request), {
+  setAuthCookies('portal', reply, token, refreshToken, isSecureRequest(request), {
     accessSeconds,
     refreshSeconds: lifetimeDays * DAY_SECONDS,
   });

@@ -1,10 +1,9 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import {
-  getRecaptchaConfig,
   getMfaConfig,
   isRoamingEnabled,
   getSsoConfig,
@@ -14,6 +13,7 @@ import {
 import { itemResponse } from '../lib/response-schemas.js';
 import { zodSchema } from '../lib/zod-schema.js';
 import { config as apiConfig } from '../lib/config.js';
+import { recaptchaInEffect } from '../lib/recaptcha-check.js';
 import { portalHostAllowsPasskeys } from '../lib/webauthn-rp.js';
 
 const publicSecurityQuery = z.object({
@@ -82,7 +82,7 @@ export function securityPublicRoutes(app: FastifyInstance): void {
     async (request) => {
       const { app: client } = request.query as z.infer<typeof publicSecurityQuery>;
       const [recaptcha, mfa, roaming, ssoConfig, supportAi, passwordPolicy] = await Promise.all([
-        getRecaptchaConfig(),
+        recaptchaInEffect(),
         getMfaConfig(),
         isRoamingEnabled(),
         getSsoConfig(),

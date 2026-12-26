@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Phase selection for single-phase cars (OCPP 2.x K01.FR.19, K01.FR.20,
@@ -605,7 +605,7 @@ describe('W station limits on three-phase circuits (owner decision 2026-11-24)',
     );
   }
 
-  // The W rule (owner decision 2026-11-24, second round): only W-only stations
+  // The W rule: only W-only stations
   // get W, and a W limit counts in full on every phase whatever the car, since
   // it bounds the total only (the earlier per-car phase marking, a third on the
   // phases of a known single-phase car, left a car that starts on a free EVSE
@@ -800,7 +800,7 @@ describe('phase cuts in phase terms (review C3 integration finding)', () => {
       { stationId: 'untyped', evseDbId: 'e3', connectorType: null, maxPowerKw: null },
     ];
     expect([...stationsWithAcEvse(rows)].sort()).toEqual(['mixed', 'untyped']);
-    // Only a DC or mixed EVSE takes a minimum power (owner decision 2026-12-01).
+    // Only a DC or mixed EVSE takes a minimum power.
     expect([...stationsWithDcEvse(rows)].sort()).toEqual(['dc', 'mixed']);
   });
 

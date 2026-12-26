@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { CsTestCase, StepResult } from '../../../../cs-types.js';
@@ -160,17 +160,7 @@ export const TC_E_05_CS: CsTestCase = {
     // Step 4: Execute Reusable State EnergyTransferStarted
     await ctx.station.plugIn(1);
     await ctx.station.startCharging(1, 'OCTT-TOKEN-001');
-    // Drain charging setup messages (StatusNotification, Authorize, StartTransaction/TransactionEvent)
-    for (let _d = 0; _d < 10; _d++) {
-      if ((await ctx.server.waitForMessageOrNull('StatusNotification', 500)) == null) break;
-    }
-    await ctx.server.waitForMessageOrNull('StartTransaction', 500);
-    await ctx.server.waitForMessageOrNull('TransactionEvent', 500);
-    await ctx.server.waitForMessageOrNull('Authorize', 500);
-    await ctx.server.waitForMessageOrNull('TransactionEvent', 5000);
-
-    const txStartMsg = await ctx.server.waitForMessage('TransactionEvent', 10000);
-    const txStartPayload = txStartMsg as Record<string, unknown> | null;
+    const txStartPayload = await waitForChargingState(ctx.server, 'Charging', 10_000);
     const startInfo = txStartPayload?.['transactionInfo'] as Record<string, unknown> | undefined;
     const chState = startInfo?.['chargingState'] as string | undefined;
     steps.push({

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -12,7 +12,6 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { SaveButton } from '@/components/save-button';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { DecimalInput } from '@/components/ui/decimal-input';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -29,6 +28,7 @@ import { PncLocalCaSection } from '@/components/settings/PncLocalCaSection';
 import { StationUnitsSettings } from '@/components/settings/StationUnitsSettings';
 import { LocalControllerSettings } from '@/components/settings/LocalControllerSettings';
 import { LocalControllerCaSettings } from '@/components/settings/LocalControllerCaSettings';
+import { LocalControllerRootCaSettings } from '@/components/settings/LocalControllerRootCaSettings';
 import { FleetCreditReservationSettings } from '@/components/settings/FleetCreditReservationSettings';
 import { BusDepotSystemsSettings } from './BusDepotSystemsSettings';
 import { SimProvidersSettings } from '@/components/settings/SimProvidersSettings';
@@ -37,6 +37,14 @@ import { StorageSettings, STORAGE_TAB_PARAM } from '@/components/settings/Storag
 import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
 import { SavedMessage, StatusMessage } from '@/components/saved-message';
 import { useLoadedValues } from '@/hooks/use-loaded-values';
+import { useSettingsSave } from '@/hooks/use-settings-save';
+import {
+  NumberSettingField,
+  NumberSettingForm,
+  numberSettingText,
+  numberSettingTextError,
+} from './NumberSettingField';
+import { checkedTextSetting } from '@evtivity/lib/text-settings';
 import { StoredSecretInput } from './StoredSecretInput';
 import { secretChange, secretField, settingSecret } from './stored-secret';
 import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
@@ -47,16 +55,8 @@ import { useHasCompanyWidePermission } from '@/lib/auth';
 // A bus depot system opened in place belongs to its sub tab; another sub tab drops it.
 const SUB_TAB_CLEARS = ['depotSystem', 'depotTab', STORAGE_TAB_PARAM];
 
-const OFFLINE_COMMAND_TTL_HOURS_MIN = 1;
-const OFFLINE_COMMAND_TTL_HOURS_MAX = 8760;
-
-/** Whole hours within the range the API accepts, else null. */
-function parseOfflineCommandTtlHours(text: string): number | null {
-  if (!/^\d+$/.test(text.trim())) return null;
-  const hours = Number(text);
-  return hours >= OFFLINE_COMMAND_TTL_HOURS_MIN && hours <= OFFLINE_COMMAND_TTL_HOURS_MAX
-    ? hours
-    : null;
+function isSentryDsnValid(text: string): boolean {
+  return checkedTextSetting('sentry.dsn')?.valid(text.trim()) !== false;
 }
 
 /** A setter for one field of a card's values. */
@@ -90,20 +90,15 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
   const [storageVisited, setStorageVisited] = useState(integrationsSubTab === 'storage');
   if (integrationsSubTab === 'storage' && !storageVisited) setStorageVisited(true);
 
+  /** Whether every number of a card can be saved as typed; the fields show what is wrong. */
+  const numbersValid = (texts: Record<string, string>): boolean =>
+    Object.entries(texts).every(([key, text]) => numberSettingTextError(key, text, t) == null);
   const str = (key: string): string => {
     const v = settings?.[key];
     return typeof v === 'string' || typeof v === 'number' ? String(v) : '';
   };
   const hostList = (v: unknown): string =>
     Array.isArray(v) ? v.filter((h) => typeof h === 'string').join('\n') : '';
-  const numberText = (key: string, fallback: string): string => {
-    const v = settings?.[key];
-    return v != null ? Number(v).toString() : fallback;
-  };
-  const textOr = (key: string, fallback: string): string => {
-    const v = settings?.[key];
-    return typeof v === 'string' || typeof v === 'number' ? String(v) : fallback;
-  };
 
   // Each card holds the stored values until it is edited: a settings reload
   // (another card's save, window focus) replaces a card only while it is clean.
@@ -111,7 +106,7 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
   // FTP state
   const [ftp, setFtp, takeFtpLoad, ftpTaken] = useLoadedValues({
     host: str('ftp.host'),
-    port: str('ftp.port'),
+    port: numberSettingText(settings, 'ftp.port'),
     username: str('ftp.username'),
     password: '',
     path: str('ftp.path'),
@@ -132,6 +127,7 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
   // shows as configured, typing replaces it, and Remove clears it on save.
   const ftpSecret = settingSecret(settings, 'ftp.passwordEnc');
   const [ftpRemoving, setFtpRemoving] = useState(false);
+  const [ftpSubmitted, setFtpSubmitted] = useState(false);
 
   // Feature toggles: each saves at once, and shows the new state while its save runs.
   const [features, setFeatures] = useLoadedValues({
@@ -154,32 +150,14 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
   const setFleetChargingEnabled = field(setFeatures, 'fleetCharging');
   const setGuestChargingEnabled = field(setFeatures, 'guest');
 
-  const storedGuestStarts = settings?.['guest.startsPerIpPerHour'];
-  const storedGuestDeclines = settings?.['guest.declinesPerIpPerHour'];
-  const [guestLimits, setGuestLimits, takeGuestLimitsLoad] = useLoadedValues({
-    starts: typeof storedGuestStarts === 'number' ? String(storedGuestStarts) : '30',
-    declines: typeof storedGuestDeclines === 'number' ? String(storedGuestDeclines) : '5',
+  const [guestLimits, setGuestLimits, takeGuestLimitsLoad, guestLimitsBase] = useLoadedValues({
+    starts: numberSettingText(settings, 'guest.startsPerIpPerHour'),
+    declines: numberSettingText(settings, 'guest.declinesPerIpPerHour'),
   });
   const { starts: guestStartsPerIp, declines: guestDeclinesPerIp } = guestLimits;
+  const [guestLimitsSubmitted, setGuestLimitsSubmitted] = useState(false);
   const setGuestStartsPerIp = field(setGuestLimits, 'starts');
   const setGuestDeclinesPerIp = field(setGuestLimits, 'declines');
-
-  // Idling and session
-  const [idling, setIdling, takeIdlingLoad] = useLoadedValues({
-    gracePeriod: numberText('idling.gracePeriodMinutes', '30'),
-  });
-  const idlingGracePeriod = idling.gracePeriod;
-  const setIdlingGracePeriod = field(setIdling, 'gracePeriod');
-  const [staleSession, setStaleSession, takeStaleSessionLoad] = useLoadedValues({
-    hours: numberText('session.staleTimeoutHours', '24'),
-  });
-  const staleSessionTimeout = staleSession.hours;
-  const setStaleSessionTimeout = field(setStaleSession, 'hours');
-  const [evConnection, setEvConnection, takeEvConnectionLoad] = useLoadedValues({
-    seconds: numberText('session.evConnectionTimeoutSeconds', '180'),
-  });
-  const evConnectionTimeout = evConnection.seconds;
-  const setEvConnectionTimeout = field(setEvConnection, 'seconds');
 
   // Pricing: on unless stored as false, as the server reads it (isSplitBillingEnabled).
   const [pricing, setPricing, takePricingLoad] = useLoadedValues({
@@ -191,11 +169,12 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
   // Google Maps
   const mapsSecret = settingSecret(settings, 'googleMaps.apiKeyEnc');
   const [mapsRemoving, setMapsRemoving] = useState(false);
+  const [mapsSubmitted, setMapsSubmitted] = useState(false);
   const [maps, setMaps, takeMapsLoad, mapsTaken] = useLoadedValues({
     apiKey: '',
-    lat: textOr('googleMaps.defaultLat', '39.8283'),
-    lng: textOr('googleMaps.defaultLng', '-98.5795'),
-    zoom: textOr('googleMaps.defaultZoom', '4'),
+    lat: numberSettingText(settings, 'googleMaps.defaultLat'),
+    lng: numberSettingText(settings, 'googleMaps.defaultLng'),
+    zoom: numberSettingText(settings, 'googleMaps.defaultZoom'),
   });
   const {
     apiKey: googleMapsApiKey,
@@ -211,36 +190,29 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
   // Sentry
   const storedSentryDsn = settings?.['sentry.dsn'];
   const storedSentryEnv = settings?.['sentry.environment'];
-  const [sentry, setSentry, takeSentryLoad] = useLoadedValues({
+  const [sentry, setSentry, takeSentryLoad, sentryBase] = useLoadedValues({
     enabled: settings?.['sentry.enabled'] === true,
     dsn: typeof storedSentryDsn === 'string' ? storedSentryDsn : '',
     environment: typeof storedSentryEnv === 'string' ? storedSentryEnv : 'production',
   });
   const { enabled: sentryEnabled, dsn: sentryDsn, environment: sentryEnvironment } = sentry;
+  const [sentrySubmitted, setSentrySubmitted] = useState(false);
   const setSentryEnabled = field(setSentry, 'enabled');
   const setSentryDsn = field(setSentry, 'dsn');
   const setSentryEnvironment = field(setSentry, 'environment');
 
   // OCPP defaults
-  const [ocppDefaults, setOcppDefaults, takeOcppDefaultsLoad] = useLoadedValues({
-    connectionTimeout: numberText('ocpp.connectionTimeout', '120'),
-    resetRetries: numberText('ocpp.resetRetries', '3'),
-    offlineCommandTtlHours: numberText('ocpp.offlineCommandTtlHours', '24'),
+  const [ocppDefaults, setOcppDefaults, takeOcppDefaultsLoad, ocppDefaultsBase] = useLoadedValues({
+    offlineCommandTtlHours: numberSettingText(settings, 'ocpp.offlineCommandTtlHours'),
     approvalRequired: settings?.['ocpp.registrationPolicy'] !== 'open',
   });
   const {
-    connectionTimeout: ocppConnectionTimeout,
-    resetRetries: ocppResetRetries,
     offlineCommandTtlHours: ocppOfflineCommandTtlHours,
     approvalRequired: ocppApprovalRequired,
   } = ocppDefaults;
-  const setOcppConnectionTimeout = field(setOcppDefaults, 'connectionTimeout');
-  const setOcppResetRetries = field(setOcppDefaults, 'resetRetries');
   const setOcppOfflineCommandTtlHours = field(setOcppDefaults, 'offlineCommandTtlHours');
   const setOcppApprovalRequired = field(setOcppDefaults, 'approvalRequired');
   const [ocppDefaultsSubmitted, setOcppDefaultsSubmitted] = useState(false);
-  const ocppOfflineTtlInvalid =
-    ocppDefaultsSubmitted && parseOfflineCommandTtlHours(ocppOfflineCommandTtlHours) == null;
 
   // PnC
   const { data: pncSettings } = useQuery({
@@ -248,6 +220,7 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
     queryFn: () => api.get<Record<string, unknown>>('/v1/pnc/settings'),
   });
 
+  const [pncSubmitted, setPncSubmitted] = useState(false);
   const pncEnabled = pncSettings != null && pncSettings['pnc.enabled'] === true;
   const pncStr = (key: string): string => {
     const v = pncSettings?.[key];
@@ -290,6 +263,13 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
 
   const roamingEnabled = settings != null && settings['roaming.enabled'] === true;
 
+  // Each card writes only the fields the user changed.
+  const saveFtp = useSettingsSave(ftpTaken);
+  const saveOcppDefaults = useSettingsSave(ocppDefaultsBase);
+  const saveGuestLimits = useSettingsSave(guestLimitsBase);
+  const saveMaps = useSettingsSave(mapsTaken);
+  const saveSentry = useSettingsSave(sentryBase);
+
   // Mutations
   const ftpMutation = useMutation({
     mutationFn: (vals: {
@@ -299,21 +279,28 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
       password?: string;
       path: string;
     }) =>
-      Promise.all([
-        api.put('/v1/settings/ftp.host', { value: vals.host }),
-        api.put('/v1/settings/ftp.port', { value: Number(vals.port) }),
-        api.put('/v1/settings/ftp.username', { value: vals.username }),
-        ...(vals.password !== undefined
-          ? [api.put('/v1/settings/ftp.passwordEnc', { value: vals.password })]
-          : []),
-        api.put('/v1/settings/ftp.path', { value: vals.path }),
-      ]),
+      saveFtp(
+        {
+          'ftp.host': vals.host,
+          'ftp.port': Number(vals.port),
+          'ftp.username': vals.username,
+          ...(vals.password !== undefined ? { 'ftp.passwordEnc': vals.password } : {}),
+          'ftp.path': vals.path,
+        },
+        {
+          'ftp.host': ftpTaken.host,
+          'ftp.port': Number(ftpTaken.port),
+          'ftp.username': ftpTaken.username,
+          'ftp.path': ftpTaken.path,
+        },
+      ),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['settings'] });
     },
   });
 
   const roamingMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: (enabled: boolean) => api.put('/v1/settings/roaming.enabled', { value: enabled }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['settings'] });
@@ -321,6 +308,7 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
   });
 
   const reservationMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: (enabled: boolean) =>
       api.put('/v1/settings/reservation.enabled', { value: enabled }),
     onSuccess: () => {
@@ -329,6 +317,7 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
   });
 
   const supportMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: (enabled: boolean) => api.put('/v1/settings/support.enabled', { value: enabled }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['settings'] });
@@ -361,6 +350,7 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
   });
 
   const guestChargingMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: (enabled: boolean) => api.put('/v1/settings/guest.enabled', { value: enabled }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['settings'] });
@@ -368,56 +358,36 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
   });
 
   const ocppDefaultsMutation = useMutation({
-    mutationFn: (vals: {
-      connectionTimeout: number;
-      resetRetries: number;
-      offlineCommandTtlHours: number;
-      approvalRequired: boolean;
-    }) =>
-      Promise.all([
-        api.put('/v1/settings/ocpp.connectionTimeout', { value: vals.connectionTimeout }),
-        api.put('/v1/settings/ocpp.resetRetries', { value: vals.resetRetries }),
-        api.put('/v1/settings/ocpp.offlineCommandTtlHours', {
-          value: vals.offlineCommandTtlHours,
-        }),
-        api.put('/v1/settings/ocpp.registrationPolicy', {
-          value: vals.approvalRequired ? 'approval-required' : 'open',
-        }),
-      ]),
+    mutationFn: (vals: { offlineCommandTtlHours: number; approvalRequired: boolean }) =>
+      saveOcppDefaults(
+        {
+          'ocpp.offlineCommandTtlHours': vals.offlineCommandTtlHours,
+          'ocpp.registrationPolicy': vals.approvalRequired ? 'approval-required' : 'open',
+        },
+        {
+          'ocpp.offlineCommandTtlHours': Number(ocppDefaultsBase.offlineCommandTtlHours),
+          'ocpp.registrationPolicy': ocppDefaultsBase.approvalRequired
+            ? 'approval-required'
+            : 'open',
+        },
+      ),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['settings'] });
     },
   });
 
   const guestLimitsMutation = useMutation({
-    mutationFn: async (limits: { starts: number; declines: number }) => {
-      await api.put('/v1/settings/guest.startsPerIpPerHour', { value: limits.starts });
-      await api.put('/v1/settings/guest.declinesPerIpPerHour', { value: limits.declines });
-    },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['settings'] });
-    },
-  });
-
-  const idlingGracePeriodMutation = useMutation({
-    mutationFn: (minutes: number) =>
-      api.put('/v1/settings/idling.gracePeriodMinutes', { value: minutes }),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['settings'] });
-    },
-  });
-
-  const staleSessionTimeoutMutation = useMutation({
-    mutationFn: (hours: number) =>
-      api.put('/v1/settings/session.staleTimeoutHours', { value: hours }),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['settings'] });
-    },
-  });
-
-  const evConnectionTimeoutMutation = useMutation({
-    mutationFn: (seconds: number) =>
-      api.put('/v1/settings/session.evConnectionTimeoutSeconds', { value: seconds }),
+    mutationFn: (limits: { starts: number; declines: number }) =>
+      saveGuestLimits(
+        {
+          'guest.startsPerIpPerHour': limits.starts,
+          'guest.declinesPerIpPerHour': limits.declines,
+        },
+        {
+          'guest.startsPerIpPerHour': Number(guestLimitsBase.starts),
+          'guest.declinesPerIpPerHour': Number(guestLimitsBase.declines),
+        },
+      ),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['settings'] });
     },
@@ -430,14 +400,19 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
       defaultLng: string;
       defaultZoom: string;
     }) =>
-      Promise.all([
-        ...(vals.apiKey !== undefined
-          ? [api.put('/v1/settings/googleMaps.apiKeyEnc', { value: vals.apiKey })]
-          : []),
-        api.put('/v1/settings/googleMaps.defaultLat', { value: vals.defaultLat }),
-        api.put('/v1/settings/googleMaps.defaultLng', { value: vals.defaultLng }),
-        api.put('/v1/settings/googleMaps.defaultZoom', { value: vals.defaultZoom }),
-      ]),
+      saveMaps(
+        {
+          ...(vals.apiKey !== undefined ? { 'googleMaps.apiKeyEnc': vals.apiKey } : {}),
+          'googleMaps.defaultLat': vals.defaultLat,
+          'googleMaps.defaultLng': vals.defaultLng,
+          'googleMaps.defaultZoom': vals.defaultZoom,
+        },
+        {
+          'googleMaps.defaultLat': mapsTaken.lat,
+          'googleMaps.defaultLng': mapsTaken.lng,
+          'googleMaps.defaultZoom': mapsTaken.zoom,
+        },
+      ),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['settings'] });
     },
@@ -445,17 +420,25 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
 
   const sentryMutation = useMutation({
     mutationFn: (vals: { enabled: boolean; dsn: string; environment: string }) =>
-      Promise.all([
-        api.put('/v1/settings/sentry.enabled', { value: vals.enabled }),
-        api.put('/v1/settings/sentry.dsn', { value: vals.dsn }),
-        api.put('/v1/settings/sentry.environment', { value: vals.environment }),
-      ]),
+      saveSentry(
+        {
+          'sentry.enabled': vals.enabled,
+          'sentry.dsn': vals.dsn,
+          'sentry.environment': vals.environment,
+        },
+        {
+          'sentry.enabled': sentryBase.enabled,
+          'sentry.dsn': sentryBase.dsn,
+          'sentry.environment': sentryBase.environment,
+        },
+      ),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['settings'] });
     },
   });
 
   const pncToggleMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: (enabled: boolean) => api.put('/v1/pnc/settings', { enabled }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['pnc-settings'] });
@@ -486,6 +469,7 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
   });
 
   const pricingSettingsMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: (vals: { splitBillingEnabled: boolean }) =>
       api.put('/v1/settings/pricing.splitBillingEnabled', { value: vals.splitBillingEnabled }),
     onSuccess: () => {
@@ -530,63 +514,16 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
               {t('settings.ocppCsmsConfigDescription')}
             </p>
             <div className="grid gap-4 max-w-lg">
-              <FormField
-                id="ocpp-connection-timeout"
-                label={t('settings.ocppConnectionTimeout')}
-                help={t('settings.ocppConnectionTimeoutHelp')}
-              >
-                <Input
-                  id="ocpp-connection-timeout"
-                  type="number"
-                  min={1}
-                  step={1}
-                  value={ocppConnectionTimeout}
-                  onChange={(e) => {
-                    setOcppConnectionTimeout(e.target.value);
-                  }}
-                />
-              </FormField>
-              <FormField
-                id="ocpp-reset-retries"
-                label={t('settings.ocppResetRetries')}
-                help={t('settings.ocppResetRetriesHelp')}
-              >
-                <Input
-                  id="ocpp-reset-retries"
-                  type="number"
-                  min={0}
-                  step={1}
-                  value={ocppResetRetries}
-                  onChange={(e) => {
-                    setOcppResetRetries(e.target.value);
-                  }}
-                />
-              </FormField>
-              <FormField
+              <NumberSettingField
+                settingKey="ocpp.offlineCommandTtlHours"
                 id="ocpp-offline-command-ttl"
                 label={t('settings.ocppOfflineCommandTtl')}
                 help={t('settings.ocppOfflineCommandTtlHelp')}
-                error={
-                  ocppOfflineTtlInvalid
-                    ? t('settings.ocppOfflineCommandTtlRange', {
-                        min: OFFLINE_COMMAND_TTL_HOURS_MIN,
-                        max: OFFLINE_COMMAND_TTL_HOURS_MAX,
-                      })
-                    : undefined
-                }
-              >
-                <Input
-                  id="ocpp-offline-command-ttl"
-                  type="number"
-                  min={OFFLINE_COMMAND_TTL_HOURS_MIN}
-                  max={OFFLINE_COMMAND_TTL_HOURS_MAX}
-                  step={1}
-                  value={ocppOfflineCommandTtlHours}
-                  onChange={(e) => {
-                    setOcppOfflineCommandTtlHours(e.target.value);
-                  }}
-                />
-              </FormField>
+                value={ocppOfflineCommandTtlHours}
+                onChange={setOcppOfflineCommandTtlHours}
+                submitted={ocppDefaultsSubmitted}
+                disabled={!canWriteSystem}
+              />
               <SettingToggleRow
                 id="ocpp-approval-required"
                 label={t('settings.ocppApprovalRequired')}
@@ -607,15 +544,11 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
           type="button"
           onClick={() => {
             setOcppDefaultsSubmitted(true);
-            const ct = parseInt(ocppConnectionTimeout, 10);
-            const rr = parseInt(ocppResetRetries, 10);
-            const ttl = parseOfflineCommandTtlHours(ocppOfflineCommandTtlHours);
-            if (!isNaN(ct) && !isNaN(rr) && ttl != null) {
+            ocppDefaultsMutation.reset();
+            if (numbersValid({ 'ocpp.offlineCommandTtlHours': ocppOfflineCommandTtlHours })) {
               ocppDefaultsMutation.mutate(
                 {
-                  connectionTimeout: ct,
-                  resetRetries: rr,
-                  offlineCommandTtlHours: ttl,
+                  offlineCommandTtlHours: Number(ocppOfflineCommandTtlHours),
                   approvalRequired: ocppApprovalRequired,
                 },
                 {
@@ -693,31 +626,25 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
                     </Select>
                   </FormField>
 
-                  <FormField id="pnc-warning-days" label={t('settings.pncExpirationWarningDays')}>
-                    <Input
-                      id="pnc-warning-days"
-                      type="number"
-                      min={1}
-                      max={365}
-                      value={pncWarningDays}
-                      onChange={(e) => {
-                        setPncWarningDays(e.target.value);
-                      }}
-                    />
-                  </FormField>
+                  <NumberSettingField
+                    settingKey="pnc.expirationWarningDays"
+                    id="pnc-warning-days"
+                    label={t('settings.pncExpirationWarningDays')}
+                    value={pncWarningDays}
+                    onChange={setPncWarningDays}
+                    submitted={pncSubmitted}
+                    disabled={!canWriteIntegrations}
+                  />
 
-                  <FormField id="pnc-critical-days" label={t('settings.pncExpirationCriticalDays')}>
-                    <Input
-                      id="pnc-critical-days"
-                      type="number"
-                      min={1}
-                      max={90}
-                      value={pncCriticalDays}
-                      onChange={(e) => {
-                        setPncCriticalDays(e.target.value);
-                      }}
-                    />
-                  </FormField>
+                  <NumberSettingField
+                    settingKey="pnc.expirationCriticalDays"
+                    id="pnc-critical-days"
+                    label={t('settings.pncExpirationCriticalDays')}
+                    value={pncCriticalDays}
+                    onChange={setPncCriticalDays}
+                    submitted={pncSubmitted}
+                    disabled={!canWriteIntegrations}
+                  />
                 </div>
 
                 <FormField
@@ -803,6 +730,16 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
                     isPending={pncSaveMutation.isPending}
                     type="button"
                     onClick={() => {
+                      setPncSubmitted(true);
+                      if (
+                        !numbersValid({
+                          'pnc.expirationWarningDays': pncWarningDays,
+                          'pnc.expirationCriticalDays': pncCriticalDays,
+                        })
+                      ) {
+                        pncSaveMutation.reset();
+                        return;
+                      }
                       pncSaveMutation.mutate(
                         {
                           provider: pncProvider,
@@ -852,7 +789,11 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
                   )}
                 </div>
                 {pncSaveMutation.isSuccess && <SavedMessage>{t('settings.pncSaved')}</SavedMessage>}
-                {pncSaveMutation.isError && <SaveError>{t('settings.pncSaveFailed')}</SaveError>}
+                {pncSaveMutation.isError && (
+                  <SaveError>
+                    {getErrorMessage(pncSaveMutation.error, t, 'settings.pncSaveFailed')}
+                  </SaveError>
+                )}
                 {pncTestMutation.isSuccess && (
                   <StatusMessage tone="success">{t('settings.pncTestSuccess')}</StatusMessage>
                 )}
@@ -914,9 +855,12 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
       <TabsContent value="station" className="mt-4 space-y-4">
         <StationUnitsSettings settings={settings} />
         <LocalControllerSettings settings={settings} />
-        {/* The CA routes are off with the switch (CSMS review I1). */}
+        {/* The CA routes are off with the switch. */}
         {canReadLocalControllerCa && settings?.['localController.enabled'] === true && (
-          <LocalControllerCaSettings />
+          <>
+            <LocalControllerRootCaSettings />
+            <LocalControllerCaSettings />
+          </>
         )}
       </TabsContent>
       <TabsContent value="rfidCards" className="mt-4 space-y-4">
@@ -996,62 +940,54 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
                 {t('settings.guestLimitsDescription')}
               </p>
               <div className="grid gap-4 sm:grid-cols-2 items-start">
-                <FormField
+                <NumberSettingField
+                  settingKey="guest.startsPerIpPerHour"
                   id="guest-starts-per-ip"
                   label={t('settings.guestStartsPerIpPerHour')}
                   help={t('settings.guestStartsPerIpPerHourHelp')}
-                >
-                  <Input
-                    id="guest-starts-per-ip"
-                    type="number"
-                    min={0}
-                    max={10000}
-                    step={1}
-                    value={guestStartsPerIp}
-                    onChange={(e) => {
-                      setGuestStartsPerIp(e.target.value);
-                    }}
-                  />
-                </FormField>
-                <FormField
+                  value={guestStartsPerIp}
+                  onChange={setGuestStartsPerIp}
+                  submitted={guestLimitsSubmitted}
+                  disabled={!canWriteSystem}
+                />
+                <NumberSettingField
+                  settingKey="guest.declinesPerIpPerHour"
                   id="guest-declines-per-ip"
                   label={t('settings.guestDeclinesPerIpPerHour')}
                   help={t('settings.guestDeclinesPerIpPerHourHelp')}
-                >
-                  <Input
-                    id="guest-declines-per-ip"
-                    type="number"
-                    min={0}
-                    max={10000}
-                    step={1}
-                    value={guestDeclinesPerIp}
-                    onChange={(e) => {
-                      setGuestDeclinesPerIp(e.target.value);
-                    }}
-                  />
-                </FormField>
+                  value={guestDeclinesPerIp}
+                  onChange={setGuestDeclinesPerIp}
+                  submitted={guestLimitsSubmitted}
+                  disabled={!canWriteSystem}
+                />
               </div>
               <SaveButton
                 access={canWriteSystem}
                 isPending={guestLimitsMutation.isPending}
                 type="button"
                 onClick={() => {
-                  const starts = Number(guestStartsPerIp);
-                  const declines = Number(guestDeclinesPerIp);
-                  const valid = (n: number): boolean => Number.isInteger(n) && n >= 0 && n <= 10000;
-                  if (valid(starts) && valid(declines)) {
-                    guestLimitsMutation.mutate(
-                      { starts, declines },
-                      {
-                        onSuccess: () => {
-                          takeGuestLimitsLoad(guestLimits);
-                        },
-                      },
-                    );
+                  setGuestLimitsSubmitted(true);
+                  guestLimitsMutation.reset();
+                  if (
+                    !numbersValid({
+                      'guest.startsPerIpPerHour': guestStartsPerIp,
+                      'guest.declinesPerIpPerHour': guestDeclinesPerIp,
+                    })
+                  ) {
+                    return;
                   }
+                  guestLimitsMutation.mutate(
+                    { starts: Number(guestStartsPerIp), declines: Number(guestDeclinesPerIp) },
+                    {
+                      onSuccess: () => {
+                        takeGuestLimitsLoad(guestLimits);
+                      },
+                    },
+                  );
                 }}
               />
               {guestLimitsMutation.isSuccess && <SavedMessage />}
+              {guestLimitsMutation.isError && <SaveError error={guestLimitsMutation.error} />}
             </div>
           </CardContent>
         </Card>
@@ -1063,39 +999,15 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
           </CardHeader>
           <CardContent className="space-y-4">
             <p className="text-sm text-muted-foreground">{t('settings.idlingDescription')}</p>
-            <FormField
+            <NumberSettingForm
+              settings={settings}
+              canWrite={canWriteSystem}
+              settingKey="idling.gracePeriodMinutes"
               id="idling-grace-period"
               label={t('settings.idleGracePeriodMinutes')}
               help={t('settings.idleGracePeriodHelp')}
-              className="grid justify-end max-w-xs"
-            >
-              <Input
-                id="idling-grace-period"
-                type="number"
-                min={0}
-                step={1}
-                value={idlingGracePeriod}
-                onChange={(e) => {
-                  setIdlingGracePeriod(e.target.value);
-                }}
-              />
-            </FormField>
-            <SaveButton
-              access={canWriteSystem}
-              isPending={idlingGracePeriodMutation.isPending}
-              type="button"
-              onClick={() => {
-                const minutes = parseInt(idlingGracePeriod, 10);
-                if (!isNaN(minutes) && minutes >= 0) {
-                  idlingGracePeriodMutation.mutate(minutes, {
-                    onSuccess: () => {
-                      takeIdlingLoad(idling);
-                    },
-                  });
-                }
-              }}
+              className="max-w-xs"
             />
-            {idlingGracePeriodMutation.isSuccess && <SavedMessage />}
           </CardContent>
         </Card>
       </TabsContent>
@@ -1106,72 +1018,24 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
           </CardHeader>
           <CardContent className="space-y-4">
             <p className="text-sm text-muted-foreground">{t('settings.sessionDescription')}</p>
-            <FormField
+            <NumberSettingForm
+              settings={settings}
+              canWrite={canWriteSystem}
+              settingKey="session.staleTimeoutHours"
               id="stale-session-timeout"
               label={t('settings.staleSessionTimeoutHours')}
               help={t('settings.staleSessionTimeoutHelp')}
               className="max-w-xs"
-            >
-              <Input
-                id="stale-session-timeout"
-                type="number"
-                min={0}
-                step={1}
-                value={staleSessionTimeout}
-                onChange={(e) => {
-                  setStaleSessionTimeout(e.target.value);
-                }}
-              />
-            </FormField>
-            <SaveButton
-              access={canWriteSystem}
-              isPending={staleSessionTimeoutMutation.isPending}
-              type="button"
-              onClick={() => {
-                const hours = parseInt(staleSessionTimeout, 10);
-                if (!isNaN(hours) && hours >= 0) {
-                  staleSessionTimeoutMutation.mutate(hours, {
-                    onSuccess: () => {
-                      takeStaleSessionLoad(staleSession);
-                    },
-                  });
-                }
-              }}
             />
-            {staleSessionTimeoutMutation.isSuccess && <SavedMessage />}
-            <FormField
+            <NumberSettingForm
+              settings={settings}
+              canWrite={canWriteSystem}
+              settingKey="session.evConnectionTimeoutSeconds"
               id="ev-connection-timeout"
               label={t('settings.evConnectionTimeoutSeconds')}
               help={t('settings.evConnectionTimeoutHelp')}
               className="max-w-xs"
-            >
-              <Input
-                id="ev-connection-timeout"
-                type="number"
-                min={1}
-                step={1}
-                value={evConnectionTimeout}
-                onChange={(e) => {
-                  setEvConnectionTimeout(e.target.value);
-                }}
-              />
-            </FormField>
-            <SaveButton
-              access={canWriteSystem}
-              isPending={evConnectionTimeoutMutation.isPending}
-              type="button"
-              onClick={() => {
-                const seconds = parseInt(evConnectionTimeout, 10);
-                if (!isNaN(seconds) && seconds >= 1) {
-                  evConnectionTimeoutMutation.mutate(seconds, {
-                    onSuccess: () => {
-                      takeEvConnectionLoad(evConnection);
-                    },
-                  });
-                }
-              }}
             />
-            {evConnectionTimeoutMutation.isSuccess && <SavedMessage />}
           </CardContent>
         </Card>
       </TabsContent>
@@ -1248,43 +1112,36 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
                 </FormField>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
-                  <FormField id="google-maps-lat" label={t('settings.googleMapsDefaultLat')}>
-                    <DecimalInput
-                      id="google-maps-lat"
-                      placeholder="39.8283"
-                      value={googleMapsDefaultLat}
-                      onChange={setGoogleMapsDefaultLat}
-                      allowNegative
-                    />
-                  </FormField>
-                  <FormField id="google-maps-lng" label={t('settings.googleMapsDefaultLng')}>
-                    <DecimalInput
-                      id="google-maps-lng"
-                      placeholder="-98.5795"
-                      value={googleMapsDefaultLng}
-                      onChange={setGoogleMapsDefaultLng}
-                      allowNegative
-                    />
-                  </FormField>
+                  <NumberSettingField
+                    settingKey="googleMaps.defaultLat"
+                    id="google-maps-lat"
+                    label={t('settings.googleMapsDefaultLat')}
+                    value={googleMapsDefaultLat}
+                    onChange={setGoogleMapsDefaultLat}
+                    submitted={mapsSubmitted}
+                    disabled={!canWriteSystem}
+                  />
+                  <NumberSettingField
+                    settingKey="googleMaps.defaultLng"
+                    id="google-maps-lng"
+                    label={t('settings.googleMapsDefaultLng')}
+                    value={googleMapsDefaultLng}
+                    onChange={setGoogleMapsDefaultLng}
+                    submitted={mapsSubmitted}
+                    disabled={!canWriteSystem}
+                  />
                 </div>
 
-                <FormField
+                <NumberSettingField
+                  settingKey="googleMaps.defaultZoom"
                   id="google-maps-zoom"
                   label={t('settings.googleMapsDefaultZoom')}
                   help={t('settings.googleMapsZoomHint')}
-                >
-                  <Input
-                    id="google-maps-zoom"
-                    type="number"
-                    min={1}
-                    max={20}
-                    placeholder="4"
-                    value={googleMapsDefaultZoom}
-                    onChange={(e) => {
-                      setGoogleMapsDefaultZoom(e.target.value);
-                    }}
-                  />
-                </FormField>
+                  value={googleMapsDefaultZoom}
+                  onChange={setGoogleMapsDefaultZoom}
+                  submitted={mapsSubmitted}
+                  disabled={!canWriteSystem}
+                />
               </div>
 
               <GoogleMapPicker
@@ -1302,6 +1159,17 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
               isPending={googleMapsMutation.isPending}
               type="button"
               onClick={() => {
+                setMapsSubmitted(true);
+                if (
+                  !numbersValid({
+                    'googleMaps.defaultLat': googleMapsDefaultLat,
+                    'googleMaps.defaultLng': googleMapsDefaultLng,
+                    'googleMaps.defaultZoom': googleMapsDefaultZoom,
+                  })
+                ) {
+                  googleMapsMutation.reset();
+                  return;
+                }
                 googleMapsMutation.mutate(
                   {
                     ...secretField(
@@ -1323,9 +1191,7 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
               }}
             />
             {googleMapsMutation.isSuccess && <SavedMessage />}
-            {googleMapsMutation.isError && (
-              <SaveError>{t('settings.googleMapsSaveFailed')}</SaveError>
-            )}
+            {googleMapsMutation.isError && <SaveError error={googleMapsMutation.error} />}
           </CardContent>
         </Card>
       </TabsContent>
@@ -1351,16 +1217,15 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
                 />
               </FormField>
 
-              <FormField id="ftp-port" label={t('settings.ftpPort')}>
-                <Input
-                  id="ftp-port"
-                  type="number"
-                  value={ftpPort}
-                  onChange={(e) => {
-                    setFtpPort(e.target.value);
-                  }}
-                />
-              </FormField>
+              <NumberSettingField
+                settingKey="ftp.port"
+                id="ftp-port"
+                label={t('settings.ftpPort')}
+                value={ftpPort}
+                onChange={setFtpPort}
+                submitted={ftpSubmitted}
+                disabled={!canWriteSystem}
+              />
 
               <FormField id="ftp-username" label={t('settings.ftpUsername')}>
                 <Input
@@ -1400,6 +1265,11 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
               isPending={ftpMutation.isPending}
               type="button"
               onClick={() => {
+                setFtpSubmitted(true);
+                if (!numbersValid({ 'ftp.port': ftpPort })) {
+                  ftpMutation.reset();
+                  return;
+                }
                 ftpMutation.mutate(
                   {
                     host: ftpHost,
@@ -1424,7 +1294,7 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
               }}
             />
             {ftpMutation.isSuccess && <SavedMessage>{t('settings.ftpSaved')}</SavedMessage>}
-            {ftpMutation.isError && <SaveError>{t('settings.ftpSaveFailed')}</SaveError>}
+            {ftpMutation.isError && <SaveError error={ftpMutation.error} />}
           </CardContent>
         </Card>
       </TabsContent>
@@ -1449,6 +1319,11 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
                 id="sentry-dsn"
                 label={t('settings.sentryDsn')}
                 help={t('settings.sentryDsnHint')}
+                error={
+                  sentrySubmitted && !isSentryDsnValid(sentryDsn)
+                    ? t('settings.sentryDsnInvalid')
+                    : undefined
+                }
               >
                 <Input
                   id="sentry-dsn"
@@ -1481,6 +1356,11 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
               isPending={sentryMutation.isPending}
               type="button"
               onClick={() => {
+                setSentrySubmitted(true);
+                if (!isSentryDsnValid(sentryDsn)) {
+                  sentryMutation.reset();
+                  return;
+                }
                 sentryMutation.mutate(
                   {
                     enabled: sentryEnabled,
@@ -1496,7 +1376,7 @@ export function IntegrationsSettings({ settings }: IntegrationsSettingsProps): R
               }}
             />
             {sentryMutation.isSuccess && <SavedMessage />}
-            {sentryMutation.isError && <SaveError>{t('settings.sentrySaveFailed')}</SaveError>}
+            {sentryMutation.isError && <SaveError error={sentryMutation.error} />}
           </CardContent>
         </Card>
       </TabsContent>

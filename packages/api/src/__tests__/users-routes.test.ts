@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
@@ -228,11 +228,14 @@ vi.mock('@evtivity/lib', () => ({
   isSubsetOf: vi.fn().mockReturnValue(true),
 }));
 
+vi.mock('../services/session-renewal.service.js', () => ({
+  renewableTokenOwner: vi.fn().mockResolvedValue(null),
+  renewSession: vi.fn().mockResolvedValue({ status: 'refused' }),
+}));
 vi.mock('../services/refresh-token.service.js', () => ({
   createRefreshToken: vi
     .fn()
     .mockResolvedValue({ rawToken: 'mock-refresh-token', expiresAt: new Date() }),
-  validateAndRotateRefreshToken: vi.fn().mockResolvedValue(null),
   revokeRefreshToken: vi.fn().mockResolvedValue(undefined),
   revokeAllUserRefreshTokens: vi.fn().mockResolvedValue(undefined),
   revokeAllUserSessions: vi.fn().mockResolvedValue(undefined),

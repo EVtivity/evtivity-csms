@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Custom sites (free positions), the charger screen message and the narrow
@@ -17,9 +17,7 @@ import {
   customSceneBox,
   denseFrameBox,
   freeBackPoint,
-  handleRotation,
   pointsBox,
-  rotationHandleZ,
 } from '../site-layout-grid';
 import { LANE_START_M, placePanels } from '../site-layout-links';
 import {
@@ -117,15 +115,6 @@ describe('custom site editing', () => {
     expect(alignmentGuides({ x: 0, z: 0 }, [{ x: 0.2, z: 5 }])).toEqual([]);
   });
 
-  it('turns a station toward the pointer, by 15 degrees or freely with Shift', () => {
-    // The handle stands in front of the spots (+z at no turn).
-    expect(handleRotation({ x: 0, z: 0 }, { x: 0, z: 5 }, false)).toBe(0);
-    // A pointer at -x: a quarter turn clockwise from above.
-    expect(handleRotation({ x: 0, z: 0 }, { x: -5, z: 0 }, false)).toBe(90);
-    expect(handleRotation({ x: 0, z: 0 }, { x: -5, z: 1 }, false)).toBe(75);
-    expect(handleRotation({ x: 0, z: 0 }, { x: -5, z: 1 }, true)).toBeCloseTo(78.7, 1);
-  });
-
   it('gives every station a free position and spots, picking one that overlaps nothing', () => {
     const places = freeStationPlaces([
       station('a', 2, { freePosition: { x: 0, z: 0, rotationDeg: 0 } }),
@@ -200,12 +189,6 @@ describe('custom site editing', () => {
       bus: 3,
       truck: 1,
     });
-  });
-
-  it('stands the rotation handle 1.6 m past the back of the spots of every type', () => {
-    expect(rotationHandleZ(2)).toBeCloseTo(7.68);
-    expect(rotationHandleZ(2, 'bus_bay')).toBe(14.7);
-    expect(rotationHandleZ(2, 'truck_pull_through')).toBe(14.6);
   });
 });
 

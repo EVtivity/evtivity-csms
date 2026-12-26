@@ -1,6 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import type { TFunction } from 'i18next';
+import { codeWords } from '@/lib/plain-names';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Badge } from '@/components/ui/badge';
@@ -54,6 +56,10 @@ export const STATION_FIRMWARE_SORT_KEYS = [
   'lastStatusAt',
 ] as const;
 export type StationFirmwareSortKey = (typeof STATION_FIRMWARE_SORT_KEYS)[number];
+
+function firmwareReason(t: TFunction, code: string): string {
+  return t(`firmwareCampaigns.stationErrors.${code}`, { defaultValue: codeWords(code) });
+}
 
 export function StationFirmwareTab({ stationId, timezone }: Props): React.JSX.Element {
   const { t } = useTranslation();
@@ -118,29 +124,31 @@ export function StationFirmwareTab({ stationId, timezone }: Props): React.JSX.El
                   <TableCell>
                     <div className="flex flex-col items-start gap-1">
                       <Badge variant={STATUS_VARIANT[fw.status ?? ''] ?? 'outline'}>
-                        {fw.status ?? 'n/a'}
+                        {fw.status != null
+                          ? t(`stations.firmwareStatuses.${fw.status}`, { defaultValue: fw.status })
+                          : '-'}
                       </Badge>
                       {fw.statusInfo?.reasonCode != null &&
                         (fw.statusInfo.additionalInfo != null ? (
                           <Tooltip content={fw.statusInfo.additionalInfo}>
                             <span className="text-xs text-muted-foreground">
-                              {fw.statusInfo.reasonCode}
+                              {firmwareReason(t, fw.statusInfo.reasonCode)}
                             </span>
                           </Tooltip>
                         ) : (
                           <span className="text-xs text-muted-foreground">
-                            {fw.statusInfo.reasonCode}
+                            {firmwareReason(t, fw.statusInfo.reasonCode)}
                           </span>
                         ))}
                     </div>
                   </TableCell>
                   <TableCell className="text-xs max-w-xs truncate">{fw.firmwareUrl}</TableCell>
-                  <TableCell className="text-xs">{fw.version ?? 'n/a'}</TableCell>
+                  <TableCell className="text-xs">{fw.version ?? '-'}</TableCell>
                   <TableCell className="text-xs">
                     {formatDateTime(fw.initiatedAt, timezone)}
                   </TableCell>
                   <TableCell className="text-xs">
-                    {fw.lastStatusAt != null ? formatDateTime(fw.lastStatusAt, timezone) : 'n/a'}
+                    {fw.lastStatusAt != null ? formatDateTime(fw.lastStatusAt, timezone) : '-'}
                   </TableCell>
                 </TableRow>
               ))}

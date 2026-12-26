@@ -1,6 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { waitForConnectorStatus } from '../../../cs-test-helpers.js';
 import type { CsTestCase, StepResult } from '../../../cs-types.js';
 
 export const TC_041_CS: CsTestCase = {
@@ -28,13 +29,13 @@ export const TC_041_CS: CsTestCase = {
     await ctx.station.injectFault(1, 'OtherError');
 
     // Step 1: StatusNotification Faulted
-    const sn = await ctx.server.waitForMessage('StatusNotification', 30_000);
+    const snStatus = await waitForConnectorStatus(ctx.server, 'Faulted', 30_000);
     steps.push({
       step: 1,
       description: 'StatusNotification Faulted',
-      status: (sn['status'] as string) === 'Faulted' ? 'passed' : 'failed',
+      status: snStatus === 'Faulted' ? 'passed' : 'failed',
       expected: 'status = Faulted',
-      actual: `status = ${String(sn['status'])}`,
+      actual: `status = ${String(snStatus)}`,
     });
 
     // Step 3: Verify no transaction starts

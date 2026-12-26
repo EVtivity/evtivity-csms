@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
@@ -6,7 +6,7 @@
  * getUserSiteIds). An all-site user (null) sees every row. A site-restricted
  * user sees only rows whose site is in the list: rows without a site (an
  * unsited station, its sessions and reservations) are visible to all-site
- * users only (owner decision 2026-10-09).
+ * users only.
  */
 export function siteInScope(
   siteIds: readonly string[] | null,

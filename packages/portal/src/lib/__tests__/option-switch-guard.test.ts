@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect } from 'vitest';
@@ -25,15 +25,9 @@ const SOURCES = import.meta.glob<string>(
  * Hand-built switches allowed per file, each with the reason. A new switch in
  * one of these files raises its count and fails.
  */
-const ALLOWED: Record<string, { count: number; reason: string }> = {
-  '../../components/account/AvatarEditor.tsx': {
-    count: 1,
-    reason:
-      'the avatar color swatches: a radio group of color circles with no text label, a color picker rather than a view switch',
-  },
-};
+const ALLOWED: Record<string, { count: number; reason: string }> = {};
 
-const BUTTON_TAGS = new Set(['button', 'Button']);
+const BUTTON_TAGS = new Set(['button', 'Button', 'PressArea']);
 const TOGGLE_ATTRS = new Set(['aria-pressed', 'aria-checked']);
 const STYLE_ATTRS = new Set(['className', 'variant']);
 

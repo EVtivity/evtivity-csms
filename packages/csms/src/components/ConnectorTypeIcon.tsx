@@ -1,10 +1,10 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // A connector's face pictogram (`components/connector-icons/`, one file per
 // type, drawn from the measured faces of the standards) with an accessible
 // name, in its status icon color (`statusIconColor`, at least 3:1 on the card
-// in each theme; owner rule 2026-11-02: each port on the 2D charger card
+// in each theme: each port on the 2D charger card
 // shows only its icon, in the connector status color), else the text color.
 // The Stations list keeps its own icons (`*ListIcon`).
 

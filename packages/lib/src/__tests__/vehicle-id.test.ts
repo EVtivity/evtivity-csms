@@ -1,9 +1,10 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect } from 'vitest';
 import {
   formatVehicleId,
+  isTypedEvccid,
   normalizeEvccid,
   normalizeMacAddress,
   normalizeVin,
@@ -211,4 +212,19 @@ describe('canonical token values', () => {
       'EVCC-15118-20-ID',
     ]);
   });
+});
+
+describe('isTypedEvccid', () => {
+  it.each(['00:1A:2B:3C:4D:5E', '001a2b3c4d5e', 'WMIV1234567890ABCDEX', 'WMI-V1234567890ABCDE-X'])(
+    'takes %s',
+    (value) => {
+      expect(isTypedEvccid(value)).toBe(true);
+    },
+  );
+  it.each(['not-a-mac', '', '1234', 'ABCDEFGHIJKLMNOP', '00:1A:2B:3C:4D', 'with space 123456'])(
+    'refuses %s',
+    (value) => {
+      expect(isTypedEvccid(value)).toBe(false);
+    },
+  );
 });

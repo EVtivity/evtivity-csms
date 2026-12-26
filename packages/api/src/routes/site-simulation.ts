@@ -1,12 +1,12 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-// Per-site automatic simulation (owner decisions 2026-12-02): the simulator
+// Per-site automatic simulation: the simulator
 // keeps a number of simulated cars charging on the site's simulator stations
 // until the run ends. Only simulator stations are counted or driven, and a run
 // is refused while payments could move real money.
 
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import {
   client,
@@ -20,6 +20,7 @@ import {
   type SiteSimulationRun,
 } from '@evtivity/database';
 import { getPaymentSettings } from '@evtivity/payments';
+import { hideInvisibleUsers } from '../lib/user-management-scope.js';
 import { zodSchema } from '../lib/zod-schema.js';
 import { config as apiConfig } from '../lib/config.js';
 import { errorWith, itemResponse } from '../lib/response-schemas.js';
@@ -64,6 +65,8 @@ async function simulatorStationCounts(siteId: string): Promise<SimulatorStationC
     SELECT
       (SELECT count(*)::int FROM charging_stations cs
        WHERE cs.site_id = ${siteId} AND cs.is_simulator = false
+         -- The CSMS refuses a blocked station: no driver charges there and it draws nothing.
+         AND cs.onboarding_status <> 'blocked'
          AND ${client.unsafe(operatorStationSql('cs'))}) AS real_stations,
       EXISTS (SELECT 1 FROM ocpi_location_publish p
               WHERE p.site_id = ${siteId} AND p.is_published = true) AS published`;
@@ -200,6 +203,16 @@ async function siteOrNotFound(request: { user: unknown }, siteId: string): Promi
   return row != null;
 }
 
+/** The run as the caller sees it: who started and stopped it only when visible to them. */
+async function shownRun(
+  request: FastifyRequest,
+  run: SiteSimulationRun | null,
+): Promise<SiteSimulationRun | null> {
+  if (run == null) return null;
+  const [shown] = await hideInvisibleUsers(request, [run], ['startedByUserId', 'stoppedByUserId']);
+  return shown ?? null;
+}
+
 function auditRun(run: SiteSimulationRun): Record<string, unknown> {
   return {
     cars: run.cars,
@@ -249,7 +262,7 @@ export function siteSimulationRoutes(app: FastifyInstance): void {
         // A driver's cards are driver data: counted only for readers of drivers.
         driverCards: driverId != null && readsDrivers ? await driverCardCount(driverId) : null,
         defaultDriver: readsDrivers ? await defaultSimulationDriver() : null,
-        run,
+        run: await shownRun(request, run),
       };
     },
   );
@@ -389,7 +402,7 @@ export function siteSimulationRoutes(app: FastifyInstance): void {
           notes: 'site simulation stopped',
         });
       }
-      return { run };
+      return { run: await shownRun(request, run) };
     },
   );
 }

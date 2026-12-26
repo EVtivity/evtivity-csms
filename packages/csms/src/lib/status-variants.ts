@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 type BadgeVariant =
@@ -203,8 +203,8 @@ export function roamingPartnerStatusVariant(
  *
  * Semantic color scheme: blue = idle/ready (available, occupied, preparing,
  * ev_connected); green = actively working (charging, discharging); yellow =
- * paused/attention (suspended_ev/evse, idle); red = unusable (faulted,
- * unavailable); orange = held (reserved). Statuses without a Badge variant
+ * paused/attention (suspended_ev/evse, idle); red = a fault; gray = turned off
+ * (unavailable); orange = held (reserved). Statuses without a Badge variant
  * for their target color (orange, violet, cyan) get a className override in
  * statusClassName() at the caller. */
 export function stationStatusVariant(
@@ -228,8 +228,9 @@ export function stationStatusVariant(
     case 'reserved':
       return 'outline';
     case 'faulted':
-    case 'unavailable':
       return 'destructive';
+    case 'unavailable':
+      return 'secondary';
     default:
       return 'outline';
   }
@@ -293,8 +294,9 @@ export function connectorStatusClassName(status: string, isIdling?: boolean): st
     case 'suspended_evse':
     case 'idle':
       return 'bg-yellow-500 text-yellow-950 hover:bg-yellow-500/80';
-    case 'faulted':
     case 'unavailable':
+      return 'bg-slate-500 text-slate-50 hover:bg-slate-500/80';
+    case 'faulted':
       return 'bg-red-500 text-red-50 hover:bg-red-500/80';
     default:
       return 'bg-red-500 text-red-50 hover:bg-red-500/80';
@@ -350,9 +352,9 @@ export function workerStatusVariant(
 export function certificateStatusVariant(
   status: string,
 ): 'default' | 'destructive' | 'secondary' | 'outline' {
-  if (status === 'active') return 'default';
-  if (status === 'expired' || status === 'rejected') return 'destructive';
-  if (status === 'pending' || status === 'submitted') return 'secondary';
+  if (status === 'active' || status === 'installed') return 'default';
+  if (status === 'expired' || status === 'rejected' || status === 'refused') return 'destructive';
+  if (status === 'pending' || status === 'submitted' || status === 'sent') return 'secondary';
   return 'outline';
 }
 

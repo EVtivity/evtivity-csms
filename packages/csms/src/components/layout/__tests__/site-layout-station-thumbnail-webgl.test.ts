@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The offscreen renderer of the 2D card station pictures, with the WebGL
@@ -17,6 +17,7 @@ const calls = vi.hoisted(() => ({
   lost: 0,
   chargerDisposed: 0,
   models: [] as unknown[],
+  regions: [] as unknown[],
 }));
 
 vi.mock('@/lib/webgl', () => ({ webglAvailable: () => webgl.available }));
@@ -53,8 +54,9 @@ vi.mock('three', async (importOriginal) => {
 });
 
 vi.mock('../site-layout-scene-charger-model', () => ({
-  buildIdleChargerModel: (model: unknown) => {
+  buildIdleChargerModel: (model: unknown, options: { region?: unknown }) => {
     calls.models.push(model);
+    calls.regions.push(options.region);
     const group = new THREE.Group();
     // A 0.6 m wide, 1.8 m tall, 0.4 m deep body standing on the ground.
     const body = new THREE.Mesh(
@@ -74,6 +76,7 @@ vi.mock('../site-layout-scene-charger-model', () => ({
 
 import { createWebGlThumbnailRenderer } from '../site-layout-station-thumbnail-webgl';
 import { THUMBNAIL_PIXEL_RATIO, THUMBNAIL_SIZE } from '../site-layout-station-thumbnail';
+import { DAYLIGHT } from '../site-layout-daylight';
 
 beforeEach(() => {
   webgl.available = true;
@@ -84,6 +87,7 @@ beforeEach(() => {
   calls.lost = 0;
   calls.chargerDisposed = 0;
   calls.models = [];
+  calls.regions = [];
   vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,AA');
 });
 
@@ -91,6 +95,7 @@ const request = {
   model: { kind: 'ac' },
   plateColor: '#336699',
   dark: false,
+  region: 'de',
 } as unknown as Parameters<
   NonNullable<ReturnType<typeof createWebGlThumbnailRenderer>>['render']
 >[0];
@@ -123,6 +128,8 @@ describe('createWebGlThumbnailRenderer', () => {
     const r = createWebGlThumbnailRenderer();
     expect(r?.render(request)).toBe('data:image/png;base64,AA');
     expect(calls.models).toEqual([request.model]);
+    // The site's region decides the charger drawn.
+    expect(calls.regions).toEqual(['de']);
     expect(calls.render).toHaveLength(1);
     const camera = calls.render[0]?.camera as THREE.PerspectiveCamera;
     camera.updateMatrixWorld();
@@ -171,9 +178,9 @@ describe('createWebGlThumbnailRenderer', () => {
   it('dims the room light in the dark theme', () => {
     const r = createWebGlThumbnailRenderer();
     r?.render({ ...request, dark: true });
-    expect((calls.render[0]?.scene as THREE.Scene).environmentIntensity).toBe(0.25);
+    expect((calls.render[0]?.scene as THREE.Scene).environmentIntensity).toBe(DAYLIGHT.dark.sky);
     r?.render(request);
-    expect((calls.render[1]?.scene as THREE.Scene).environmentIntensity).toBe(0.6);
+    expect((calls.render[1]?.scene as THREE.Scene).environmentIntensity).toBe(DAYLIGHT.light.sky);
   });
 
   it('releases the WebGL context on dispose', () => {

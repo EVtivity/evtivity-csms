@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState, useEffect } from 'react';
@@ -8,6 +8,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import type { ParseKeys } from 'i18next';
 import { EditButton } from '@/components/edit-button';
+import { StationFaultList } from '@/components/station/StationFaultList';
+import { BlockButton } from '@/components/block-button';
 import { RemoveButton } from '@/components/remove-button';
 import { CopyableId } from '@/components/copyable-id';
 import { CancelButton } from '@/components/cancel-button';
@@ -59,6 +61,8 @@ interface Station extends StationAiInsightsState {
   imsi: string | null;
   availability: string;
   onboardingStatus: string;
+  /** It never connected and has no session, invoice or log: it can be deleted. */
+  deletable?: boolean;
   status: string;
   statusReason?: string | null | undefined;
   isOnline: boolean;
@@ -194,13 +198,26 @@ export function StationInfoTab({
     },
   });
 
+  const [blockConfirmOpen, setBlockConfirmOpen] = useState(false);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [adoptConfirmOpen, setAdoptConfirmOpen] = useState(false);
 
-  const deleteMutation = useMutation({
-    mutationFn: () => api.delete<Station>(`/v1/stations/${stationId}`),
+  const blockMutation = useMutation({
+    mutationFn: () => api.post(`/v1/stations/${stationId}/block`, {}),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['stations'] });
+      toast({ variant: 'success', title: t('stations.blockedSuccess') });
+    },
+    onError: (err) => {
+      toast({ variant: 'destructive', title: getErrorMessage(err, t) });
+    },
+  });
+  // Only a station that never connected and has no record can be deleted.
+  const deleteMutation = useMutation({
+    mutationFn: () => api.delete(`/v1/stations/${stationId}/permanent`),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['stations'] });
+      toast({ variant: 'success', title: t('stations.deletedSuccess') });
       void navigate('/stations');
     },
     onError: (err) => {
@@ -245,8 +262,8 @@ export function StationInfoTab({
     e.preventDefault();
     setHasSubmitted(true);
     if (Object.keys(simErrors).length > 0) return;
-    // Marking a real station as a simulator hands its identity to the simulator
-    // (security review OO-I3): the operator confirms it first.
+    // Marking a real station as a simulator hands its identity to the simulator:
+    // the operator confirms it first.
     if (isSimulator && !station.isSimulator) {
       setAdoptConfirmOpen(true);
       return;
@@ -289,14 +306,26 @@ export function StationInfoTab({
             {!editing && (
               <EditButton access="stations:write" label={t('common.edit')} onClick={startEdit} />
             )}
-            <RemoveButton
-              access="stations:write"
-              label={t('common.remove')}
-              onClick={() => {
-                setDeleteConfirmOpen(true);
-              }}
-              disabled={deleteMutation.isPending}
-            />
+            {station.onboardingStatus !== 'blocked' && (
+              <BlockButton
+                access="stations:write"
+                label={t('stations.blockStation')}
+                onClick={() => {
+                  setBlockConfirmOpen(true);
+                }}
+                disabled={blockMutation.isPending}
+              />
+            )}
+            {station.deletable === true && (
+              <RemoveButton
+                access="stations:write"
+                label={t('common.delete')}
+                onClick={() => {
+                  setDeleteConfirmOpen(true);
+                }}
+                disabled={deleteMutation.isPending}
+              />
+            )}
           </div>
         }
       >
@@ -365,6 +394,7 @@ export function StationInfoTab({
               <FormField id="edit-latitude" label={t('stations.latitude')}>
                 <DecimalInput
                   id="edit-latitude"
+                  grouping={false}
                   value={latitude}
                   onChange={setLatitude}
                   placeholder="43.338131"
@@ -374,6 +404,7 @@ export function StationInfoTab({
               <FormField id="edit-longitude" label={t('stations.longitude')}>
                 <DecimalInput
                   id="edit-longitude"
+                  grouping={false}
                   value={longitude}
                   onChange={setLongitude}
                   placeholder="-73.695849"
@@ -472,6 +503,9 @@ export function StationInfoTab({
                       {t(`stations.statusReason.${station.statusReason}`, station.statusReason)}
                     </span>
                   )}
+              </DescriptionItem>
+              <DescriptionItem label={t('stations.lastFault')}>
+                <StationFaultList stationId={station.id} timezone={siteTimezone} />
               </DescriptionItem>
               {hardwareFields}
               <DescriptionItem label={t('stations.ocppProtocol')}>
@@ -573,11 +607,21 @@ export function StationInfoTab({
         }}
       />
       <ConfirmDialog
-        open={deleteConfirmOpen}
-        onOpenChange={setDeleteConfirmOpen}
+        open={blockConfirmOpen}
+        onOpenChange={setBlockConfirmOpen}
         title={t('stations.blockStation')}
         description={t('stations.blockStationDescription')}
         confirmLabel={t('stations.blockStation')}
+        onConfirm={() => {
+          blockMutation.mutate();
+        }}
+      />
+      <ConfirmDialog
+        open={deleteConfirmOpen}
+        onOpenChange={setDeleteConfirmOpen}
+        title={t('stations.deleteStation')}
+        description={t('stations.deleteStationDescription', { stationId: station.stationId })}
+        confirmLabel={t('stations.deleteStation')}
         onConfirm={() => {
           deleteMutation.mutate();
         }}

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -436,7 +436,7 @@ export function simProviderSettingsRoutes(app: FastifyInstance): void {
         ({ key, value }) => JSON.stringify(stored.get(key)) !== JSON.stringify(value),
       );
       // A provider switched on, or the credentials of one that is on changed,
-      // ends every cached lookup miss (owner decision 2026-12-15): the next
+      // ends every cached lookup miss: the next
       // Refresh asks the providers again. A switch off or a save that changes
       // nothing keeps them.
       const changedKeys = new Set(changedPairs.map(({ key }) => key));
@@ -502,11 +502,10 @@ export function simProviderSettingsRoutes(app: FastifyInstance): void {
               action: 'updated',
               ...actor,
               before: { key, value: auditValue(key, stored.get(key)) },
-              after: {
-                key,
-                value: auditValue(key, value),
-                ...(missTriggers.includes(key) ? { lookupMissesCleared: missesCleared } : {}),
-              },
+              after: { key, value: auditValue(key, value) },
+              facts: missTriggers.includes(key)
+                ? { lookupMissesCleared: missesCleared }
+                : undefined,
             },
             db,
             request.log,

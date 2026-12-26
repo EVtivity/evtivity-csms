@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
@@ -93,6 +93,7 @@ vi.mock('@evtivity/database', async () => ({
   evses: {},
   connectors: {},
   sites: {},
+  sessionTariffSegments: {},
   chargingSessions: {},
   driverPaymentMethods: {},
   paymentRecords: {},
@@ -121,6 +122,7 @@ vi.mock('@evtivity/database', async () => ({
   }),
   writeReservationAudit: vi.fn().mockResolvedValue(undefined),
   reservationDiffChanged: vi.fn().mockReturnValue(false),
+  getIdlingGracePeriodMinutes: vi.fn(() => Promise.resolve(0)),
   resolveStationTariff: vi.fn().mockResolvedValue(null),
   isStationChargingFree: vi.fn().mockResolvedValue(true),
   resolveAccountBilling: vi.fn().mockResolvedValue(null),
@@ -169,6 +171,11 @@ const {
 vi.mock('@evtivity/payments', () => ({
   authorizeSessionHold: mockAuthorizeSessionHold,
   cancelOpenSessionHold: mockCancelOpenSessionHold,
+  closeExpiredRemoteStart: vi.fn(() => Promise.resolve(false)),
+  endGuestStartsAfterReservation: vi.fn(() => Promise.resolve()),
+  EvseTakenError: class EvseTakenError extends Error {},
+  otherGuestStartOpen: vi.fn(() => Promise.resolve(false)),
+  takeEvse: vi.fn(() => Promise.resolve()),
   chargeReservationFee: vi.fn(),
 }));
 
@@ -245,8 +252,12 @@ vi.mock('@evtivity/services/reservation.service', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@evtivity/services/reservation.service')>();
   return { ...actual, createReservation: mockCreateReservation };
 });
+const { mockIsReservationCancelled } = vi.hoisted(() => ({
+  mockIsReservationCancelled: vi.fn(() => Promise.resolve(true)),
+}));
 vi.mock('@evtivity/services/reservation-cancel', () => ({
   applyReservationCancellation: mockApplyCancellation,
+  isReservationCancelled: mockIsReservationCancelled,
 }));
 vi.mock('@evtivity/services/reservation-notify', () => ({
   notifyReservationDriver: mockNotify,
@@ -259,6 +270,8 @@ const { mockIsStationCheckRateLimited, mockGetCachedConnectorStatus } = vi.hoist
   mockGetCachedConnectorStatus: vi.fn(),
 }));
 
+vi.mock('../lib/driver-hold.js', () => ({ driverHoldCents: vi.fn(() => Promise.resolve(5000)) }));
+
 vi.mock('../lib/rate-limiters.js', () => ({
   isStationCheckRateLimited: mockIsStationCheckRateLimited,
   getCachedConnectorStatus: mockGetCachedConnectorStatus,
@@ -270,6 +283,7 @@ import { portalChargerRoutes } from '../routes/portal/charger.js';
 import { AppError } from '@evtivity/lib';
 import { writeReservationAudit } from '@evtivity/database';
 import { sendOcppCommandAndWait } from '@evtivity/services/ocpp-command';
+import { ReservationTooLongError } from '@evtivity/services/reservation-errors';
 import { MaintenanceConflictError } from '@evtivity/services/maintenance-check';
 
 const STATION_UUID = 'sta_000000000001';
@@ -319,6 +333,14 @@ async function buildApp(): Promise<FastifyInstance> {
   const app = Fastify();
   // The API error handler: an AppError answers its status and code.
   app.setErrorHandler((error: unknown, _request, reply) => {
+    if (error instanceof ReservationTooLongError) {
+      void reply.status(error.statusCode).send({
+        error: error.message,
+        code: error.code,
+        details: { maxHours: error.maxHours },
+      });
+      return;
+    }
     if (error instanceof AppError) {
       void reply.status(error.statusCode).send({ error: error.message, code: error.code });
       return;
@@ -326,6 +348,8 @@ async function buildApp(): Promise<FastifyInstance> {
     void reply.status(500).send({ error: 'Internal server error', code: 'INTERNAL_ERROR' });
   });
   await registerAuth(app);
+  // The limits run against Redis in 234-public-charger-limits.
+  app.decorate('createRateLimit', () => () => Promise.resolve({ isAllowed: true, key: '' }));
   await app.register(portalChargerRoutes);
   await app.ready();
   return app;
@@ -397,6 +421,18 @@ describe('Portal reservation routes', () => {
       expect(response.statusCode).toBe(403);
       expect(response.json().code).toBe('STATION_PENDING');
       expect(mockCreateReservation).not.toHaveBeenCalled();
+    });
+
+    it('returns the longest reservation with RESERVATION_TOO_LONG', async () => {
+      setupDbResults([PORTAL_STATION]);
+      mockCreateReservation.mockRejectedValueOnce(new ReservationTooLongError(12));
+      const response = await create();
+      expect(response.statusCode).toBe(400);
+      expect(response.json()).toEqual({
+        error: 'Reservation cannot exceed 12 hours',
+        code: 'RESERVATION_TOO_LONG',
+        details: { maxHours: 12 },
+      });
     });
 
     it('creates through the service as the driver and answers the accepted row', async () => {

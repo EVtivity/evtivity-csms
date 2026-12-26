@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -197,7 +197,7 @@ describe('portal SupportCaseDetail driver AI', () => {
     expect(screen.queryByRole('button', { name: 'supportCases.ai.feedbackYes' })).toBeNull();
   });
 
-  // Owner decision 2026-11-13: every resolved or closed case keeps the
+  // Every resolved or closed case keeps the
   // composer, since a driver message reopens it.
   it('keeps the composer on a case the automatic answer resolved and on other resolved cases', async () => {
     getMock.mockResolvedValue(

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { LC_CERTIFICATE_TYPE, OTHER_CERTIFICATE_VENDOR_ID } from '@evtivity/lib/local-controller';
@@ -16,12 +16,14 @@ import {
   OCPP_VERSION_MISMATCH,
   tryParseJson,
 } from '@evtivity/lib';
+import { StationNotConnectedError } from './command-dispatcher.js';
 import type { CommandDispatcher } from './command-dispatcher.js';
 import {
   CommandQueueTimeoutError,
   CommandReplyLostError,
   CommandReplacedError,
   CommandTimeoutError,
+  StationCallError,
 } from './message-correlator.js';
 import { Ocpp201CommandError } from './ocpp201/to-ocpp201.js';
 import { publishMessageLog } from './message-log.js';
@@ -32,7 +34,6 @@ import {
 } from '@evtivity/ocpp-protocol/secret-config';
 import {
   MESSAGE_TYPE_CALL,
-  MESSAGE_TYPE_CALLRESULT,
   MESSAGE_TYPE_CALLERROR,
 } from '@evtivity/ocpp-protocol/protocol/message-types';
 import { rememberIssuedCentralToken } from '../authorization/issued-central-tokens.js';
@@ -82,6 +83,25 @@ interface CommandPayload {
 export interface CommandListenerOptions {
   registry?: ConnectionRegistry;
   instanceId?: string;
+}
+
+/** The reason a 2.x station gives with its answer (statusInfo), or null. */
+function statusReason(response: Record<string, unknown>): string | null {
+  const info = response['statusInfo'] as
+    | { reasonCode?: unknown; additionalInfo?: unknown }
+    | undefined;
+  const parts = [info?.reasonCode, info?.additionalInfo].filter(
+    (part): part is string => typeof part === 'string' && part !== '',
+  );
+  return parts.length > 0 ? parts.join(': ') : null;
+}
+
+/** The command failed on what the station sent back, not on a missing answer. */
+function stationReplied(err: unknown): boolean {
+  return (
+    err instanceof StationCallError ||
+    (err instanceof CommandReplyLostError && err.reason === 'invalid_reply')
+  );
 }
 
 export class CommandListener {
@@ -197,11 +217,14 @@ export class CommandListener {
     rememberIssuedCentralToken(stationId, action, payload);
 
     // Log the outbound CALL when it is sent: a CALL can wait behind the
-    // station's outstanding CALL, so the log follows the wire order.
-    const messageId = commandId ?? crypto.randomUUID();
+    // station's outstanding CALL, so the log follows the wire order. It is
+    // logged under its message id on the wire, as the reply is (ocpp-server.ts);
+    // a CALL that never went out has only the id of its command.
+    let messageId = commandId ?? crypto.randomUUID();
     const sendOptions = {
       ...(replaceKey != null ? { replaceKey } : {}),
-      onSend: (): void => {
+      onSend: (wireMessageId: string): void => {
+        messageId = wireMessageId;
         publishMessageLog(this.eventBus, {
           stationId,
           direction: 'outbound',
@@ -231,15 +254,7 @@ export class CommandListener {
         'Command completed',
       );
 
-      // Log inbound CALLRESULT from station
-      publishMessageLog(this.eventBus, {
-        stationId,
-        direction: 'inbound',
-        messageType: MESSAGE_TYPE_CALLRESULT,
-        messageId,
-        action,
-        payload: response,
-      });
+      if (response.status !== 'Accepted') this.publishStopRefused(stationId, action, payload);
 
       // Publish domain events for certificate commands so projections can save results
       if (action === 'InstallCertificate') {
@@ -250,19 +265,12 @@ export class CommandListener {
           payload: { ...payload, status: response.status },
         });
       } else if (action === 'CertificateSigned') {
-        void this.eventBus.publish({
-          eventType: 'pnc.CertificateSignedResult',
-          aggregateType: 'ChargingStation',
-          aggregateId: stationId,
-          payload: {
-            certificateChain: payload['certificateChain'],
-            // The 1.6 message has no type: it carries the station certificate.
-            // An LCCertificate has none either ([LC-WP] 3.4) and is named by its
-            // customData, so it never becomes a station client certificate.
-            certificateType: certificateSignedType(payload),
-            status: response.status,
-          },
-        });
+        this.publishCertificateAnswer(
+          stationId,
+          payload,
+          String(response['status']),
+          statusReason(response),
+        );
       }
 
       // Command tracking: publish events so projections can persist results
@@ -394,12 +402,13 @@ export class CommandListener {
       }
     } catch (err: unknown) {
       const errorMessage = err instanceof Error ? err.message : String(err);
+      const notConnected = err instanceof StationNotConnectedError;
 
       // Queue command for later delivery if station is offline
       // A station credential change is never queued: the queue row and its
       // domain event would hold the password, and a late delivery would set a
       // password the stored hash no longer matches (lockout).
-      if (errorMessage.includes('is not connected') && holdsStationCredential(payload)) {
+      if (notConnected && holdsStationCredential(payload)) {
         this.logger.warn(
           { stationId, commandId, action },
           'Station offline, credential change not queued',
@@ -410,6 +419,7 @@ export class CommandListener {
             JSON.stringify({
               commandId,
               error: 'Station offline, a station credential change is not queued',
+              offline: true,
             }),
           );
         }
@@ -419,7 +429,7 @@ export class CommandListener {
       // A command its caller marked noQueue (an OCPI partner's command) is
       // answered as failed: run on a later reconnect it would start or unlock
       // with no one waiting for it.
-      if (errorMessage.includes('is not connected') && noQueue) {
+      if (notConnected && noQueue) {
         this.logger.warn({ stationId, commandId, action }, 'Station offline, command not queued');
         this.publishMonitorFailure(
           stationId,
@@ -467,7 +477,7 @@ export class CommandListener {
         return;
       }
 
-      if (errorMessage.includes('is not connected') && commandId != null) {
+      if (notConnected && commandId != null) {
         this.logger.warn({ stationId, commandId, action }, 'Station offline, queuing command');
         void this.eventBus.publish({
           eventType: 'command.Queued',
@@ -524,22 +534,32 @@ export class CommandListener {
           'Command failed',
         );
 
-        // Log inbound CALLERROR from station
-        publishMessageLog(this.eventBus, {
-          stationId,
-          direction: 'inbound',
-          messageType: MESSAGE_TYPE_CALLERROR,
-          messageId,
-          action,
-          errorCode: 'InternalError',
-          errorDescription: errorMessage,
-        });
+        // A reply of the station is in the log already (ocpp-server.ts). Any
+        // other failure (no answer, a closed connection) gets its row here.
+        if (!stationReplied(err)) {
+          publishMessageLog(this.eventBus, {
+            stationId,
+            direction: 'inbound',
+            messageType: MESSAGE_TYPE_CALLERROR,
+            messageId,
+            action,
+            errorCode: 'InternalError',
+            errorDescription: errorMessage,
+          });
+        }
       }
 
       // A CommandQueueTimeoutError (the CALL waited behind an unanswered one
       // and was never sent) is a plain failure, not a timeout: the station
       // never saw the command.
       const timedOut = err instanceof CommandTimeoutError;
+      if (err instanceof StationCallError) {
+        this.publishStopRefused(stationId, action, payload);
+        // A CALLERROR is a refusal; without an answer the certificate stays sent.
+        if (action === 'CertificateSigned') {
+          this.publishCertificateAnswer(stationId, payload, 'Rejected', errorMessage);
+        }
+      }
       // A firmware update the station answered with an error, or that could not
       // be sent, never starts: the projection ends it so its campaign can
       // complete. A timeout stays open, the station may still report it: the
@@ -593,7 +613,7 @@ export class CommandListener {
       if (action === 'SetChargingProfile') {
         const callError = err instanceof Error && err.message.startsWith('CALLERROR ');
         // No reply in time, or the call gave up behind an unanswered one: load
-        // management backs the record off as after a refusal (review L1).
+        // management backs the record off as after a refusal.
         const commandTimedOut = timedOut || err instanceof CommandQueueTimeoutError;
         void this.eventBus.publish({
           eventType: 'command.SetChargingProfile',
@@ -622,7 +642,8 @@ export class CommandListener {
 
       if (commandId != null) {
         // timedOut tells the caller the station did not answer (504), as
-        // opposed to a send error or CALLERROR (502).
+        // opposed to a send error or CALLERROR (502). replyLost tells it the
+        // CALL went out and its reply was lost: the station may have acted on it.
         await this.pubsub.publish(
           RESULTS_CHANNEL,
           JSON.stringify(
@@ -630,11 +651,50 @@ export class CommandListener {
               ? { commandId, error: errorMessage, timedOut }
               : versionMismatch
                 ? { commandId, error: errorMessage, code: OCPP_VERSION_MISMATCH }
-                : { commandId, error: errorMessage },
+                : err instanceof CommandReplyLostError
+                  ? { commandId, error: errorMessage, replyLost: true }
+                  : { commandId, error: errorMessage },
           ),
         );
       }
     }
+  }
+
+  private publishCertificateAnswer(
+    stationId: string,
+    payload: Record<string, unknown>,
+    status: string,
+    reason: string | null,
+  ): void {
+    void this.eventBus.publish({
+      eventType: 'pnc.CertificateSignedResult',
+      aggregateType: 'ChargingStation',
+      aggregateId: stationId,
+      payload: {
+        certificateChain: payload['certificateChain'],
+        // The 1.6 message has no type: it carries the station certificate.
+        // An LCCertificate has none either ([LC-WP] 3.4) and is named by its
+        // customData, so it never becomes a station client certificate.
+        certificateType: certificateSignedType(payload),
+        status,
+        ...(reason != null ? { reason } : {}),
+      },
+    });
+  }
+
+  /** A stop the station refused: the projection asks again when the CSMS decided it itself. */
+  private publishStopRefused(
+    stationId: string,
+    action: string,
+    payload: Record<string, unknown>,
+  ): void {
+    if (action !== 'RequestStopTransaction' && action !== 'RemoteStopTransaction') return;
+    void this.eventBus.publish({
+      eventType: 'command.StopRefused',
+      aggregateType: 'ChargingStation',
+      aggregateId: stationId,
+      payload: { transactionId: String(payload['transactionId']) },
+    });
   }
 
   private publishMonitorFailure(

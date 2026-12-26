@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { TransactionBuffer } from '../transaction-buffer.js';
@@ -33,17 +33,12 @@ export class CostUpdatedThrottle {
 export type FleetCreditThrottleKind =
   /** The running notice check (the fleet-wide exposure aggregate). */
   | 'notices'
-  /** A ceiling extension that found the fleet without credit. */
-  | 'no_credit'
   /** The running usage limit alert check of a fleet's sessions. */
   | 'usage';
 
 /**
- * Per-fleet, in-process throttle of the fleet credit work a meter reading
- * triggers: the running notice check runs at most once per interval per
- * fleet, and after an extension found no credit left, extensions of the
- * fleet below the ceiling wait one interval. An extension at the ceiling
- * never waits (it decides whether the session stops).
+ * Per-fleet, in-process throttle of the fleet credit work a meter reading triggers: each kind
+ * runs at most once per interval and fleet.
  */
 export class FleetCreditThrottle {
   private readonly lastAt = new Map<string, number>();
@@ -58,11 +53,6 @@ export class FleetCreditThrottle {
   mark(kind: FleetCreditThrottleKind, fleetId: string, now: number): void {
     this.lastAt.set(`${kind}:${fleetId}`, now);
   }
-
-  /** Clears a mark, such as no_credit once an extension grew a ceiling again. */
-  clear(kind: FleetCreditThrottleKind, fleetId: string): void {
-    this.lastAt.delete(`${kind}:${fleetId}`);
-  }
 }
 
 /**
@@ -76,9 +66,13 @@ export interface SessionLifecycleState {
   readonly costUpdated: CostUpdatedThrottle;
   readonly fleetCredit: FleetCreditThrottle;
   /**
-   * Per-session throttle of the energy limit work a meter reading triggers:
-   * the energy limit read, or the resend of its stop once the session is
-   * claimed at the usage limit, at most once per interval.
+   * Per-session throttle of the energy limit read a meter reading triggers, at
+   * most once per interval.
    */
   readonly energyLimit: CostUpdatedThrottle;
+  /**
+   * When a charge under a reused transaction id was last told to stop, by `transactionKey`. It
+   * only spaces the requests: `reusedTransaction` decides from the database.
+   */
+  readonly reusedIdStops: Map<string, number>;
 }

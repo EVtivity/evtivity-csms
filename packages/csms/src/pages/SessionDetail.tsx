@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -11,18 +11,28 @@ import { EntityNavButtons } from '@/components/entity-nav-buttons';
 import { CopyableId } from '@/components/copyable-id';
 import { MeterValuesTable } from '@/components/MeterValuesTable';
 import { SessionDetailsTab } from '@/components/session/SessionDetailsTab';
+import type { SessionCost } from '@/components/session/SessionCostCard';
 import { SessionGuestTab } from '@/components/session/SessionGuestTab';
-import { SessionPaymentTab, type PaymentRecord } from '@/components/session/SessionPaymentTab';
+import {
+  SessionPaymentTab,
+  type PaymentRecord,
+  type TerminalAttention,
+} from '@/components/session/SessionPaymentTab';
 import type { NoPaymentReason } from '@/components/session/SessionNoPaymentReason';
 import {
   SessionRebillCard,
   type RebillBlockedReason,
   type RebillStatus,
 } from '@/components/session/SessionRebillCard';
+import {
+  SessionCheckBillingCard,
+  type ImplausibleSession,
+} from '@/components/session/SessionCheckBillingCard';
 import { Badge } from '@/components/ui/badge';
 import { Tooltip } from '@/components/ui/tooltip';
 import { accountBillingState, isBilledOnAccount } from '@/lib/account-billing';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
+import { SiteTimeZone } from '@/lib/site-timezone';
 import { api } from '@/lib/api';
 import { formatCents, formatDuration, formatEnergy } from '@/lib/formatting';
 import { useUserTimezone } from '@/lib/timezone';
@@ -62,6 +72,8 @@ interface SessionDetailData {
   /** The station is connected now. */
   stationOnline?: boolean;
   siteName: string | null;
+  /** IANA time zone of the site. */
+  siteTimezone?: string | null;
   driverId: string | null;
   driverName: string | null;
   transactionId: string | null;
@@ -77,16 +89,23 @@ interface SessionDetailData {
   reservationId: string | null;
   reservationNumber?: number | null;
   freeVend: boolean | null;
+  roaming?: { partnerId: string; partnerName: string; tokenUid: string | null } | null;
   billingMode?: 'card' | 'account' | null;
   billingFleetName?: string | null;
   /** Billed on the driver's own member invoice (a fleet that invoices each driver). */
   memberBilled?: boolean;
   invoiceId?: string | null;
   invoiceStatus?: string | null;
+  checkBilling?: boolean;
+  implausible?: ImplausibleSession['implausible'];
+  implausibleDetails?: ImplausibleSession['implausibleDetails'];
+  implausibleCheckedAt?: string | null;
   rebillStatus?: RebillStatus | null;
   rebillClaimedAt?: string | null;
   rebillable: boolean;
   rebillBlockedReason: RebillBlockedReason | null;
+  rebillAmountCents: number | null;
+  rebillPassesLimit: boolean;
   co2AvoidedKg: number | null;
   paymentRecord: PaymentRecord | null;
   /** Why there is no payment record, null when there is one. */
@@ -106,15 +125,23 @@ interface SessionDetailData {
     licensePlate?: string | null;
     autochargeEnabled?: boolean;
   } | null;
+  deletedVehicleName?: string | null;
   vehicleCapture?: { value: string; type: string; source: string } | null;
   autocharge?: boolean;
+  cost?: SessionCost | null;
+  /** What the driver still owes after a failed or missing payment, in cents. */
+  owedCents?: number;
+  /** The part of the cost the payment provider has not answered for: not owed until it is known. */
+  waitingCents?: number;
+  /** The payment at a payment terminal has no answer for a day. */
+  terminalAttention?: TerminalAttention | null;
   metadata: Record<string, unknown> | null;
 }
 
 export function SessionDetail(): React.JSX.Element {
   const { id } = useParams<{ id: string }>();
   const { t } = useTranslation();
-  const timezone = useUserTimezone();
+  const userTimezone = useUserTimezone();
 
   const [tab, setTab] = useTab('details');
   const canReadAudit = useHasPermission('audit:read');
@@ -246,254 +273,285 @@ export function SessionDetail(): React.JSX.Element {
   const canStop =
     canStopSession && session.status === 'active' && session.evseId != null && !stationOffline;
   const canEnd = canEndSession && session.status === 'active' && stationOffline;
+  const timezone = session.siteTimezone ?? userTimezone;
   const explainContext =
     id == null ? null : { kind: 'session' as const, id, label: session.stationName };
 
   return (
-    <DetailPage
-      backTo="/sessions"
-      title={t('sessions.title')}
-      subtitle={<CopyableId id={id ?? ''} />}
-      badges={
-        <>
-          <Badge
-            variant={sessionStatusVariant(
-              session.status,
-              session.status === 'active' && session.idleStartedAt != null,
-            )}
-          >
-            {session.status === 'active' && session.idleStartedAt != null
-              ? t('status.idle')
-              : t(`status.${session.status}`, { defaultValue: session.status })}
-          </Badge>
-          {session.rebillStatus === 'manual' && (
-            <Badge variant="warning">{t('sessions.manualBilling')}</Badge>
-          )}
-          {isBilledOnAccount(session) && (
+    <SiteTimeZone timezone={session.siteTimezone ?? null}>
+      <DetailPage
+        backTo="/sessions"
+        title={t('sessions.title')}
+        subtitle={<CopyableId id={id ?? ''} />}
+        badges={
+          <>
             <Badge
-              variant="info"
-              className="max-w-full whitespace-normal"
-              data-testid="session-billing-badge"
+              variant={sessionStatusVariant(
+                session.status,
+                session.status === 'active' && session.idleStartedAt != null,
+              )}
             >
-              {t(session.memberBilled === true ? 'sessions.billedToMember' : 'sessions.billedTo', {
-                fleet: session.billingFleetName ?? '',
-              })}
-              {' · '}
-              {t(`sessions.billingState.${accountBillingState(session.invoiceStatus)}`)}
+              {session.status === 'active' && session.idleStartedAt != null
+                ? t('status.idle')
+                : t(`status.${session.status}`, { defaultValue: session.status })}
             </Badge>
-          )}
-          {tokenMismatch != null && (
-            <Tooltip
-              content={t('sessions.reservationTokenMismatchTooltip')}
-              triggerClassName="max-w-full"
-            >
-              <Badge variant="warning" className="max-w-full whitespace-normal">
-                {t('sessions.reservationTokenMismatch')}
+            {session.rebillStatus === 'manual' && session.invoiceId == null && (
+              <Badge variant="warning">{t('sessions.manualBilling')}</Badge>
+            )}
+            {session.checkBilling === true && (
+              <Badge variant="warning">{t('sessions.checkBilling.badge')}</Badge>
+            )}
+            {isBilledOnAccount(session) && (
+              <Badge
+                variant="info"
+                className="max-w-full whitespace-normal normal-case"
+                data-testid="session-billing-badge"
+              >
+                {t(
+                  session.memberBilled === true ? 'sessions.billedToMember' : 'sessions.billedTo',
+                  {
+                    fleet: session.billingFleetName ?? '',
+                  },
+                )}
+                {' · '}
+                {t(`sessions.billingState.${accountBillingState(session.invoiceStatus)}`)}
               </Badge>
-            </Tooltip>
-          )}
-          {(session.status === 'failed' || session.status === 'faulted') &&
-            explainContext != null && <ExplainButton context={explainContext} />}
-        </>
-      }
-      nav={<EntityNavButtons resource="sessions" basePath="/sessions" currentId={id} />}
-      actions={
-        <>
-          {canStop && (
-            <StopButton
-              access={canStopSession}
-              label={t('sessions.stopSession')}
-              size="header"
-              onClick={() => {
-                setStopConfirmOpen(true);
-              }}
-            />
-          )}
-          {canEnd && (
-            <StopButton
-              access={canEndSession}
-              label={t('sessions.endSession')}
-              size="header"
-              onClick={() => {
-                setEndConfirmOpen(true);
-              }}
-            />
-          )}
-          {canMoveBilling &&
-            isBilledOnAccount(session) &&
-            session.invoiceId == null &&
-            session.driverId != null && (
-              <BillToButton
-                access={canMoveBilling}
-                recipient={session.memberBilled === true ? 'fleet' : 'member'}
+            )}
+            {tokenMismatch != null && (
+              <Tooltip
+                content={t('sessions.reservationTokenMismatchTooltip')}
+                triggerClassName="max-w-full"
+              >
+                <Badge variant="warning" className="max-w-full whitespace-normal">
+                  {t('sessions.reservationTokenMismatch')}
+                </Badge>
+              </Tooltip>
+            )}
+            {(session.status === 'failed' || session.status === 'faulted') &&
+              explainContext != null && <ExplainButton context={explainContext} />}
+          </>
+        }
+        nav={<EntityNavButtons resource="sessions" basePath="/sessions" currentId={id} />}
+        actions={
+          <>
+            {canStop && (
+              <StopButton
+                access={canStopSession}
+                label={t('sessions.stopSession')}
                 size="header"
                 onClick={() => {
-                  setBillingConfirmOpen(true);
+                  setStopConfirmOpen(true);
                 }}
               />
             )}
-        </>
-      }
-    >
-      {canMoveBilling && (
-        <ConfirmDialog
-          open={billingConfirmOpen}
-          onOpenChange={setBillingConfirmOpen}
-          title={
-            session.memberBilled === true
-              ? t('billingRecipient.toFleetTitle')
-              : t('billingRecipient.toDriverTitle')
-          }
-          description={
-            session.memberBilled === true
-              ? t('billingRecipient.sessionToFleetDescription', {
-                  fleet: session.billingFleetName ?? '',
-                })
-              : t('billingRecipient.sessionToDriverDescription', {
-                  driver: session.driverName ?? '',
-                })
-          }
-          confirmLabel={
-            session.memberBilled === true
-              ? t('billingRecipient.billToFleet')
-              : t('billingRecipient.billToDriver')
-          }
-          isPending={billingMutation.isPending}
-          onConfirm={() => {
-            billingMutation.mutate(session.memberBilled === true ? 'fleet' : 'member');
-          }}
-        />
-      )}
-
-      {canStop && (
-        <ConfirmDialog
-          open={stopConfirmOpen}
-          onOpenChange={setStopConfirmOpen}
-          title={t('sessions.stopSessionConfirmTitle')}
-          description={t('sessions.stopSessionConfirmDescription', {
-            station: session.stationName ?? '',
-            evseId: String(session.evseId),
-          })}
-          confirmLabel={t('sessions.stopSession')}
-          isPending={stopMutation.isPending}
-          onConfirm={() => {
-            if (session.evseId == null) return;
-            stopMutation.mutate({ stationId: session.stationId, evseId: session.evseId });
-          }}
-        />
-      )}
-
-      {canEnd && id != null && (
-        <ConfirmDialog
-          open={endConfirmOpen}
-          onOpenChange={setEndConfirmOpen}
-          title={t('sessions.endSessionConfirmTitle')}
-          description={
-            session.currentCostCents != null
-              ? t('sessions.endSessionConfirmDescriptionWithCost', {
-                  station: session.stationName ?? '',
-                  energy: formatEnergy(session.energyDeliveredWh ?? 0),
-                  cost: formatCents(session.currentCostCents, session.currency),
-                })
-              : t('sessions.endSessionConfirmDescription', {
-                  station: session.stationName ?? '',
-                  energy: formatEnergy(session.energyDeliveredWh ?? 0),
-                })
-          }
-          confirmLabel={t('sessions.endSession')}
-          isPending={endMutation.isPending}
-          onConfirm={() => {
-            endMutation.mutate(id);
-          }}
-        />
-      )}
-
-      {id != null && showInsightsTab && (
-        <RecordInsight
-          filter={{ sessionId: id }}
-          onOpen={() => {
-            setTab('ai-insights');
-          }}
-        />
-      )}
-
-      <Tabs value={tab} onValueChange={setTab}>
-        <TabsList>
-          <TabsTrigger value="details">{t('common.details')}</TabsTrigger>
-          <TabsTrigger value="meter-values">{t('sessions.meterValuesTab')}</TabsTrigger>
-          <TabsTrigger value="payment">{t('sessions.payment')}</TabsTrigger>
-          {session.guestSession != null && (
-            <TabsTrigger value="guest">{t('sessions.guestSessionTab')}</TabsTrigger>
-          )}
-          {showInsightsTab && (
-            <TabsTrigger value="ai-insights">{t('aiInsights.list.title')}</TabsTrigger>
-          )}
-          {canReadAudit && <TabsTrigger value="history">{t('audit.history')}</TabsTrigger>}
-        </TabsList>
-
-        <TabsContent value="details">
-          <SessionDetailsTab
-            session={session}
-            sessionId={id ?? ''}
-            currency={currency}
-            timezone={timezone}
-            formatCents={formatCents}
-            formatDuration={formatDuration}
-          />
-          <SessionRebillCard session={session} />
-        </TabsContent>
-
-        <TabsContent value="meter-values">
-          <MeterValuesTable
-            queryKey={['sessions', id ?? '', 'meter-values']}
-            url={`/v1/sessions/${id ?? ''}/meter-values`}
-            description={t('sessions.meterValuesDescription')}
-          />
-        </TabsContent>
-
-        <TabsContent value="payment">
-          <SessionPaymentTab
-            sessionId={id ?? ''}
-            payment={payment}
-            canRefund={canRefund}
-            formatCents={formatCents}
-            timezone={timezone}
-            noPaymentReason={
-              session.noPaymentReason != null
-                ? {
-                    reason: session.noPaymentReason,
-                    fleetName: session.billingFleetName ?? null,
-                    memberBilled: session.memberBilled === true,
-                    invoiceId: session.invoiceId ?? null,
-                    onOpenGuestTab: () => {
-                      setTab('guest');
-                    },
-                  }
-                : null
+            {canEnd && (
+              <StopButton
+                access={canEndSession}
+                label={t('sessions.endSession')}
+                size="header"
+                onClick={() => {
+                  setEndConfirmOpen(true);
+                }}
+              />
+            )}
+            {canMoveBilling &&
+              isBilledOnAccount(session) &&
+              session.invoiceId == null &&
+              session.driverId != null && (
+                <BillToButton
+                  access={canMoveBilling}
+                  recipient={session.memberBilled === true ? 'fleet' : 'member'}
+                  size="header"
+                  onClick={() => {
+                    setBillingConfirmOpen(true);
+                  }}
+                />
+              )}
+          </>
+        }
+      >
+        {canMoveBilling && (
+          <ConfirmDialog
+            open={billingConfirmOpen}
+            onOpenChange={setBillingConfirmOpen}
+            title={
+              session.memberBilled === true
+                ? t('billingRecipient.toFleetTitle')
+                : t('billingRecipient.toDriverTitle')
             }
+            description={
+              session.memberBilled === true
+                ? t('billingRecipient.sessionToFleetDescription', {
+                    fleet: session.billingFleetName ?? '',
+                  })
+                : t('billingRecipient.sessionToDriverDescription', {
+                    driver: session.driverName ?? '',
+                  })
+            }
+            confirmLabel={
+              session.memberBilled === true
+                ? t('billingRecipient.billToFleet')
+                : t('billingRecipient.billToDriver')
+            }
+            isPending={billingMutation.isPending}
+            onConfirm={() => {
+              billingMutation.mutate(session.memberBilled === true ? 'fleet' : 'member');
+            }}
           />
-        </TabsContent>
+        )}
 
-        {session.guestSession != null && (
-          <TabsContent value="guest">
-            <SessionGuestTab
-              guest={session.guestSession}
+        {canStop && (
+          <ConfirmDialog
+            open={stopConfirmOpen}
+            onOpenChange={setStopConfirmOpen}
+            title={t('sessions.stopSessionConfirmTitle')}
+            description={t('sessions.stopSessionConfirmDescription', {
+              station: session.stationName ?? '',
+              evseId: String(session.evseId),
+            })}
+            confirmLabel={t('sessions.stopSession')}
+            isPending={stopMutation.isPending}
+            onConfirm={() => {
+              if (session.evseId == null) return;
+              stopMutation.mutate({ stationId: session.stationId, evseId: session.evseId });
+            }}
+          />
+        )}
+
+        {canEnd && id != null && (
+          <ConfirmDialog
+            open={endConfirmOpen}
+            onOpenChange={setEndConfirmOpen}
+            title={t('sessions.endSessionConfirmTitle')}
+            description={
+              session.currentCostCents != null
+                ? t('sessions.endSessionConfirmDescriptionWithCost', {
+                    station: session.stationName ?? '',
+                    energy: formatEnergy(session.energyDeliveredWh ?? 0),
+                    cost: formatCents(session.currentCostCents, session.currency),
+                  })
+                : t('sessions.endSessionConfirmDescription', {
+                    station: session.stationName ?? '',
+                    energy: formatEnergy(session.energyDeliveredWh ?? 0),
+                  })
+            }
+            confirmLabel={t('sessions.endSession')}
+            isPending={endMutation.isPending}
+            onConfirm={() => {
+              endMutation.mutate(id);
+            }}
+          />
+        )}
+
+        {id != null && showInsightsTab && (
+          <RecordInsight
+            filter={{ sessionId: id }}
+            onOpen={() => {
+              setTab('ai-insights');
+            }}
+          />
+        )}
+
+        <Tabs value={tab} onValueChange={setTab}>
+          <TabsList>
+            <TabsTrigger value="details">{t('common.details')}</TabsTrigger>
+            <TabsTrigger value="meter-values">{t('sessions.meterValuesTab')}</TabsTrigger>
+            <TabsTrigger value="payment">{t('sessions.payment')}</TabsTrigger>
+            {session.guestSession != null && (
+              <TabsTrigger value="guest">{t('sessions.guestSessionTab')}</TabsTrigger>
+            )}
+            {showInsightsTab && (
+              <TabsTrigger value="ai-insights">{t('aiInsights.list.title')}</TabsTrigger>
+            )}
+            {canReadAudit && <TabsTrigger value="history">{t('audit.history')}</TabsTrigger>}
+          </TabsList>
+
+          <TabsContent value="details">
+            {/* First: it explains the Check Billing badge of the header. */}
+            <SessionCheckBillingCard session={session} timezone={timezone} />
+            <SessionDetailsTab
+              session={session}
+              sessionId={id ?? ''}
               currency={currency}
               timezone={timezone}
               formatCents={formatCents}
+              formatDuration={formatDuration}
+            />
+            <SessionRebillCard session={session} />
+          </TabsContent>
+
+          <TabsContent value="meter-values">
+            <MeterValuesTable
+              queryKey={['sessions', id ?? '', 'meter-values']}
+              url={`/v1/sessions/${id ?? ''}/meter-values`}
+              description={t('sessions.meterValuesDescription')}
             />
           </TabsContent>
-        )}
 
-        {showInsightsTab && id != null && (
-          <TabsContent value="ai-insights">
-            <RecordInsightsTab filter={{ sessionId: id }} />
+          <TabsContent value="payment">
+            <SessionPaymentTab
+              sessionId={id ?? ''}
+              payment={payment}
+              canRefund={canRefund}
+              formatCents={formatCents}
+              timezone={timezone}
+              owed={
+                (session.owedCents ?? 0) > 0
+                  ? {
+                      cents: session.owedCents ?? 0,
+                      currency,
+                      invoiceId: session.invoiceId ?? null,
+                      invoiceable: session.status === 'completed',
+                      driverId: session.driverId ?? null,
+                      costCents: session.finalCostCents ?? session.owedCents ?? 0,
+                    }
+                  : null
+              }
+              waitingCents={session.waitingCents ?? 0}
+              costCents={session.status === 'completed' ? (session.finalCostCents ?? 0) : 0}
+              terminal={session.terminalAttention ?? null}
+              paidInvoiceId={
+                payment != null && session.invoiceStatus === 'paid' && payment.status === 'failed'
+                  ? (session.invoiceId ?? null)
+                  : null
+              }
+              noPaymentReason={
+                session.noPaymentReason != null
+                  ? {
+                      reason: session.noPaymentReason,
+                      fleetName: session.billingFleetName ?? null,
+                      memberBilled: session.memberBilled === true,
+                      invoiceId: session.invoiceId ?? null,
+                      onOpenGuestTab: () => {
+                        setTab('guest');
+                      },
+                    }
+                  : null
+              }
+            />
           </TabsContent>
-        )}
-        <TabsContent value="history">
-          <EntityHistoryTab entityType="session" entityId={id ?? ''} />
-        </TabsContent>
-      </Tabs>
-    </DetailPage>
+
+          {session.guestSession != null && (
+            <TabsContent value="guest">
+              <SessionGuestTab
+                guest={session.guestSession}
+                currency={currency}
+                timezone={timezone}
+                formatCents={formatCents}
+              />
+            </TabsContent>
+          )}
+
+          {showInsightsTab && id != null && (
+            <TabsContent value="ai-insights">
+              <RecordInsightsTab filter={{ sessionId: id }} />
+            </TabsContent>
+          )}
+          <TabsContent value="history">
+            <EntityHistoryTab entityType="session" entityId={id ?? ''} />
+          </TabsContent>
+        </Tabs>
+      </DetailPage>
+    </SiteTimeZone>
   );
 }

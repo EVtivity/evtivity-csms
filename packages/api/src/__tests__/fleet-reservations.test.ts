@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
@@ -80,6 +80,7 @@ vi.mock('@evtivity/database', () => ({
   reservations: {},
   chargingStations: {},
   evses: {},
+  sites: {},
   driverTokens: {},
   fleetReservations: {},
   fleets: {},
@@ -866,7 +867,6 @@ describe('Fleet reservation routes', () => {
       expect(mockApplyCancellation).toHaveBeenCalledWith(
         expect.objectContaining({
           reservationDbId: 'rsv_1',
-          startsAt: createdAt,
           actor: 'operator',
           actorUserId: 'test-id',
           reason: 'operator_manual',
@@ -874,7 +874,7 @@ describe('Fleet reservation routes', () => {
         }),
       );
       expect(mockApplyCancellation).toHaveBeenCalledWith(
-        expect.objectContaining({ reservationDbId: 'rsv_2', startsAt, chargeFee: false }),
+        expect.objectContaining({ reservationDbId: 'rsv_2', chargeFee: false }),
       );
       // Only the active hold reached its station; the scheduled one never did.
       expect(commandsPublished()).toEqual([

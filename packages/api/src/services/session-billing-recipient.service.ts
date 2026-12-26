@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyBaseLogger } from 'fastify';
@@ -45,9 +45,8 @@ export async function moveSessionsBilling(
         action: 'billing_reassigned',
         ...ctx.actor,
         before: { recipient: move.from, memberBilled: move.from === 'member' },
-        after: {
-          recipient,
-          memberBilled: recipient === 'member',
+        after: { recipient, memberBilled: recipient === 'member' },
+        facts: {
           fleetId: move.fleetId,
           driverId: move.driverId,
         },

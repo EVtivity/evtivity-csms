@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { TariffRestrictions } from './tariff-restrictions.js';
@@ -55,7 +55,7 @@ export function resolveActiveTariff(
   }
 
   // Priority 0: an unrestricted AC, DC or Selected Sites tariff in scope
-  // (more specific first, owner decision D-A), else the default. The API
+  // (more specific first), else the default. The API
   // keeps exactly one active default per group with tariffs (Both, All
   // Sites); a group written before that rule may have none, and the caller
   // then tries the next pricing group.
@@ -67,7 +67,7 @@ export function resolveActiveTariff(
  * first); among energy-threshold tariffs (priority 50) the highest threshold
  * first, so the highest threshold the session reached wins; then the more
  * specific scope first (AC or DC before Both, Selected Sites before All
- * Sites, owner decision D-A); then by id, so the result never depends on
+ * Sites); then by id, so the result never depends on
  * the order the database returned the rows in.
  */
 export function compareTariffs(

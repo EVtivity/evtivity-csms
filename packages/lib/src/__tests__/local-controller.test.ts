@@ -1,10 +1,9 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it } from 'vitest';
 import {
   LOCAL_CONTROLLER_DNS_NAME,
-  compatibleRangeText,
   isCompatibleLocalControllerVersion,
   memberListData,
   memberListHash,
@@ -14,14 +13,16 @@ import {
 
 describe('local controller values', () => {
   it('accepts versions in the range and refuses the rest, fail closed', () => {
-    expect(isCompatibleLocalControllerVersion('0.0.0')).toBe(true);
-    expect(isCompatibleLocalControllerVersion('0.1.9')).toBe(true);
-    expect(isCompatibleLocalControllerVersion('v0.1.3-beta.2')).toBe(true);
+    for (const version of ['0.1.57', 'v0.1.57-beta.1', '0.1.58']) {
+      expect(isCompatibleLocalControllerVersion(version), version).toBe(true);
+    }
+    for (const version of ['0.1.54', '0.1.56', '0.1.56-beta.9', '']) {
+      expect(isCompatibleLocalControllerVersion(version), version).toBe(false);
+    }
     expect(isCompatibleLocalControllerVersion('0.2.0')).toBe(false);
     expect(isCompatibleLocalControllerVersion('1.0.0')).toBe(false);
     expect(isCompatibleLocalControllerVersion('garbage')).toBe(false);
     expect(isCompatibleLocalControllerVersion(null)).toBe(false);
-    expect(compatibleRangeText()).toBe('>=0.0.0 <0.2.0');
   });
 
   it('sends the member list sorted and unique with one hash per set', () => {

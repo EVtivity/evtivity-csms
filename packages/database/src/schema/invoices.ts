@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import {
@@ -10,7 +10,6 @@ import {
   integer,
   numeric,
   timestamp,
-  jsonb,
   index,
   uniqueIndex,
   check,
@@ -19,6 +18,7 @@ import {
   date,
   customType,
 } from 'drizzle-orm/pg-core';
+import { jsonb } from './jsonb.js';
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 import { createId } from '../lib/id.js';
@@ -289,6 +289,8 @@ export const invoiceSnapshots = pgTable(
     // The e-invoice decided at issue: { format, reason, buyerReference, buyerEmail },
     // null for none. A snapshot written before e-invoicing has none.
     einvoice: jsonb('einvoice'),
+    // The company timezone its dates print in; null (before v0.1.57) prints them in UTC.
+    timeZone: varchar('time_zone', { length: 64 }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
@@ -337,7 +339,7 @@ export const invoiceEInvoices = pgTable(
   ],
 );
 
-/** The kinds of invoice issue problems an operator must act on (review M4). */
+/** The kinds of invoice issue problems an operator must act on. */
 export const INVOICE_ISSUE_ALERT_KINDS = [
   'rules_missing',
   'exemption_note_missing',
@@ -373,7 +375,7 @@ export const invoiceIssueAlerts = pgTable(
 );
 
 /**
- * The last failure of an issued invoice's decided e-invoice (review L3): its
+ * The last failure of an issued invoice's decided e-invoice: its
  * problems (empty for an error that may pass on a retry) and the release that
  * tried. The daily retry skips a data problem until a new release runs.
  */

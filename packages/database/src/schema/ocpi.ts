@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import {
@@ -10,7 +10,6 @@ import {
   varchar,
   boolean,
   timestamp,
-  jsonb,
   numeric,
   index,
   unique,
@@ -18,6 +17,7 @@ import {
   check,
   primaryKey,
 } from 'drizzle-orm/pg-core';
+import { jsonb } from './jsonb.js';
 import { sql } from 'drizzle-orm';
 import { createId } from '../lib/id.js';
 import { sites } from './assets.js';
@@ -39,11 +39,18 @@ export const ocpiTokenKindEnum = pgEnum('ocpi_token_kind', ['registration', 'cre
 
 export const ocpiInterfaceRoleEnum = pgEnum('ocpi_interface_role', ['SENDER', 'RECEIVER']);
 
+/**
+ * confirmed: received from a partner. not_needed: a charge the partner never
+ * got and its credit. settled_outside: a credit an operator settled with the
+ * partner without OCPI. The last two are final and are never pushed.
+ */
 export const ocpiCdrPushStatusEnum = pgEnum('ocpi_cdr_push_status', [
   'pending',
   'sent',
   'confirmed',
   'failed',
+  'not_needed',
+  'settled_outside',
 ]);
 
 export const ocpiSyncDirectionEnum = pgEnum('ocpi_sync_direction', ['push', 'pull']);
@@ -94,6 +101,15 @@ export const ocpiPartners = pgTable(
     fleetCardsInvalidatedAt: timestamp('fleet_cards_invalidated_at', {
       withTimezone: true,
     }).defaultNow(),
+    // Counts the operator actions on the partner; a credentials handshake that
+    // began before one is refused at its end (lib/ocpi-registration-guard.ts).
+    registrationEpoch: integer('registration_epoch').notNull().default(0),
+    // Everything published to the partner goes to it again: it was resumed or
+    // connected, or a role was approved. The OCPI sweep clears it.
+    objectsUnsentAt: timestamp('objects_unsent_at', { withTimezone: true }),
+    // Driver tokens changed since then did not reach the partner; null: all did.
+    tokensUnsentSince: timestamp('tokens_unsent_since', { withTimezone: true }),
+    tokensTriedAt: timestamp('tokens_tried_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -297,7 +313,7 @@ export const ocpiCommands = pgTable(
     stationId: text('station_id'),
     tokenUid: varchar('token_uid', { length: 36 }),
     tokenType: varchar('token_type', { length: 20 }),
-    // The Token object of the StartSession (owner decision: accepted when
+    // The Token object of the StartSession (accepted when
     // the partner pushed no token with that uid).
     tokenData: jsonb('token_data'),
     remoteStartId: integer('remote_start_id'),
@@ -344,6 +360,60 @@ export const ocpiRemovedEvses = pgTable(
   ],
 );
 
+// The locations and tariffs a partner may hold, under the id it knows. Written
+// before each send and deleted when the partner took the removal, so an object
+// that is no longer published to it is removed there, and one that could not be
+// sent goes again, however long that takes (written by the OCPI server's
+// `services/partner-objects.ts`; the API adds `deleted_site` when a site is
+// deleted).
+export const ocpiPartnerObjects = pgTable(
+  'ocpi_partner_objects',
+  {
+    partnerId: text('partner_id')
+      .notNull()
+      .references(() => ocpiPartners.id, { onDelete: 'cascade' }),
+    module: varchar('module', { length: 20 }).notNull(),
+    objectId: varchar('object_id', { length: 36 }).notNull(),
+    // A location's site (no foreign key: the site can be deleted).
+    siteId: text('site_id'),
+    // The location of a deleted site as it was, to send its EVSEs as REMOVED.
+    deletedSite: jsonb('deleted_site'),
+    // Since when the partner has to lose the object; null while it may hold it.
+    removalSince: timestamp('removal_since', { withTimezone: true }),
+    // Since when the partner misses the object as it is now; null: it has it.
+    unsentSince: timestamp('unsent_since', { withTimezone: true }),
+    // Repeats by the sweep, hourly at first, then up to a day apart.
+    attempts: integer('attempts').notNull().default(0),
+    triedAt: timestamp('tried_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.partnerId, table.module, table.objectId] }),
+    index('idx_ocpi_partner_objects_site').on(table.siteId),
+    check('ocpi_partner_objects_module_check', sql`${table.module} IN ('locations', 'tariffs')`),
+  ],
+);
+
+// Blocked driver tokens a partner refuses for good: it may still accept the
+// card. Written by the OCPI server's `services/refused-tokens.ts`, shown on
+// the partner page and sent again once a day.
+export const ocpiRefusedTokens = pgTable(
+  'ocpi_refused_tokens',
+  {
+    partnerId: text('partner_id')
+      .notNull()
+      .references(() => ocpiPartners.id, { onDelete: 'cascade' }),
+    idToken: varchar('id_token', { length: 255 }).notNull(),
+    // The OCPI type: a partner knows a Token by uid and type.
+    tokenType: varchar('token_type', { length: 20 }).notNull(),
+    // The partner's answer.
+    reason: varchar('reason', { length: 200 }).notNull(),
+    refusedAt: timestamp('refused_at', { withTimezone: true }).notNull().defaultNow(),
+    triedAt: timestamp('tried_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.partnerId, table.idToken, table.tokenType] })],
+);
+
 // The one-time CDR backfill (one row, id 1): CDRs for completed roaming
 // sessions that ended in the 30 days before `cutoff_at` (the time migration
 // 0141 ran). The cursor makes a crash resume where it stopped; `completed_at`
@@ -378,6 +448,19 @@ export const ocpiCdrs = pgTable(
     pushStatus: ocpiCdrPushStatusEnum('push_status').notNull().default('pending'),
     /** Set when an operator reissued the session's CDR after crediting this one. */
     supersededAt: timestamp('superseded_at', { withTimezone: true }),
+    /**
+     * A POST of this CDR is running, or ended without an answer that says the
+     * partner did not take it. Set before each POST (`ocpi-cdr-chain.ts`).
+     */
+    maybeDelivered: boolean('maybe_delivered').notNull().default(false),
+    /** POSTs started; only the last one may clear `maybeDelivered`. */
+    pushAttempts: integer('push_attempts').notNull().default(0),
+    /** When the request that runs now started; null: none runs. */
+    pushStartedAt: timestamp('push_started_at', { withTimezone: true }),
+    /** Why the last push failed, for the operator. */
+    pushError: varchar('push_error', { length: 500 }),
+    /** A credit left behind before v0.1.57: not sent until an operator decides. */
+    heldAt: timestamp('held_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },

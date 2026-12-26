@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
@@ -54,7 +54,7 @@ export function DriverCombobox({
         onSelect(driver == null ? null : { id: driver.id, name: driverName(driver) });
       }}
       placeholder={placeholder ?? t('tokens.searchDrivers')}
-      aria-label={t('tokens.searchDrivers')}
+      aria-label={id == null ? t('tokens.searchDrivers') : undefined}
       pickedAriaLabel={id == null ? t('tokens.driver') : null}
       queryKey="drivers"
       source="/drivers"

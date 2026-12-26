@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vitest';
@@ -18,7 +18,7 @@ const h = vi.hoisted(() => ({
 
 function makeSelectChain(): Record<string, unknown> {
   const chain: Record<string, unknown> = {};
-  for (const m of ['select', 'from', 'where', 'limit']) {
+  for (const m of ['select', 'from', 'where', 'orderBy', 'limit', 'for']) {
     chain[m] = vi.fn(() => chain);
   }
   chain['then'] = (resolve: (v: unknown) => unknown) =>
@@ -29,6 +29,10 @@ function makeSelectChain(): Record<string, unknown> {
 vi.mock('@evtivity/database', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@evtivity/database')>()),
   db: {
+    // The callback runs on the same fake.
+    transaction: vi.fn(async function (this: unknown, run: (tx: unknown) => unknown) {
+      return run(this);
+    }),
     select: vi.fn(() => makeSelectChain()),
     update: vi.fn(() => ({
       set: (values: Record<string, unknown>) => {
@@ -142,7 +146,7 @@ describe('PUT emsp tariff', () => {
     const res = await app.inject({ method: 'PUT', url: URL_230, payload: TARIFF });
     expect(res.statusCode).toBe(200);
     expect(res.json<Body>()).toMatchObject({ status_code: 1000, data: null });
-    expect(h.inserts).toEqual([
+    expect(h.inserts.flat()).toEqual([
       {
         partnerId: PARTNER.partnerId,
         countryCode: 'DE',

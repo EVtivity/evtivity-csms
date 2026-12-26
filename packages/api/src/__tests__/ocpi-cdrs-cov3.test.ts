@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // OCPI CDR routes: the list with filters and site scope, a credit CDR, the
@@ -86,6 +86,7 @@ const PARTNER = 'opr_abcdefghijkl';
 const CDR = '0b5c2a3e-1111-4222-8333-444455556666';
 
 const cdrRow = {
+  pushError: null,
   id: 'cdr_1',
   partnerId: PARTNER,
   ocpiCdrId: CDR,
@@ -188,6 +189,7 @@ describe('OCPI CDR routes', () => {
         },
         notes: 'Wrong tariff',
       });
+      expect(publishOcpiCdrRequest).toHaveBeenCalledWith({ cdrId: 'credit-1' });
     });
 
     it('audits a null total cost when the credit CDR has none', async () => {
@@ -326,7 +328,8 @@ describe('OCPI CDR routes', () => {
       expect(vi.mocked(writeAudit).mock.calls[0]?.[1]).toMatchObject({
         action: 'cdr_push_retried',
         before: { cdrId: CDR, pushStatus: 'failed' },
-        after: { cdrId: CDR, pushStatus: 'pending', partnerId: PARTNER },
+        after: { cdrId: CDR, pushStatus: 'pending' },
+        facts: { partnerId: PARTNER },
       });
       expect(publishOcpiCdrRequest).toHaveBeenCalledWith({ cdrId: CDR, retry: 4 });
     });

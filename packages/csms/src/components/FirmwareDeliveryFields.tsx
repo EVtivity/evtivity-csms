@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
@@ -9,7 +9,7 @@ import {
 } from '@evtivity/lib/firmware-campaign';
 import { Input } from '@/components/ui/input';
 import { DateTimeInput } from '@/components/ui/date-time-input';
-import { formatDateTimeLocal } from '@/lib/reservation-datetime';
+import { fromZonedInput, toZonedInput, zonedInputToIso } from '@evtivity/lib/timezone';
 import { FormField } from '@/components/ui/form-field';
 
 /**
@@ -45,6 +45,7 @@ function wholeNumberIn(text: string, min: number, max: number): boolean {
 export function getFirmwareDeliveryErrors(
   value: FirmwareDeliveryValue,
   t: TFunction,
+  timezone: string,
   now: Date = new Date(),
 ): FirmwareDeliveryErrors {
   const errors: FirmwareDeliveryErrors = {};
@@ -60,7 +61,7 @@ export function getFirmwareDeliveryErrors(
   }
   const install = value.installDateTime.trim();
   if (install !== '') {
-    const at = new Date(install);
+    const at = fromZonedInput(install, timezone);
     if (!Number.isFinite(at.getTime()) || at.getTime() <= now.getTime()) {
       errors.installDateTime = t('firmwareCampaigns.installInPast');
     }
@@ -70,11 +71,14 @@ export function getFirmwareDeliveryErrors(
 
 /**
  * The fields to send. `clearEmpty` sends null for an empty field (an edit that
- * removes a value); otherwise an empty field is left out.
+ * removes a value); otherwise an empty field is left out. `originalInstall` is
+ * the stored install time an edit started from.
  */
 export function firmwareDeliveryPayload(
   value: FirmwareDeliveryValue,
   clearEmpty: boolean,
+  timezone: string,
+  originalInstall?: string | null,
 ): {
   retries?: number | null;
   retryInterval?: number | null;
@@ -91,7 +95,7 @@ export function firmwareDeliveryPayload(
   } = {};
   const r = retries !== '' ? Number(retries) : empty;
   const i = interval !== '' ? Number(interval) : empty;
-  const d = install !== '' ? new Date(install).toISOString() : empty;
+  const d = install !== '' ? zonedInputToIso(install, timezone, originalInstall) : empty;
   if (r !== undefined) payload.retries = r;
   if (i !== undefined) payload.retryInterval = i;
   if (d !== undefined) payload.installDateTime = d;
@@ -99,18 +103,18 @@ export function firmwareDeliveryPayload(
 }
 
 /** The form value of a stored campaign. */
-export function firmwareDeliveryValue(campaign: {
-  retries: number | null;
-  retryInterval: number | null;
-  installDateTime: string | null;
-}): FirmwareDeliveryValue {
+export function firmwareDeliveryValue(
+  campaign: {
+    retries: number | null;
+    retryInterval: number | null;
+    installDateTime: string | null;
+  },
+  timezone: string,
+): FirmwareDeliveryValue {
   return {
     retries: campaign.retries != null ? String(campaign.retries) : '',
     retryInterval: campaign.retryInterval != null ? String(campaign.retryInterval) : '',
-    installDateTime:
-      campaign.installDateTime != null
-        ? formatDateTimeLocal(new Date(campaign.installDateTime))
-        : '',
+    installDateTime: toZonedInput(campaign.installDateTime, timezone),
   };
 }
 

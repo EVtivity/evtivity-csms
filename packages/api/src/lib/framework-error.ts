@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyReply, FastifyRequest } from 'fastify';
@@ -23,7 +23,11 @@ function frameworkErrorCode(status: number): string {
 interface FrameworkError {
   statusCode?: number;
   message?: string;
-  validation?: Array<{ instancePath?: string; message?: string }>;
+  validation?: Array<{
+    instancePath?: string;
+    message?: string;
+    params?: { missingProperty?: string };
+  }>;
 }
 
 /**
@@ -42,7 +46,10 @@ export function frameworkClientError(
   // generic banner.
   const details: Record<string, string> = {};
   for (const entry of fastifyError.validation ?? []) {
-    const field = entry.instancePath?.replace(/^\//, '') ?? '';
+    // A missing field is reported on its parent: name the field itself.
+    const field = [entry.instancePath?.replace(/^\//, ''), entry.params?.missingProperty]
+      .filter((part) => part != null && part !== '')
+      .join('/');
     if (field && entry.message != null && !(field in details)) {
       details[field] = entry.message;
     }
@@ -55,6 +62,21 @@ export function frameworkClientError(
     body['details'] = details;
   }
   return { status, body };
+}
+
+/**
+ * Zod issues (`[{ path, message }]`) as the `details` map of a refusal, the
+ * first message per field, or null when there is no issue with a path.
+ */
+export function issueFieldErrors(issues: unknown): Record<string, string> | null {
+  if (!Array.isArray(issues)) return null;
+  const details: Record<string, string> = {};
+  for (const issue of issues as Array<{ path?: unknown; message?: unknown } | null>) {
+    if (!Array.isArray(issue?.path) || typeof issue.message !== 'string') continue;
+    const field = issue.path.join('/');
+    if (field !== '' && !(field in details)) details[field] = issue.message;
+  }
+  return Object.keys(details).length > 0 ? details : null;
 }
 
 /** The reply for a request that matches no route. */

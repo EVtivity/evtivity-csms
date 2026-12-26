@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -82,6 +82,23 @@ describe('UnitBudgetDialog', () => {
     expect(body).not.toBeNull();
     expect(body?.contains(screen.getByLabelText('loadManagement.unitBudgetMaxCurrent'))).toBe(true);
     expect(body?.contains(screen.getByRole('button', { name: /common\.save/ }))).toBe(false);
+  });
+
+  it('offers a DC budget for a box whose AC budget is older than its DC connectors', () => {
+    renderDialog({
+      ...AC_UNIT,
+      chargingKind: 'dc',
+      budget: { kind: 'ac', maxCurrentA: 32, phases: 3, maxPowerKw: null },
+    });
+    expect(screen.getByLabelText<HTMLSelectElement>('loadManagement.unitBudgetKind').value).toBe(
+      'dc',
+    );
+    expect(screen.getByLabelText('loadManagement.unitBudgetMaxPower')).toBeTruthy();
+  });
+
+  it('says when to select one phase', () => {
+    renderDialog(AC_UNIT);
+    expect(screen.getByText('loadManagement.unitBudgetPhasesHint')).toBeTruthy();
   });
 
   it('describes the value as a fuse rating held to 80 percent', () => {

@@ -279,21 +279,23 @@ Todos los hostnames comparten una sola IP de load balancer. Los registros DNS de
 
 [EVtivity Agent Skills](https://github.com/EVtivity/evtivity-skills) enseñan a tu agente de programación con IA a trabajar con EVtivity. Siguen el estándar abierto [Agent Skills](https://agentskills.io), así que los mismos skills funcionan en Claude Code, Codex, GitHub Copilot, Gemini CLI, Cursor y otros agentes.
 
-| Skill                      | Te ayuda a                                                                                        |
-| -------------------------- | ------------------------------------------------------------------------------------------------- |
-| `evtivity-getting-started` | Instalar y ejecutar EVtivity en local con Docker e iniciar sesión                                 |
-| `evtivity-deployment`      | Desplegar y actualizar con Docker Compose, Helm o AWS CDK                                         |
-| `evtivity-configuration`   | Configurar variables de entorno, secretos, autenticación, base de datos y seguridad de estaciones |
-| `evtivity-csms`            | Usar el panel: sitios, estaciones, sesiones, conductores, precios, informes                       |
-| `evtivity-portal`          | Usar el portal del conductor: buscar una estación, cargar, pagar, gestionar tarjetas              |
-| `evtivity-mobile-app`      | Compilar, personalizar y publicar la app móvil del conductor                                      |
-| `evtivity-guides`          | Seguir guías paso a paso como el alta de estaciones y las sesiones bloqueadas                     |
-| `evtivity-integrations`    | Configurar Stripe, Adyen, el proveedor de pagos de prueba y los pagos a sitios                    |
-| `evtivity-api`             | Usar la API REST: claves de API, códigos de error, rutas de comandos OCPP                         |
-| `evtivity-simulator`       | Ejecutar estaciones OCPP 1.6, 2.0.1 y 2.1 simuladas y sesiones de carga                           |
-| `evtivity-conformance`     | Enviar comandos OCPP, leer logs de mensajes y ejecutar pruebas de conformidad OCTT                |
-| `evtivity-troubleshoot`    | Encontrar y corregir un servicio con fallos, la conexión de una estación o el inicio de sesión    |
-| `evtivity-report-issue`    | Reunir la versión y logs sin datos sensibles y redactar un issue de GitHub                        |
+| Skill                       | Te ayuda a                                                                                        |
+| --------------------------- | ------------------------------------------------------------------------------------------------- |
+| `evtivity-getting-started`  | Instalar y ejecutar EVtivity en local con Docker e iniciar sesión                                 |
+| `evtivity-deployment`       | Desplegar y actualizar con Docker Compose, Helm o AWS CDK                                         |
+| `evtivity-configuration`    | Configurar variables de entorno, secretos, autenticación, base de datos y seguridad de estaciones |
+| `evtivity-csms`             | Usar el panel: sitios, estaciones, sesiones, conductores, usuarios, informes                      |
+| `evtivity-billing`          | Fijar precios, conectar Stripe o Adyen, reembolsar y facturar                                     |
+| `evtivity-energy`           | Limitar y repartir la potencia del sitio, perfiles de carga y salidas de flotas                   |
+| `evtivity-local-controller` | Operar una pasarela del sitio que mantiene la carga durante una interrupción                      |
+| `evtivity-portal`           | Usar el portal del conductor: buscar una estación, cargar, pagar, gestionar tarjetas              |
+| `evtivity-mobile-app`       | Compilar, personalizar y publicar la app móvil del conductor                                      |
+| `evtivity-integrations`     | Conectar webhooks, agentes de IA (servidor MCP) y proveedores de SIM                              |
+| `evtivity-api`              | Usar la API REST: claves de API, códigos de error, rutas de comandos OCPP                         |
+| `evtivity-simulator`        | Ejecutar estaciones OCPP 1.6, 2.0.1 y 2.1 simuladas y sesiones de carga                           |
+| `evtivity-conformance`      | Enviar comandos OCPP, leer logs de mensajes y ejecutar pruebas de conformidad OCTT                |
+| `evtivity-troubleshoot`     | Encontrar y corregir un servicio con fallos, la conexión de una estación o el inicio de sesión    |
+| `evtivity-report-issue`     | Reunir la versión y logs sin datos sensibles y redactar un issue de GitHub                        |
 
 Instálalos para cualquier agente:
 
@@ -305,7 +307,7 @@ Las versiones de los skills usan las mismas etiquetas que EVtivity. Instala la e
 
 ## Licencia
 
-Copyright (c) 2025-2026 EVtivity. Todos los derechos reservados.
+Copyright (c) 2025-2027 EVtivity. Todos los derechos reservados.
 
 Puedes descargar y ejecutar el software para tus propias operaciones. No puedes copiar, redistribuir, hacer ingeniería inversa ni ofrecer el software como producto alojado o SaaS. No puedes venderlo ni cobrar a otros por acceder a él.
 

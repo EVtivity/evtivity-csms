@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyServerOptions } from 'fastify';
@@ -21,7 +21,9 @@ import {
   startMetricsCollector,
   stopMetricsCollector,
 } from './services/metrics-collector.service.js';
+import { stopSiteBatches } from './services/site-web-payment.service.js';
 import { startCacheInvalidateListener } from './services/cache-invalidate-listener.js';
+import { warnRecaptchaDisabled } from './lib/recaptcha-check.js';
 import { reportPricingGroupsWithoutDefault } from './lib/pricing-default-report.js';
 import { serializeRequestForLog } from '@evtivity/lib/request-log';
 import { attachVdv463Server } from './vdv463/server.js';
@@ -86,6 +88,8 @@ async function start(): Promise<void> {
   const cacheInvalidateSubscription = await startCacheInvalidateListener(app.log);
 
   app.addHook('onClose', async () => {
+    // Before pub/sub and the database close: running stations still need both.
+    await stopSiteBatches();
     stopMetricsCollector();
     await stopMetricsServer();
     await cacheInvalidateSubscription.unsubscribe();
@@ -121,6 +125,7 @@ async function start(): Promise<void> {
     await vdv463.close();
   });
   await app.listen({ port: config.API_PORT, host: config.API_HOST });
+  warnRecaptchaDisabled(app.log);
   app.log.info(`API server listening on ${config.API_HOST}:${String(config.API_PORT)}`);
   await reportPricingGroupsWithoutDefault(client, app.log);
 }

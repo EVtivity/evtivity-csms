@@ -1,8 +1,20 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi } from 'vitest';
-import { formatDateTime, formatDate, formatRelativeTime, isValidTimezone } from '../timezone.js';
+import {
+  addZonedDays,
+  formatDateTime,
+  formatDate,
+  formatRelativeTime,
+  isValidTimezone,
+  fromZonedInput,
+  toZonedInput,
+  zonedDay,
+  zonedDayEnd,
+  zonedDayStart,
+  zonedDayRange,
+} from '../timezone.js';
 
 describe('formatDateTime', () => {
   it('converts UTC to America/New_York (winter, UTC-5)', () => {
@@ -210,5 +222,119 @@ describe('isValidTimezone', () => {
   it('returns false for non-standard timezone strings', () => {
     expect(isValidTimezone('US/Bogus')).toBe(false);
     expect(isValidTimezone('America/Nowhere')).toBe(false);
+  });
+});
+
+describe('date-time field values in a timezone', () => {
+  const iso = (value: string, zone: string, original?: string): string =>
+    fromZonedInput(value, zone, original).toISOString();
+
+  it('reads and writes the wall clock of zones east and west of UTC', () => {
+    for (const [zone, wall] of [
+      ['America/Los_Angeles', '2026-07-01T02:15'],
+      ['Europe/Berlin', '2026-07-01T11:15'],
+      ['Asia/Kolkata', '2026-07-01T14:45'],
+      ['Pacific/Auckland', '2026-07-01T21:15'],
+    ] as const) {
+      expect(toZonedInput('2026-07-01T09:15:42.123Z', zone)).toBe(wall);
+      expect(iso(wall, zone)).toBe('2026-07-01T09:15:00.000Z');
+    }
+    expect(toZonedInput('2026-07-01T09:15:42Z', 'UTC', { seconds: true })).toBe(
+      '2026-07-01T09:15:42',
+    );
+    expect(iso('2026-07-01T09:15:42', 'UTC')).toBe('2026-07-01T09:15:42.000Z');
+  });
+
+  it('moves a time the clock skips forward by the skipped hour', () => {
+    expect(iso('2026-03-29T02:30', 'Europe/Berlin')).toBe('2026-03-29T01:30:00.000Z');
+    expect(iso('2026-03-08T02:30', 'America/New_York')).toBe('2026-03-08T07:30:00.000Z');
+  });
+
+  it('reads a repeated time as its first occurrence, either side of the change exactly', () => {
+    expect(iso('2026-10-25T02:30', 'Europe/Berlin')).toBe('2026-10-25T00:30:00.000Z');
+    expect(iso('2026-11-01T01:30', 'America/New_York')).toBe('2026-11-01T05:30:00.000Z');
+    expect(iso('2026-10-25T03:00', 'Europe/Berlin')).toBe('2026-10-25T02:00:00.000Z');
+    expect(iso('2026-10-25T01:59', 'Europe/Berlin')).toBe('2026-10-24T23:59:00.000Z');
+  });
+
+  it('keeps the original instant while the field still shows it', () => {
+    // The second 02:30 of the night the clock goes back, with its seconds.
+    const original = '2026-10-25T01:30:42.500Z';
+    const shown = toZonedInput(original, 'Europe/Berlin');
+    expect(shown).toBe('2026-10-25T02:30');
+    expect(iso(shown, 'Europe/Berlin', original)).toBe(original);
+    expect(iso('2026-10-25T02:31', 'Europe/Berlin', original)).toBe('2026-10-25T00:31:00.000Z');
+  });
+
+  it('has no value for no instant and no instant for a value that is not a date-time', () => {
+    expect(toZonedInput(null, 'UTC')).toBe('');
+    expect(toZonedInput('later', 'UTC')).toBe('');
+    expect(Number.isNaN(fromZonedInput('', 'UTC').getTime())).toBe(true);
+    expect(Number.isNaN(fromZonedInput('soon', 'UTC').getTime())).toBe(true);
+  });
+
+  it('bounds a calendar day in the timezone, daylight saving days included', () => {
+    expect(zonedDay(new Date('2026-07-01T03:00:00Z'), 'America/New_York')).toBe('2026-06-30');
+    expect(zonedDay(new Date('2026-07-01T23:00:00Z'), 'Europe/Berlin')).toBe('2026-07-02');
+    expect(zonedDayStart('2026-10-25', 'Europe/Berlin').toISOString()).toBe(
+      '2026-10-24T22:00:00.000Z',
+    );
+    expect(zonedDayEnd('2026-10-25', 'Europe/Berlin').toISOString()).toBe(
+      '2026-10-25T22:59:59.999Z',
+    );
+    // Beirut starts daylight saving at midnight: the day begins at 01:00.
+    expect(toZonedInput(zonedDayStart('2026-03-29', 'Asia/Beirut'), 'Asia/Beirut')).toBe(
+      '2026-03-29T01:00',
+    );
+    expect(Number.isNaN(zonedDayEnd('x', 'UTC').getTime())).toBe(true);
+  });
+});
+
+describe('zonedDayRange', () => {
+  const range = (first: string, last: string, zone: string): string[] => {
+    const { startsAt, endsAt } = zonedDayRange(first, last, zone);
+    return [startsAt.toISOString(), endsAt.toISOString()];
+  };
+
+  it('covers whole days west and east of UTC, over a month end', () => {
+    expect(range('2026-12-24', '2026-12-24', 'America/New_York')).toEqual([
+      '2026-12-24T05:00:00.000Z',
+      '2026-12-25T05:00:00.000Z',
+    ]);
+    expect(range('2026-11-30', '2026-12-31', 'Pacific/Auckland')).toEqual([
+      '2026-11-29T11:00:00.000Z',
+      '2026-12-31T11:00:00.000Z',
+    ]);
+  });
+
+  it('follows daylight saving: a 23 hour and a 25 hour day', () => {
+    expect(range('2026-03-29', '2026-03-29', 'Europe/Berlin')).toEqual([
+      '2026-03-28T23:00:00.000Z',
+      '2026-03-29T22:00:00.000Z',
+    ]);
+    expect(range('2026-10-25', '2026-10-25', 'Europe/Berlin')).toEqual([
+      '2026-10-24T22:00:00.000Z',
+      '2026-10-25T23:00:00.000Z',
+    ]);
+  });
+
+  it('uses UTC for an unknown timezone and refuses a day that does not exist', () => {
+    expect(range('2026-01-31', '2026-01-31', 'Mars/Base')).toEqual([
+      '2026-01-31T00:00:00.000Z',
+      '2026-02-01T00:00:00.000Z',
+    ]);
+    expect(() => zonedDayRange('2026-02-30', '2026-03-01', 'UTC')).toThrow(RangeError);
+  });
+});
+
+describe('addZonedDays', () => {
+  it('keeps the local time over a daylight saving change', () => {
+    // 00:30 in Berlin on 15 October; 30 days later it is winter time.
+    expect(addZonedDays(new Date('2026-10-14T22:30:00Z'), 30, 'Europe/Berlin').toISOString()).toBe(
+      '2026-11-13T23:30:00.000Z',
+    );
+    expect(addZonedDays(new Date('2026-03-01T12:00:00Z'), 30, 'UTC').toISOString()).toBe(
+      '2026-03-31T12:00:00.000Z',
+    );
   });
 });

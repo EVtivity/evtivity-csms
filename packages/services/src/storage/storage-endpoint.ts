@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { Agent as HttpAgent } from 'node:http';
@@ -22,7 +22,7 @@ import {
  * An allowed host may be private, never unroutable: link-local and cloud
  * metadata addresses (169.254.169.254, fd00:ec2::254), unspecified, multicast
  * and reserved addresses (`isUnroutableAddress`) are refused even when listed,
- * at save and when the connection opens (security review case 278).
+ * at save and when the connection opens.
  */
 
 function normalizeHost(hostname: string): string {

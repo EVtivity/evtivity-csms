@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
@@ -11,7 +11,7 @@ import { ErrorState } from '@/components/ui/content-state';
 import { useListPage } from '@/hooks/use-list-page';
 
 /**
- * Marked Wrong on the insight page (owner decision 2026-10-14): the wrong
+ * Marked Wrong on the insight page: the wrong
  * votes on the insight, newest first, with who voted, when, and the note
  * (plain text, never markdown or links) or "No note". A voter the viewer's
  * site access hides shows as "Another user". Shown only when the insight has

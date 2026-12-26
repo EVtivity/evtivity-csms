@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import {
@@ -248,7 +248,7 @@ function recordHasSend(
 /**
  * True while the send of this TxProfile, exactly as it would go out now, may
  * still be answered (`evseReplyMayCome`): it is not sent again behind itself on
- * the station's one connection (issue 76, review L4). An accepted TxProfile is
+ * the station's one connection (issue 76). An accepted TxProfile is
  * sent again as before.
  */
 export function evseLimitInFlight(

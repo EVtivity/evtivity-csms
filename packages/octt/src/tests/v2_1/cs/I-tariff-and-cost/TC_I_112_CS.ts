@@ -1,7 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import type { CsTestCase, StepResult } from '../../../../cs-types.js';
+import type { CsTestCase, CsTestContext, StepResult } from '../../../../cs-types.js';
+import { startAndWaitForCharging, waitForTriggerReason } from '../../../../cs-test-helpers.js';
 
 function setupHandler(ctx: {
   server: {
@@ -20,6 +21,21 @@ function setupHandler(ctx: {
     if (action === 'TransactionEvent') return {};
     return {};
   });
+}
+
+/** Reusable State EnergyTransferStarted: starts a transaction and returns its id. */
+async function transactionId(ctx: CsTestContext): Promise<string> {
+  const event = await startAndWaitForCharging(ctx, 1, 'OCTT-TOKEN-001');
+  const info = event?.['transactionInfo'] as Record<string, unknown> | undefined;
+  if (typeof info?.['transactionId'] !== 'string') {
+    throw new Error('Precondition failed: no TransactionEvent with chargingState Charging');
+  }
+  return info['transactionId'];
+}
+
+/** Waits for the TransactionEvent TariffChanged. Meter values may come before it. */
+async function tariffChanged(ctx: CsTestContext): Promise<Record<string, unknown> | null> {
+  return waitForTriggerReason(ctx.server, 'TariffChanged', 10_000);
 }
 
 /**
@@ -92,7 +108,7 @@ export const TC_I_113_CS: CsTestCase = {
   execute: async (ctx) => {
     const steps: StepResult[] = [];
     setupHandler(ctx);
-    ctx.station.setConfigValue('_seedTestTransaction', 'true');
+    const tx = await transactionId(ctx);
 
     // Step 1-2: GetVariables for TariffMaxElements
     const getVarRes = await ctx.server.sendCommand('GetVariables', {
@@ -114,13 +130,17 @@ export const TC_I_113_CS: CsTestCase = {
       actual: `results: ${JSON.stringify(results)}`,
     });
 
+    const maxElements = Number(results?.[0]?.['attributeValue'] ?? 0);
+    const prices = (count: number): { priceKwh: number }[] =>
+      Array.from({ length: count }, () => ({ priceKwh: 1.0 }));
+
     // Step 3-4: ChangeTransactionTariff with too many elements - expect TooManyElements
     const tooManyRes = await ctx.server.sendCommand('ChangeTransactionTariff', {
-      transactionId: 'test-tx',
+      transactionId: tx,
       tariff: {
         tariffId: 'TestSystem1',
         currency: 'EUR',
-        energy: { prices: Array.from({ length: 100 }, (_, i) => ({ priceKwh: 1.0 + i })) },
+        energy: { prices: prices(maxElements + 1) },
       },
     });
     steps.push({
@@ -134,7 +154,7 @@ export const TC_I_113_CS: CsTestCase = {
 
     // Step 5-6: ChangeTransactionTariff within limits - expect Accepted
     const okRes = await ctx.server.sendCommand('ChangeTransactionTariff', {
-      transactionId: 'test-tx',
+      transactionId: tx,
       tariff: { tariffId: 'TestSystem1', currency: 'EUR', energy: { prices: [{ priceKwh: 1.0 }] } },
     });
     steps.push({
@@ -166,10 +186,10 @@ export const TC_I_114_CS: CsTestCase = {
   execute: async (ctx) => {
     const steps: StepResult[] = [];
     setupHandler(ctx);
-    ctx.station.setConfigValue('_seedTestTransaction', 'true');
+    const tx = await transactionId(ctx);
 
     const res = await ctx.server.sendCommand('ChangeTransactionTariff', {
-      transactionId: 'test-tx',
+      transactionId: tx,
       tariff: {
         tariffId: 'TestSystem99',
         currency: 'EUR',
@@ -236,11 +256,11 @@ export const TC_I_115_CS: CsTestCase = {
   execute: async (ctx) => {
     const steps: StepResult[] = [];
     setupHandler(ctx);
-    ctx.station.setConfigValue('_seedTestTransaction', 'true');
+    const tx = await transactionId(ctx);
 
     // Step 1-2: ChangeTransactionTariff with conditions - expect Accepted
     const res = await ctx.server.sendCommand('ChangeTransactionTariff', {
-      transactionId: 'test-tx',
+      transactionId: tx,
       tariff: {
         tariffId: 'TestSystem99',
         currency: 'EUR',
@@ -263,11 +283,9 @@ export const TC_I_115_CS: CsTestCase = {
     });
 
     // Step 3: Wait for TransactionEventRequest with TariffChanged
-    const txPayload = await ctx.server.waitForMessage('TransactionEvent', 10000);
-    const trigger = (txPayload as Record<string, unknown>).triggerReason;
-    const txInfo = (txPayload as Record<string, unknown>).transactionInfo as
-      | Record<string, unknown>
-      | undefined;
+    const txPayload = await tariffChanged(ctx);
+    const trigger = txPayload?.triggerReason;
+    const txInfo = txPayload?.transactionInfo as Record<string, unknown> | undefined;
     steps.push({
       step: 3,
       description: 'TransactionEventRequest TariffChanged with TestSystem99',
@@ -297,7 +315,7 @@ export const TC_I_116_CS: CsTestCase = {
   execute: async (ctx) => {
     const steps: StepResult[] = [];
     setupHandler(ctx);
-    ctx.station.setConfigValue('_seedTestTransaction', 'true');
+    const tx = await transactionId(ctx);
 
     // Step 1-2: SetDefaultTariff
     const setRes = await ctx.server.sendCommand('SetDefaultTariff', {
@@ -318,7 +336,7 @@ export const TC_I_116_CS: CsTestCase = {
 
     // Step 8-9: ChangeTransactionTariff
     const changeRes = await ctx.server.sendCommand('ChangeTransactionTariff', {
-      transactionId: 'test-tx',
+      transactionId: tx,
       tariff: {
         tariffId: 'TestSystem99',
         currency: 'EUR',
@@ -334,11 +352,9 @@ export const TC_I_116_CS: CsTestCase = {
     });
 
     // Step 10: Wait for TariffChanged TransactionEvent
-    const txPayload = await ctx.server.waitForMessage('TransactionEvent', 10000);
-    const trigger = (txPayload as Record<string, unknown>).triggerReason;
-    const txInfo = (txPayload as Record<string, unknown>).transactionInfo as
-      | Record<string, unknown>
-      | undefined;
+    const txPayload = await tariffChanged(ctx);
+    const trigger = txPayload?.triggerReason;
+    const txInfo = txPayload?.transactionInfo as Record<string, unknown> | undefined;
     steps.push({
       step: 10,
       description: 'TransactionEventRequest TariffChanged',
@@ -368,7 +384,7 @@ export const TC_I_117_CS: CsTestCase = {
   execute: async (ctx) => {
     const steps: StepResult[] = [];
     setupHandler(ctx);
-    ctx.station.setConfigValue('_seedTestTransaction', 'true');
+    const tx = await transactionId(ctx);
 
     // Step 1-2: Unknown transactionId - expect TxNotFound
     const res1 = await ctx.server.sendCommand('ChangeTransactionTariff', {
@@ -389,7 +405,7 @@ export const TC_I_117_CS: CsTestCase = {
 
     // Step 3-4: Valid transactionId - expect Accepted
     const res2 = await ctx.server.sendCommand('ChangeTransactionTariff', {
-      transactionId: 'test-tx',
+      transactionId: tx,
       tariff: {
         tariffId: 'TestSystem1',
         currency: 'EUR',
@@ -406,7 +422,7 @@ export const TC_I_117_CS: CsTestCase = {
 
     // Step 5-6: Different currency - expect NoCurrencyChange
     const res3 = await ctx.server.sendCommand('ChangeTransactionTariff', {
-      transactionId: 'test-tx',
+      transactionId: tx,
       tariff: {
         tariffId: 'TestSystem2',
         currency: 'ALL',

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -37,6 +37,9 @@ interface StartPaymentReply {
   /** Why charging did not start (an error code); the hold was released. */
   startError: string | null;
 }
+
+/** The terminal still asks for the credit card. */
+const WAITING_STATES: ReadonlySet<string> = new Set(['requested', 'presenting']);
 
 const EMAIL = /^\S+@\S+\.\S+$/;
 
@@ -175,8 +178,10 @@ export function TerminalTestPaymentPanel({
                   reason: errorCodeText(t, reply.startError),
                 })}
               </StatusMessage>
-            ) : (
+            ) : WAITING_STATES.has(reply.transaction.state) ? (
               <p className="text-muted-foreground">{t('paymentTerminals.testPayment.waiting')}</p>
+            ) : (
+              <p className="text-muted-foreground">{t('paymentTerminals.testPayment.notPaid')}</p>
             )}
           </div>
         )}

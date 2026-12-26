@@ -1,10 +1,11 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect } from 'vitest';
 import {
   applyMultiplier,
-  energyRegisterWh,
+  eventRegisters,
+  registerEntry,
   energyToWh,
   isFlatEnergyReading,
   overallValue,
@@ -14,60 +15,91 @@ import {
   socPercent,
 } from '../server/meter-units.js';
 
-describe('energyRegisterWh', () => {
-  const mv = (sampledValue: Array<Record<string, unknown>>) => ({
-    timestamp: '2026-01-01T00:00:00Z',
-    sampledValue,
-  });
+describe('eventRegisters', () => {
+  const at = '2026-01-01T00:00:00Z';
+  const mv = (sampledValue: Array<Record<string, unknown>>) => ({ timestamp: at, sampledValue });
+  const values = (meterValues: unknown) => eventRegisters(meterValues).map((r) => r.registerWh);
 
   it('reads a sample without measurand as the energy register', () => {
-    expect(energyRegisterWh([mv([{ value: 15000, context: 'Transaction.End' }])])).toBe(15000);
+    expect(eventRegisters([mv([{ value: 15000, context: 'Transaction.End' }])])).toEqual([
+      { stationAt: at, registerWh: 15000, context: 'end' },
+    ]);
   });
 
   it('applies the multiplier and converts kWh', () => {
-    expect(
-      energyRegisterWh([
-        mv([
-          {
-            value: 15,
-            measurand: 'Energy.Active.Import.Register',
-            unitOfMeasure: { unit: 'kWh', multiplier: 0 },
-          },
-        ]),
-      ]),
-    ).toBe(15000);
-    expect(
-      energyRegisterWh([mv([{ value: 15, unitOfMeasure: { unit: 'Wh', multiplier: 3 } }])]),
-    ).toBe(15000);
+    const kwh = { unitOfMeasure: { unit: 'kWh', multiplier: 0 } };
+    expect(values([mv([{ value: 15, ...kwh }])])).toEqual([15000]);
+    expect(values([mv([{ value: 15, unitOfMeasure: { unit: 'Wh', multiplier: 3 } }])])).toEqual([
+      15000,
+    ]);
   });
 
   it('ignores other measurands, Inlet samples, and unsupported units', () => {
     expect(
-      energyRegisterWh([
+      values([
         mv([
           { value: 7000, measurand: 'Power.Active.Import' },
+          { value: 7000, measurand: 'Energy.Active.Export.Register' },
           { value: 9000, location: 'Inlet' },
           { value: 9000, unitOfMeasure: { unit: 'varh' } },
         ]),
       ]),
-    ).toBeNull();
+    ).toEqual([]);
   });
 
-  it('sums per-phase samples and returns the highest reading', () => {
+  it('keeps a value that is no number, for the end of the session to mark', () => {
+    expect(values([mv([{ value: 'n/a' }])])).toEqual([Number.NaN]);
+    expect(values([mv([{ value: '' }])])).toEqual([Number.NaN]);
+    expect(values([mv([{ value: '12.5' }])])).toEqual([12.5]);
+  });
+
+  it('sums per-phase samples and keeps every reading in order', () => {
     expect(
-      energyRegisterWh([
+      values([
         mv([{ value: 1000 }]),
         mv([
           { value: 2000, phase: 'L1' },
           { value: 2500, phase: 'L2' },
         ]),
       ]),
-    ).toBe(4500);
+    ).toEqual([1000, 4500]);
   });
 
-  it('returns null without meter values', () => {
-    expect(energyRegisterWh(undefined)).toBeNull();
-    expect(energyRegisterWh([])).toBeNull();
+  it('names the values at the begin and at the end of the transaction', () => {
+    expect(
+      eventRegisters([
+        mv([
+          { value: 1000, context: 'Transaction.Begin' },
+          { value: 11500, context: 'Transaction.End' },
+        ]),
+      ]),
+    ).toEqual([
+      { stationAt: at, registerWh: 1000, context: 'begin' },
+      { stationAt: at, registerWh: 11500, context: 'end' },
+    ]);
+  });
+
+  it('returns nothing without meter values', () => {
+    expect(eventRegisters(undefined)).toEqual([]);
+  });
+});
+
+describe('registerEntry', () => {
+  it('gives the values of several contexts lowest first', () => {
+    const sample = (value: number, context: string | null) => ({ value, phase: null, context });
+    expect(
+      registerEntry([
+        sample(120, 'Transaction.End'),
+        sample(118, 'Sample.Clock'),
+        sample(100, 'Transaction.Begin'),
+        sample(119, null),
+      ]),
+    ).toEqual([
+      { registerWh: 100, context: 'begin' },
+      { registerWh: 118 },
+      { registerWh: 119 },
+      { registerWh: 120, context: 'end' },
+    ]);
   });
 });
 

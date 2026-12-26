@@ -1751,6 +1751,13 @@
       "when": 1797138224716,
       "tag": "0495_release_0_1_55",
       "breakpoints": true
+    },
+    {
+      "idx": 250,
+      "version": "7",
+      "when": 1797607344501,
+      "tag": "0496_release_0_1_57",
+      "breakpoints": true
     }
   ]
 }

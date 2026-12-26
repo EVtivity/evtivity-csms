@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -20,6 +20,7 @@ const { apiMock } = vi.hoisted(() => {
 
 vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: () => undefined },
+  Trans: () => null,
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
 }));
 vi.mock('@/lib/api', async (importOriginal) => {
@@ -71,13 +72,9 @@ describe('AccessLogs date range', () => {
   it('sends the day bounds of the URL range on the CSMS tab', async () => {
     renderPage('/logs?from=2026-10-01&to=2026-10-03');
     await waitFor(() => {
-      expect(lastQueryFor('/v1/access-logs').get('from')).toBe(
-        new Date('2026-10-01T00:00:00').toISOString(),
-      );
+      expect(lastQueryFor('/v1/access-logs').get('from')).toBe('2026-10-01T00:00:00.000Z');
     });
-    expect(lastQueryFor('/v1/access-logs').get('to')).toBe(
-      new Date('2026-10-03T23:59:59.999').toISOString(),
-    );
+    expect(lastQueryFor('/v1/access-logs').get('to')).toBe('2026-10-03T23:59:59.999Z');
     expect(lastQueryFor('/v1/access-logs').get('category')).toBe('csms');
   });
 
@@ -99,9 +96,7 @@ describe('AccessLogs date range', () => {
   it('keeps the range on the Workers tab', async () => {
     renderPage('/logs?tab=workers&from=2026-10-01');
     await waitFor(() => {
-      expect(lastQueryFor('/v1/worker-logs').get('from')).toBe(
-        new Date('2026-10-01T00:00:00').toISOString(),
-      );
+      expect(lastQueryFor('/v1/worker-logs').get('from')).toBe('2026-10-01T00:00:00.000Z');
     });
     expect(lastQueryFor('/v1/worker-logs').get('to')).toBeNull();
   });

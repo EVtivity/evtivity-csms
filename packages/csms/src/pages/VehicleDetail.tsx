@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useMemo, useState } from 'react';
@@ -28,7 +28,7 @@ import { getErrorMessage } from '@/lib/error-message';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { useTab } from '@/hooks/use-tab';
 import { LoadingLogo } from '@/components/loading-logo';
-import { formatVehicleId, normalizeEvccid } from '@evtivity/lib/vehicle-id';
+import { formatVehicleId, isTypedEvccid, normalizeEvccid } from '@evtivity/lib/vehicle-id';
 import { isVehicleBodyType, isVehicleColor } from '@evtivity/lib/vehicle-appearance';
 import {
   VehicleAppearanceFields,
@@ -61,7 +61,9 @@ import {
 import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
 import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
 import { FieldError, SaveError } from '@/components/ui/field-error';
+import { LoadingState } from '@/components/ui/content-state';
 import { FormField } from '@/components/ui/form-field';
+import { InfoNote } from '@/components/ui/info-note';
 
 interface Vehicle {
   id: string;
@@ -82,6 +84,14 @@ interface Vehicle {
   autochargeEnabled: boolean;
   autochargeBlockedAt: string | null;
   lastSeen: { stationId: string; siteName: string | null; at: string } | null;
+}
+
+/** What a delete takes along and the sessions that stay, at the viewer's sites. */
+interface VehicleUsage {
+  plannedDepartures: number | null;
+  schedules: number | null;
+  sessions: number | null;
+  usedAtOtherSites: boolean;
 }
 
 interface VehicleLookup {
@@ -212,6 +222,20 @@ export function VehicleDetail(): React.JSX.Element {
     },
   });
 
+  const {
+    data: usage,
+    isLoading: usageLoading,
+    isError: usageFailed,
+  } = useQuery({
+    queryKey: ['drivers', id, 'vehicles', vehicleId, 'usage'],
+    queryFn: () =>
+      api.get<VehicleUsage>(`/v1/drivers/${id ?? ''}/vehicles/${vehicleId ?? ''}/usage`),
+    enabled: deleteOpen,
+    // The question names what a delete takes now, never a number of an earlier visit.
+    staleTime: 0,
+    gcTime: 0,
+  });
+
   const deleteMutation = useMutation({
     mutationFn: () => api.delete<undefined>(`/v1/drivers/${id ?? ''}/vehicles/${vehicleId ?? ''}`),
     onSuccess: () => {
@@ -253,7 +277,12 @@ export function VehicleDetail(): React.JSX.Element {
     if (vin.trim() !== '' && !/^[A-HJ-NPR-Z0-9]{17}$/i.test(vin.trim())) {
       errors.vin = t('vehicles.vinFormat');
     }
-    if (evccid.trim() !== '' && normalizeEvccid(evccid) == null) {
+    // An id the station sent stays valid; only a changed one is checked.
+    if (
+      evccid.trim() !== '' &&
+      normalizeEvccid(evccid) !== vehicle?.evccid &&
+      !isTypedEvccid(evccid)
+    ) {
       errors.evccid = t('vehicles.evccidFormat');
     }
     Object.assign(errors, vehicleBatteryErrors(battery, t));
@@ -316,7 +345,7 @@ export function VehicleDetail(): React.JSX.Element {
     return <FieldError>{t('vehicles.vehicleNotFound')}</FieldError>;
   }
 
-  const displayName = [vehicle.make, vehicle.model].filter(Boolean).join(' ') || 'n/a';
+  const displayName = [vehicle.make, vehicle.model].filter(Boolean).join(' ') || '-';
   const blocked = vehicle.autochargeBlockedAt != null;
   const hasVehicleId = vehicle.vin != null || vehicle.evccid != null;
 
@@ -468,18 +497,14 @@ export function VehicleDetail(): React.JSX.Element {
               </form>
             ) : (
               <DescriptionList layout="grid">
-                <DescriptionItem label={t('vehicles.make')}>
-                  {vehicle.make ?? 'n/a'}
-                </DescriptionItem>
+                <DescriptionItem label={t('vehicles.make')}>{vehicle.make ?? '-'}</DescriptionItem>
                 <DescriptionItem label={t('vehicles.model')}>
-                  {vehicle.model ?? 'n/a'}
+                  {vehicle.model ?? '-'}
                 </DescriptionItem>
-                <DescriptionItem label={t('vehicles.year')}>
-                  {vehicle.year ?? 'n/a'}
-                </DescriptionItem>
-                <DescriptionItem label={t('vehicles.vin')}>{vehicle.vin ?? 'n/a'}</DescriptionItem>
+                <DescriptionItem label={t('vehicles.year')}>{vehicle.year ?? '-'}</DescriptionItem>
+                <DescriptionItem label={t('vehicles.vin')}>{vehicle.vin ?? '-'}</DescriptionItem>
                 <DescriptionItem label={t('vehicles.licensePlate')}>
-                  {vehicle.licensePlate ?? 'n/a'}
+                  {vehicle.licensePlate ?? '-'}
                 </DescriptionItem>
                 <DescriptionItem label={t('vehicles.color')}>
                   {vehicleAppearanceLabel(t, 'colors', vehicle.color)}
@@ -488,16 +513,16 @@ export function VehicleDetail(): React.JSX.Element {
                   {vehicleAppearanceLabel(t, 'bodyTypes', vehicle.bodyType)}
                 </DescriptionItem>
                 <DescriptionItem label={t('vehicles.batteryCapacityKwh')}>
-                  {formatBatteryValue(vehicle.batteryCapacityKwh, 'kWh') ?? 'n/a'}
+                  {formatBatteryValue(vehicle.batteryCapacityKwh, 'kWh') ?? '-'}
                 </DescriptionItem>
                 <DescriptionItem label={t('vehicles.maxChargePowerKw')}>
-                  {formatBatteryValue(vehicle.maxChargePowerKw, 'kW') ?? 'n/a'}
+                  {formatBatteryValue(vehicle.maxChargePowerKw, 'kW') ?? '-'}
                 </DescriptionItem>
                 <DescriptionItem label={t('vehicles.acPhases')}>
                   {vehicleAcPhasesLabel(vehicle.acPhases, t)}
                 </DescriptionItem>
                 <DescriptionItem label={t('vehicles.preconditioningPowerKw')}>
-                  {formatPreconditioningPower(vehicle.preconditioningPowerKw) ?? 'n/a'}
+                  {formatPreconditioningPower(vehicle.preconditioningPowerKw) ?? '-'}
                 </DescriptionItem>
                 <DescriptionItem label={t('vehicles.preconditioningMinutes')}>
                   {t('vehicles.preconditioningMinutesValue', {
@@ -505,7 +530,7 @@ export function VehicleDetail(): React.JSX.Element {
                   })}
                 </DescriptionItem>
                 <DescriptionItem label={t('vehicles.evccid')} valueClassName="font-mono">
-                  {vehicle.evccid != null ? formatVehicleId(vehicle.evccid) : 'n/a'}
+                  {vehicle.evccid != null ? formatVehicleId(vehicle.evccid) : '-'}
                 </DescriptionItem>
                 <DescriptionItem label={t('vehicles.owner')}>
                   {driver != null ? (
@@ -513,7 +538,7 @@ export function VehicleDetail(): React.JSX.Element {
                       {driver.firstName} {driver.lastName}
                     </EntityLink>
                   ) : (
-                    'n/a'
+                    '-'
                   )}
                 </DescriptionItem>
               </DescriptionList>
@@ -610,6 +635,22 @@ export function VehicleDetail(): React.JSX.Element {
           deleteMutation.mutate();
         }}
       >
+        {usageLoading && <LoadingState />}
+        {usageFailed && <InfoNote tone="warning">{t('vehicles.deleteUsageUnknown')}</InfoNote>}
+        {(usage?.plannedDepartures ?? 0) + (usage?.schedules ?? 0) > 0 && (
+          <InfoNote tone="warning">
+            {t('vehicles.deleteTakesAlong', {
+              departures: usage?.plannedDepartures ?? 0,
+              schedules: usage?.schedules ?? 0,
+            })}
+          </InfoNote>
+        )}
+        {(usage?.sessions ?? 0) > 0 && (
+          <InfoNote>{t('vehicles.deleteKeepsSessions', { count: usage?.sessions ?? 0 })}</InfoNote>
+        )}
+        {usage?.usedAtOtherSites === true && (
+          <InfoNote tone="warning">{t('vehicles.deleteOtherSites')}</InfoNote>
+        )}
         {deleteMutation.isError && <SaveError error={deleteMutation.error} />}
       </ConfirmDialog>
     </DetailPage>

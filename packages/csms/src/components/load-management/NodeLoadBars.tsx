@@ -1,13 +1,15 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
 import { PowerBar } from './PowerBar';
 import { type DetailNode } from './infrastructure-detail-tree';
+import { limitAfterMargin } from './safety-margin';
 
 /**
- * The load bars of a panel or transformer: per phase for three-phase, plus the credit.
- * Plain bars without calculation tooltips (owner request 2026-12-02).
+ * The load bars of a panel or transformer: per phase for three-phase (each phase keeps a
+ * third of the safety margin), plus the credit.
+ * Plain bars without calculation tooltips.
  */
 export function NodeLoadBars({ node }: { node: DetailNode }): React.JSX.Element {
   const { t } = useTranslation();
@@ -15,7 +17,7 @@ export function NodeLoadBars({ node }: { node: DetailNode }): React.JSX.Element 
   const total = (
     <PowerBar
       currentKw={node.currentDrawKw}
-      limitKw={node.maxContinuousKw - node.safetyMarginKw}
+      limitKw={limitAfterMargin(node)}
       maxKw={node.maxContinuousKw}
       creditKw={creditKw}
     />
@@ -31,7 +33,7 @@ export function NodeLoadBars({ node }: { node: DetailNode }): React.JSX.Element 
           <PowerBar
             key={phase}
             currentKw={phaseLoad[phase]}
-            limitKw={perPhase}
+            limitKw={Math.max(0, perPhase - node.safetyMarginKw / 3)}
             maxKw={perPhase}
             label={phase}
           />

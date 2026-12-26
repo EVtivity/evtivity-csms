@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -42,7 +42,10 @@ vi.mock('@/lib/auth', () => {
   };
 });
 
-vi.mock('@/lib/recaptcha', () => ({ executeRecaptcha: recaptchaMock }));
+vi.mock('@/lib/recaptcha', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/recaptcha')>()),
+  executeRecaptcha: recaptchaMock,
+}));
 
 vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: () => undefined },
@@ -66,6 +69,7 @@ vi.mock('@/components/AuthBranding', () => ({
 vi.mock('@/components/MfaChallenge', () => ({ MfaChallenge: () => null }));
 
 import { ApiError } from '@/lib/api';
+import { RecaptchaError } from '@/lib/recaptcha';
 import { Login } from '../Login';
 import { ForgotPassword } from '../ForgotPassword';
 
@@ -193,6 +197,22 @@ describe.each(CASES)('reCAPTCHA config on the $name form', (c) => {
     });
     expect(recaptchaMock).toHaveBeenCalledTimes(1);
     expect(recaptchaMock).toHaveBeenCalledWith('site-key', 'login');
+  });
+
+  it('says that the security check could not run, and sends nothing, when Google is blocked', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    getMock.mockResolvedValue({ recaptchaEnabled: true, recaptchaSiteKey: 'site-key' });
+    recaptchaMock.mockRejectedValue(new RecaptchaError('unavailable'));
+    renderCase(c);
+    await waitFor(() => {
+      expect(submitButton(c.button).disabled).toBe(false);
+    });
+    c.fill();
+    fireEvent.click(submitButton(c.button));
+    expect(await screen.findByText('auth.recaptchaUnavailable')).toBeTruthy();
+    expect(loginMock).not.toHaveBeenCalled();
+    expect(postMock).not.toHaveBeenCalled();
+    warn.mockRestore();
   });
 
   it('sends no token when the config fails, so the API refuses it', async () => {

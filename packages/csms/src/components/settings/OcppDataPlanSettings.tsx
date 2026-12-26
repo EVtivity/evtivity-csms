@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -16,10 +16,10 @@ import { SaveButton } from '@/components/save-button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { api } from '@/lib/api';
 import { useTab } from '@/hooks/use-tab';
 import { SavedMessage } from '@/components/saved-message';
 import { useLoadedValues } from '@/hooks/use-loaded-values';
+import { useSettingsSave, type SettingEntries } from '@/hooks/use-settings-save';
 import { SectionHeading } from '@/components/ui/section-heading';
 import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
@@ -80,9 +80,17 @@ function DataPlanTab({ plan, settings }: PlanTabProps): React.JSX.Element {
   const queryClient = useQueryClient();
   const keys = dataPlanSettingKeys(plan);
   const [hasSubmitted, setHasSubmitted] = useState(false);
-  const [values, setValues] = useLoadedValues(planFormFromSettings(plan, settings), () => {
+  const [values, setValues, , base] = useLoadedValues(planFormFromSettings(plan, settings), () => {
     setHasSubmitted(false);
   });
+  const saveSettings = useSettingsSave(base);
+  const entriesOf = (form: PlanForm): SettingEntries =>
+    Object.fromEntries(
+      (Object.keys(keys) as PlanField[]).map((field) => [
+        keys[field],
+        settingValue(field, form[field]),
+      ]),
+    );
 
   // The help text under each field states the range; the API checks the same rules.
   const errors: Partial<Record<PlanField, string>> = {};
@@ -93,12 +101,7 @@ function DataPlanTab({ plan, settings }: PlanTabProps): React.JSX.Element {
   }
 
   const saveMutation = useMutation({
-    mutationFn: (form: PlanForm) =>
-      Promise.all(
-        (Object.keys(keys) as PlanField[]).map((field) =>
-          api.put(`/v1/settings/${keys[field]}`, { value: settingValue(field, form[field]) }),
-        ),
-      ),
+    mutationFn: (form: PlanForm) => saveSettings(entriesOf(form), entriesOf(base)),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['settings'] });
     },

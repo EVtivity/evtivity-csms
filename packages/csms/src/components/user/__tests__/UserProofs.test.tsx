@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -140,7 +140,7 @@ describe('UserAccessCards fresh proof for the MFA reset', () => {
         url === '/v1/users/me/mfa' ? { factorProofKinds: ['password'], mfaMethod: null } : [],
       ),
     );
-    wrap(<UserAccessCards userId="usr_1" mfaEnabled mfaMethod="totp" />);
+    wrap(<UserAccessCards userId="usr_1" mfaEnabled passkeyCount={0} mfaMethod="totp" />);
     fireEvent.click(screen.getByRole('button', { name: 'users.mfaReset' }));
     const dialog = await screen.findByRole('dialog');
     const giveProof = await within(dialog).findByText('give-proof');

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi, beforeEach } from 'vitest';
@@ -88,6 +88,7 @@ vi.mock('@evtivity/database', () => ({
   getCompanyCurrency: vi.fn(() => Promise.resolve('EUR')),
   getCompanyPriceDisplay: vi.fn(() => Promise.resolve('gross')),
   getCompanyTaxBasis: vi.fn(() => Promise.resolve('gross')),
+  getSystemTimezone: vi.fn(() => Promise.resolve('Europe/Berlin')),
   clearSystemSettingsCache: vi.fn(),
   clearMobileAppConfigCache: vi.fn(),
   clearStationMessageSettingsCache: vi.fn(),
@@ -312,7 +313,6 @@ describe('Settings routes', () => {
     expect(body).toHaveProperty('logo', 'logo.png');
   });
 
-  // Security review AZ-L2 (owner decision 2026-12-04).
   it('GET /v1/portal/branding never returns the invoice seller, bank, tax or e-invoice settings', async () => {
     const privateKeys = [
       'company.iban',
@@ -588,6 +588,28 @@ describe('Settings routes', () => {
       set: ReturnType<typeof vi.fn>;
     };
     expect(updateChain.set).toHaveBeenCalledWith(expect.objectContaining({ value: 'GBP' }));
+  });
+
+  // One rule per value for every writer (cases 881, 882 and 885).
+  it.each([
+    ['guest.startsPerIpPerHour', ''],
+    ['guest.startsPerIpPerHour', -1],
+    ['marketing.gtagPortal', 'not an id'],
+    // Google Ads and Tag Manager read the web address of the page.
+    ['marketing.gtagPortal', 'AW-1234567890'],
+    ['marketing.gtagCsms', 'GTM-ABC1234'],
+    ['sentry.dsn', 'hello'],
+    ['company.logo', `data:image/png;base64,${Buffer.from('<html></html>').toString('base64')}`],
+  ])('PUT /v1/settings/%s refuses %j and stores nothing', async (key, value) => {
+    vi.mocked(db.insert).mockClear();
+    const response = await app.inject({
+      method: 'PUT',
+      url: `/settings/${key}`,
+      headers: { authorization: `Bearer ${token}` },
+      payload: { value },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(vi.mocked(db.insert)).not.toHaveBeenCalled();
   });
 
   it('PUT /v1/settings/company.priceDisplay rejects a value other than gross or net', async () => {

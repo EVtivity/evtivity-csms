@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -97,7 +97,7 @@ describe('portal Dialog', () => {
           <Dialog open={open} onOpenChange={setOpen}>
             <DialogContent>
               <DialogTitle>Confirm</DialogTitle>
-              <button type="button">First</button>
+              <input aria-label="First" />
               <button
                 type="button"
                 onClick={() => {
@@ -115,7 +115,7 @@ describe('portal Dialog', () => {
     const opener = screen.getByRole('button', { name: 'Open' });
     opener.focus();
     fireEvent.click(opener);
-    const first = screen.getByRole('button', { name: 'First' });
+    const first = screen.getByLabelText('First');
     const last = screen.getByRole('button', { name: 'Last' });
     await waitFor(() => {
       expect(document.activeElement).toBe(first);
@@ -125,9 +125,27 @@ describe('portal Dialog', () => {
     expect(document.activeElement).toBe(first);
     fireEvent.keyDown(first, { key: 'Tab', shiftKey: true });
     expect(document.activeElement).toBe(last);
+    // Also after a click beside a control left the page itself focused.
+    last.blur();
+    fireEvent.keyDown(document.body, { key: 'Tab' });
+    expect(document.activeElement).toBe(first);
     fireEvent.click(last);
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(document.activeElement).toBe(opener);
+  });
+
+  it('raises no keyboard: on a touch screen the dialog itself takes the focus', () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true }));
+    render(
+      <Dialog open onOpenChange={() => {}}>
+        <DialogContent>
+          <DialogTitle>Edit</DialogTitle>
+          <input aria-label="Name" />
+        </DialogContent>
+      </Dialog>,
+    );
+    expect(document.activeElement).toBe(screen.getByRole('dialog'));
+    vi.unstubAllGlobals();
   });
 
   it('focuses the dialog itself when it holds no control, and names it only by a title', async () => {

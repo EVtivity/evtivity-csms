@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 /** A second factor the MFA step of a sign-in can take. */
@@ -19,6 +19,8 @@ export interface MfaPendingState {
   factors?: MfaFactor[];
   /** The primary method is switched off by an admin: no code was sent, a recovery code is needed. */
   mfaMethodDisabled?: boolean;
+  /** Where the code went, masked (`a***@example.com`). */
+  sentTo?: string;
 }
 
 /** The MFA pending reply of POST /v1/portal/auth/login. */
@@ -29,6 +31,8 @@ export interface MfaPendingReply {
   challengeId?: string | number;
   factors?: string[];
   mfaMethodDisabled?: boolean;
+  /** Where the code went, masked (`a***@example.com`). */
+  sentTo?: string;
 }
 
 export function mfaPendingFromReply(data: MfaPendingReply): MfaPendingState {
@@ -45,6 +49,7 @@ export function mfaPendingFromReply(data: MfaPendingReply): MfaPendingState {
         }
       : {}),
     ...(data.mfaMethodDisabled === true ? { mfaMethodDisabled: true } : {}),
+    ...(data.sentTo != null ? { sentTo: data.sentTo } : {}),
   };
 }
 

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect } from 'vitest';
@@ -6,8 +6,8 @@ import ts from 'typescript';
 import en from '../../i18n/locales/en.json';
 
 /**
- * Detail page card titles name whose fields a card shows (owner rule
- * 2026-10-27): the card holding the page entity's own fields is "Details",
+ * Detail page card titles name whose fields a card shows:
+ * the card holding the page entity's own fields is "Details",
  * a card showing another entity's fields is "<Entity> Details". A title such
  * as "Fleet Detail", "Station Info", "Overview" or a bare "Station" fails.
  * Page headings (h1) are not cards and are not checked.

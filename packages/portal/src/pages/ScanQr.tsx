@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { PageHeader } from '@/components/PageHeader';
@@ -9,24 +9,25 @@ import QrScanner from 'qr-scanner';
 import { AlertCircle, Camera } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { FieldError } from '@/components/ui/field-error';
-
-// Station QR codes encode a charge link such as
-// https://host/charge/CS-0439/1 or https://host/charge/CS-0439. Pull the
-// station id (and optional connector) out of whatever the camera decoded,
-// whether it is a full URL or a bare path, and ignore anything else.
-function parseChargeTarget(raw: string): { stationId: string; evseId?: string } | null {
-  // Not a full URL: treat the decoded text as a path.
-  const path = URL.parse(raw.trim())?.pathname ?? raw.trim();
-  const segments = path.split('?')[0]?.split('/').filter(Boolean) ?? [];
-  const chargeIndex = segments.indexOf('charge');
-  const base = chargeIndex === -1 ? 0 : chargeIndex + 1;
-  const stationId = segments[base];
-  if (stationId == null || stationId === '') return null;
-  const evseId = segments[base + 1];
-  return evseId != null && evseId !== '' ? { stationId, evseId } : { stationId };
-}
+import { FileInput } from '@/components/ui/file-input';
+import { api, ApiError } from '@/lib/api';
+import { scanTarget } from '@/lib/scan-target';
 
 type ScanState = 'starting' | 'scanning' | 'denied' | 'noCamera' | 'insecure';
+
+/** The page a scanned code leads to, or null when it is not the code of a charger here. */
+async function chargerPage(raw: string): Promise<string | null> {
+  const target = scanTarget(raw);
+  if (target == null || !target.startsWith('/start/')) return target;
+  const stationId = target.slice('/start/'.length).split('?')[0] ?? '';
+  try {
+    await api.get(`/v1/portal/chargers/${encodeURIComponent(stationId)}`);
+  } catch (err) {
+    // Any other failure is for the page of the charger, which can try again.
+    if (err instanceof ApiError && err.status === 404) return null;
+  }
+  return target;
+}
 
 export function ScanQr(): React.JSX.Element {
   const { t } = useTranslation();
@@ -34,7 +35,7 @@ export function ScanQr(): React.JSX.Element {
   const videoRef = useRef<HTMLVideoElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [state, setState] = useState<ScanState>('starting');
-  const [photoError, setPhotoError] = useState(false);
+  const [problem, setProblem] = useState<'noQrFound' | 'notACharger' | null>(null);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -49,14 +50,22 @@ export function ScanQr(): React.JSX.Element {
     }
 
     let cancelled = false;
+    let lastRead: string | null = null;
     const scanner = new QrScanner(
       video,
       (result) => {
-        const target = parseChargeTarget(result.data);
-        if (target == null) return;
-        scanner.stop();
-        const query = target.evseId != null ? `?evse=${target.evseId}` : '';
-        void navigate(`/start/${target.stationId}${query}`);
+        // The camera reads the same code many times a second: each one is looked up once.
+        if (result.data === lastRead) return;
+        lastRead = result.data;
+        void chargerPage(result.data).then((target) => {
+          if (cancelled || lastRead !== result.data) return;
+          if (target == null) {
+            setProblem('notACharger');
+            return;
+          }
+          scanner.stop();
+          void navigate(target);
+        });
       },
       { highlightScanRegion: true, highlightCodeOutline: true, preferredCamera: 'environment' },
     );
@@ -84,19 +93,20 @@ export function ScanQr(): React.JSX.Element {
   // with capture="environment" opens the native camera even on an insecure (HTTP)
   // page, and scanImage() never touches getUserMedia, so this works everywhere.
   async function decodePhoto(file: File): Promise<void> {
-    setPhotoError(false);
+    setProblem(null);
     try {
-      const result = await QrScanner.scanImage(file, { returnDetailedScanResult: true });
-      const target = parseChargeTarget(result.data);
+      // Drawn from memory: the security header of the portal allows no `blob:` picture.
+      const photo = await createImageBitmap(file);
+      const result = await QrScanner.scanImage(photo, { returnDetailedScanResult: true });
+      const target = await chargerPage(result.data);
       if (target == null) {
-        setPhotoError(true);
+        setProblem('notACharger');
         return;
       }
-      const query = target.evseId != null ? `?evse=${target.evseId}` : '';
-      void navigate(`/start/${target.stationId}${query}`);
+      void navigate(target);
     } catch (err) {
       console.warn('Read a QR code from the photo failed', err);
-      setPhotoError(true);
+      setProblem('noQrFound');
     }
   }
 
@@ -124,16 +134,14 @@ export function ScanQr(): React.JSX.Element {
         )}
       </div>
 
-      <input
+      {problem != null && <FieldError align="center">{t(`scanQr.${problem}`)}</FieldError>}
+
+      <FileInput
         ref={fileInputRef}
-        type="file"
         accept="image/*"
         capture="environment"
-        className="hidden"
-        onChange={(e) => {
-          const file = e.target.files?.[0];
-          e.target.value = '';
-          if (file != null) void decodePhoto(file);
+        onFile={(file) => {
+          void decodePhoto(file);
         }}
       />
 
@@ -147,8 +155,6 @@ export function ScanQr(): React.JSX.Element {
         <Camera className="mr-2 h-4 w-4" />
         {t('scanQr.scanPhoto')}
       </Button>
-
-      {photoError && <FieldError align="center">{t('scanQr.noQrFound')}</FieldError>}
 
       <Button
         variant="outline"

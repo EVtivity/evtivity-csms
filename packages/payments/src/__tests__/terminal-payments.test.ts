@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // terminal-payments.ts against an in-memory database: every transition is a
@@ -14,14 +14,15 @@ import {
   type TerminalTxnResult,
 } from '@evtivity/payment-terminals';
 import { createMemoryDb, memoryTable } from './helpers/memory-db.js';
+import { recordedRefunds } from './helpers/refund-state.js';
+import type { PaymentRecord } from '../payment-records.js';
 
 const h = vi.hoisted(() => ({
   holdTerms: vi.fn(),
   getCompanyCurrency: vi.fn(),
   recordTerminalCapture: vi.fn(),
-  markRefunded: vi.fn(),
-  addPendingRefunds: vi.fn(),
-  settleRefund: vi.fn(),
+  lockRecord: vi.fn(),
+  recordRefunds: vi.fn(),
 }));
 
 const mem = createMemoryDb();
@@ -56,14 +57,16 @@ vi.mock('drizzle-orm', async () => (await import('./helpers/memory-db.js')).driz
 vi.mock('../session-payments.js', () => ({ holdTerms: h.holdTerms }));
 vi.mock('../payment-records.js', () => ({
   recordTerminalCapture: h.recordTerminalCapture,
-  markRefunded: h.markRefunded,
-  addPendingRefunds: h.addPendingRefunds,
-  settleRefund: h.settleRefund,
+  lockRecord: h.lockRecord,
+  findRecord: () => Promise.resolve(null),
+  findSessionRecord: () => Promise.resolve(null),
+  recordRefunds: h.recordRefunds,
 }));
 vi.mock('../webhooks.js', () => ({
   withWebhookEventLock: (_p: string, _e: string, fn: () => Promise<unknown>) => fn(),
 }));
 
+const { refundPaymentRecord } = await import('../refunds.js');
 const {
   startTerminalPayment,
   applyTerminalTxnResult,
@@ -74,7 +77,6 @@ const {
   voidTerminalTransaction,
   terminalTransactionOfSession,
   settleTerminalSession,
-  refundTerminalRecordLocked,
   ingestTerminalWebhook,
   terminalWebhookProvider,
   reconcileTerminalTransactions,
@@ -631,7 +633,15 @@ describe('settleTerminalSession', () => {
       authorizedCents: 1000,
     });
     const s = session({ currency: 'eur' });
-    expect((await settleTerminalSession('ses_1', ctx)).kind).toBe('voided');
+    // The session has a cost, so it is not paid: a failed payment, not a free session.
+    expect(await settleTerminalSession('ses_1', ctx)).toMatchObject({
+      kind: 'failed',
+      reason: 'currency_mismatch',
+    });
+    expect(h.recordTerminalCapture).toHaveBeenLastCalledWith(
+      expect.objectContaining({ status: 'failed', failureReason: 'currency_mismatch' }),
+      ctx,
+    );
     expect(r).toMatchObject({ state: 'voided', failureReason: 'currency_mismatch' });
     expect(provider.capture).not.toHaveBeenCalled();
 
@@ -641,6 +651,24 @@ describe('settleTerminalSession', () => {
     expect((await settleTerminalSession('ses_1', ctx)).kind).toBe('voided');
     expect(r.failureReason).toBe('no_cost');
   });
+
+  it.each(['void_requested', 'voided', 'expired', 'declined'] as const)(
+    'finding 9: a session with a cost whose hold is %s is not paid',
+    async (state) => {
+      txn({ state, sessionId: 'ses_1', providerTxnRef: 'ref_1', authorizedCents: 1000 });
+      const s = session({ finalCostCents: 700 });
+      expect(await settleTerminalSession('ses_1', ctx)).toMatchObject({
+        kind: 'failed',
+        reason: 'hold_released',
+      });
+      expect(h.recordTerminalCapture).toHaveBeenLastCalledWith(
+        expect.objectContaining({ sessionId: 'ses_1', status: 'failed', capturedCents: 0 }),
+        ctx,
+      );
+      s.finalCostCents = 0;
+      expect(await settleTerminalSession('ses_1', ctx)).toEqual({ kind: 'none' });
+    },
+  );
 
   it('captures the final cost capped at the hold, keyed by the reference', async () => {
     const r = txn({
@@ -735,123 +763,121 @@ describe('settleTerminalSession', () => {
   });
 });
 
-describe('refundTerminalRecordLocked', () => {
-  const record = {
+/** The payment record of a terminal capture of 10.00, as the database holds it. */
+let stored: PaymentRecord;
+beforeEach(() => {
+  stored = {
     id: 12,
+    status: 'captured',
+    chargeType: 'reservation_no_show',
+    paymentSource: 'terminal',
     provider: 'simulated',
     providerPaymentId: 'ref_1',
+    currency: 'USD',
+    preAuthAmountCents: 1000,
     capturedAmountCents: 1000,
     refundedAmountCents: 0,
-  } as never;
-  const tx = mem.client as never;
+    metadata: null,
+    pendingOperation: null,
+    openCall: null,
+    providerRefunds: [],
+    updatedAt: new Date(),
+  } as unknown as PaymentRecord;
+  h.lockRecord.mockImplementation(() => Promise.resolve(stored));
+  h.recordRefunds.mockImplementation(
+    (_tx: unknown, locked: PaymentRecord, report: Parameters<typeof recordedRefunds>[1]) => {
+      const recorded = recordedRefunds(locked, report);
+      stored = recorded.record;
+      return Promise.resolve(recorded);
+    },
+  );
+});
 
-  it('answers missing_payment_id and not_configured before any call', async () => {
-    announceCsmsEvent.mockClear();
-    expect(
-      await refundTerminalRecordLocked(
-        tx,
-        { ...(record as object), providerPaymentId: null } as never,
-        { requestedCents: 100, alreadyRefundedCents: 0 },
-        {} as never,
-        ctx,
-      ),
-    ).toEqual({ status: 'missing_payment_id' });
+describe('the refund of a terminal capture', () => {
+  const refund = (amountCents: number) =>
+    refundPaymentRecord({ feeRecordId: 12, amountCents }, ctx);
+
+  it('keeps a refund without an answer open and asks again with the same key', async () => {
+    txn({ state: 'captured', paymentRecordId: 12, capturedCents: 1000 });
+    const errors = [
+      new TerminalProviderError('unavailable', 'timeout'),
+      new TerminalProviderError('auth', 'wrong key'),
+      new Error('socket hang up'),
+    ];
+    for (const error of errors) {
+      provider.refund.mockRejectedValueOnce(error);
+      expect(await refund(400)).toMatchObject({ status: 'provider_unavailable' });
+      expect(stored.openCall).toMatchObject({
+        operation: 'refund',
+        key: 'terminal_refund_ref_1_0_400',
+      });
+    }
+    expect(await refund(400)).toMatchObject({ status: 'refunded', refundedNowCents: 400 });
+    expect(new Set(provider.refund.mock.calls.map((c) => c[2]))).toEqual(
+      new Set(['terminal_refund_ref_1_0_400']),
+    );
+    expect(stored.openCall).toBeNull();
+  });
+
+  it('stops a refund past its key, and never sends it as a new one', async () => {
+    provider.refund.mockRejectedValueOnce(new TerminalProviderError('unavailable', 'timeout'));
+    await refund(400);
+    provider.refund.mockClear();
+    const openCall = { ...stored.openCall, requestedAt: '2026-01-01T00:00:00.000Z' };
+    stored = { ...stored, openCall } as PaymentRecord;
+    expect(await refund(400)).toMatchObject({ status: 'provider_unavailable' });
+    expect(provider.refund).not.toHaveBeenCalled();
+    expect(stored.openCall).toHaveProperty('stoppedAt');
+  });
+
+  it('ends a refund only when the provider refused it', async () => {
+    provider.refund.mockRejectedValueOnce(new TerminalProviderError('declined', 'no'));
+    expect(await refund(400)).toMatchObject({ status: 'provider_refused' });
+    expect(stored.openCall).toBeNull();
+  });
+
+  it('answers not_configured before any call', async () => {
     configured = false;
-    expect(
-      await refundTerminalRecordLocked(
-        tx,
-        record,
-        { requestedCents: 100, alreadyRefundedCents: 0 },
-        {} as never,
-        ctx,
-      ),
-    ).toEqual({ status: 'not_configured', providerId: 'simulated' });
-    // Nothing written: no notice.
+    announceCsmsEvent.mockClear();
+    expect(await refund(100)).toEqual({ status: 'not_configured', providerId: 'simulated' });
+    expect(h.recordRefunds).not.toHaveBeenCalled();
     expect(announceCsmsEvent).not.toHaveBeenCalled();
   });
 
-  it('refunds in full with the refund key and marks the row refunded', async () => {
+  it('refunds in full, shows it on the terminal payment and announces it', async () => {
     const r = txn({ state: 'captured', paymentRecordId: 12, capturedCents: 1000 });
-    h.markRefunded.mockResolvedValueOnce({ id: 12 });
-    const out = await refundTerminalRecordLocked(
-      tx,
-      record,
-      { requestedCents: 1000, alreadyRefundedCents: 0 },
-      { actorUserId: 'usr_1', actionReason: (full: boolean) => (full ? 'full' : 'part') } as never,
-      ctx,
-    );
+    const out = await refund(1000);
     expect(provider.refund).toHaveBeenCalledWith('ref_1', 1000, 'terminal_refund_ref_1_0_1000');
     expect(out).toMatchObject({ status: 'refunded', full: true, refundedNowCents: 1000 });
-    // The refunded row refreshes its terminal's payments list (after the caller's commit).
     expect(announceCsmsEvent.mock.calls).toContainEqual(TERMINAL_NOTICE);
-    expect(h.markRefunded).toHaveBeenCalledWith(
-      12,
-      expect.objectContaining({ refundedTotalCents: 1000, full: true, actionReason: 'full' }),
-      ctx,
-      tx,
-    );
-    expect(r).toMatchObject({ state: 'refunded', refundedCents: 1000 });
+    expect(r).toMatchObject({ state: 'refunded' });
   });
 
-  it('marks a partial refund and throws when the record cannot be marked', async () => {
+  it('finding 11: a refund after a failed one gets a new key', async () => {
     const r = txn({ state: 'captured', paymentRecordId: 12, capturedCents: 1000 });
-    h.markRefunded.mockResolvedValueOnce({ id: 12 });
-    const out = await refundTerminalRecordLocked(
-      tx,
-      record,
-      { requestedCents: 300, alreadyRefundedCents: 0 },
-      {} as never,
-      ctx,
-    );
-    expect(out).toMatchObject({ full: false });
-    expect(r).toMatchObject({ state: 'partially_refunded', refundedCents: 300 });
-    h.markRefunded.mockResolvedValueOnce(null);
-    await expect(
-      refundTerminalRecordLocked(
-        tx,
-        record,
-        { requestedCents: 300, alreadyRefundedCents: 300 },
-        {} as never,
-        ctx,
-      ),
-    ).rejects.toThrow(/could not be marked refunded/);
-  });
-
-  it('lists a pending refund on the record and the row', async () => {
-    const r = txn({ state: 'captured', paymentRecordId: 12, capturedCents: 1000 });
-    provider.refund.mockResolvedValue({ refundRef: 'rf_2', state: 'pending' });
-    h.addPendingRefunds.mockResolvedValueOnce({ id: 12 });
-    const out = await refundTerminalRecordLocked(
-      tx,
-      record,
-      { requestedCents: 400, alreadyRefundedCents: 0 },
-      {} as never,
-      ctx,
-    );
-    expect(out).toMatchObject({ refundStatus: 'pending', pendingCents: 400, refundedNowCents: 0 });
+    provider.refund.mockResolvedValueOnce({ refundRef: 'rf_2', state: 'pending' });
+    expect(await refund(400)).toMatchObject({ refundStatus: 'pending', pendingCents: 400 });
     expect(r).toMatchObject({ state: 'refund_pending', pendingOperationRef: 'rf_2' });
-    h.addPendingRefunds.mockResolvedValueOnce(null);
-    await expect(
-      refundTerminalRecordLocked(
-        tx,
-        record,
-        { requestedCents: 400, alreadyRefundedCents: 0 },
-        {} as never,
-        ctx,
-      ),
-    ).rejects.toThrow(/could not list the refund/);
+    provider.verifyWebhook.mockReturnValue([
+      {
+        eventId: 'ev_failed',
+        providerTxnRef: 'ref_1',
+        providerDeviceId: null,
+        reference: null,
+        kind: 'refund',
+        refund: { refundRef: 'rf_2', amountCents: 400, state: 'failed' },
+      },
+    ]);
+    r.providerTxnRef = 'ref_1';
+    await ingestTerminalWebhook('simulated', Buffer.from('{}'), {}, ctx);
+    expect(r.state).toBe('captured');
+    await refund(400);
+    expect(provider.refund).toHaveBeenLastCalledWith('ref_1', 400, 'terminal_refund_ref_1_0_400_1');
+    expect(r.state).toBe('partially_refunded');
   });
 
-  it('refunds a record without a terminal row', async () => {
-    h.markRefunded.mockResolvedValueOnce({ id: 12 });
-    const out = await refundTerminalRecordLocked(
-      tx,
-      record,
-      { requestedCents: 1000, alreadyRefundedCents: 0 },
-      {} as never,
-      ctx,
-    );
-    expect(out.status).toBe('refunded');
+  it('refunds a record without a terminal payment', async () => {
+    expect(await refund(1000)).toMatchObject({ status: 'refunded' });
   });
 });
 
@@ -955,58 +981,29 @@ describe('ingestTerminalWebhook', () => {
     expect(out.applied[1]?.device).toBeUndefined();
   });
 
-  it('settles a refund event and moves the row by the record', async () => {
+  it('merges each refund it names into the refunds of the payment', async () => {
     const r = txn({
       state: 'refund_pending',
       providerTxnRef: 'ref_1',
       paymentRecordId: 12,
       capturedCents: 1000,
     });
-    h.settleRefund.mockResolvedValueOnce({
-      status: 'applied',
-      record: { status: 'partially_refunded', refundedAmountCents: 400 },
-    });
-    provider.verifyWebhook.mockReturnValue([
-      event({
-        kind: 'refund',
-        refund: { refundRef: 'rf_1', amountCents: 400, state: 'succeeded' },
-      }),
-    ]);
-    await ingestTerminalWebhook('simulated', Buffer.from('{}'), {}, ctx);
-    expect(h.settleRefund).toHaveBeenCalledWith(
-      12,
-      { refundId: 'rf_1', paymentId: 'ref_1', amountCents: 400, outcome: 'succeeded' },
-      expect.anything(),
-    );
-    expect(r).toMatchObject({ state: 'partially_refunded', refundedCents: 400 });
-
-    h.settleRefund.mockResolvedValueOnce({
-      status: 'applied',
-      record: { status: 'refunded', refundedAmountCents: 1000 },
-    });
-    provider.verifyWebhook.mockReturnValue([
-      event({
-        eventId: 'ev_2',
-        kind: 'refund',
-        refund: { refundRef: 'rf_2', amountCents: 600, state: 'succeeded' },
-      }),
-    ]);
-    await ingestTerminalWebhook('simulated', Buffer.from('{}'), {}, ctx);
-    expect(r).toMatchObject({ state: 'refunded', refundedCents: 1000 });
-
-    r.state = 'refund_pending';
-    h.settleRefund.mockResolvedValueOnce({
-      status: 'applied',
-      record: { status: 'captured', refundedAmountCents: 0 },
-    });
-    provider.verifyWebhook.mockReturnValue([
-      event({
-        eventId: 'ev_3',
-        kind: 'refund',
-        refund: { refundRef: 'rf_3', amountCents: 600, state: 'failed' },
-      }),
-    ]);
-    await ingestTerminalWebhook('simulated', Buffer.from('{}'), {}, ctx);
+    const send = async (eventId: string, refund: TerminalEvent['refund']) => {
+      provider.verifyWebhook.mockReturnValue([
+        event({ eventId, kind: 'refund', ...(refund != null ? { refund } : {}) }),
+      ]);
+      await ingestTerminalWebhook('simulated', Buffer.from('{}'), {}, ctx);
+    };
+    await send('ev_1', { refundRef: 'rf_1', amountCents: 400, state: 'succeeded' });
+    expect(stored).toMatchObject({ status: 'partially_refunded', refundedAmountCents: 400 });
+    expect(r.state).toBe('partially_refunded');
+    await send('ev_2', { refundRef: 'rf_2', amountCents: 600, state: 'succeeded' });
+    expect(stored).toMatchObject({ status: 'refunded', refundedAmountCents: 1000 });
+    expect(r.state).toBe('refunded');
+    // The bank returned both.
+    await send('ev_3', { refundRef: 'rf_1', amountCents: 400, state: 'failed' });
+    await send('ev_4', { refundRef: 'rf_2', amountCents: 600, state: 'failed' });
+    expect(stored).toMatchObject({ status: 'captured', refundedAmountCents: 0 });
     expect(r.state).toBe('captured');
   });
 
@@ -1017,7 +1014,7 @@ describe('ingestTerminalWebhook', () => {
       event({ eventId: 'ev_2', kind: 'refund' }),
     ]);
     await ingestTerminalWebhook('simulated', Buffer.from('{}'), {}, ctx);
-    expect(h.settleRefund).not.toHaveBeenCalled();
+    expect(h.recordRefunds).not.toHaveBeenCalled();
   });
 
   it('forgets the claim when applying fails, so a redelivery applies it', async () => {

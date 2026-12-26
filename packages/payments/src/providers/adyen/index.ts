@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import crypto from 'node:crypto';
@@ -6,6 +6,8 @@ import {
   PaymentDeclinedError,
   PaymentMethodOwnershipError,
   PaymentOperationNotSupportedError,
+  PaymentOutcomePendingError,
+  PaymentResultMismatchError,
   PaymentProviderNotConfiguredError,
   PaymentProviderUnavailableError,
   PaymentValidationError,
@@ -18,6 +20,7 @@ import type { AdyenLiveRegion } from '../../settings.js';
 import type {
   AdjustHoldInput,
   AuthorizeHoldInput,
+  ContinueHoldInput,
   BrowserContext,
   CaptureInput,
   CaptureResult,
@@ -168,8 +171,15 @@ function nonEmpty(value: string | undefined | null): string | null {
   return value != null && value !== '' ? value : null;
 }
 
-function declined(response: AdyenPaymentResponse): PaymentDeclinedError {
+/** Results that say Adyen has no result yet; the AUTHORISATION webhook brings it. */
+const NO_RESULT_YET = new Set(['Pending', 'Received']);
+
+/** The error of a payment that was not authorised. */
+function declined(response: AdyenPaymentResponse): Error {
   const code = response.resultCode ?? 'Unknown';
+  if (NO_RESULT_YET.has(code)) {
+    return new PaymentOutcomePendingError(`Adyen has no result yet (${code})`);
+  }
   return new PaymentDeclinedError(response.refusalReason ?? `Adyen result ${code}`, {
     code: response.refusalReasonCode ?? code,
     // 'Error' is a processing error at Adyen or the issuer, not a refusal of the card.
@@ -415,9 +425,10 @@ export class AdyenPaymentProvider implements PaymentProvider {
 
   /** details is the component's `onAdditionalDetails` state.data after 3DS. */
   async continueMethodSetup(
-    input: { customerId: string; details: unknown } & Idempotent,
+    input: { customerId: string; merchantReference: string; details: unknown } & Idempotent,
   ): Promise<MethodSetupStep> {
     const response = await this.paymentDetails(input.details, input.idempotencyKey);
+    this.assertOwnResult(response, { merchantReference: input.merchantReference });
     return this.methodSetupStep(response, input.customerId);
   }
 
@@ -539,11 +550,41 @@ export class AdyenPaymentProvider implements PaymentProvider {
   }
 
   /** details is the component's `onAdditionalDetails` state.data after 3DS. */
-  async continueHold(
-    input: { paymentId: string | null; details: unknown } & Idempotent,
-  ): Promise<HoldResult> {
+  async continueHold(input: ContinueHoldInput): Promise<HoldResult> {
     const response = await this.paymentDetails(input.details, input.idempotencyKey);
+    this.assertOwnResult(response, input);
     return this.holdResult(response, 'shopper', null);
+  }
+
+  /**
+   * `/payments/details` takes the result of any payment of the merchant
+   * account and answers for that one, whatever start or credit card form the
+   * browser sent it to. Only the reference we asked with says that it is this
+   * one. A further step (`action`) is checked again with its own result. With `currency` a hold was asked, so an
+   * authorisation of 0 (a saved credit card) is another payment too.
+   */
+  private assertOwnResult(
+    response: AdyenPaymentResponse,
+    asked: { merchantReference: string; currency?: string },
+  ): void {
+    const { merchantReference, amount, additionalData } = response;
+    const named = nonEmpty(merchantReference);
+    // A refusal or a further step without a reference holds nothing.
+    const mustName = response.resultCode === 'Authorised';
+    if (named !== asked.merchantReference && (named != null || mustName)) {
+      throw new PaymentResultMismatchError(named == null ? 'no reference' : 'another reference');
+    }
+    const account = nonEmpty(additionalData?.['merchantAccountCode']);
+    if (account != null && account !== this.merchantAccount) {
+      throw new PaymentResultMismatchError('another merchant account');
+    }
+    if (asked.currency == null || response.resultCode !== 'Authorised') return;
+    if (amount != null && amount.currency.toUpperCase() !== asked.currency.toUpperCase()) {
+      throw new PaymentResultMismatchError('another currency');
+    }
+    if (this.authorizedCents(response) === 0) {
+      throw new PaymentResultMismatchError('an amount of 0');
+    }
   }
 
   private async paymentDetails(

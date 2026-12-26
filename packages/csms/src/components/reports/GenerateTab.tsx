@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -72,6 +72,9 @@ export function GenerateTab({ onGenerated }: { onGenerated: () => void }): React
     const errors: Record<string, string> = {};
     if (name.trim() === '') {
       errors.name = t('validation.required');
+    }
+    if (reportPeriod === 'custom' && dateFrom !== '' && dateTo !== '' && dateFrom > dateTo) {
+      errors.dateRange = t('reports.dateRangeReversed');
     }
     return errors;
   }
@@ -160,7 +163,12 @@ export function GenerateTab({ onGenerated }: { onGenerated: () => void }): React
           <ReportPeriodField id="generate-period" value={reportPeriod} onChange={setReportPeriod} />
 
           {reportPeriod === 'custom' && (
-            <FormField id="field-reports-date-range" label={t('reports.dateRange')} as="group">
+            <FormField
+              id="field-reports-date-range"
+              label={t('reports.dateRange')}
+              as="group"
+              error={hasSubmitted && generateErrors.dateRange}
+            >
               <DateRangeControl
                 fullWidth
                 from={dateFrom}

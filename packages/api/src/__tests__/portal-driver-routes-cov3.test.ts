@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
@@ -326,7 +326,7 @@ describe('Portal driver routes, uncovered paths', () => {
       expect(dispatchSystemNotification).toHaveBeenCalledWith(
         expect.anything(),
         'mfa.VerificationCode',
-        { phone: '+12015550123', language: 'de', firstName: 'Jane' },
+        { phone: '+12015550123', language: 'de', firstName: 'Jane', driverId: DRIVER_ID },
         { code: '654321' },
         ['/mock/templates'],
       );

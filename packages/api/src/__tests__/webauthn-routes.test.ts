@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -99,9 +99,14 @@ vi.mock('@evtivity/database', () => {
     };
     return c;
   }
+  const db = {
+    select: vi.fn(() => chain('select')),
+    update: vi.fn(() => chain('update')),
+    transaction: vi.fn((run: (tx: unknown) => unknown) => run(db)),
+  };
   return {
     client: {},
-    db: { select: vi.fn(() => chain('select')), update: vi.fn(() => chain('update')) },
+    db,
     users: { __table: 'users', id: 'users.id', sessionVersion: 'users.sv' },
     roles: { __table: 'roles', id: 'roles.id', name: 'roles.name' },
     userAuditLog: { __table: 'userAuditLog' },

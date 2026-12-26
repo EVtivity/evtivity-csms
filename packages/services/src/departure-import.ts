@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Departure import from CSV text (route-aware charging). Each row names a
@@ -40,7 +40,7 @@ export type DepartureImportField =
   | 'priority'
   | 'arrival'
   | 'arrival_soc_percent';
-export type DepartureImportReason = 'missing' | 'not_found' | 'ambiguous' | 'invalid';
+export type DepartureImportReason = 'missing' | 'not_found' | 'ambiguous' | 'invalid' | 'duplicate';
 
 /** One refused row: its line number in the file (the header is line 1) and the field. */
 export interface DepartureImportRefusal {
@@ -234,6 +234,7 @@ function serviceRefusal(err: unknown): RowRefusal | null {
   if (err instanceof AppError) {
     if (err.code === 'VEHICLE_NOT_IN_FLEET') return new RowRefusal('vehicle', 'not_found');
     if (err.code === 'SITE_NOT_FOUND') return new RowRefusal('site', 'not_found');
+    if (err.code === 'DEPARTURE_SAME_TIME') return new RowRefusal('departure', 'duplicate');
     if (err.code === 'DEPARTURE_NOT_FOUND' || err.code === 'DEPARTURE_NOT_SCHEDULED') {
       return new RowRefusal('departure', 'invalid');
     }

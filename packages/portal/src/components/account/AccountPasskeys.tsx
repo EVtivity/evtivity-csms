@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -9,6 +9,7 @@ import {
   startRegistration,
   type PublicKeyCredentialCreationOptionsJSON,
 } from '@simplewebauthn/browser';
+import { RemoveButton } from '@/components/remove-button';
 import { Button } from '@/components/ui/button';
 import { CreateButton } from '@/components/create-button';
 import { Input } from '@/components/ui/input';
@@ -399,9 +400,9 @@ export function AccountPasskeys({ status }: { status: PortalMfaStatus }): React.
                 >
                   {t('passkeys.rename')}
                 </Button>
-                <Button
-                  type="button"
+                <RemoveButton
                   variant="outline"
+                  label={t('passkeys.remove')}
                   disabled={lockedByPolicy}
                   onClick={() => {
                     removeMutation.reset();
@@ -410,9 +411,7 @@ export function AccountPasskeys({ status }: { status: PortalMfaStatus }): React.
                     setRemoveSubmitted(false);
                     setRemoveTarget(c);
                   }}
-                >
-                  {t('passkeys.remove')}
-                </Button>
+                />
               </div>
             </li>
           ))}
@@ -456,6 +455,8 @@ export function AccountPasskeys({ status }: { status: PortalMfaStatus }): React.
           <CreateButton
             label={t('passkeys.add')}
             fullWidth
+            // The German label is too long for one line of a small phone.
+            size="row"
             onClick={() => {
               setAdding(true);
             }}

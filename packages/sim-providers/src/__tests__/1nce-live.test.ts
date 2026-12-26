@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Opt-in run of the 1NCE adapter against the real Management API. Skipped
@@ -7,7 +7,7 @@
 // states, counts, field names and HTTP codes only, never the client id, the
 // secret, a token or an identifier.
 //
-// Required before 1NCE ships in a release (owner decision 2026-10-29): with a
+// Required before 1NCE ships in a release: with a
 // SIM in the account it confirms the SIM shape the adapter assumes from the
 // spec (the event type ids, the history window, the session detail fields).
 // Without a SIM the SIM checks are skipped with the reason.

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyRequest } from 'fastify';
@@ -30,7 +30,7 @@ export const LEGAL_GATE_ALLOWED_ROUTES: ReadonlySet<string> = new Set([
   'GET /v1/portal/driver/account/export',
   'POST /v1/portal/driver/account/export',
   'POST /v1/portal/driver/mfa/factor-proof',
-  // Ending what the driver already started (security review PP23-L1).
+  // Ending what the driver already started.
   'GET /v1/portal/chargers/sessions/active',
   'POST /v1/portal/chargers/sessions/:sessionId/stop',
   'DELETE /v1/portal/reservations/:id',
@@ -69,7 +69,7 @@ export async function legalAcceptanceRejection(
 /**
  * The same refusal for a route on the allow list that is open to a driver who
  * owes only for one purpose: the factor proof route prepares the deletion
- * proof, never a proof for adding a factor (security review AUTH-I1).
+ * proof, never a proof for adding a factor.
  */
 export async function legalOwedRejection(
   request: FastifyRequest,

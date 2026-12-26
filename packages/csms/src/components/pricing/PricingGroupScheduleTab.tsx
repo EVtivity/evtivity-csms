@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
@@ -36,6 +36,7 @@ interface ScheduleItem {
   isDefault: boolean;
   isCurrent: boolean;
   currentFor?: Array<'ac' | 'dc'>;
+  currentAtSomeSites?: boolean;
 }
 
 interface PricingGroupScheduleTabProps {
@@ -67,13 +68,16 @@ export function PricingGroupScheduleTab({
       parts.push(`${prefix}${formatDecimal(item.pricePerKwh)}/kWh`);
     }
     if (item.pricePerMinute != null) parts.push(`${formatDecimal(item.pricePerMinute)}/min`);
-    if (item.pricePerSession != null) parts.push(`${formatDecimal(item.pricePerSession)}/session`);
+    if (item.pricePerSession != null) {
+      parts.push(`${formatDecimal(item.pricePerSession)}/${t('pricing.sessionUnit')}`);
+    }
     return parts.length > 0 ? parts.join(' + ') : t('pricing.free');
   }
 
   return (
     <TabPanel
       title={t('pricing.schedule')}
+      description={t('pricing.scheduleTimeZone')}
       isLoading={scheduleLoading}
       isError={scheduleError}
       onRetry={() => {
@@ -110,6 +114,9 @@ export function PricingGroupScheduleTab({
                       )}
                       {item.isCurrent && (
                         <Badge variant="success">{scheduleCurrentLabel(item, t)}</Badge>
+                      )}
+                      {item.currentAtSomeSites === true && (
+                        <Badge variant="outline">{scheduleCurrentLabel(item, t)}</Badge>
                       )}
                     </div>
                   </TableCell>

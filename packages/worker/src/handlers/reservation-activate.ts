@@ -1,8 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { Job } from 'bullmq';
-import { eq, and, desc, isNull } from 'drizzle-orm';
+import { eq, and, desc, isNull, lte, or } from 'drizzle-orm';
 import {
   client,
   db,
@@ -19,7 +19,10 @@ import { createLogger, publishOcppCommand } from '@evtivity/lib';
 import { refreshFleetReservationStatuses } from '@evtivity/services/fleet-reservation-status';
 import { applyReservationCancellation } from '@evtivity/services/reservation-cancel';
 import type { ReservationCancelReason } from '@evtivity/services/reservation-cancel';
-import { notifyReservationDriver } from '@evtivity/services/reservation-notify';
+import {
+  cancelReasonNoticeFlags,
+  notifyReservationDriver,
+} from '@evtivity/services/reservation-notify';
 import { reserveNowPayload } from '@evtivity/services/reservation.service';
 
 const log = createLogger('reservation-activate');
@@ -29,7 +32,6 @@ interface ActivationRow {
   reservationId: number;
   status: string;
   startsAt: Date | null;
-  createdAt: Date;
   expiresAt: Date;
   driverId: string | null;
   tokenId: string | null;
@@ -56,8 +58,6 @@ async function cancelAtActivation(
     reservationDbId: reservation.id,
     siteId: reservation.siteId,
     driverId: reservation.driverId,
-    startsAt: reservation.startsAt ?? reservation.createdAt,
-    createdAt: reservation.createdAt,
     actor: 'system',
     reason,
     auditAction: 'station_rejected',
@@ -75,12 +75,24 @@ async function cancelAtActivation(
       driverId: reservation.driverId,
       expiresAt: reservation.expiresAt,
     },
-    { cancellationFeeFormatted: '' },
+    { cancellationFeeFormatted: '', ...cancelReasonNoticeFlags(reason) },
     { pubsub, logger: log },
   );
 }
 
-export async function handleReservationActivate(job: Job, pubsub: PubSubClient): Promise<void> {
+const DONE = { waitUntil: null };
+
+/**
+ * Activates a scheduled reservation at its start: ReserveNow to the station,
+ * or a cancel when the station cannot take it. A start still ahead (the
+ * reservation was moved to a later time after this job was queued) is left
+ * scheduled and answered as `waitUntil`: the stored start decides, never the
+ * delay the job was given.
+ */
+export async function handleReservationActivate(
+  job: Job,
+  pubsub: PubSubClient,
+): Promise<{ waitUntil: Date | null }> {
   const { reservationDbId } = job.data as { reservationDbId: string };
 
   // Load reservation with station and EVSE info
@@ -90,7 +102,6 @@ export async function handleReservationActivate(job: Job, pubsub: PubSubClient):
       reservationId: reservations.reservationId,
       status: reservations.status,
       startsAt: reservations.startsAt,
-      createdAt: reservations.createdAt,
       expiresAt: reservations.expiresAt,
       driverId: reservations.driverId,
       tokenId: reservations.tokenId,
@@ -106,7 +117,7 @@ export async function handleReservationActivate(job: Job, pubsub: PubSubClient):
 
   if (reservation == null) {
     log.warn({ reservationDbId }, 'Reservation not found, skipping activation');
-    return;
+    return DONE;
   }
 
   if (reservation.status !== 'scheduled') {
@@ -114,7 +125,15 @@ export async function handleReservationActivate(job: Job, pubsub: PubSubClient):
       { reservationDbId, status: reservation.status },
       'Reservation is no longer scheduled, skipping activation',
     );
-    return;
+    return DONE;
+  }
+
+  if (reservation.startsAt != null && reservation.startsAt.getTime() > Date.now()) {
+    log.info(
+      { reservationDbId, startsAt: reservation.startsAt },
+      'Reservation starts later now, activation waits for it',
+    );
+    return { waitUntil: reservation.startsAt };
   }
 
   // Tell the CSMS so the Reservations page reloads itself. Best-effort.
@@ -169,7 +188,7 @@ export async function handleReservationActivate(job: Job, pubsub: PubSubClient):
       }
     }
     log.info({ reservationDbId }, 'Scheduled reservation expired before activation');
-    return;
+    return DONE;
   }
 
   // An offline station cannot take the hold: cancel so the driver knows,
@@ -180,7 +199,7 @@ export async function handleReservationActivate(job: Job, pubsub: PubSubClient):
       'Station offline, cancelling scheduled reservation',
     );
     await cancelAtActivation(reservation, 'station_offline_at_activation', pubsub);
-    return;
+    return DONE;
   }
 
   // Re-validate connector state at activation time. The create-time guard
@@ -263,7 +282,7 @@ export async function handleReservationActivate(job: Job, pubsub: PubSubClient):
           );
           notifyReservationChanged();
         }
-        return;
+        return DONE;
       }
     }
 
@@ -288,7 +307,7 @@ export async function handleReservationActivate(job: Job, pubsub: PubSubClient):
       'Reserved EVSE not available at activation, cancelling',
     );
     await cancelAtActivation(reservation, cancelReason, pubsub);
-    return;
+    return DONE;
   }
 
   // ReserveNow carries the bound token (E14), or the driver id as Central
@@ -312,15 +331,27 @@ export async function handleReservationActivate(job: Job, pubsub: PubSubClient):
   const updated = await db
     .update(reservations)
     .set({ status: 'active', updatedAt: new Date() })
-    .where(and(eq(reservations.id, reservationDbId), eq(reservations.status, 'scheduled')))
+    .where(
+      and(
+        eq(reservations.id, reservationDbId),
+        eq(reservations.status, 'scheduled'),
+        // Not when an edit moved the start later since it was read above.
+        or(isNull(reservations.startsAt), lte(reservations.startsAt, new Date())),
+      ),
+    )
     .returning({ id: reservations.id, fleetReservationId: reservations.fleetReservationId });
 
   if (updated.length === 0) {
+    const [current] = await db
+      .select({ status: reservations.status, startsAt: reservations.startsAt })
+      .from(reservations)
+      .where(eq(reservations.id, reservationDbId));
+    if (current?.status === 'scheduled') return { waitUntil: current.startsAt };
     log.info(
       { reservationDbId },
       'Reservation already activated (or no longer scheduled); skipping ReserveNow publish',
     );
-    return;
+    return DONE;
   }
   await refreshFleetReservationStatuses(
     updated.map((r) => r.fleetReservationId),
@@ -393,4 +424,5 @@ export async function handleReservationActivate(job: Job, pubsub: PubSubClient):
     },
     'Scheduled reservation activated and ReserveNow sent',
   );
+  return DONE;
 }

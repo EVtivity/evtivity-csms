@@ -1,8 +1,9 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTab } from '@/hooks/use-tab';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
@@ -16,11 +17,17 @@ import { Input } from '@/components/ui/input';
 import { InfoNote } from '@/components/ui/info-note';
 import { Textarea } from '@/components/ui/textarea';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { api, getApiErrorFieldDetails } from '@/lib/api';
+import { api, getApiErrorCode, getApiErrorFieldDetails, type ApiError } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
 import { emailPreviewDocument } from '@/lib/email-preview';
 import { SavedMessage, StatusMessage } from '@/components/saved-message';
 import { useLoadedValues } from '@/hooks/use-loaded-values';
+import { useSettingsSave } from '@/hooks/use-settings-save';
+import {
+  NumberSettingField,
+  numberSettingText,
+  numberSettingTextError,
+} from './NumberSettingField';
 import { StoredSecretInput } from './StoredSecretInput';
 import { secretChange, settingSecret, type StoredSecret } from './stored-secret';
 import { useMfaStatus } from '@/components/profile/mfa-status';
@@ -84,6 +91,17 @@ interface NotificationValues {
 }
 
 /** Each card's form values as stored (defaults while the settings load). */
+const EMAIL_TEST_REASONS = ['connection', 'login', 'address'] as const;
+
+/** Why the test email failed, as far as the API names it (never the text of the mail server). */
+function testEmailError(error: unknown, t: TFunction): string {
+  if (getApiErrorCode(error) !== 'EMAIL_SEND_FAILED') return getErrorMessage(error, t);
+  const { reason } = (error as ApiError).body as { reason?: unknown };
+  const known = EMAIL_TEST_REASONS.find((r) => r === reason);
+  const failed = t('settings.testFailed');
+  return known == null ? failed : `${failed} ${t(`settings.testEmailReason.${known}`)}`;
+}
+
 function notificationValuesFrom(settings: Record<string, unknown> | undefined): NotificationValues {
   const s = (key: string): string => {
     const v = settings?.[key];
@@ -94,7 +112,7 @@ function notificationValuesFrom(settings: Record<string, unknown> | undefined): 
   return {
     smtp: {
       host: s('smtp.host'),
-      port: s('smtp.port') || '587',
+      port: numberSettingText(settings, 'smtp.port'),
       username: s('smtp.username'),
       // No GET returns a stored secret (case 759): the field starts empty.
       password: '',
@@ -176,6 +194,7 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
   const loaded = useMemo(() => notificationValuesFrom(settings), [settings]);
   const [smtp, setSmtp, takeNextSmtpLoad, smtpTaken] = useLoadedValues(loaded.smtp);
   const [twilio, setTwilio, takeNextTwilioLoad, twilioTaken] = useLoadedValues(loaded.twilio);
+  const saveTwilio = useSettingsSave(twilioTaken);
   const [webhook, setWebhook, takeNextWebhookLoad] = useLoadedValues(loaded.webhook);
   const [emailLayout, setEmailLayout, takeNextEmailLayoutLoad] = useLoadedValues(
     loaded.emailLayout,
@@ -211,6 +230,7 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
   const smtpSecret = settingSecret(settings, 'smtp.passwordEnc');
   const twilioSecret = settingSecret(settings, 'twilio.authTokenEnc');
   const [smtpRemoving, setSmtpRemoving] = useState(false);
+  const [smtpSubmitted, setSmtpSubmitted] = useState(false);
   const [twilioRemoving, setTwilioRemoving] = useState(false);
   const setTwilioFromNumber = (fromNumber: string): void => {
     setTwilio((prev) => ({ ...prev, fromNumber }));
@@ -242,6 +262,13 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
   const [smtpProofRound, setSmtpProofRound] = useState(0);
   const smtpNeedsProof = proofKinds.length > 0 && smtpDestinationChanged(smtp, loaded.smtp);
 
+  const testNotificationMutation = useMutation({
+    mutationFn: (body: { channel: 'email' | 'sms'; recipient: string }) =>
+      api.post<{ success: boolean }>('/v1/notifications/test', body),
+  });
+  // One test at a time: its result shows on the tab it was sent from.
+  const testedChannel = testNotificationMutation.variables?.channel;
+
   const smtpMutation = useMutation({
     mutationFn: (body: SmtpSaveBody) => api.put('/v1/settings/smtp', body),
     onError: (err: unknown) => {
@@ -252,20 +279,27 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
       setSmtpProofAsked(false);
       setSmtpProofFailure(null);
       setSmtpProofRound((n) => n + 1);
+      // A result shown from before the save tested the old settings.
+      testNotificationMutation.reset();
       void queryClient.invalidateQueries({ queryKey: ['settings'] });
     },
   });
 
   const twilioMutation = useMutation({
     mutationFn: (vals: { accountSid: string; authToken?: string; fromNumber: string }) =>
-      Promise.all([
-        api.put('/v1/settings/twilio.accountSid', { value: vals.accountSid }),
-        ...(vals.authToken !== undefined
-          ? [api.put('/v1/settings/twilio.authTokenEnc', { value: vals.authToken })]
-          : []),
-        api.put('/v1/settings/twilio.fromNumber', { value: vals.fromNumber }),
-      ]),
+      saveTwilio(
+        {
+          'twilio.accountSid': vals.accountSid,
+          ...(vals.authToken !== undefined ? { 'twilio.authTokenEnc': vals.authToken } : {}),
+          'twilio.fromNumber': vals.fromNumber,
+        },
+        {
+          'twilio.accountSid': twilioTaken.accountSid,
+          'twilio.fromNumber': twilioTaken.fromNumber,
+        },
+      ),
     onSuccess: () => {
+      testNotificationMutation.reset();
       void queryClient.invalidateQueries({ queryKey: ['settings'] });
     },
   });
@@ -278,11 +312,6 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
     },
   });
 
-  const testNotificationMutation = useMutation({
-    mutationFn: (body: { channel: 'email' | 'sms'; recipient: string }) =>
-      api.post<{ success: boolean }>('/v1/notifications/test', body),
-  });
-
   const emailLayoutMutation = useMutation({
     mutationFn: (value: string) => api.put('/v1/settings/email.wrapperTemplate', { value }),
     onSuccess: () => {
@@ -291,6 +320,7 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
   });
 
   const emailLayoutResetMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: () => api.delete('/v1/settings/email.wrapperTemplate'),
     onSuccess: () => {
       setEmailWrapperTemplate(DEFAULT_EMAIL_WRAPPER);
@@ -344,16 +374,15 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
                 />
               </FormField>
 
-              <FormField id="smtp-port" label={t('settings.smtpPort')}>
-                <Input
-                  id="smtp-port"
-                  type="number"
-                  value={smtpPort}
-                  onChange={(e) => {
-                    setSmtpPort(e.target.value);
-                  }}
-                />
-              </FormField>
+              <NumberSettingField
+                settingKey="smtp.port"
+                id="smtp-port"
+                label={t('settings.smtpPort')}
+                value={smtpPort}
+                onChange={setSmtpPort}
+                submitted={smtpSubmitted}
+                disabled={!canWriteSystem}
+              />
 
               <FormField id="smtp-username" label={t('settings.smtpUsername')}>
                 <Input
@@ -416,6 +445,11 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
                 isPending={smtpMutation.isPending}
                 type="button"
                 onClick={() => {
+                  setSmtpSubmitted(true);
+                  if (numberSettingTextError('smtp.port', smtpPort, t) != null) {
+                    smtpMutation.reset();
+                    return;
+                  }
                   if (smtpNeedsProof && smtpProof == null) {
                     setSmtpProofAsked(true);
                     return;
@@ -468,11 +502,13 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
               />
             </div>
             {smtpMutation.isSuccess && <SavedMessage>{t('settings.smtpSaved')}</SavedMessage>}
-            {smtpMutation.isError && <SaveError>{t('settings.smtpSaveFailed')}</SaveError>}
-            {testNotificationMutation.isSuccess && (
+            {smtpMutation.isError && <SaveError error={smtpMutation.error} />}
+            {testedChannel === 'email' && testNotificationMutation.isSuccess && (
               <StatusMessage tone="success">{t('settings.testSuccess')}</StatusMessage>
             )}
-            {testNotificationMutation.isError && <SaveError>{t('settings.testFailed')}</SaveError>}
+            {testedChannel === 'email' && testNotificationMutation.isError && (
+              <SaveError>{testEmailError(testNotificationMutation.error, t)}</SaveError>
+            )}
           </CardContent>
         </Card>
       </TabsContent>
@@ -580,11 +616,13 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
               />
             </div>
             {twilioMutation.isSuccess && <SavedMessage>{t('settings.twilioSaved')}</SavedMessage>}
-            {twilioMutation.isError && <SaveError>{t('settings.twilioSaveFailed')}</SaveError>}
-            {testNotificationMutation.isSuccess && (
+            {twilioMutation.isError && <SaveError error={twilioMutation.error} />}
+            {testedChannel === 'sms' && testNotificationMutation.isSuccess && (
               <StatusMessage tone="success">{t('settings.testSuccess')}</StatusMessage>
             )}
-            {testNotificationMutation.isError && <SaveError>{t('settings.testFailed')}</SaveError>}
+            {testedChannel === 'sms' && testNotificationMutation.isError && (
+              <SaveError>{t('settings.testFailed')}</SaveError>
+            )}
           </CardContent>
         </Card>
       </TabsContent>
@@ -719,9 +757,7 @@ export function NotificationSettings({ settings }: NotificationSettingsProps): R
                 {emailLayoutMutation.isSuccess && (
                   <SavedMessage>{t('settings.emailLayoutSaved')}</SavedMessage>
                 )}
-                {emailLayoutMutation.isError && (
-                  <SaveError>{t('settings.emailLayoutSaveFailed')}</SaveError>
-                )}
+                {emailLayoutMutation.isError && <SaveError error={emailLayoutMutation.error} />}
                 {emailLayoutResetMutation.isSuccess && (
                   <StatusMessage tone="success">{t('settings.emailLayoutReset')}</StatusMessage>
                 )}

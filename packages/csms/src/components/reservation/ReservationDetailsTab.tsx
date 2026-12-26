@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState, useMemo } from 'react';
@@ -11,7 +11,7 @@ import { CancelButton } from '@/components/cancel-button';
 import { SaveButton } from '@/components/save-button';
 import { Button } from '@/components/ui/button';
 import { DateTimeRangeControl } from '@/components/ui/date-time-range-control';
-import { endNotAfterStart } from '@/lib/date-time-range';
+import { dateTimeRangeError, endNotAfterStart } from '@/lib/date-time-range';
 import { Textarea } from '@/components/ui/textarea';
 import { Badge } from '@/components/ui/badge';
 import { TabPanel } from '@/components/ui/tab-panel';
@@ -28,6 +28,7 @@ import { DriverCombobox } from '@/components/driver-combobox';
 import { StationCombobox } from '@/components/station-combobox';
 import { useToast } from '@/components/ui/toast';
 import { api } from '@/lib/api';
+import { toZonedInput, zonedInputToIso } from '@evtivity/lib/timezone';
 import { formatDateTime } from '@/lib/timezone';
 import { formatCents } from '@/lib/formatting';
 import { formatConnectorPowerKw } from '@/lib/connector-rating';
@@ -183,6 +184,7 @@ export function ReservationDetailsTab({
   });
 
   const cancelMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: () =>
       api.delete(`/v1/reservations/${reservation.id}`, {
         chargeCancellationFee: cancelChargeFee,
@@ -258,16 +260,17 @@ export function ReservationDetailsTab({
     return options;
   }, [reassignConnectorsQuery.data, typeLabel]);
 
+  const startsAt = reservation.startsAt ?? reservation.createdAt;
+  // The station holds an active reservation: ReserveNow has no start time, so
+  // the start is fixed (409 RESERVATION_START_FIXED).
+  const startFixed = reservation.status !== 'scheduled';
+
   function startEdit(): void {
     setEditConnectorKey(
       reservation.evseOcppId != null ? `${String(reservation.evseOcppId)}-1` : '',
     );
-    setEditStartsAt(
-      reservation.startsAt != null
-        ? new Date(reservation.startsAt).toISOString().slice(0, 16)
-        : new Date(reservation.createdAt).toISOString().slice(0, 16),
-    );
-    setEditExpiresAt(new Date(reservation.expiresAt).toISOString().slice(0, 16));
+    setEditStartsAt(toZonedInput(startsAt, timezone));
+    setEditExpiresAt(toZonedInput(reservation.expiresAt, timezone));
     setEditDriver(
       reservation.driverId != null && reservation.driverFirstName
         ? {
@@ -285,7 +288,8 @@ export function ReservationDetailsTab({
     e.preventDefault();
     setEditSubmitted(true);
     if (editExpiresAt.trim() === '') return;
-    if (endNotAfterStart(editStartsAt, editExpiresAt)) return;
+    if (!startFixed && editStartsAt.trim() === '') return;
+    if (endNotAfterStart(editStartsAt, editExpiresAt, timezone)) return;
 
     const body: {
       driverId?: string | null;
@@ -294,26 +298,23 @@ export function ReservationDetailsTab({
       startsAt?: string;
     } = {};
 
-    // Connector -> EVSE ID
-    const selectedOpt = connectorOptions.find((o) => o.key === editConnectorKey);
-    const newEvseId = selectedOpt?.evseId ?? null;
+    // Connector -> EVSE ID, from the key itself: the options may still load.
+    const newEvseId = editConnectorKey === '' ? null : Number(editConnectorKey.split('-')[0]);
     const originalEvseId = reservation.evseOcppId;
     if (newEvseId !== originalEvseId) {
       body.evseId = newEvseId;
     }
 
     // Starts At
-    if (editStartsAt.trim() !== '') {
-      const newStarts = new Date(editStartsAt).toISOString();
-      const originalStarts =
-        reservation.startsAt != null ? new Date(reservation.startsAt).toISOString() : null;
-      if (newStarts !== originalStarts) {
+    if (!startFixed) {
+      const newStarts = zonedInputToIso(editStartsAt, timezone, startsAt);
+      if (newStarts !== new Date(startsAt).toISOString()) {
         body.startsAt = newStarts;
       }
     }
 
     // Expires At
-    const newExpires = new Date(editExpiresAt).toISOString();
+    const newExpires = zonedInputToIso(editExpiresAt, timezone, reservation.expiresAt);
     if (newExpires !== new Date(reservation.expiresAt).toISOString()) {
       body.expiresAt = newExpires;
     }
@@ -397,18 +398,35 @@ export function ReservationDetailsTab({
                 </Select>
               )}
             </FormField>
+            {startFixed && (
+              <FormField
+                id="edit-reservation-start"
+                label={t('reservations.startsAt')}
+                help={t('reservations.startFixedHint')}
+                as="group"
+              >
+                <p className="text-sm">{formatDateTime(startsAt, timezone)}</p>
+              </FormField>
+            )}
             <DateTimeRangeControl
               id="edit-reservation"
+              startHidden={startFixed}
               from={editStartsAt}
               to={editExpiresAt}
               onFromChange={setEditStartsAt}
               onToChange={setEditExpiresAt}
               labels={{ from: t('reservations.startsAt'), to: t('reservations.expiresAtLabel') }}
               errors={{
+                from:
+                  editSubmitted && editStartsAt.trim() === ''
+                    ? t('validation.required')
+                    : undefined,
                 to:
                   editSubmitted && editExpiresAt.trim() === ''
                     ? t('validation.required')
-                    : undefined,
+                    : startFixed
+                      ? dateTimeRangeError(editStartsAt, editExpiresAt, timezone, t)
+                      : undefined,
               }}
             />
             <FormField id="reservations-driver-label" label={t('reservations.driverLabel')}>
@@ -432,7 +450,7 @@ export function ReservationDetailsTab({
         ) : (
           <DescriptionList layout="grid">
             <DescriptionItem label={t('stations.site')}>
-              {reservation.siteName ?? 'n/a'}
+              {reservation.siteName ?? '-'}
             </DescriptionItem>
             <DescriptionItem label={t('reservations.stationLabel')}>
               <EntityLink to={`/stations/${reservation.stationId}`} className="hover:underline">
@@ -442,7 +460,7 @@ export function ReservationDetailsTab({
             <DescriptionItem label={t('reservations.connector')}>
               {reservation.evseOcppId != null
                 ? `Port ${String(reservation.evseOcppId)}${reservation.connectorType ? `: ${typeLabel(reservation.connectorType)}` : ''}${reservation.connectorMaxPowerKw ? ` (${reservation.connectorMaxPowerKw} kW)` : ''}`
-                : 'n/a'}
+                : '-'}
             </DescriptionItem>
             <DescriptionItem label={t('reservations.statusLabel')}>
               <Badge variant={reservationStatusVariant(reservation.status)}>
@@ -450,9 +468,7 @@ export function ReservationDetailsTab({
               </Badge>
             </DescriptionItem>
             <DescriptionItem label={t('reservations.startsAt')}>
-              {reservation.startsAt != null
-                ? formatDateTime(reservation.startsAt, timezone)
-                : formatDateTime(reservation.createdAt, timezone)}
+              {formatDateTime(startsAt, timezone)}
             </DescriptionItem>
             <DescriptionItem label={t('reservations.expiresAtLabel')}>
               {formatDateTime(reservation.expiresAt, timezone)}
@@ -483,7 +499,7 @@ export function ReservationDetailsTab({
                   )}
                 </EntityLink>
               ) : (
-                <span className="text-muted-foreground">n/a</span>
+                <span className="text-muted-foreground">-</span>
               )}
             </DescriptionItem>
             <DescriptionItem label={t('reservations.createdAtLabel')}>
@@ -493,18 +509,12 @@ export function ReservationDetailsTab({
               <>
                 <DescriptionItem label={t('reservations.cancelledByLabel')}>
                   {/* Dynamic key per actor enum value. */}
-                  {t(
-                    // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
-                    `reservations.cancelledByActor.${reservation.cancelledBy}` as never,
-                  )}
+                  {t(`reservations.cancelledByActor.${reservation.cancelledBy}` as never)}
                 </DescriptionItem>
                 {reservation.cancelReason != null && (
                   <DescriptionItem label={t('reservations.cancelReasonLabel')}>
                     {/* Dynamic key per cancel-reason enum value. */}
-                    {t(
-                      // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
-                      `reservations.cancelReason.${reservation.cancelReason}` as never,
-                    )}
+                    {t(`reservations.cancelReason.${reservation.cancelReason}` as never)}
                   </DescriptionItem>
                 )}
                 {reservation.cancelNote != null && reservation.cancelNote.trim() !== '' && (
@@ -549,8 +559,10 @@ export function ReservationDetailsTab({
         confirmLabel={t('reservations.cancel')}
         variant="destructive"
         isPending={cancelMutation.isPending}
+        // Closes with the answer (`onSuccess`): a failed cancel keeps the note.
         onConfirm={() => {
           cancelMutation.mutate();
+          return false;
         }}
       >
         <div className="grid gap-3">

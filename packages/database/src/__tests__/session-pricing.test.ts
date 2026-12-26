@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -20,7 +20,7 @@ const {
   loadSessionPricing,
   priceSession,
   priceSessionAt,
-  reservationHoldingMinutes,
+  sessionHoldingMinutes,
   sessionIdleMinutesAt,
   storeRunningCost,
   storeFinalCost,
@@ -115,12 +115,29 @@ describe('loadSessionPricing', () => {
       idleStartedAt: new Date('2026-06-04T00:40:00Z'),
       idleMinutes: 3.5,
       reservationReferenceAt: new Date('2026-06-03T23:50:00Z'),
+      reservationFee: null,
       costCeilingCents: null,
+      limitPauses: [],
     });
     // A snapshot from before 0108 (tax_basis null) reads its tariff's reservation fee.
     expect(calls[0]?.text).toContain(
       'CASE WHEN s.tax_basis IS NULL THEN t.reservation_fee_per_minute',
     );
+  });
+
+  it('reads the times the station held the session at a cost limit', async () => {
+    const pauses = [
+      { from: '2026-06-04T00:10:00Z', to: '2026-06-04T00:20:00Z' },
+      { from: '2026-06-04T00:50:00Z', to: null },
+    ];
+    const row = await loadSessionPricing(
+      makeSql([['FROM charging_sessions s', [{ ...sessionRow, limit_pauses: pauses }]]]).sql,
+      'ses_1',
+    );
+    expect(row?.limitPauses).toEqual([
+      { from: new Date('2026-06-04T00:10:00Z'), to: new Date('2026-06-04T00:20:00Z') },
+      { from: new Date('2026-06-04T00:50:00Z'), to: null },
+    ]);
   });
 
   it('returns null for an unknown or unstarted session and defaults the basis to net', async () => {
@@ -139,8 +156,8 @@ describe('loadSessionPricing', () => {
   });
 });
 
-describe('sessionIdleMinutesAt and reservationHoldingMinutes', () => {
-  it('adds an open idle period and rounds holding up to whole minutes', () => {
+describe('sessionIdleMinutesAt and sessionHoldingMinutes', () => {
+  it('adds an open idle period and counts holding like the no-show fee', () => {
     expect(
       sessionIdleMinutesAt(
         { idleMinutes: 2, idleStartedAt: new Date('2026-06-04T00:50:00Z') },
@@ -173,14 +190,22 @@ describe('sessionIdleMinutesAt and reservationHoldingMinutes', () => {
       idleStartedAt: null,
       idleMinutes: 0,
       reservationReferenceAt: new Date('2026-06-03T23:50:30Z'),
+      reservationFee: null,
       costCeilingCents: null,
+      limitPauses: [],
     };
-    expect(reservationHoldingMinutes(session)).toBe(10);
-    expect(reservationHoldingMinutes({ ...session, reservationReferenceAt: null })).toBe(0);
+    expect(sessionHoldingMinutes(session)).toBe(10);
+    // To the nearest minute, as the price named before: 9:15 are 9, a few seconds are 1.
+    const from = (at: string): number =>
+      sessionHoldingMinutes({ ...session, reservationReferenceAt: new Date(at) });
+    expect(from('2026-06-03T23:50:45Z')).toBe(9);
+    expect(from('2026-06-03T23:59:55Z')).toBe(1);
+    expect(sessionHoldingMinutes({ ...session, reservationReferenceAt: null })).toBe(0);
     expect(
-      reservationHoldingMinutes({
+      sessionHoldingMinutes({
         ...session,
         reservationReferenceAt: new Date('2026-06-04T00:10:00Z'),
+        reservationFee: null,
       }),
     ).toBe(0);
   });
@@ -944,7 +969,17 @@ describe('repriceSessionForDriver', () => {
     resolveTariffMock.mockResolvedValueOnce({ ...fleetTariff, id: 'trf_1' });
 
     expect(await repriceSessionForDriver(sql, params as never)).toBe(false);
-    expect(calls).toHaveLength(1);
+    expect(calls.filter((c) => /UPDATE charging_sessions|INSERT/.test(c.text))).toEqual([]);
+  });
+
+  it('gives a free vend session no tariff', async () => {
+    const { sql, calls } = makeSql([
+      ['SELECT free_vend', [{ free_vend: true }]],
+      ['FOR UPDATE', [{ started_at: '2026-06-04T00:00:00Z', tariff_id: null, tax_basis: null }]],
+    ]);
+    expect(await repriceSessionForDriver(sql, params as never)).toBe(false);
+    expect(resolveTariffMock).not.toHaveBeenCalled();
+    expect(calls.filter((c) => /UPDATE charging_sessions|INSERT/.test(c.text))).toEqual([]);
   });
 
   it('opens the first segment of a session that had no tariff', async () => {
@@ -1090,9 +1125,18 @@ describe('repriceSessionForChargingKind (D-E)', () => {
         ],
       ],
       [
-        'FROM meter_values',
-        [{ register_wh: '12000', meter_start: 2000, energy_delivered_wh: 15000 }],
+        'cs.meter_prev_wh',
+        [
+          {
+            id: 'ses_1',
+            status: 'active',
+            started_at: '2026-06-04T17:00:00Z',
+            meter_start: 2000,
+            energy_delivered_wh: 15000,
+          },
+        ],
       ],
+      ['FROM meter_values', [{ timestamp: '2026-06-04T17:30:00Z', wh: '12000' }]],
       locked({ pricing_group_id: 'pgr_1', started_at: '2026-06-04T17:00:00Z' }),
     ]);
     resolveTariffMock.mockResolvedValueOnce({ ...dcTariff, id: 'trf_default' });

@@ -1,15 +1,15 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useMemo } from 'react';
-import ReactApexChart from 'react-apexcharts';
+import { ApexChart } from '@/components/ui/apex-chart';
 import type { ApexOptions } from 'apexcharts';
 import { useTranslation } from 'react-i18next';
 import { CHART_HEIGHT, ChartBody, type QueryState } from './ChartBody';
 import { EmptyDonut } from './EmptyDonut';
 import { formatNumber } from '@/lib/formatting';
 import { useAuth } from '@/lib/auth';
-import { STATUS_COLORS } from '@/lib/chart-theme';
+import { STATUS_SLICE_COLORS } from '@/lib/chart-theme';
 import { ChartCard } from '@/components/charts/ChartCard';
 
 interface StationStatusChartProps {
@@ -31,7 +31,7 @@ export function StationStatusChart({
     [data, t],
   );
   const values = useMemo(() => data.map((d) => d.count), [data]);
-  const colors = useMemo(() => data.map((d) => STATUS_COLORS[d.status] ?? '#6b7280'), [data]);
+  const colors = useMemo(() => data.map((d) => STATUS_SLICE_COLORS[d.status] ?? '#6b7280'), [data]);
 
   const options = useMemo<ApexOptions>(
     () => ({
@@ -65,7 +65,13 @@ export function StationStatusChart({
         emptyText={t('charts.noConnectors')}
         emptyChart={<EmptyDonut text={t('charts.noConnectors')} />}
       >
-        <ReactApexChart options={options} series={values} type="donut" height={CHART_HEIGHT} />
+        <ApexChart
+          label={t('charts.stationStatus')}
+          options={options}
+          series={values}
+          type="donut"
+          height={CHART_HEIGHT}
+        />
       </ChartBody>
     </ChartCard>
   );

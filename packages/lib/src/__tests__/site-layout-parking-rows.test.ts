@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect } from 'vitest';
@@ -7,6 +7,7 @@ import {
   CHARGER_BEHIND_STALL_HEAD_M,
   STANDARD_DIMENSIONS,
   freePlacementFromSlot,
+  layoutStationPlaces,
   lotExtentM,
   parkingChargerOnIsland,
   parkingChargerZ,
@@ -14,6 +15,9 @@ import {
   parkingHeadStrip,
   parkingRowGap,
   parkingRowZ,
+  snapTransformerToGrass,
+  TRANSFORMER_CLEARANCE_M,
+  type SiteDimensions,
 } from '../site-layout.js';
 
 const { spotDepthM: S, laneWidthM: A, islandWidthM: I } = STANDARD_DIMENSIONS;
@@ -98,5 +102,52 @@ describe('double-loaded parking rows', () => {
       rotationDeg: 0,
     });
     expect(freePlacementFromSlot({ col: 0, row: 1 }, settings).rotationDeg).toBe(180);
+  });
+});
+
+describe('parking rows in other dimensions', () => {
+  // A German lot (EAR 23): 2.65 x 5.20 m stalls, a 6.00 m aisle, 2.00 x 5.80 m parallel stalls.
+  const de: SiteDimensions = {
+    ...STANDARD_DIMENSIONS,
+    spotWidthM: 2.65,
+    spotDepthM: 5.2,
+    laneWidthM: 6,
+    parallelSpotWidthM: 2,
+    parallelSpotLengthM: 5.8,
+  };
+
+  it('measures a lot of 2 rows of 6 with the given stall and aisle', () => {
+    const g = { spotsPerRow: 6, rows: 2, facingDeg: 0 as const };
+    expect(parkingRowZ(1, 2, de)).toBeCloseTo(5.2 + 6);
+    const lot = lotExtentM(g, de);
+    expect(lot.width).toBeCloseTo(6 * 2.65);
+    expect(lot.depth).toBeCloseTo(2 * 5.2 + 6);
+    // Row 1 is turned: its chargers stand behind its back edge, on the far lot edge.
+    expect(parkingChargerZ(1, 2, de)).toBeCloseTo(2 * 5.2 + 6 - FREE_LAYOUT.stationIntoSpotM);
+  });
+
+  it('keeps the standard dimensions without them', () => {
+    const g = { spotsPerRow: 6, rows: 2, facingDeg: 0 as const };
+    expect(lotExtentM(g)).toEqual(lotExtentM(g, STANDARD_DIMENSIONS));
+    expect(parkingRowZ(1, 2)).toBeCloseTo(S + A);
+  });
+
+  it('snaps equipment to the grass past the lot of the given dimensions', () => {
+    const g = { spotsPerRow: 6, rows: 2, facingDeg: 0 as const };
+    // A point just behind the German lot is on the grass there, on the standard lot it is not.
+    const behind = 2 * 5.2 + 6 + TRANSFORMER_CLEARANCE_M;
+    expect(snapTransformerToGrass(5, behind, g, de)).toEqual({ x: 5, z: behind });
+    expect(snapTransformerToGrass(5, behind, g).z).toBeCloseTo(2 * S + A + TRANSFORMER_CLEARANCE_M);
+  });
+
+  it('places stations at the spot centers of the given dimensions', () => {
+    const settings = {
+      siteType: 'parking_lot' as const,
+      spotsPerRow: 6,
+      rows: 2,
+      facingDeg: 0 as const,
+    };
+    const st = [{ id: 'a', positionX: 0, positionY: 0 }];
+    expect(layoutStationPlaces(st, settings, de)).toEqual([{ id: 'a', x: 2.65 / 2, z: 2.6 }]);
   });
 });

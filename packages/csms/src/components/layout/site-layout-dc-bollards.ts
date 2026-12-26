@@ -1,10 +1,10 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The bollards in front of a DC dispenser and where its car stops. Pure.
 
 import { EQUIPMENT_BOLLARD } from './site-layout-links';
-import { DC_DISPENSER } from './site-layout-model-dc-dispenser';
+import { DC_DISPENSER } from './regions/generic/site-layout-model-dc-dispenser';
 
 /**
  * How far the bollards stand from the dispenser, from its footprint: 310 mm
@@ -36,7 +36,7 @@ export const DC_CAR_FRONT_M = DC_BOLLARD_FACE_M + 0.3;
 /**
  * How far a car backed into a DC spot keeps its tail from the bollard faces:
  * at least 36 in (US Access Board, Design Recommendations for Accessible
- * Electric Vehicle Charging Stations, Figure B2; owner rule 2026-11-02).
+ * Electric Vehicle Charging Stations, Figure B2).
  */
 export const BACKED_IN_BOLLARD_CLEARANCE_M = 0.9144;
 

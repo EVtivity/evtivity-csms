@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import {
@@ -12,7 +12,6 @@ import {
   numeric,
   boolean,
   timestamp,
-  jsonb,
   index,
   unique,
   uniqueIndex,
@@ -20,9 +19,11 @@ import {
   foreignKey,
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
+import { jsonb } from './jsonb.js';
 import { sql } from 'drizzle-orm';
 import { LOAD_ALLOCATION_STRATEGIES } from '@evtivity/load-rules/load-allocation';
-import type { SiteLayoutSettings } from '@evtivity/lib/site-layout';
+import type { ChargerPlacement, SiteType } from '@evtivity/lib/site-layout';
+import type { LayoutBase } from '@evtivity/lib/site-layout-generate';
 import { createId } from '../lib/id.js';
 import { users } from './identity.js';
 
@@ -120,19 +121,32 @@ export const sites = pgTable(
     // a confirmed SIM run it. Null: not set (Wi-Fi or wired). Written only by
     // setSiteDataPlan (lib/station-data-plan.ts).
     dataPlan: stationDataPlanEnum('data_plan'),
-    // The layout settings: the paved lot and the transformers on the grass
-    // (@evtivity/lib/site-layout-schema). Null: never set, the default 10 by 2
-    // lot grown to hold the stations, with one transformer. Written only by
-    // saveSiteLayout (lib/station-layout.ts).
-    layoutSettings: jsonb('layout_settings').$type<SiteLayoutSettings>(),
+    // The site type and, on a parking lot, where the chargers stand
+    // (@evtivity/lib/site-layout). Written by the site form until the site has
+    // a saved design, then by its save (lib/station-layout.ts, setSiteType).
+    siteType: varchar('site_type', { length: 20 })
+      .$type<SiteType>()
+      .notNull()
+      .default('parking_lot'),
+    chargerPlacement: varchar('charger_placement', { length: 20 })
+      .$type<ChargerPlacement>()
+      .notNull()
+      .default('islands'),
+    // Set once the layout of an earlier release was looked at
+    // (convert-site-layouts.ts); null: not yet, or the site came with a later one.
+    layoutConvertedAt: timestamp('layout_converted_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     unique('sites_name_unique').on(table.name),
     check(
-      'sites_layout_settings_check',
-      sql`${table.layoutSettings} IS NULL OR jsonb_typeof(${table.layoutSettings}) = 'object'`,
+      'sites_site_type_check',
+      sql`${table.siteType} IN ('parking_lot', 'office_retail', 'curbside', 'depot', 'custom')`,
+    ),
+    check(
+      'sites_charger_placement_check',
+      sql`${table.chargerPlacement} = 'islands' OR (${table.chargerPlacement} = 'lot_edge' AND ${table.siteType} = 'parking_lot')`,
     ),
     check(
       'sites_station_message_language_check',
@@ -159,6 +173,9 @@ export const chargingStations = pgTable(
       .$defaultFn(() => createId('station')),
     stationId: varchar('station_id', { length: 255 }).notNull().unique(),
     siteId: text('site_id').references(() => sites.id),
+    // When the station moved to this site (`markStationMoved`), null when it was created
+    // there: the day replay of a site shows nothing of a station from before.
+    siteSince: timestamp('site_since', { withTimezone: true }),
     vendorId: text('vendor_id').references(() => vendors.id),
     model: varchar('model', { length: 255 }),
     serialNumber: varchar('serial_number', { length: 255 }),
@@ -190,6 +207,9 @@ export const chargingStations = pgTable(
     firmwareState: stationFirmwareStateEnum('firmware_state'),
     onboardingStatus: onboardingStatusEnum('onboarding_status').notNull().default('pending'),
     lastHeartbeat: timestamp('last_heartbeat', { withTimezone: true }),
+    // The last moment the station had no transaction message waiting: how old the
+    // start of a session can be (packages/ocpp server/station-queue.ts, the only writer).
+    queueEmptyAt: timestamp('queue_empty_at', { withTimezone: true }),
     isOnline: boolean('is_online').notNull().default(false),
     isSimulator: boolean('is_simulator').notNull().default(false),
     // A conformance test station (OCTT). The conformance runners set it when
@@ -267,7 +287,7 @@ export const chargingStations = pgTable(
     // (local controllers are registered first, never onboarded by themselves).
     localControllerReportedAt: timestamp('local_controller_reported_at', { withTimezone: true }),
     // An operator cleared the flag: the station is an ordinary station and is
-    // never flagged again by its reports (CSMS review L3).
+    // never flagged again by its reports.
     localControllerFlagClearedAt: timestamp('local_controller_flag_cleared_at', {
       withTimezone: true,
     }),
@@ -386,6 +406,9 @@ export const evses = pgTable(
     // The unit this EVSE belongs to; null means none. The composite key below
     // keeps a unit on the EVSE's own station. Written only by station-units.ts.
     unitId: text('unit_id'),
+    // The first status or session of the EVSE, set by the triggers of 0496 and never
+    // moved later: the logs it came from are pruned. Null: not in service yet.
+    inServiceSince: timestamp('in_service_since', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -419,6 +442,9 @@ export const connectors = pgTable(
     statusReportedAt: timestamp('status_reported_at', { withTimezone: true }),
     connectorType: varchar('connector_type', { length: 50 }),
     maxPowerKw: numeric('max_power_kw'),
+    // The rating a session above it was marked for: once per rating
+    // (session-measurement.ts).
+    ratingExceededKw: numeric('rating_exceeded_kw'),
     // Decimal amps (31.5 A); read as a JS number.
     maxCurrentAmps: numeric('max_current_amps', { mode: 'number' }),
     autoCreated: boolean('auto_created').default(false).notNull(),
@@ -435,65 +461,59 @@ export const connectors = pgTable(
   ],
 );
 
-export const stationLayoutPositions = pgTable(
-  'station_layout_positions',
+// The saved site layout design of a site: one row per site, only the latest
+// (floors, elements, equipment, EVSE spaces and the picked styles). Written
+// only by lib/site-layout-design.ts, which checks the revision on every save.
+export const siteLayoutDesigns = pgTable(
+  'site_layout_designs',
   {
-    id: serial('id').primaryKey(),
     siteId: text('site_id')
-      .notNull()
+      .primaryKey()
       .references(() => sites.id, { onDelete: 'cascade' }),
-    stationId: text('station_id')
-      .notNull()
-      .references(() => chargingStations.id, { onDelete: 'cascade' })
-      .unique(),
-    positionX: numeric('position_x').notNull().default('0'),
-    positionY: numeric('position_y').notNull().default('0'),
-    // Custom site: the charger point in meters and its turn in degrees
-    // (@evtivity/lib/site-layout FreePlacement); all three or none.
-    freeXM: numeric('free_x_m', { precision: 7, scale: 2 }),
-    freeZM: numeric('free_z_m', { precision: 7, scale: 2 }),
-    freeRotationDeg: numeric('free_rotation_deg', { precision: 4, scale: 1 }),
-    // The station's card on the 2D board, in board px (both or none; none
-    // shows the computed default slot). Independent of its 3D spot.
-    boardX: integer('board_x'),
-    boardY: integer('board_y'),
+    document: jsonb('document').notNull(),
+    // The settings and station places the design was made from (`LayoutBase`):
+    // the charger model and stalls of a station follow its slot, the design its pose.
+    base: jsonb('base').$type<LayoutBase>(),
+    schemaVersion: integer('schema_version').notNull(),
+    revision: integer('revision').notNull(),
+    // The user id of the last save (no foreign key, like station_images.uploaded_by).
+    updatedBy: text('updated_by').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
-    index('idx_station_layout_site').on(table.siteId),
+    check('site_layout_designs_document_check', sql`jsonb_typeof(${table.document}) = 'object'`),
     check(
-      'station_layout_positions_board_check',
-      sql`(${table.boardX} IS NULL) = (${table.boardY} IS NULL)`,
+      'site_layout_designs_base_check',
+      sql`${table.base} IS NULL OR jsonb_typeof(${table.base}) = 'object'`,
     ),
-    check(
-      'station_layout_positions_free_check',
-      sql`(${table.freeXM} IS NULL AND ${table.freeZM} IS NULL AND ${table.freeRotationDeg} IS NULL)
-        OR (${table.freeXM} IS NOT NULL AND ${table.freeZM} IS NOT NULL AND ${table.freeRotationDeg} IS NOT NULL
-          AND ${table.freeXM} BETWEEN -400 AND 400 AND ${table.freeZM} BETWEEN -400 AND 400
-          AND ${table.freeRotationDeg} >= 0 AND ${table.freeRotationDeg} < 360)`,
-    ),
+    check('site_layout_designs_schema_version_check', sql`${table.schemaVersion} >= 1`),
+    check('site_layout_designs_revision_check', sql`${table.revision} >= 1`),
   ],
 );
 
-// The 2D board card of one unit of a station with units, in board px (a
-// station without units keeps its card on station_layout_positions). Written
-// only by lib/station-layout.ts; none shows the computed default slot.
-export const stationUnitBoardPositions = pgTable(
-  'station_unit_board_positions',
+// The floor plan pictures of a site's layout design; a floor's plan names one
+// by id. Written only by lib/site-layout-design.ts.
+export const siteLayoutFloorPlans = pgTable(
+  'site_layout_floor_plans',
   {
-    unitId: text('unit_id')
+    id: text('id')
       .primaryKey()
-      .references(() => stationUnits.id, { onDelete: 'cascade' }),
+      .$defaultFn(() => createId('siteFloorPlan')),
     siteId: text('site_id')
       .notNull()
       .references(() => sites.id, { onDelete: 'cascade' }),
-    boardX: integer('board_x').notNull(),
-    boardY: integer('board_y').notNull(),
+    s3Key: text('s3_key').notNull().unique(),
+    s3Bucket: text('s3_bucket').notNull(),
+    fileName: varchar('file_name', { length: 255 }).notNull(),
+    fileSize: integer('file_size').notNull(),
+    contentType: varchar('content_type', { length: 100 }).notNull(),
+    uploadedBy: text('uploaded_by'),
+    // Since the save after which no floor named the plan, null while one does.
+    unnamedSince: timestamp('unnamed_since', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (table) => [index('idx_station_unit_board_positions_site').on(table.siteId)],
+  (table) => [index('idx_site_layout_floor_plans_site').on(table.siteId)],
 );
 
 export const loadAllocationStrategyEnum = pgEnum(

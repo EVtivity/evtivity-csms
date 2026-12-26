@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
@@ -50,6 +50,13 @@ function makeChain() {
 }
 
 vi.mock('@evtivity/database', async () => ({
+  // Takes its turn in the queued results, like the query it stands for.
+  latestSessionPowerW: () =>
+    (makeChain() as unknown as Promise<{ value: string; unit?: string }[]>).then(([row]) =>
+      row == null ? null : Number(row.value) * (row.unit === 'kW' ? 1000 : 1),
+    ),
+  sessionPowerReadings: async () => (await makeChain()) as unknown,
+  stationWebPaymentChanges: {},
   ...(await import('./helpers/legal-acceptance-mocks.js')).legalAcceptanceMocks(),
   ...(await import('./helpers/conformance-station-mocks.js')).conformanceStationMocks(),
   getGuestVelocityLimits: vi.fn(async () => ({ startsPerIpPerHour: 30, declinesPerIpPerHour: 5 })),
@@ -88,7 +95,13 @@ vi.mock('@evtivity/database', async () => ({
   reservations: {},
   sites: { id: 'id', freeVendEnabled: 'freeVendEnabled' },
   client: {},
-  resolveStationTariff: vi.fn().mockResolvedValue(null),
+  resolveStationPricing: vi.fn().mockResolvedValue(null),
+  getIdlingGracePeriodMinutes: vi.fn(() => Promise.resolve(10)),
+  // The next price is tested in charge-prices.test.ts.
+  getPricingHolidays: vi.fn(() => Promise.resolve([])),
+  pickTariff: vi.fn(() => null),
+  isSplitBillingEnabled: vi.fn(() => Promise.resolve(true)),
+  remoteStartTimeoutDelayMs: vi.fn(() => Promise.resolve(180_000)),
   isStationChargingFree: vi.fn().mockResolvedValue(true),
 }));
 
@@ -136,6 +149,7 @@ vi.mock('../lib/remote-start-timeout.js', () => ({
   scheduleGuestStartTimeout: mockScheduleGuestStartTimeout,
 }));
 
+const mockOtherGuestStartOpen = vi.hoisted(() => vi.fn(() => Promise.resolve(false)));
 vi.mock('@evtivity/payments', () => ({
   authorizeGuestHold: mockAuthorizeGuestHold,
   claimGuestStart: mockClaimGuestStart,
@@ -143,6 +157,23 @@ vi.mock('@evtivity/payments', () => ({
   holdTerms: mockHoldTerms,
   guestHoldTerms: mockHoldTerms,
   rollbackGuestStart: mockRollbackGuestStart,
+  EvseTakenError: class EvseTakenError extends Error {},
+  closeExpiredRemoteStart: vi.fn(() => Promise.resolve(false)),
+  otherGuestStartOpen: mockOtherGuestStartOpen,
+  takeEvse: vi.fn(() => Promise.resolve()),
+  lockEvseStarts: vi.fn(() => Promise.resolve()),
+  // The start keys run against the database in 233-guest-start-key.
+  findGuestStart: vi.fn(() => Promise.resolve(null)),
+  isKeyOfGuestSession: vi.fn(() => Promise.resolve(true)),
+  refusedStartHoldReleased: vi.fn(() => Promise.resolve(null)),
+  receiveGuestStart: vi.fn(() => Promise.resolve(true)),
+  resumeGuestStart: vi.fn(() => Promise.resolve()),
+  settleGuestStart: vi.fn(() => Promise.resolve()),
+}));
+
+vi.mock('../lib/guest-session-link.js', () => ({
+  sendGuestSessionLink: vi.fn(() => Promise.resolve()),
+  hashGuestLinkToken: (token: string) => `hash-${token}`,
 }));
 
 vi.mock('../lib/payments.js', () => ({
@@ -210,10 +241,10 @@ vi.mock('../lib/rate-limiters.js', () => ({
 }));
 
 // The start protections have their own tests (portal-guest-routes.test.ts):
-// allow every start here and treat no station as a dynamic QR station.
-vi.mock('../services/web-payment.service.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../services/web-payment.service.js')>()),
-  stationHasDynamicQr: vi.fn(async () => false),
+// allow every start here and let no scan hold an EVSE.
+vi.mock('../services/web-payment-hold.service.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../services/web-payment-hold.service.js')>()),
+  evseHeldByScan: vi.fn(async () => false),
 }));
 vi.mock('../lib/recaptcha-check.js', () => ({ checkRecaptcha: vi.fn(async () => true) }));
 vi.mock('../lib/guest-velocity.js', () => ({
@@ -511,7 +542,15 @@ describe('Portal guest routes - gates and history', () => {
 
     it('includes the payment failure reason of a failed session', async () => {
       setupDbResults(
-        [{ status: 'failed', stationOcppId: 'CS-001', evseId: 1, chargingSessionId: 'ses_1' }],
+        [
+          {
+            status: 'failed',
+            stationOcppId: 'CS-001',
+            guestEmail: '',
+            evseId: 1,
+            chargingSessionId: 'ses_1',
+          },
+        ],
         [{ isSimulator: true }],
         // the unit (charger box) of the EVSE: none
         [],
@@ -540,7 +579,15 @@ describe('Portal guest routes - gates and history', () => {
 
     it('omits the failure reason when the payment record has none', async () => {
       setupDbResults(
-        [{ status: 'failed', stationOcppId: 'CS-001', evseId: 1, chargingSessionId: 'ses_1' }],
+        [
+          {
+            status: 'failed',
+            stationOcppId: 'CS-001',
+            guestEmail: '',
+            evseId: 1,
+            chargingSessionId: 'ses_1',
+          },
+        ],
         [],
         [],
         [],

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { randomUUID } from 'node:crypto';
@@ -675,19 +675,13 @@ export function prepareAllocationSend(
     limitCommands(allocations, previousKw, options.credit, options.creditOnly === true),
     (c) => c.enforcedKw,
   );
-  // A reserved station's retry was fitted against every other station at what it
-  // might enforce, so it goes out with the cuts, never held as a raise.
-  const reserved = new Set(options.reserved ?? []);
-  const isRetry = (c: LimitCommand): boolean => reserved.has(c.allocation.stationDbId);
-  const cuts = [...ordered.cuts, ...ordered.raises.filter(isRetry)];
-  const raises = ordered.raises.filter((c) => !isRetry(c));
   const evseOrder = cutsBeforeRaises(options.evse ?? [], (c) => c.limit.limitKw);
   const defaultOrder = cutsBeforeRaises(options.evseDefaults ?? [], (c) => c.value.limitKw);
   return {
-    stationCuts: cuts.map(station),
+    stationCuts: ordered.cuts.map(station),
     evseCuts: [...evseOrder.cuts.map(evse), ...defaultOrder.cuts.map(evseDefault)],
     evseRaises: [...evseOrder.raises.map(evse), ...defaultOrder.raises.map(evseDefault)],
-    stationRaises: raises.map(station),
+    stationRaises: ordered.raises.map(station),
     releases: (options.evseReleases ?? []).map((r) => ({
       ...r,
       commandId: r.commandId ?? randomUUID(),
@@ -1062,13 +1056,7 @@ export async function runLimitSend(input: {
       'Load management raises held: a car may not follow its cut default, sent again next cycle',
     );
   }
-  const retried = new Set(send.reservedStations);
-  // A retry is fitted jointly, not checked as a cut against the station's own might.
-  const cuts = [...send.stationCuts, ...send.evseCuts].map((c) =>
-    c.source.scope === 'station' && retried.has(c.stationDbId)
-      ? { ...limitSendCommand(c), retry: true as const }
-      : limitSendCommand(c),
-  );
+  const cuts = [...send.stationCuts, ...send.evseCuts].map(limitSendCommand);
   const raises = [...send.evseRaises, ...send.stationRaises].map(limitSendCommand);
   const evseReleaseClears = new Map(
     send.releases

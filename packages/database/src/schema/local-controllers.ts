@@ -1,17 +1,9 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { sql } from 'drizzle-orm';
-import {
-  pgTable,
-  text,
-  varchar,
-  integer,
-  boolean,
-  timestamp,
-  jsonb,
-  check,
-} from 'drizzle-orm/pg-core';
+import { pgTable, text, varchar, integer, boolean, timestamp, check } from 'drizzle-orm/pg-core';
+import { jsonb } from './jsonb.js';
 import { chargingStations } from './assets.js';
 
 // An OCPP Local Controller (plan 2026-12-12, section 8.1). Its own connection
@@ -43,6 +35,23 @@ export const localControllers = pgTable(
     // NULL (unknown). Written only from its GetVariables reply by
     // localControllerExtension (services local-controller-sync.ts).
     extension: varchar('extension', { length: 16 }),
+    // How the controller is installed: 'image' (a container) or 'native' (a
+    // package on the host), its platform and where it takes releases from.
+    // Reported (GetVariables EVtivityLocalController.*); a null install kind
+    // counts as an image. They decide the form of a software update.
+    installKind: varchar('install_kind', { length: 8 }),
+    platform: varchar('platform', { length: 32 }),
+    releaseBaseUrl: varchar('release_base_url', { length: 512 }),
+    // The version of the installed package: the updater, its Node.js and the
+    // release keys change only with it, not with a software update.
+    packageVersion: varchar('package_version', { length: 64 }),
+    // The one open setup code: its SHA-256 and expiry. Creating one replaces
+    // it, using it clears it (redeemSetupCode).
+    setupCodeHash: varchar('setup_code_hash', { length: 64 }),
+    setupCodeExpiresAt: timestamp('setup_code_expires_at', { withTimezone: true }),
+    // The SHA-256 of the stored password hash the code was made for: a new
+    // password or security profile, whoever sets it, ends the code with it.
+    setupCodePasswordRef: varchar('setup_code_password_ref', { length: 64 }),
     reportedAt: timestamp('reported_at', { withTimezone: true }),
     // The member list the controller last accepted (sorted station ids, its
     // SHA-256), and when. A list that differs is sent again.
@@ -84,6 +93,10 @@ export const localControllers = pgTable(
     check(
       'local_controllers_extension_check',
       sql`${table.extension} IS NULL OR ${table.extension} IN ('evtivity', 'standard')`,
+    ),
+    check(
+      'local_controllers_install_kind_check',
+      sql`${table.installKind} IS NULL OR ${table.installKind} IN ('image', 'native')`,
     ),
   ],
 );

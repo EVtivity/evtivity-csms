@@ -1,11 +1,11 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it } from 'vitest';
 import ts from 'typescript';
 
 /**
- * Fields on one row are top aligned (owner rule 2026-11-04, `frontend/ui.md`,
+ * Fields on one row are top aligned (`frontend/ui.md`,
  * "Form layout"). A grid row stretches its cells to the tallest one, so a field
  * (`grid gap-2`: label, control, helper text) next to a field with helper text
  * spread its own rows and its control sat lower than its neighbour's (the bus
@@ -29,11 +29,6 @@ const PORTAL_SOURCES = import.meta.glob<string>(
 
 /** Rows that align their fields another way on purpose, by file and class, with the reason. */
 const ALLOWED: Record<string, { cls: string; reason: string }> = {
-  '../../components/reports/NeviComplianceTab.tsx': {
-    cls: 'grid grid-cols-2 items-end gap-4 sm:flex sm:flex-wrap',
-    reason:
-      'Quarter and Year (labels of one line, no helper text) with the Generate button: items-end lines the button up with the controls',
-  },
   '../../components/layout/LayoutReplayBar.tsx': {
     cls: 'sm:grid-cols-[auto_1fr_auto] sm:items-center',
     reason: 'the replay toolbar: play controls, slider and time on one centered line',

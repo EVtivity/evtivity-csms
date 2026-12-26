@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Browser-safe: imported by the CSMS through `@evtivity/lib/notification-events`.
@@ -18,6 +18,7 @@ export const DRIVER_EVENT_TYPES = [
   'session.PaymentReceived',
   'session.IdlingStarted',
   'session.Receipt',
+  'session.GuestStarted',
   'driver.Welcome',
   'driver.ForgotPassword',
   'driver.PasswordChanged',
@@ -25,6 +26,7 @@ export const DRIVER_EVENT_TYPES = [
   'driver.MfaDisabled',
   'driver.PortalInvite',
   'driver.RegistrationAttempt',
+  'driver.AccountDeleted',
   'payment.Complete',
   'payment.Refunded',
   'payment.FeeRefunded',
@@ -76,7 +78,8 @@ export function isDriverEventType(eventType: string): eventType is DriverEventTy
 /**
  * Driver notification event types that are always on: what a driver needs to get into
  * their account (password reset, MFA codes, email verification, the portal invitation,
- * the notice that someone tried to register with their address), the security notices
+ * the notice that someone tried to register with their address, the confirmation
+ * that the account is deleted), the security notices
  * of a changed password or removed MFA, the member invoice documents a fleet bills them
  * with (invoice, credit note, overdue reminder), and the notice of a session an
  * Autocharge vehicle started. The API refuses to turn them off, dispatch ignores a
@@ -88,15 +91,18 @@ export const REQUIRED_DRIVER_EVENT_TYPES = [
   'driver.AccountVerification',
   'driver.PortalInvite',
   'driver.RegistrationAttempt',
+  'driver.AccountDeleted',
+  // A guest's way back to the running session, where it is stopped.
+  'session.GuestStarted',
   // Security notices: the driver must learn of a change they may not have made
-  // (owner rules, v0.1.46 hardening).
+  // (v0.1.46 hardening).
   'driver.PasswordChanged',
   'driver.MfaDisabled',
   'mfa.VerificationCode',
   'invoice.MemberInvoice',
   'invoice.MemberCreditNote',
   'invoice.MemberOverdue',
-  // A start the driver may not have made (Autocharge): owner decision 2026-10-14.
+  // A start the driver may not have made (Autocharge).
   'session.AutochargeStarted',
   // An invitation into a fleet the driver accepts or declines in the portal.
   'fleet.InvitationExistingDriver',
@@ -297,7 +303,10 @@ export const SECURITY_TEMPLATE_EVENTS: Readonly<Record<string, SecurityTemplateS
   'driver.ForgotPassword': { links: ['resetUrl'], codes: [] },
   'driver.AccountVerification': { links: ['verifyUrl'], codes: [] },
   'driver.PortalInvite': { links: ['activateUrl'], codes: [] },
+  // The link is the guest's session: whoever has it can stop the session.
+  'session.GuestStarted': { links: ['sessionUrl'], codes: [] },
   'driver.RegistrationAttempt': { links: ['signInUrl', 'resetUrl'], codes: [] },
+  'driver.AccountDeleted': NO_SECRETS,
   'driver.PasswordChanged': NO_SECRETS,
   'driver.MfaDisabled': NO_SECRETS,
   'mfa.VerificationCode': { links: [], codes: ['code'] },
@@ -306,6 +315,16 @@ export const SECURITY_TEMPLATE_EVENTS: Readonly<Record<string, SecurityTemplateS
   'fleet.InvitationExistingDriver': { links: ['invitationsUrl'], codes: [] },
   ...Object.fromEntries(SECURITY_NOTICE_EVENT_TYPES.map((type) => [type, NO_SECRETS])),
 };
+
+/**
+ * Sent after the driver's data was erased: the log keeps that a notice went out, never to
+ * whom or what it said.
+ */
+const ANONYMOUS_EVENT_TYPES = new Set<string>(['driver.AccountDeleted']);
+
+export function isAnonymousNotificationEvent(eventType: string): boolean {
+  return ANONYMOUS_EVENT_TYPES.has(eventType);
+}
 
 /** True for a security template event type (see `SECURITY_TEMPLATE_EVENTS`). */
 export function isSecurityTemplateEventType(eventType: string): boolean {

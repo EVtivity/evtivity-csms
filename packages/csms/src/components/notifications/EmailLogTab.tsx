@@ -1,6 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { stateText } from '@/lib/state-text';
 import { useState, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Badge } from '@/components/ui/badge';
@@ -30,6 +31,8 @@ import { StatusCell } from './StatusCell';
 import { LoadingLogo } from '@/components/loading-logo';
 import { useUserTimezone } from '@/lib/timezone';
 import { emailPreviewDocument } from '@/lib/email-preview';
+import { PlainName } from '@/components/ui/plain-name';
+import { eventName } from '@/lib/plain-names';
 import { EmptyState, TableStateRow } from '@/components/ui/content-state';
 
 const EVENT_CATEGORIES: Record<string, readonly string[]> = {
@@ -112,7 +115,7 @@ export function EmailLogTab(): React.JSX.Element {
                 <option value="">{t('notifications.allEvents')}</option>
                 {eventNames.map((et) => (
                   <option key={et} value={et}>
-                    {et}
+                    {eventName(t, et)}
                   </option>
                 ))}
               </Select>
@@ -126,8 +129,8 @@ export function EmailLogTab(): React.JSX.Element {
               className="w-auto"
             >
               <option value="">{t('notifications.allStatuses')}</option>
-              <option value="sent">Sent</option>
-              <option value="failed">Failed</option>
+              <option value="sent">{t('notifications.statusSent')}</option>
+              <option value="failed">{t('status.failed')}</option>
             </Select>
           </>
         }
@@ -177,7 +180,13 @@ export function EmailLogTab(): React.JSX.Element {
                 </TableCell>
                 <TableCell>{formatRecipient(email.recipient)}</TableCell>
                 <TableCell className="max-w-[300px] truncate">{email.subject ?? '-'}</TableCell>
-                <TableCell>{email.eventType ?? '-'}</TableCell>
+                <TableCell>
+                  {email.eventType != null ? (
+                    <PlainName name={eventName(t, email.eventType)} code={email.eventType} />
+                  ) : (
+                    '-'
+                  )}
+                </TableCell>
                 <TableCell>
                   <StatusCell status={email.status} metadata={email.metadata} />
                 </TableCell>
@@ -215,12 +224,12 @@ export function EmailLogTab(): React.JSX.Element {
                 </p>
                 <p>
                   <span className="font-medium">{t('logs.eventType')}:</span>{' '}
-                  {selectedEmail.eventType ?? '-'}
+                  {selectedEmail.eventType != null ? eventName(t, selectedEmail.eventType) : '-'}
                 </p>
                 <p>
                   <span className="font-medium">{t('logs.status')}:</span>{' '}
                   <Badge className={statusBadgeClass(selectedEmail.status)}>
-                    {selectedEmail.status}
+                    {stateText(t, selectedEmail.status)}
                   </Badge>
                 </p>
               </div>

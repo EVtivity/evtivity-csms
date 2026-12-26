@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The one-time push of every member-held fleet RFID card as valid = false to a
@@ -23,6 +23,8 @@ const mocks = vi.hoisted(() => ({
   loadEmspTokens: vi.fn(),
 }));
 
+const { recordTokenOutcomes } = vi.hoisted(() => ({ recordTokenOutcomes: vi.fn() }));
+vi.mock('../services/refused-tokens.js', () => ({ recordTokenOutcomes }));
 vi.mock('@evtivity/database', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   db: {
@@ -67,7 +69,13 @@ vi.mock('../services/emsp-tokens.js', () => ({
 
 const { pushFleetCardInvalidation } = await import('../services/push.service.js');
 
-const PARTNER = { countryCode: 'NL', partyId: 'CPO', version: '2.2.1' };
+const PARTNER = {
+  countryCode: 'NL',
+  partyId: 'CPO',
+  version: '2.2.1',
+  status: 'connected',
+  approvedRoles: ['CPO', 'EMSP'],
+};
 const TOKENS = 'https://partner.example/ocpi/2.2.1/tokens';
 
 function card(i: number): Record<string, unknown> {

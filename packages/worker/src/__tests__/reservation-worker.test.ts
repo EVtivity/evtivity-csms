@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest';
@@ -10,18 +10,20 @@ vi.mock('@evtivity/lib', () => ({
 }));
 
 // Capture the Worker processor and the event handlers registered via .on().
-let capturedProcessor: ((job: Job) => Promise<void>) | undefined;
+let capturedProcessor: ((job: Job, token?: string) => Promise<void>) | undefined;
 const onHandlers = new Map<string, (...args: unknown[]) => void>();
 const mockWorkerOn = vi.fn((event: string, handler: (...args: unknown[]) => void) => {
   onHandlers.set(event, handler);
 });
 const workerCtorCalls: Array<{ name: string; opts: Record<string, unknown> }> = [];
 
+class MockDelayedError extends Error {}
 vi.mock('bullmq', () => ({
+  DelayedError: MockDelayedError,
   Worker: vi.fn(function (
     this: unknown,
     name: string,
-    processor: (job: Job) => Promise<void>,
+    processor: (job: Job, token?: string) => Promise<void>,
     opts: Record<string, unknown>,
   ) {
     capturedProcessor = processor;
@@ -39,7 +41,7 @@ vi.mock('../job-logger.js', () => ({
   logJobFailed: (...args: unknown[]) => mockLogJobFailed(...args),
 }));
 
-const mockHandleReservationActivate = vi.fn().mockResolvedValue(undefined);
+const mockHandleReservationActivate = vi.fn().mockResolvedValue({ waitUntil: null });
 vi.mock('../handlers/reservation-activate.js', () => ({
   handleReservationActivate: (...args: unknown[]) => mockHandleReservationActivate(...args),
 }));
@@ -75,7 +77,7 @@ beforeEach(() => {
   mockLogJobFailed.mockClear();
   mockLogJobFailed.mockResolvedValue(undefined);
   mockHandleReservationActivate.mockClear();
-  mockHandleReservationActivate.mockResolvedValue(undefined);
+  mockHandleReservationActivate.mockResolvedValue({ waitUntil: null });
 });
 
 describe('createReservationWorker', () => {
@@ -173,7 +175,10 @@ describe('createReservationWorker', () => {
 
 describe('startReservationBridge', () => {
   function makeReservationQueue() {
-    return { add: vi.fn().mockResolvedValue(undefined) };
+    return {
+      add: vi.fn().mockResolvedValue(undefined),
+      getJob: vi.fn().mockResolvedValue(undefined),
+    };
   }
 
   it('subscribes to reservation_schedule and returns a stop function', async () => {
@@ -205,7 +210,9 @@ describe('startReservationBridge', () => {
 
     await startReservationBridge(pubsub, queue as never);
     handler?.(JSON.stringify({ reservationDbId: 'rsv_9', delayMs: 60000 }));
-    await Promise.resolve();
+    await vi.waitFor(() => {
+      expect(queue.add).toHaveBeenCalled();
+    });
 
     expect(queue.add).toHaveBeenCalledWith(
       'reservation-activate',
@@ -240,7 +247,10 @@ describe('startReservationBridge', () => {
 
   it('logs an error when enqueue fails (fail-open)', async () => {
     const { startReservationBridge } = reservationWorkerModule;
-    const queue = { add: vi.fn().mockRejectedValue(new Error('redis down')) };
+    const queue = {
+      ...makeReservationQueue(),
+      add: vi.fn().mockRejectedValue(new Error('redis down')),
+    };
     let handler: ((payload: string) => void) | undefined;
     const subscribe = vi.fn((_ch: string, h: (p: string) => void) => {
       handler = h;
@@ -250,8 +260,9 @@ describe('startReservationBridge', () => {
 
     await startReservationBridge(pubsub, queue as never);
     handler?.(JSON.stringify({ reservationDbId: 'rsv_x', delayMs: 1000 }));
-    await Promise.resolve();
-    await Promise.resolve();
+    await vi.waitFor(() => {
+      expect(mockLog.error).toHaveBeenCalled();
+    });
 
     expect(mockLog.error).toHaveBeenCalledWith(
       expect.objectContaining({ reservationDbId: 'rsv_x' }),
@@ -261,9 +272,7 @@ describe('startReservationBridge', () => {
 });
 
 describe('enqueueOverdueReservationActivation (G6)', () => {
-  function fakeQueue(
-    existing: { isFailed: () => Promise<boolean>; retry: () => Promise<void> } | null,
-  ) {
+  function fakeQueue(existing: Record<string, unknown> | null) {
     return {
       add: vi.fn(async () => undefined),
       getJob: vi.fn(async () => existing ?? undefined),
@@ -288,5 +297,61 @@ describe('enqueueOverdueReservationActivation (G6)', () => {
     await reservationWorkerModule.enqueueOverdueReservationActivation('rsv_2');
     expect(retry).toHaveBeenCalledTimes(1);
     expect(queue.add).not.toHaveBeenCalled();
+  });
+
+  it('runs a job now that still waits for an old, later start', async () => {
+    const promote = vi.fn(async () => undefined);
+    const queue = fakeQueue({ isFailed: async () => false, isDelayed: async () => true, promote });
+    reservationWorkerModule.setReservationQueue(queue as never);
+    await reservationWorkerModule.enqueueOverdueReservationActivation('rsv_3');
+    expect(promote).toHaveBeenCalledTimes(1);
+    expect(queue.add).not.toHaveBeenCalled();
+  });
+});
+
+describe('enqueueReservationActivation for a moved start', () => {
+  const enqueue = async (state: string | null) => {
+    const job = {
+      getState: vi.fn(async () => state),
+      changeDelay: vi.fn(async (_ms: number) => undefined),
+      remove: vi.fn(async () => undefined),
+    };
+    const queue = {
+      add: vi.fn(async () => undefined),
+      getJob: vi.fn(async () => (state == null ? undefined : job)),
+    };
+    await reservationWorkerModule.enqueueReservationActivation(queue as never, 'rsv_1', 90_000);
+    return { job, queue };
+  };
+
+  it('moves the delayed job to the new start', async () => {
+    const { job, queue } = await enqueue('delayed');
+    expect(job.changeDelay).toHaveBeenCalledWith(90_000);
+    expect(queue.add).not.toHaveBeenCalled();
+  });
+
+  it('replaces a finished job, whose id would make the add a no-op', async () => {
+    for (const state of ['failed', 'completed']) {
+      const { job, queue } = await enqueue(state);
+      expect(job.remove).toHaveBeenCalledTimes(1);
+      expect(queue.add).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('puts a job whose reservation starts later back to wait, not as a failure', async () => {
+    const waitUntil = new Date(Date.now() + 60_000);
+    mockHandleReservationActivate.mockResolvedValueOnce({ waitUntil });
+    reservationWorkerModule.createReservationWorker({}, mockPubsub);
+    const moveToDelayed = vi.fn(async () => undefined);
+    const job = {
+      name: 'reservation-activate',
+      data: { reservationDbId: 'rsv_1' },
+      moveToDelayed,
+    };
+    await expect(capturedProcessor?.(job as never, 'token-1')).rejects.toBeInstanceOf(
+      MockDelayedError,
+    );
+    expect(moveToDelayed).toHaveBeenCalledWith(waitUntil.getTime(), 'token-1');
+    expect(mockLogJobFailed).not.toHaveBeenCalled();
   });
 });

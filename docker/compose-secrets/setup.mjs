@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Creates the Docker Compose secrets on the first start (the secrets-setup
@@ -15,12 +15,22 @@
 // which fails when the name exists, so two runs at once keep one value and
 // nobody reads a partial file. A store file that exists is kept, except that
 // a set and valid environment value of a REPLACEABLE secret that differs
-// from it replaces it (temporary file plus rename; platform review PL-L3):
+// from it replaces it (temporary file plus rename):
 // .env is the value of record while it is set, so removing a rotated value
 // from .env later never brings back the earlier, possibly leaked one. The
 // settings key is never replaced: the stored credentials are encrypted with
 // it, and load.sh refuses a different one. The MinIO client gets a file
 // derived from the store (DERIVED).
+//
+// The database password (postgres_password) is a second exception: Postgres
+// takes it only when it creates the database, and what this volume shows of
+// the database can be wrong (an own data folder, a restored backup). So the
+// stored password is the best guess, and every other value it could be is kept
+// beside it (postgres_password_others) until the database accepted one:
+// database-url.mjs tries them. Without data in the volume it works as the
+// others; with data and no stored password the fixed password of earlier
+// versions is stored (LEGACY_DATABASE_PASSWORD). `setup.mjs database-password`
+// is the part of scripts/compose-secrets-env.sh that writes the store.
 //
 // Refuses to start the stack (exit 1) when:
 // - a store file is empty or holds anything but printable ASCII without
@@ -47,11 +57,24 @@ export const SECRET_FILES = [
   'redis_worker_password',
   'redis_css_password',
   'minio_root_password',
+  'postgres_password',
 ];
 
 // The secrets a set .env value replaces in the store (PL-L3): every one but
-// the settings key.
-export const REPLACEABLE = SECRET_FILES.filter((name) => name !== 'settings_encryption_key');
+// the settings key and the database password (storeDatabasePassword).
+export const REPLACEABLE = SECRET_FILES.filter(
+  (name) => name !== 'settings_encryption_key' && name !== 'postgres_password',
+);
+
+/** The fixed password of every database made before it was generated. */
+export const LEGACY_DATABASE_PASSWORD = 'evtivity';
+
+// Other passwords the database may have, granted to every service that opens
+// it: the new one while a password change is not finished, and one per line
+// every POSTGRES_PASSWORD or replaced value that may still be the right one.
+export const NEXT_DATABASE_PASSWORD = 'postgres_password_next';
+export const OTHER_DATABASE_PASSWORDS = 'postgres_password_others';
+const DATABASE_PASSWORDS = ['postgres_password', NEXT_DATABASE_PASSWORD, OTHER_DATABASE_PASSWORDS];
 
 /** The MinIO root user of the tools profile (its password is minio_root_password). */
 export const MINIO_ROOT_USER = 'evtivity';
@@ -59,12 +82,12 @@ export const MINIO_ROOT_USER = 'evtivity';
 // The secrets each Compose service may read (least privilege). Redis needs
 // every Redis password to load its ACL users.
 export const GRANTS = {
-  api: ['jwt_secret', 'settings_encryption_key', 'redis_api_password'],
-  ocpp: ['settings_encryption_key', 'redis_ocpp_password'],
-  ocpi: ['settings_encryption_key', 'redis_ocpi_password'],
-  worker: ['settings_encryption_key', 'redis_worker_password'],
-  simulator: ['redis_css_password'],
-  migrate: ['settings_encryption_key'],
+  api: ['jwt_secret', 'settings_encryption_key', 'redis_api_password', ...DATABASE_PASSWORDS],
+  ocpp: ['settings_encryption_key', 'redis_ocpp_password', ...DATABASE_PASSWORDS],
+  ocpi: ['settings_encryption_key', 'redis_ocpi_password', ...DATABASE_PASSWORDS],
+  worker: ['settings_encryption_key', 'redis_worker_password', ...DATABASE_PASSWORDS],
+  simulator: ['redis_css_password', ...DATABASE_PASSWORDS],
+  migrate: ['settings_encryption_key', ...DATABASE_PASSWORDS],
   redis: [
     'redis_admin_password',
     'redis_api_password',
@@ -74,7 +97,7 @@ export const GRANTS = {
     'redis_css_password',
   ],
   // The tools profile's MinIO reads its root password from the file
-  // (MINIO_ROOT_PASSWORD_FILE), never a fixed value (release review AUTH-I4).
+  // (MINIO_ROOT_PASSWORD_FILE), never a fixed value.
   minio: ['minio_root_password'],
   // The MinIO client gets a derived configuration file only (DERIVED).
   'minio-setup': [],
@@ -148,8 +171,21 @@ function publish(dir, name, value) {
 // removed.
 function writeFileAtomic(dir, name, content) {
   const tmp = path.join(dir, `.tmp-${name}-${process.pid}-${randomBytes(6).toString('hex')}`);
-  fs.writeFileSync(tmp, content, { flag: 'wx', mode: 0o400 });
+  const fd = fs.openSync(tmp, 'wx', 0o400);
+  try {
+    fs.writeFileSync(fd, content);
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
   fs.renameSync(tmp, path.join(dir, name));
+  // The new name survives a power cut too.
+  const dirFd = fs.openSync(dir, 'r');
+  try {
+    fs.fsyncSync(dirFd);
+  } finally {
+    fs.closeSync(dirFd);
+  }
 }
 
 /** Gives a grant directory and everything in it to `uid` (only root may). */
@@ -170,6 +206,12 @@ function writeGrants(dir, store) {
     const derivedDirs = DERIVED_DIRS[service] ?? [];
     fs.mkdirSync(grantDir, { recursive: true, mode: 0o700 });
     fs.chmodSync(grantDir, 0o700);
+    // Written before anything is removed: a starting service always finds the right password.
+    for (const name of names) {
+      const source = path.join(store, name);
+      if (!fs.existsSync(source)) continue;
+      writeFileAtomic(grantDir, name, fs.readFileSync(source));
+    }
     for (const entry of fs.readdirSync(grantDir)) {
       // Another run's temporary file: it renames it itself.
       if (entry.startsWith('.tmp-')) continue;
@@ -177,11 +219,6 @@ function writeGrants(dir, store) {
       if (!names.includes(entry) || !fs.existsSync(path.join(store, entry))) {
         fs.rmSync(path.join(grantDir, entry), { force: true, recursive: true });
       }
-    }
-    for (const name of names) {
-      const source = path.join(store, name);
-      if (!fs.existsSync(source)) continue;
-      writeFileAtomic(grantDir, name, fs.readFileSync(source));
     }
     for (const d of derivedDirs)
       fs.mkdirSync(path.join(grantDir, d), { recursive: true, mode: 0o700 });
@@ -192,11 +229,103 @@ function writeGrants(dir, store) {
   }
 }
 
+/** Adds a password the database may have to the list the services try. */
+function addOther(store, value) {
+  const file = path.join(store, OTHER_DATABASE_PASSWORDS);
+  const lines = fs.existsSync(file)
+    ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean)
+    : [];
+  if (!lines.includes(value)) {
+    writeFileAtomic(store, OTHER_DATABASE_PASSWORDS, `${[...lines, value].join('\n')}\n`);
+  }
+}
+
+// Decides the stored database password and names what it did, or returns null
+// for a POSTGRES_PASSWORD that cannot be one. Never drops a value: only the
+// database can tell which one is right (`database-password store` below).
+function storeDatabasePassword(store, databaseExists) {
+  const name = 'postgres_password';
+  const file = path.join(store, name);
+  const fromEnv = process.env.POSTGRES_PASSWORD ?? '';
+  if (!databaseExists && fromEnv !== '' && !VALID.test(fromEnv)) return null;
+  let outcome = 'kept';
+  if (!fs.existsSync(file)) {
+    const [value, how] = databaseExists
+      ? [LEGACY_DATABASE_PASSWORD, 'kept the password of the existing database as']
+      : fromEnv !== ''
+        ? [fromEnv, 'copied from POSTGRES_PASSWORD']
+        : [randomBytes(32).toString('hex'), 'generated'];
+    outcome = publish(store, name, value);
+    if (outcome === 'created') outcome = how;
+  }
+  const stored = fs.readFileSync(file, 'utf8');
+  if (fromEnv === '' || fromEnv === stored) return outcome;
+  if (!databaseExists) {
+    // Postgres takes this one when it creates the database. The volume may
+    // also be unused (an own data folder): the earlier value stays a candidate.
+    addOther(store, stored);
+    writeFileAtomic(store, name, fromEnv);
+    return 'replaced from POSTGRES_PASSWORD';
+  }
+  if (VALID.test(fromEnv)) addOther(store, fromEnv);
+  console.error(
+    'secrets-setup: POSTGRES_PASSWORD differs from the stored database password. It does not change the ' +
+      'password of an existing database: remove it from .env, or change the password with ' +
+      'scripts/compose-secrets-env.sh --new-database-password.',
+  );
+  return outcome;
+}
+
+// Postgres reads its password from a volume of its own. That one exists, empty,
+// also when a container starts before secrets-setup ran; a volume subpath that
+// does not exist would keep an existing database from starting.
+function writePostgresCopy(store) {
+  const dir = process.env.DATABASE_SECRET_DIR || '/database-secret';
+  if (!fs.existsSync(dir)) return;
+  fs.chmodSync(dir, 0o700);
+  writeFileAtomic(dir, 'postgres_password', fs.readFileSync(path.join(store, 'postgres_password')));
+}
+
+/**
+ * `setup.mjs database-password begin`: stores a new password (stdin, else a
+ * random one) beside the current one and grants both, before the database is
+ * changed. `setup.mjs database-password store`: makes the password on stdin,
+ * which the database just accepted, the stored one and drops the others.
+ */
+function databasePassword(dir, store, action) {
+  const fail = (message) => {
+    console.error(`secrets-setup: ${message}`);
+    process.exit(1);
+  };
+  const given = fs.readFileSync(0, 'utf8');
+  if (given !== '' && !VALID.test(given)) {
+    fail('the password holds spaces, line breaks or other unprintable characters.');
+  }
+  if (action === 'begin') {
+    writeFileAtomic(store, NEXT_DATABASE_PASSWORD, given || randomBytes(32).toString('hex'));
+  } else if (action === 'store' && given !== '') {
+    writeFileAtomic(store, 'postgres_password', given);
+    for (const name of [NEXT_DATABASE_PASSWORD, OTHER_DATABASE_PASSWORDS]) {
+      fs.rmSync(path.join(store, name), { force: true });
+    }
+  } else {
+    fail(`unknown action or empty password: ${action}`);
+  }
+  writeGrants(dir, store);
+  writePostgresCopy(store);
+}
+
 function main() {
   const dir = process.env.SECRETS_DIR || '/secrets';
   const pgdata = process.env.PGDATA_DIR || '/pgdata';
   const databaseExists = volumeHasData(pgdata);
   const store = path.join(dir, 'store');
+
+  const [command, action] = process.argv.slice(2);
+  if (command === 'database-password') {
+    databasePassword(dir, store, action);
+    return;
+  }
 
   for (const d of [dir, store]) {
     fs.mkdirSync(d, { recursive: true, mode: 0o700 });
@@ -208,7 +337,15 @@ function main() {
     const file = path.join(store, name);
     const fromEnv = process.env[envName(name)] ?? '';
     let outcome;
-    if (fs.existsSync(file)) {
+    if (name === 'postgres_password') {
+      outcome = storeDatabasePassword(store, databaseExists);
+      if (outcome == null) {
+        problems.push(
+          'POSTGRES_PASSWORD holds spaces, line breaks or other unprintable characters.',
+        );
+        continue;
+      }
+    } else if (fs.existsSync(file)) {
       outcome = 'kept';
       if (fromEnv !== '' && REPLACEABLE.includes(name)) {
         if (!VALID.test(fromEnv)) {
@@ -259,6 +396,7 @@ function main() {
     process.exit(1);
   }
   writeGrants(dir, store);
+  writePostgresCopy(store);
 }
 
 // Runs only as a script; the tests import GRANTS.

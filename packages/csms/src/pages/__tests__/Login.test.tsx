@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -244,8 +244,10 @@ describe('Login errors follow the language', () => {
 
   it('translates a sign-in error at render', async () => {
     localStorage.setItem('language', 'de');
-    loginMock.mockRejectedValueOnce(new Error('network'));
     const { loadLanguage } = await renderLogin('/login');
+    // Loaded after the page, so the page knows the class.
+    const { ApiError } = await import('@/lib/api');
+    loginMock.mockRejectedValueOnce(new ApiError(401, { code: 'INVALID_CREDENTIALS' }));
 
     fireEvent.change(screen.getByLabelText(de.auth.emailLabel), { target: { value: 'a@b.c' } });
     fireEvent.change(screen.getByLabelText(de.auth.passwordLabel), { target: { value: 'x' } });
@@ -256,5 +258,22 @@ describe('Login errors follow the language', () => {
       await loadLanguage('es');
     });
     expect(screen.getByText(es.auth.invalidCredentials)).toBeTruthy();
+  });
+  it.each([
+    ['the server cannot be reached', () => new TypeError('Failed to fetch'), 'networkError'],
+    [
+      'the server fails',
+      async () => new (await import('@/lib/api')).ApiError(500, null),
+      'unknown',
+    ],
+  ] as const)('never speaks of the password when %s', async (_name, failure, key) => {
+    localStorage.setItem('language', 'de');
+    await renderLogin('/login');
+    loginMock.mockRejectedValueOnce(await failure());
+    fireEvent.change(screen.getByLabelText(de.auth.emailLabel), { target: { value: 'a@b.c' } });
+    fireEvent.change(screen.getByLabelText(de.auth.passwordLabel), { target: { value: 'x' } });
+    fireEvent.submit(screen.getByLabelText(de.auth.emailLabel).closest('form') as HTMLFormElement);
+    expect(await screen.findByText(de.errors[key])).toBeTruthy();
+    expect(screen.queryByText(de.auth.invalidCredentials)).toBeNull();
   });
 });

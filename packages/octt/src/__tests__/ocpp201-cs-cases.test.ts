@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
@@ -10,7 +10,7 @@ import { getNotApplicable } from '../pics/index.js';
 
 const repoRoot = new URL('../../../../', import.meta.url).pathname;
 
-/** The CS case ids a docs/octt Part 6 extract defines (`## TC_X_NN_CS: title`). */
+/** The CS case ids a Part 6 extract of the test specification defines (`## TC_X_NN_CS: title`). */
 function documentedIds(version: string): Map<string, string> | null {
   const dir = join(repoRoot, 'docs/octt', version, 'cs');
   if (!existsSync(dir)) return null;

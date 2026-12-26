@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -49,7 +49,16 @@ describe('Company settings: QR code icon', () => {
         </QueryClientProvider>
       </MemoryRouter>,
     );
-    const input = container.querySelector('input[type="file"][accept=".svg"]');
+    vi.stubGlobal(
+      'Image',
+      class {
+        onload: (() => void) | null = null;
+        set src(_value: string) {
+          queueMicrotask(() => this.onload?.());
+        }
+      },
+    );
+    const input = container.querySelector('input[type="file"][accept=".svg,image/svg+xml"]');
     if (!(input instanceof HTMLInputElement)) throw new Error('no SVG file input');
     const svg = '<svg xmlns="http://www.w3.org/2000/svg"/>';
     fireEvent.change(input, {

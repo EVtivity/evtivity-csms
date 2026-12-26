@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The one session cost assembly (issue #33). Every running cost, final cost,
@@ -9,9 +9,18 @@
 // recompute a session. The math is the pricing engine (priceSessionCost in
 // @evtivity/lib/pricing-engine); this module only loads its inputs.
 
+import type { CsmsStopReason } from '@evtivity/lib/session-end-reason';
 import type postgres from 'postgres';
-import { chargedCostBreakdown, priceSessionCost, resolveTaxBasis } from '@evtivity/lib';
+import { sessionEnergyWhAt } from './session-measurement.js';
+import {
+  chargedCostBreakdown,
+  isTaxBasis,
+  priceSessionCost,
+  reservationHoldingMinutes,
+  resolveTaxBasis,
+} from '@evtivity/lib';
 import type {
+  LimitPause,
   ChargingKind,
   SessionCostBreakdown,
   SessionSegmentInput,
@@ -43,6 +52,42 @@ export interface TariffPriceSnapshot {
   loadPriority: number | null;
 }
 
+/** The reservation fee of a booking, in the tax basis it was stored in. */
+export interface BookedReservationFee {
+  pricePerMinute: string;
+  taxRate: string | null;
+  basis: TaxBasis;
+}
+
+/** The stored terms of a reservation row, null for one without them. No fee stored is a fee of 0. */
+function bookedReservationFee(row: Record<string, unknown>): BookedReservationFee | null {
+  if (!isTaxBasis(row['fee_tax_basis'])) return null;
+  return {
+    pricePerMinute: toPrice(row['fee_per_minute']) ?? '0',
+    taxRate: toPrice(row['fee_tax_rate']),
+    basis: row['fee_tax_basis'],
+  };
+}
+
+/**
+ * The tariff with the reservation fee the session is billed: the booked one of its
+ * reservation, else the tariff's own. For deciding whether the session costs anything.
+ */
+export async function withBookedReservationFee(
+  sql: postgres.Sql,
+  sessionId: string,
+  tariff: TariffPriceSnapshot,
+): Promise<TariffPriceSnapshot> {
+  const [row] = await sql`
+    SELECT r.fee_tax_basis, r.fee_tax_rate, r.fee_per_minute
+    FROM charging_sessions s
+    JOIN reservations r ON r.id = s.reservation_id
+    WHERE s.id = ${sessionId}
+  `;
+  const fee = row == null ? null : bookedReservationFee(row);
+  return fee == null ? tariff : { ...tariff, reservationFeePerMinute: fee.pricePerMinute };
+}
+
 /** What a session is priced from, as loadSessionPricing reads it. */
 export interface SessionPricingRow {
   id: string;
@@ -58,8 +103,12 @@ export interface SessionPricingRow {
   idleMinutes: number;
   /** The reservation's start (or creation) when the session fulfilled one. */
   reservationReferenceAt: Date | null;
+  /** The fee terms the reservation was booked on; null: none stored, the tariff's fee counts. */
+  reservationFee: BookedReservationFee | null;
   /** The most the session can be billed (a guest's card authorization), or null. */
   costCeilingCents: number | null;
+  /** Times the station paused the session at a cost limit of the CSMS: not billed as charging. */
+  limitPauses: LimitPause[];
 }
 
 /** A numeric column as postgres returns it (a string), or a number. */
@@ -85,8 +134,13 @@ export async function loadSessionPricing(
            s.tariff_load_priority,
            CASE WHEN s.tax_basis IS NULL THEN t.reservation_fee_per_minute
                 ELSE s.tariff_reservation_fee_per_minute END AS reservation_fee_per_minute,
-           s.idle_started_at, s.idle_minutes, s.cost_ceiling_cents,
-           COALESCE(r.starts_at, r.created_at) AS reservation_reference_at
+           s.idle_started_at, s.idle_minutes, 
+           -- Only a guest's hold and a prepaid balance cap the price here; a money limit does in
+           -- chargeUnderLimits.
+           CASE WHEN s.billing_mode IS NULL THEN s.cost_ceiling_cents END AS cost_ceiling_cents,
+           s.limit_pauses,
+           COALESCE(r.starts_at, r.created_at) AS reservation_reference_at,
+           r.fee_tax_basis, r.fee_tax_rate, r.fee_per_minute
     FROM charging_sessions s
     LEFT JOIN tariffs t ON t.id = s.tariff_id
     LEFT JOIN reservations r ON r.id = s.reservation_id
@@ -113,7 +167,11 @@ export async function loadSessionPricing(
     idleStartedAt: toDateOrNull(row.idle_started_at as RawTimestamp),
     idleMinutes: Number(row.idle_minutes ?? 0),
     reservationReferenceAt: toDateOrNull(row.reservation_reference_at as RawTimestamp),
+    reservationFee: bookedReservationFee(row),
     costCeilingCents: row.cost_ceiling_cents != null ? Number(row.cost_ceiling_cents) : null,
+    limitPauses: ((row.limit_pauses ?? []) as Array<{ from: string; to: string | null }>).map(
+      (pause) => ({ from: new Date(pause.from), to: pause.to == null ? null : new Date(pause.to) }),
+    ),
   };
 }
 
@@ -146,11 +204,15 @@ export function eventTimeAtMostNow(
   return Number.isNaN(ms) || ms > now.getTime() ? now : new Date(ms);
 }
 
-/** Minutes a reservation held the EVSE before the session started (holding fee). */
-export function reservationHoldingMinutes(session: SessionPricingRow): number {
-  if (session.reservationReferenceAt == null) return 0;
-  const holdingMs = session.startedAt.getTime() - session.reservationReferenceAt.getTime();
-  return Math.max(0, Math.ceil(holdingMs / 60_000));
+/** Minutes a reservation held the EVSE before the session started, counted as its no-show fee. */
+export function sessionHoldingMinutes(session: SessionPricingRow): number {
+  const from = session.reservationReferenceAt;
+  if (from == null) return 0;
+  return reservationHoldingMinutes({
+    startsAt: from,
+    createdAt: from,
+    expiresAt: session.startedAt,
+  });
 }
 
 /**
@@ -236,7 +298,9 @@ export async function priceSession(
     energyWh,
     idleMinutes: sessionIdleMinutesAt(session, at),
     gracePeriodMinutes,
-    reservationHoldingMinutes: reservationHoldingMinutes(session),
+    pauses: session.limitPauses,
+    reservationHoldingMinutes: sessionHoldingMinutes(session),
+    reservationFee: session.reservationFee,
     segments,
     ceilingCents: session.costCeilingCents,
   }).breakdown;
@@ -273,7 +337,7 @@ export async function faultUnbilledSession(
   sql: postgres.Sql,
   input: {
     sessionId: string;
-    reason: string;
+    reason: CsmsStopReason;
     endedAt: Date | string;
     notUpdatedSince?: Date;
   },
@@ -308,7 +372,7 @@ export async function faultUnbilledSession(
  * nothing.
  */
 export async function storeRunningCost(
-  sql: postgres.Sql,
+  sql: postgres.Sql | postgres.TransactionSql,
   sessionId: string,
   breakdown: SessionCostBreakdown,
 ): Promise<boolean> {
@@ -327,7 +391,7 @@ export async function storeRunningCost(
 
 /** Store the final cost of a session (and the same running cost) with its split. */
 export async function storeFinalCost(
-  sql: postgres.Sql,
+  sql: postgres.Sql | postgres.TransactionSql,
   sessionId: string,
   breakdown: SessionCostBreakdown,
 ): Promise<void> {
@@ -460,7 +524,7 @@ function kindOf(value: unknown): ChargingKind | null {
 
 /**
  * Prices a session at its charging kind once a mixed EVSE names the
- * connector after the start (owner decision D-E, 2026-11-13): until then the
+ * connector after the start: until then the
  * session was priced from the Both tariffs only. Stores the kind (only while
  * it is null) and re-prices the snapshot and every segment from the start
  * within the pricing group the session started in (an assignment change
@@ -601,35 +665,6 @@ async function openMissedKindBoundaries(
   return switched;
 }
 
-/**
- * The session energy at `at` from the last energy register reading at or
- * before it (an overall Outlet value, as the session energy is projected),
- * at most the session's energy now. 0 without a reading.
- */
-async function sessionEnergyWhAt(sql: postgres.Sql, sessionId: string, at: Date): Promise<number> {
-  const [row] = await sql`
-    SELECT
-      (SELECT CASE WHEN mv.unit = 'kWh' THEN mv.value * 1000 ELSE mv.value END
-       FROM meter_values mv
-       WHERE mv.session_id = cs.id
-         AND (mv.measurand IS NULL OR mv.measurand = 'Energy.Active.Import.Register')
-         AND (mv.location IS NULL OR mv.location = 'Outlet')
-         AND mv.phase IS NULL
-         AND mv.timestamp <= ${at.toISOString()}
-       ORDER BY mv.timestamp DESC
-       LIMIT 1)::text AS register_wh,
-      cs.meter_start, cs.meter_register_offset_wh, cs.energy_delivered_wh
-    FROM charging_sessions cs
-    WHERE cs.id = ${sessionId}
-  `;
-  if (row == null || row.register_wh == null) return 0;
-  const delivered =
-    Number(row.register_wh) +
-    Number(row.meter_register_offset_wh ?? 0) -
-    Number(row.meter_start ?? 0);
-  return Math.min(Math.max(0, delivered), Number(row.energy_delivered_wh ?? delivered));
-}
-
 /** The re-price of a locked session from its start (driver link or charging kind). */
 async function repriceLocked(
   txSql: postgres.Sql,
@@ -651,6 +686,10 @@ async function repriceLocked(
     walkSegments?: boolean;
   },
 ): Promise<boolean> {
+  // A free vend session starts without a tariff and gets none later: a
+  // connector or a driver named after the start gave it a price to show.
+  const [row] = await txSql`SELECT free_vend FROM charging_sessions WHERE id = ${params.sessionId}`;
+  if (row?.free_vend === true) return false;
   const startedAt = session.startedAt;
   const tariff = await resolveStationTariff(
     {

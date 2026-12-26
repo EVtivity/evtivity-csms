@@ -23,8 +23,8 @@
     "@evtivity/database": "*",
     "@evtivity/lib": "*",
     "@evtivity/payment-terminals": "*",
-    "drizzle-orm": "^0.45.2",
-    "stripe": "^23.0.0"
+    "drizzle-orm": "^0.45.4",
+    "stripe": "~23.0.0"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

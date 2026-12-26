@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance, FastifyRequest } from 'fastify';
@@ -199,7 +199,8 @@ function registerHubClientInfoRoutes(app: FastifyInstance, version: OcpiVersion)
             actor: 'system',
             actorLabel: 'ocpi-hubclientinfo',
             before: { status: changed.status },
-            after: { status: newStatus, hubStatus: body.status },
+            after: { status: newStatus },
+            facts: { hubStatus: body.status },
             notes: 'Status reported by the hub (PUT hubclientinfo)',
           },
           db,

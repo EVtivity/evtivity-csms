@@ -1,8 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Guard: every evtivity_* function of the release migration resolves its
-// tables past a temporary table of the same name (security review PL-L1): it
+// tables past a temporary table of the same name: it
 // sets search_path with pg_temp last and names each table with its schema.
 
 import { readFileSync } from 'node:fs';

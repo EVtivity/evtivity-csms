@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import argon2 from 'argon2';
@@ -398,6 +398,8 @@ export async function createFleetInvitation(
         inviterScope: user.accessScope,
         inviterName,
         expiresAt,
+        // The instant the replaced invitation ended: how the list tells the two apart.
+        createdAt: now,
       })
       .returning({ id: fleetInvitations.id, expiresAt: fleetInvitations.expiresAt });
     if (row == null) throw new Error('The fleet invitation insert returned no row');
@@ -481,7 +483,7 @@ async function deliverFleetInvitation(
           ...common,
           firstName: driver.firstName,
           lastName: driver.lastName,
-          // Invitation links stay on PORTAL_URL with the token links (owner decision 2026-12-17).
+          // Invitation links stay on PORTAL_URL with the token links.
           invitationsUrl: `${config.PORTAL_URL}/fleet-invitations`,
         },
         ALL_TEMPLATES_DIRS,
@@ -497,6 +499,7 @@ async function deliverFleetInvitation(
         firstName: driver?.firstName ?? undefined,
         lastName: driver?.lastName ?? undefined,
         language,
+        driverId: driver?.id,
       },
       {
         ...common,
@@ -552,7 +555,7 @@ export async function revokeFleetInvitation(
       action: 'invitation_revoked',
       ...ctx.actor,
       before: { invitationId: row.id, email: row.email, status: 'pending' },
-      after: { invitationId: row.id, status: 'revoked' },
+      after: { invitationId: row.id, email: row.email, status: 'revoked' },
     },
     db,
     ctx.log,
@@ -595,6 +598,13 @@ export async function listFleetInvitations(
         createdAt: fleetInvitations.createdAt,
         expiresAt: fleetInvitations.expiresAt,
         respondedAt: fleetInvitations.respondedAt,
+        // Outer columns qualified by hand: drizzle leaves those of a single-table select bare,
+        // which the subquery would resolve to its own row.
+        replaced: sql<boolean>`(${fleetInvitations.status} = 'revoked' AND EXISTS (
+          SELECT 1 FROM fleet_invitations newer
+          WHERE newer.fleet_id = "fleet_invitations"."fleet_id"
+            AND newer.email = "fleet_invitations"."email"
+            AND newer.created_at = "fleet_invitations"."responded_at"))`,
       })
       .from(fleetInvitations)
       .where(where)
@@ -909,6 +919,7 @@ async function afterJoin(
       email: outcome.invitation.email,
       fleetName: outcome.fleetName,
       driverName: driver.name ?? undefined,
+      driverId: driver.id,
     },
     log,
   );
@@ -1004,6 +1015,7 @@ export async function declineFleetInvitation(
       fleetId: declined.invitation.fleetId,
       invitedByUserId: declined.invitation.invitedByUserId,
       email: declined.invitation.email,
+      driverId,
       fleetName: declined.fleetName,
     },
     log,

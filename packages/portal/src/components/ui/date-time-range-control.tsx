@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
@@ -9,7 +9,9 @@ import { cn } from '@/lib/utils';
 export interface DateTimeRangeControlProps {
   /** The date fields get the ids `<id>-from` and `<id>-to`. */
   id: string;
-  /** Start and end as `YYYY-MM-DDTHH:mm` in local time; '' when unset. */
+  /** The timezone both values count in. */
+  timeZone: string;
+  /** Start and end as `YYYY-MM-DDTHH:mm` in that timezone; '' when unset. */
   from: string;
   to: string;
   onFromChange: (value: string) => void;
@@ -36,6 +38,7 @@ export interface DateTimeRangeControlProps {
  */
 export function DateTimeRangeControl({
   id,
+  timeZone,
   from,
   to,
   onFromChange,
@@ -48,7 +51,7 @@ export function DateTimeRangeControl({
   const { t } = useTranslation();
   const fromId = `${id}-from`;
   const toId = `${id}-to`;
-  const toError = errors?.to ?? dateTimeRangeError(from, to, t);
+  const toError = errors?.to ?? dateTimeRangeError(from, to, timeZone, t);
   const fromError = errors?.from;
 
   const cells = (
@@ -65,7 +68,7 @@ export function DateTimeRangeControl({
           onChange={(next) => {
             onFromChange(next);
             if (next !== '' && to === '') {
-              const end = oneHourAfter(next);
+              const end = oneHourAfter(next, timeZone);
               if (end !== '') onToChange(end);
             }
           }}

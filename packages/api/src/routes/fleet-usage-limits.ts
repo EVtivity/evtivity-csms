@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance, FastifyRequest } from 'fastify';
@@ -72,7 +72,7 @@ const usageState = z
     kind: z
       .enum(['daily_sessions', 'concurrent_sessions', 'energy', 'pool_spend'])
       .describe(
-        'daily_sessions (sessions started today), concurrent_sessions (sessions running now), energy (kWh this month) or pool_spend (cents this month)',
+        'daily_sessions (sessions started today), concurrent_sessions (sessions running now), energy (kWh this month) or pool_spend (cents this month). A month counts the sessions that ended in it, and the running ones for the current month',
       ),
     limit: z
       .number()
@@ -84,7 +84,7 @@ const usageState = z
       .number()
       .nullable()
       .describe(
-        'What the period used, in the unit of the limit; null for pool_spend without payments:read',
+        'What the period really used, in the unit of the limit; null for pool_spend without payments:read',
       ),
   })
   .loose();

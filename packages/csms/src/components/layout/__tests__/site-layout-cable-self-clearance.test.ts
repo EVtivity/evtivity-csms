@@ -1,14 +1,15 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-// No idle cable passes through itself (owner decision 2026-11-10, layout
-// review H1): two parts of one cable far apart along it (more than six
+// No idle cable passes through itself:
+// two parts of one cable far apart along it (more than six
 // diameters) never come closer than one cable diameter, center to center, on
 // the smooth curve the scene draws. Adjacent turns on a J hook sit at the
 // 1.05 D pitch (`CABLE_TURN_PITCH`), so they pass. Every charger type,
 // connector kind and port.
 
 import { describe, expect, it } from 'vitest';
+import { regionProfile } from '../regions';
 import { CHARGER_PORT_LIMITS } from '@evtivity/lib/site-layout';
 import * as THREE from 'three';
 import {
@@ -23,7 +24,7 @@ import {
   holsterSlots,
   type ConnectorKind,
 } from '../site-layout-connectors';
-import { acGlandX, acHookSides } from '../site-layout-model-ac-pedestal';
+import { acGlandX, acHookSides } from '../regions/generic/site-layout-model-ac-pedestal';
 import { satelliteHolsterCable } from '../site-layout-satellite-cables';
 import { dispenserHolsters } from '../site-layout-grid';
 import { wallBoxDockEntry, wallBoxIdleCable } from '../site-layout-wall-box-cable';
@@ -92,13 +93,23 @@ describe('no idle cable passes through itself', () => {
       const expectClear = clearOf(fails);
       for (const kind of DC_KINDS) {
         const d = CONNECTOR_SPECS[kind].cableDiameterM;
-        for (const h of holsterSlots(evse)) {
-          expectClear(
-            // A two-EVSE dispenser's 6 m dual-outlet cable (`dcDispenserCableM`).
-            dcHolsterCable(h.side, h.backM, kind, undefined, dcDispenserCableM(evse.length)),
-            d,
-            `DC ${JSON.stringify(evse)} ${kind} side ${String(h.side)} back ${String(h.backM)}`,
-          );
+        // Every region's holster height (the US 1.1 m, Germany and the EU 1.05 m).
+        for (const holsterY of [1.1, regionProfile('de').dcHolsterYM]) {
+          for (const h of holsterSlots(evse)) {
+            expectClear(
+              // A two-EVSE dispenser's 6 m dual-outlet cable (`dcDispenserCableM`).
+              dcHolsterCable(
+                h.side,
+                h.backM,
+                kind,
+                undefined,
+                dcDispenserCableM(evse.length),
+                holsterY,
+              ),
+              d,
+              `DC ${JSON.stringify(evse)} ${kind} side ${String(h.side)} back ${String(h.backM)} at ${String(holsterY)}`,
+            );
+          }
         }
       }
       expect(fails).toEqual([]);
@@ -114,11 +125,13 @@ describe('no idle cable passes through itself', () => {
       for (const count of SATELLITE_COUNTS) {
         const holsters = dispenserHolsters(count);
         holsters.forEach((h, k) => {
-          expectClear(
-            satelliteHolsterCable(h.side, kind, h.backM),
-            d,
-            `satellite ${kind} ${String(count)} holster ${String(k)}`,
-          );
+          for (const holsterY of [1.12, regionProfile('de').satelliteHolsterYM]) {
+            expectClear(
+              satelliteHolsterCable(h.side, kind, h.backM, undefined, holsterY),
+              d,
+              `satellite ${kind} ${String(count)} holster ${String(k)} at ${String(holsterY)}`,
+            );
+          }
         });
       }
     }

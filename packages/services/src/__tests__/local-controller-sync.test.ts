@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it, vi } from 'vitest';
@@ -59,6 +59,7 @@ const {
   mayMoveMember,
   joinSkipsMemberList,
   mayDelegateToController,
+  mayUpdateForExtension,
   sendMemberList,
   refreshLocalControllerReport,
   storedLocalControllerExtension,
@@ -88,6 +89,10 @@ const report = (extension: 'evtivity' | 'standard' | null) => ({
   otherCertificateEnabled: false,
   extension,
   csoName: null,
+  installKind: null,
+  platform: null,
+  releaseBaseUrl: null,
+  packageVersion: null,
 });
 
 const logger = { warn: vi.fn() };
@@ -100,9 +105,9 @@ describe('localControllerExtension (the single decider)', () => {
     });
   });
 
-  it('answers evtivity for an Accepted marker listing a supported schema version', () => {
-    expect(localControllerExtension(marker('Accepted', '1'))).toBe('evtivity');
-    expect(localControllerExtension(marker('Accepted', '2, 1'))).toBe('evtivity');
+  it('answers evtivity for an Accepted marker listing the schema version of the CSMS', () => {
+    expect(localControllerExtension(marker('Accepted', '2'))).toBe('evtivity');
+    expect(localControllerExtension(marker('Accepted', '3, 2'))).toBe('evtivity');
   });
 
   it('answers standard only when the controller reports the component or variable unknown', () => {
@@ -119,7 +124,7 @@ describe('localControllerExtension (the single decider)', () => {
     expect(localControllerExtension(marker('NotSupportedAttributeType'))).toBeNull();
     expect(localControllerExtension(marker('Accepted'))).toBeNull();
     expect(localControllerExtension(marker('Accepted', ''))).toBeNull();
-    expect(localControllerExtension(marker('Accepted', '2'))).toBeNull();
+    expect(localControllerExtension(marker('Accepted', '1'))).toBeNull();
   });
 
   it('carries the decision in the parsed report', () => {
@@ -158,6 +163,12 @@ describe('join decisions (invariant I3)', () => {
     expect(mayDelegateToController('evtivity')).toBe(true);
     expect(mayDelegateToController('standard')).toBe(false);
     expect(mayDelegateToController(null)).toBe(false);
+  });
+
+  it('offers an update to every controller but one that says it has no extension', () => {
+    expect(mayUpdateForExtension(null)).toBe(true);
+    expect(mayUpdateForExtension('evtivity')).toBe(true);
+    expect(mayUpdateForExtension('standard')).toBe(false);
   });
 });
 
@@ -281,7 +292,14 @@ describe('station certificate organization (A00.FR.404)', () => {
       },
     ],
   });
-  const withCso = (csoName: string | null) => ({ ...report('evtivity'), csoName });
+  const withCso = (csoName: string | null) => ({
+    ...report('evtivity'),
+    csoName,
+    installKind: null,
+    platform: null,
+    releaseBaseUrl: null,
+    packageVersion: null,
+  });
 
   it('reads the variable in every GetVariables read', () => {
     expect(LOCAL_CONTROLLER_VARIABLES).toContainEqual({
@@ -386,5 +404,77 @@ describe('station certificate organization (A00.FR.404)', () => {
       ),
     ).toBe('unreachable');
     expect(clientMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('how the controller is installed', () => {
+  const reply = (values: Record<string, [string, string?]>) => ({
+    getVariableResult: Object.entries(values).map(([name, [attributeStatus, attributeValue]]) => ({
+      attributeStatus,
+      ...(attributeValue === undefined ? {} : { attributeValue }),
+      component: { name: 'EVtivityLocalController' },
+      variable: { name },
+    })),
+  });
+
+  it('is read with the other variables and stored', async () => {
+    for (const variable of ['InstallKind', 'Platform', 'ReleaseBaseUrl', 'PackageVersion']) {
+      expect(LOCAL_CONTROLLER_VARIABLES).toContainEqual({
+        component: 'EVtivityLocalController',
+        variable,
+      });
+    }
+    clientMock.mockClear();
+    clientMock.mockResolvedValueOnce([]);
+    const report = await refreshLocalControllerReport(
+      vi.fn().mockResolvedValue({
+        response: reply({
+          InstallKind: ['Accepted', 'native'],
+          Platform: ['Accepted', 'linux-arm64'],
+          ReleaseBaseUrl: ['Accepted', 'https://mirror.example/lc'],
+          PackageVersion: ['Accepted', '0.1.57'],
+        }),
+      }),
+      'sta_lc',
+      'LC-1',
+      logger,
+    );
+    expect(report).toMatchObject({
+      installKind: 'native',
+      platform: 'linux-arm64',
+      releaseBaseUrl: 'https://mirror.example/lc',
+      packageVersion: '0.1.57',
+    });
+    const statement = (clientMock.mock.calls[0]?.[0] as string[]).join('?');
+    expect(statement).toContain('install_kind = ?, platform = ?');
+    expect(clientMock.mock.calls[0]).toContain('https://mirror.example/lc');
+  });
+
+  it('is unknown for an older build and for values that are none', () => {
+    const nothing = {
+      installKind: null,
+      platform: null,
+      releaseBaseUrl: null,
+      packageVersion: null,
+    };
+    expect(
+      parseLocalControllerReport(
+        reply({ InstallKind: ['UnknownVariable'], Platform: ['UnknownVariable'] }),
+      ),
+    ).toMatchObject(nothing);
+    expect(
+      parseLocalControllerReport(
+        reply({
+          InstallKind: ['Accepted', 'snap'],
+          Platform: ['Accepted', '../x'],
+          ReleaseBaseUrl: ['Accepted', 'http://mirror.example'],
+          PackageVersion: ['Accepted', '<b>1</b>'],
+        }),
+      ),
+    ).toMatchObject(nothing);
+    // The image reports an empty address.
+    expect(
+      parseLocalControllerReport(reply({ ReleaseBaseUrl: ['Accepted', ''] })).releaseBaseUrl,
+    ).toBeNull();
   });
 });

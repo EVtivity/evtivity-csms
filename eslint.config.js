@@ -17,6 +17,12 @@ export default tseslint.config(
     },
   },
   {
+    // New in the recommended rules of ESLint 10. The first reports every variable that gets a
+    // safe start value before a try block or a callback, the second every error thrown on
+    // purpose without the one before it.
+    rules: { 'no-useless-assignment': 'off', 'preserve-caught-error': 'off' },
+  },
+  {
     files: ['packages/octt/src/tests/**/*.ts'],
     rules: {
       '@typescript-eslint/no-unnecessary-condition': 'off',
@@ -61,7 +67,7 @@ export default tseslint.config(
           source: 'string',
           style: 'line',
           content:
-            'Copyright (c) 2024-2026 EVtivity. All rights reserved.\nSPDX-License-Identifier: BUSL-1.1',
+            'Copyright (c) 2024-2027 EVtivity. All rights reserved.\nSPDX-License-Identifier: BUSL-1.1',
           trailingNewlines: 2,
         },
       ],
@@ -193,6 +199,49 @@ export default tseslint.config(
               ],
               message:
                 'Do not import another process package (P8), and not @evtivity/ai, @evtivity/sim-providers or @evtivity/payment-terminals, which depend on lib. Move shared code to @evtivity/lib.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  // The generated layout runs in the browser and on the server (the conversion
+  // of the layouts of earlier releases): only its own files and the pure lib modules.
+  {
+    files: ['packages/lib/src/site-layout-generate/**/*.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              regex:
+                '^(?!\\./[a-z-]+\\.js$|\\.\\./site-layout\\.js$|\\.\\./site-region\\.js$|\\.\\./evse-status\\.js$|\\.\\./site-layout-design/index\\.js$)',
+              message:
+                'The generated layout imports only its own files, ../site-layout.js, ../site-region.js, ../evse-status.js and ../site-layout-design/index.js (no three.js, React, Node or app code).',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  // The site layout design model loads in the browser (the designer) and the API:
+  // it imports only zod, its own files, the crypto-free canonical JSON, the
+  // pure site layout rules (the charger fit reads the site type rules) and the
+  // zod schema of the stored layout settings (the design's own values). Placed
+  // after the lib block, whose import bans this allow-list covers.
+  {
+    files: ['packages/lib/src/site-layout-design/**/*.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              regex:
+                '^(?!zod$|\\./[a-z-]+\\.js$|\\.\\./canonical-json\\.js$|\\.\\./site-layout\\.js$|\\.\\./site-layout-schema\\.js$)',
+              message:
+                'The site layout design model imports only zod, its own files, ../canonical-json.js, ../site-layout.js and ../site-layout-schema.js (no three.js, React, Node or app code).',
             },
           ],
         },

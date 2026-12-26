@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Where the MCS cable management arm points and how its cable runs, in a
@@ -14,7 +14,7 @@ import {
   mcsArmBendM,
   mcsArmBoomCable,
   mcsArmOutlet,
-} from './site-layout-model-mcs-cable-arm';
+} from './regions/generic/site-layout-model-mcs-cable-arm';
 import type { Vec3 } from './site-layout-model-kit';
 
 /** The pole of the arm of a dispenser standing at (`x`, `z`), on the island beside its -x side. */

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
@@ -342,11 +342,8 @@ describe('POST /v1/css/stations auto-creates charging_stations row', () => {
       'created',
       expect.objectContaining({
         before: null,
-        after: expect.objectContaining({
-          stationId: STATION_ID,
-          isSimulator: true,
-          ocppProtocol: 'ocpp2.1',
-        }),
+        after: { isSimulator: true },
+        facts: expect.objectContaining({ stationId: STATION_ID, ocppProtocol: 'ocpp2.1' }),
       }),
     );
     const change = (mockAuditStationChange.mock.calls[0] as unknown[])[3];

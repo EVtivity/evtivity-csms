@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { like } from 'drizzle-orm';
@@ -122,6 +122,11 @@ async function loadSecuritySettings(): Promise<ParsedSecurity | undefined> {
       .from(settings)
       .where(like(settings.key, 'security.%'));
     cache = parseSecuritySettings(rows);
+    if (cache.recaptcha.enabled && !isRecaptchaComplete(cache.recaptcha)) {
+      logger.error(
+        'reCAPTCHA is switched on without a Site Key or Secret Key and protects nothing: set both keys in Settings > Security > reCAPTCHA',
+      );
+    }
     cachedAt = now;
     return cache;
   } catch (err) {
@@ -133,10 +138,22 @@ async function loadSecuritySettings(): Promise<ParsedSecurity | undefined> {
   }
 }
 
+/**
+ * Whether reCAPTCHA can protect a sign-in: switched on, with both keys. Without the Site
+ * Key no page can make a token, and without the Secret Key none can be checked, so a half
+ * set up reCAPTCHA would refuse every sign-in, the administrators' included. No route or
+ * script stores such a state; one written past them counts as off.
+ */
+export function isRecaptchaComplete(recaptcha: RecaptchaConfig): boolean {
+  return recaptcha.siteKey.trim() !== '' && recaptcha.secretKeyEnc !== '';
+}
+
 export async function getRecaptchaConfig(): Promise<RecaptchaConfig | null> {
   const parsed = await loadSecuritySettings();
   if (parsed == null) return null;
-  return parsed.recaptcha.enabled ? parsed.recaptcha : null;
+  return parsed.recaptcha.enabled && isRecaptchaComplete(parsed.recaptcha)
+    ? parsed.recaptcha
+    : null;
 }
 
 export async function getMfaConfig(): Promise<MfaConfig> {

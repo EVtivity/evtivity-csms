@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -145,6 +145,24 @@ describe('AccountRfidCards', () => {
     expect(screen.getByText('••••0001 · ISO14443')).toBeTruthy();
   });
 
+  it('keeps the last four characters of a long card number in sight', async () => {
+    mockGets([card({ idToken: `${'1'.repeat(56)}2345` })]);
+    renderCards();
+    expect(await screen.findByText('••••••••2345')).toBeTruthy();
+  });
+
+  it('offers only RFID card types when the driver adds a card', async () => {
+    mockGets([]);
+    renderCards();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'rfid.addCard' }));
+    const select = await screen.findByRole('combobox', { name: 'rfid.tokenType' });
+    expect([...(select as HTMLSelectElement).options].map((o) => o.value)).toEqual([
+      'ISO14443',
+      'ISO15693',
+    ]);
+  });
+
   it('renames a card', async () => {
     mockGets([card({ label: 'Company card' })]);
     patchMock.mockResolvedValue(card({ label: 'Private' }));
@@ -233,6 +251,34 @@ describe('AccountRfidCards', () => {
       });
       expect(invalidate).toHaveBeenCalledWith({ queryKey: ['portal-features'] });
       expect(invalidate).toHaveBeenCalledWith({ queryKey: ['portal-tokens'] });
+    });
+  });
+
+  it('names what is wrong with the number, and ignores spaces', async () => {
+    mockGets([]);
+    renderCards();
+    const open = await screen.findByRole('button', { name: /rfid.addCard/ });
+    fireEvent.click(open);
+    const add = screen.getByRole('button', { name: 'common.add' });
+    const number = screen.getByLabelText('rfid.cardNumber');
+    fireEvent.click(add);
+    expect(await screen.findByText('rfid.numberRequired')).toBeTruthy();
+    fireEvent.change(number, { target: { value: 'A1' } });
+    expect(screen.getByText('rfid.numberLength')).toBeTruthy();
+    fireEvent.change(number, { target: { value: 'x'.repeat(65) } });
+    expect(screen.getByText('rfid.numberLength')).toBeTruthy();
+    fireEvent.change(number, { target: { value: '04_A2' } });
+    expect(screen.getByText('rfid.numberCharacters')).toBeTruthy();
+    expect(postMock).not.toHaveBeenCalled();
+
+    postMock.mockResolvedValue(card({}));
+    fireEvent.change(number, { target: { value: ' 04 A2 B3 C4 ' } });
+    fireEvent.click(add);
+    await waitFor(() => {
+      expect(postMock).toHaveBeenCalledWith(
+        '/v1/portal/tokens',
+        expect.objectContaining({ idToken: '04A2B3C4' }),
+      );
     });
   });
 });

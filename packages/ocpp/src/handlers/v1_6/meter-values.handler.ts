@@ -1,6 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { newestTimestamp, transactionArrival } from '../../server/station-queue.js';
 import type { HandlerContext } from '../../server/middleware/pipeline.js';
 import type { MeterValues } from '@evtivity/ocpp-protocol/generated/v1_6/types/messages/MeterValues';
 
@@ -16,6 +17,8 @@ export async function handleMeterValues(ctx: HandlerContext): Promise<Record<str
     'MeterValues received (1.6)',
   );
 
+  const arrived = transactionArrival(ctx, { stationAt: newestTimestamp(request.meterValue) });
+
   await ctx.eventBus.publish({
     eventType: 'ocpp.MeterValues',
     aggregateType: 'EVSE',
@@ -26,6 +29,7 @@ export async function handleMeterValues(ctx: HandlerContext): Promise<Record<str
       evseId: request.connectorId,
       meterValues: request.meterValue,
       transactionId: request.transactionId != null ? String(request.transactionId) : undefined,
+      ...arrived,
       source: 'MeterValues',
     },
   });

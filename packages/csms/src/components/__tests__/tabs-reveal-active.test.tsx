@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -41,8 +41,8 @@ describe('Tabs on a phone', () => {
         </TabsList>
       </Tabs>,
     );
-    // 600 - 344 + 24: the tab's right edge clears the strip's fade.
-    expect(screen.getByRole('tablist').scrollLeft).toBe(280);
+    // 600 - 344 + 40: the tab's right edge clears the strip's fade and its scroll button.
+    expect(screen.getByRole('tablist').scrollLeft).toBe(296);
   });
 
   it('leaves the strip alone when the active tab is already visible', () => {

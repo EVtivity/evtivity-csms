@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect } from 'vitest';
@@ -7,7 +7,7 @@ import ts from 'typescript';
 /**
  * An action with an icon and a label is drawn by its shared labeled button
  * (`components/<name>-button.tsx`), never by a `Button` with an inline icon
- * (`frontend/ui.md`, "Labeled action buttons"; owner request 2026-12-08: the
+ * (`frontend/ui.md`, "Labeled action buttons": the
  * invoice header drew Print, Download, Resend, Mark Paid, Issue Credit Note and
  * Void by hand). This guard scans both apps for a `Button`, `<button>` or
  * `buttonVariants` link that holds a Lucide icon and a text label, and fails
@@ -69,7 +69,6 @@ const OWNED: Record<string, string> = {
 const ALLOWED: Record<string, string> = {
   'components/copyable-id.tsx|Check':
     'the copied mark of the shared copy control (CSMS and portal), not a confirm action',
-  'components/layout/SiteLayout.tsx|Check': 'the Edit and Done toggle of the site layout edit mode',
   'components/layout/LiveOcppCommands.tsx|Play': 'the Pause and Resume toggle of the live OCPP log',
   'components/SchemaForm.tsx|Trash2':
     'compact xs remove control on an array item row of the OCPP command form',
@@ -94,7 +93,7 @@ const ALLOWED: Record<string, string> = {
     'portal attachment file name chip inside a support message, not an action button',
 };
 
-const BUTTON_TAGS = new Set(['Button', 'button']);
+const BUTTON_TAGS = new Set(['Button', 'button', 'PressArea']);
 const LINK_TAGS = new Set(['Link', 'a']);
 
 /** Local names of the Lucide icons a file imports, mapped to their Lucide names. */

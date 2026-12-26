@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useMemo, useState } from 'react';
@@ -16,10 +16,10 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
 import { Select } from '@/components/ui/select';
-import { api } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
 import { SavedMessage } from '@/components/saved-message';
 import { useLoadedValues } from '@/hooks/use-loaded-values';
+import { useSettingsSave } from '@/hooks/use-settings-save';
 import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
 import { useHasCompanyWidePermission } from '@/lib/auth';
@@ -74,10 +74,11 @@ export function InvoiceSettings({ settings, readOnly = false }: Props): React.JS
       einvoiceFormat: einvoiceDefaultFormat(settings?.[INVOICE_EINVOICE_DEFAULT_FORMAT_KEY]) ?? '',
     };
   }, [settings]);
-  const [form, setForm, takeNextLoad] = useLoadedValues(loaded, () => {
+  const [form, setForm, takeNextLoad, base] = useLoadedValues(loaded, () => {
     setError(null);
     setRunDayError(null);
   });
+  const saveSettings = useSettingsSave(base);
   const { days, runDay, attachPdf, einvoiceFormat } = form;
   const setDays = (value: string): void => {
     setForm((prev) => ({ ...prev, days: value }));
@@ -87,16 +88,21 @@ export function InvoiceSettings({ settings, readOnly = false }: Props): React.JS
   };
 
   const mutation = useMutation({
-    mutationFn: async (values: InvoiceSettingsValues) => {
-      await api.put(`/v1/settings/${PAYMENT_TERMS_KEY}`, { value: values.days });
-      await api.put(`/v1/settings/${RUN_DAY_KEY}`, { value: values.runDay });
-      await api.put(`/v1/settings/${INVOICE_ATTACH_PDF_TO_DRIVER_EMAIL_KEY}`, {
-        value: values.attachPdf,
-      });
-      await api.put(`/v1/settings/${INVOICE_EINVOICE_DEFAULT_FORMAT_KEY}`, {
-        value: values.einvoiceFormat,
-      });
-    },
+    mutationFn: (values: InvoiceSettingsValues) =>
+      saveSettings(
+        {
+          [PAYMENT_TERMS_KEY]: values.days,
+          [RUN_DAY_KEY]: values.runDay,
+          [INVOICE_ATTACH_PDF_TO_DRIVER_EMAIL_KEY]: values.attachPdf,
+          [INVOICE_EINVOICE_DEFAULT_FORMAT_KEY]: values.einvoiceFormat,
+        },
+        {
+          [PAYMENT_TERMS_KEY]: Number(base.days),
+          [RUN_DAY_KEY]: Number(base.runDay),
+          [INVOICE_ATTACH_PDF_TO_DRIVER_EMAIL_KEY]: base.attachPdf,
+          [INVOICE_EINVOICE_DEFAULT_FORMAT_KEY]: base.einvoiceFormat,
+        },
+      ),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['settings'] });
     },

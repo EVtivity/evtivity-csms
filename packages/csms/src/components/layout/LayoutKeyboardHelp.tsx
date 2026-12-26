@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The keys and the mouse and trackpad gestures of the 3D layout stage. Always in the DOM: the stage's
@@ -36,11 +36,9 @@ function KeyList({
 export function LayoutKeyboardHelp({
   id,
   visible,
-  editing,
 }: {
   id: string;
   visible: boolean;
-  editing: boolean;
 }): React.JSX.Element {
   const { t } = useTranslation();
   return (
@@ -58,9 +56,6 @@ export function LayoutKeyboardHelp({
       <p className="text-xs text-muted-foreground">{t('sites.layoutView.keyboard.focusHint')}</p>
       <p className="font-semibold">{t('sites.layoutView.keyboard.pointerTitle')}</p>
       <KeyList rows={POINTER_ROWS} />
-      {editing && (
-        <p className="text-xs text-muted-foreground">{t('sites.layoutView.keyboard.editNote')}</p>
-      )}
     </div>
   );
 }

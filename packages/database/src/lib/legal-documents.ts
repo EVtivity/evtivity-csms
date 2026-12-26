@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The only writer of legal_documents, legal_document_versions and
@@ -26,6 +26,7 @@ import { db } from '../config.js';
 import { legalDocuments, legalDocumentVersions } from '../schema/legal-documents.js';
 import { legalDocumentAuditLog } from '../schema/audit.js';
 import { writeAudit, type WriteAuditArgs } from './audit.js';
+import type { SameAuditFields } from './audit.js';
 
 const logger = createLogger('legal-documents');
 
@@ -303,25 +304,33 @@ async function nextSortOrder(tx: Tx): Promise<number> {
   return (row?.n ?? -1) + 1;
 }
 
-async function audit(
+async function audit<B, A>(
   tx: Tx,
   doc: Pick<LegalDocumentRow, 'id' | 'key'>,
   action: string,
   actor: LegalDocumentActor,
-  before: unknown,
-  after: unknown,
+  before: B,
+  after: A & SameAuditFields<B, A>,
   notes: string | null = null,
 ): Promise<void> {
-  await writeAudit(
+  await writeAudit<unknown, unknown>(
     { table: legalDocumentAuditLog, idColumn: 'legal_document_id' },
-    { entityId: doc.id, entityIdSnapshot: doc.key, action, ...actor, before, after, notes },
+    {
+      entityId: doc.id,
+      entityIdSnapshot: doc.key,
+      action,
+      ...actor,
+      before: before,
+      after: after,
+      notes,
+    },
     tx,
     logger,
   );
 }
 
 /**
- * Adds a document an operator names, as Show Only (owner decision OD-12),
+ * Adds a document an operator names, as Show Only,
  * last in the order. Under the document set lock: at most
  * `LEGAL_DOCUMENT_ACTIVE_LIMIT` active documents, and a key no document
  * (archived ones included) holds. The caller validates the key and names.
@@ -524,8 +533,8 @@ export async function unarchiveLegalDocument(
       doc,
       'document_unarchived',
       actor,
-      { archivedAt: doc.archivedAt.toISOString() },
-      { sortOrder },
+      { archivedAt: doc.archivedAt.toISOString(), sortOrder: doc.sortOrder },
+      { archivedAt: null, sortOrder },
     );
     return true;
   });

@@ -1,10 +1,10 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect } from 'vitest';
 
 /**
- * Stat tiles and sub-section headings (owner decision 11 of the UI consolidation):
+ * Stat tiles and sub-section headings:
  * a big bold stat value renders through `StatTile` (always in the shared card) and
  * a `text-sm` sub-heading through `SectionHeading` (semibold). Outside
  * `components/ui` no file builds either by hand.

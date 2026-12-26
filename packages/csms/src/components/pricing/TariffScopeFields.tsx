@@ -1,8 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Charging Type (AC, DC, Both) and Site Availability (All Sites, Selected
-// Sites) of a tariff (owner decisions 2026-11-13). Site Availability shows
+// Sites) of a tariff. Site Availability shows
 // only for a group that may limit tariffs to sites (a driver or fleet group);
 // otherwise a note says why it is missing.
 

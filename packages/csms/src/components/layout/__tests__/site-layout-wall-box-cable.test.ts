@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it } from 'vitest';
@@ -26,7 +26,7 @@ import {
   wallBoxDockEntry,
   wallBoxIdleCable,
 } from '../site-layout-wall-box-cable';
-import { AC_WALL_BOX, wallBoxDisplay } from '../site-layout-model-wall-box';
+import { AC_WALL_BOX, wallBoxDisplay } from '../regions/generic/site-layout-model-wall-box';
 import { WALL_BOX_BOTTOM_M } from '../site-layout-marker';
 import { WHEEL_STOP } from '@evtivity/lib/site-layout';
 import type { Vec3 } from '../site-layout-model-kit';

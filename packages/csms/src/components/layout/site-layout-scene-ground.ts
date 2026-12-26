@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The ground of the 3D site scene: grass, parking rows, the building, the depot yard and the street.
@@ -19,15 +19,39 @@ import {
   rowFrontZ,
   type Box,
 } from './site-layout-grid';
-import { createFacadeCanopyKit } from './site-layout-model-facade-canopy';
-import { createFacadeCorniceKit } from './site-layout-model-facade-cornice';
-import { createFacadeDoorKit, facadeDoorSize } from './site-layout-model-facade-door';
-import { createFacadeWindowKit } from './site-layout-model-facade-window';
+import { createFacadeCanopyKit } from './regions/generic/site-layout-model-facade-canopy';
+import { createFacadeCorniceKit } from './regions/generic/site-layout-model-facade-cornice';
+import {
+  createFacadeDoorKit,
+  facadeDoorSize,
+} from './regions/generic/site-layout-model-facade-door';
+import { createFacadeWindowKit } from './regions/generic/site-layout-model-facade-window';
+import { drawEvPictogram } from './regions/de/site-layout-ev-pictogram';
+import { regionProfile } from './regions';
+import {
+  chargingStalls,
+  stallMarkingStyle,
+  type StallMarking,
+  type StallMarkingStyle,
+} from './site-layout-stall-marking';
 
+import { roundBoxG } from './site-layout-model-kit';
+import { SITE_WORKS, walkwayParts } from './site-layout-model-site-works';
 import type { SceneSlice } from './site-layout-scene-context';
 import { TEXTURE_PX_PER_M, type Palette } from './site-layout-scene-types';
 
+/** Pixels per meter of a stall marking texture: sharper than the paving, as the pictogram is read up close. */
+const MARKING_PX_PER_M = 160;
+
+/**
+ * The office building's roof edge: a parapet of 0.6 m over the roof, 10 in
+ * thick (derived: a plain edge parapet, no fire parapet).
+ */
+const PARAPET_M = 0.6;
+const PARAPET_WALL_M = 0.254;
+
 type GroundCtx = SceneSlice<
+  | 'shared'
   | 'M'
   | 'arrowGeometry'
   | 'box'
@@ -40,18 +64,78 @@ type GroundCtx = SceneSlice<
   | 'theme'
   | 'track',
   | 'addAccessibleSpace'
+  | 'aisleTexture'
+  | 'addStallMarkings'
   | 'buildBuilding'
   | 'buildDepotYard'
   | 'buildParkingRows'
   | 'buildStreet'
+  | 'curbPiece'
   | 'flowTexture'
   | 'glowTexture'
-  | 'grassTexture'
   | 'haloTexture'
   | 'spotTexture'
+  | 'stallMarkingMesh'
 >;
 
+/**
+ * A painted line in the current fill color, worn by tires: small gaps where the
+ * paving shows through (`paving`, or nothing on a clear texture), the same on
+ * every build. How much paint is gone has no source: about a tenth, by eye.
+ */
+export function wornRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  paving: string,
+): void {
+  ctx.fillRect(x, y, w, h);
+  const paint = ctx.fillStyle;
+  const alpha = ctx.globalAlpha;
+  let seed = 7919 + Math.round(x * 31 + y * 17 + w * 7 + h);
+  const rand = (): number => {
+    seed = (seed * 16807) % 2147483647;
+    return seed / 2147483647;
+  };
+  const gaps = Math.min(4000, Math.round(w * h * 0.045));
+  for (let i = 0; i < gaps; i += 1) {
+    const size = 1 + Math.floor(rand() * 2.4);
+    const at = [x + Math.floor(rand() * (w - 1)), y + Math.floor(rand() * (h - 1))] as const;
+    if (paving === 'transparent') {
+      ctx.clearRect(at[0], at[1], size, size);
+    } else {
+      ctx.fillStyle = paving;
+      ctx.globalAlpha = 0.35 + rand() * 0.55;
+      ctx.fillRect(at[0], at[1], size, size);
+    }
+  }
+  ctx.fillStyle = paint;
+  ctx.globalAlpha = alpha;
+}
+
 export function installGround(scn: GroundCtx): void {
+  // The painted stall line width of the site's region (US 4 in, Germany and the EU 12 cm).
+  const lineWidthM = (): number => regionProfile(scn.layout.region).lineWidthM;
+
+  // A curb: concrete with its exposed edges rounded.
+  function curbPiece(w: number, h: number, d: number, material: THREE.Material): THREE.Mesh {
+    const mesh = new THREE.Mesh(scn.track(roundBoxG(w, h, d, SITE_WORKS.curb.radiusM)), material);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    return mesh;
+  }
+  scn.curbPiece = curbPiece;
+
+  // A concrete sidewalk along x with its control joints, 0.12 m high on y = 0.
+  function sidewalk(length: number, width: number, concrete: THREE.Material): THREE.Group {
+    const kit = walkwayParts(length, 0.12, width).kit();
+    for (const g of kit.geometries) scn.track(g);
+    const seam = scn.M(SCENE_COLORS.signPost, { roughness: 1, metalness: 0 });
+    return kit.build({ body: concrete, cap: concrete, seam });
+  }
+
   // One spot of asphalt with its painted line on each side edge (half on each
   // side of the tile, so repeated tiles share one line) from the front gap to
   // the back gap, then the lane with a dashed center line.
@@ -68,16 +152,16 @@ export function installGround(scn: GroundCtx): void {
       ctx.fillStyle = asphalt;
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       ctx.fillStyle = paint;
-      const half = Math.round(0.05 * TEXTURE_PX_PER_M);
+      const half = Math.round((lineWidthM() / 2) * TEXTURE_PX_PER_M);
       const gap = Math.round(Math.min(BAY_LINE_GAP, spotD / 6) * TEXTURE_PX_PER_M);
       const lineEnd = Math.round(spotD * TEXTURE_PX_PER_M) - gap;
-      ctx.fillRect(0, gap, half, lineEnd - gap);
-      ctx.fillRect(canvas.width - half, gap, half, lineEnd - gap);
+      wornRect(ctx, 0, gap, half, lineEnd - gap, asphalt);
+      wornRect(ctx, canvas.width - half, gap, half, lineEnd - gap, asphalt);
       if (lane >= 3) {
         const y = Math.round((spotD + lane / 2) * TEXTURE_PX_PER_M);
         const dash = Math.round(Math.min(1.5, spotW / 2) * TEXTURE_PX_PER_M);
         ctx.globalAlpha = 0.7;
-        ctx.fillRect(Math.round((canvas.width - dash) / 2), y - half, dash, half * 2);
+        wornRect(ctx, Math.round((canvas.width - dash) / 2), y - half, dash, half * 2, asphalt);
         ctx.globalAlpha = 1;
       }
     }
@@ -101,14 +185,16 @@ export function installGround(scn: GroundCtx): void {
       ctx.fillStyle = asphalt;
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       ctx.fillStyle = paint;
-      const half = Math.round(0.05 * TEXTURE_PX_PER_M);
+      const half = Math.round((lineWidthM() / 2) * TEXTURE_PX_PER_M);
       const dash = Math.round(Math.min(1.5, spotW / 2) * TEXTURE_PX_PER_M);
       ctx.globalAlpha = 0.7;
-      ctx.fillRect(
+      wornRect(
+        ctx,
         Math.round((canvas.width - dash) / 2),
         Math.round(canvas.height / 2) - half,
         dash,
         half * 2,
+        asphalt,
       );
       ctx.globalAlpha = 1;
     }
@@ -119,6 +205,7 @@ export function installGround(scn: GroundCtx): void {
     texture.anisotropy = scn.renderer.capabilities.getMaxAnisotropy();
     return texture;
   }
+  scn.aisleTexture = aisleTexture;
 
   // A parking lot: each row of spots with its painted lines, the drive aisles
   // between rows facing each other with a dashed center line, and a raised
@@ -136,15 +223,25 @@ export function installGround(scn: GroundCtx): void {
     };
     const rows = spotTexture(palette.asphalt, palette.paint, false);
     rows.repeat.set(lot.cols, 1);
-    const rowMaterial = scn.M('#ffffff', { map: rows, roughness: 0.95, metalness: 0 });
+    const rowMaterial = scn.M('#ffffff', {
+      map: rows,
+      roughness: 0.95,
+      metalness: 0,
+      surface: 'asphalt',
+    });
     for (let r = 0; r < lot.rows; r++) {
       plane(lot.width, lot.spotD, rowMaterial, lot.width / 2, rowFrontZ(r, lot) + lot.spotD / 2);
     }
     const aisles = aisleTexture(palette.asphalt, palette.paint);
     aisles.repeat.set(lot.cols, 1);
-    const aisleMaterial = scn.M('#ffffff', { map: aisles, roughness: 0.95, metalness: 0 });
-    const curb = scn.M(palette.curb, { roughness: 0.9 });
-    const top = scn.M(palette.concrete, { roughness: 0.95 });
+    const aisleMaterial = scn.M('#ffffff', {
+      map: aisles,
+      roughness: 0.95,
+      metalness: 0,
+      surface: 'asphalt',
+    });
+    const curb = scn.M(palette.curb, { roughness: 0.9, surface: 'concrete' });
+    const top = scn.M(palette.concrete, { roughness: 0.95, surface: 'concrete' });
     const ISLAND_H = 0.15;
     for (const gap of parkingRowGaps(lot)) {
       const depth = gap.maxZ - gap.minZ;
@@ -164,7 +261,7 @@ export function installGround(scn: GroundCtx): void {
         [CURB_M / 2, depth, CURB_M / 4, z],
         [CURB_M / 2, depth, lot.width - CURB_M / 4, z],
       ] as const) {
-        const edge = scn.box(w, ISLAND_H + 0.01, d, curb);
+        const edge = curbPiece(w, ISLAND_H + 0.01, d, curb);
         edge.position.set(x, (ISLAND_H + 0.01) / 2, cz);
         scn.site.add(edge);
       }
@@ -172,18 +269,21 @@ export function installGround(scn: GroundCtx): void {
   }
   scn.buildParkingRows = buildParkingRows;
 
-  // The accessible charging space (`ACCESSIBLE_SPACE`, US Access Board EV
-  // charging guidance): paint over its two spots, the widened vehicle space
-  // and beside it the access aisle, its side lines and diagonal hatching
-  // "to discourage parking". No International Symbol of Accessibility: the
-  // Access Board recommends against it at EV spaces unless a state or local
-  // code requires one. Hatch spacing and line width follow the spot lines
-  // (no source gives one).
+  // The accessible charging space at the site region's widths (`LotDimensions`;
+  // US: `ACCESSIBLE_SPACE`, US Access Board EV charging guidance; Germany and
+  // the EU: 3.65 m plus a 1.50 m movement area, DIN SPEC 91504:2024-11 through
+  // the 2025 Commission accessibility guideline, Table 5; the movement area
+  // marked so it is clearly not a parking area, BMDV CIAG 1.0 (03.2023)
+  // 5.2.2.2.2): paint over its two spots, the widened vehicle space and beside
+  // it the access aisle (movement area), its side lines and diagonal hatching
+  // "to discourage parking", and the spot lines of both spots. No International Symbol of
+  // Accessibility: the Access Board recommends against it at EV spaces unless
+  // a state or local code requires one. Hatch spacing and line width follow
+  // the spot lines (no source gives one).
   function addAccessibleSpace(palette: Palette): void {
     const space = scn.layout.accessible;
     if (space == null) return;
-    const minX = Math.min(space.vehicle.minX, space.aisle.minX);
-    const maxX = Math.max(space.vehicle.maxX, space.aisle.maxX);
+    const { minX, maxX } = space.area;
     const { minZ, maxZ } = space.vehicle;
     const w = maxX - minX;
     const d = maxZ - minZ;
@@ -197,13 +297,14 @@ export function installGround(scn: GroundCtx): void {
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       ctx.fillStyle = palette.paint;
       ctx.strokeStyle = palette.paint;
-      const line = px(0.1);
+      const line = px(lineWidthM());
       const gap = px(Math.min(BAY_LINE_GAP, d / 6));
       const lineAt = (m: number): void => {
         const x = Math.min(canvas.width - line, Math.max(0, px(m - minX) - line / 2));
         ctx.fillRect(x, gap, line, canvas.height - 2 * gap);
       };
-      for (const edge of new Set([minX, maxX, space.aisle.minX, space.aisle.maxX])) lineAt(edge);
+      const edges = [minX, maxX, space.vehicle.minX, space.vehicle.maxX];
+      for (const edge of new Set([...edges, space.aisle.minX, space.aisle.maxX])) lineAt(edge);
       // Diagonal hatching across the aisle.
       ctx.save();
       ctx.beginPath();
@@ -231,7 +332,7 @@ export function installGround(scn: GroundCtx): void {
     geometry.rotateX(-Math.PI / 2);
     const mesh = new THREE.Mesh(
       geometry,
-      scn.M('#ffffff', { map: texture, roughness: 0.95, metalness: 0 }),
+      scn.M('#ffffff', { map: texture, roughness: 0.95, metalness: 0, surface: 'asphalt' }),
     );
     mesh.position.set((minX + maxX) / 2, 0.014, (minZ + maxZ) / 2);
     mesh.receiveShadow = true;
@@ -239,36 +340,83 @@ export function installGround(scn: GroundCtx): void {
   }
   scn.addAccessibleSpace = addAccessibleSpace;
 
-  // Grass: speckles of lighter and darker blades on the base color, from a
-  // fixed seed so it never flickers between rebuilds.
-  function grassTexture(palette: Palette): THREE.CanvasTexture {
-    const canvas = document.createElement('canvas');
-    canvas.width = 256;
-    canvas.height = 256;
-    const ctx = canvas.getContext('2d');
-    if (ctx != null) {
-      ctx.fillStyle = palette.grass;
-      ctx.fillRect(0, 0, 256, 256);
-      let seed = 1234567;
-      const rand = () => {
-        seed = (seed * 16807) % 2147483647;
-        return seed / 2147483647;
-      };
-      for (let i = 0; i < 2600; i++) {
-        ctx.fillStyle = rand() < 0.5 ? palette.grassDark : palette.grassLight;
-        ctx.globalAlpha = 0.35 + rand() * 0.4;
-        ctx.fillRect(rand() * 256, rand() * 256, 1 + rand() * 2, 2 + rand() * 4);
+  // Ground marking of a charging stall (`stallMarkingStyle`): a fill between
+  // its side lines with the EV pictogram centered, or the pictogram alone.
+  // It lies flat over the paving and the accessible space's paint, pulled
+  // toward the camera by a polygon offset so it never fights them for depth
+  // at a grazing angle. `textures` shares one texture per stall size.
+  function stallMarkingMesh(
+    mark: StallMarking,
+    style: StallMarkingStyle,
+    paint: string,
+    y: number,
+    textures: Map<string, THREE.CanvasTexture>,
+  ): THREE.Mesh {
+    const px = (m: number): number => Math.round(m * MARKING_PX_PER_M);
+    const filled = style.fill != null;
+    const w = filled ? mark.maxX - mark.minX - lineWidthM() : style.pictogram.widthM;
+    const d = filled ? mark.maxZ - mark.minZ : style.pictogram.heightM;
+    const key = `${w.toFixed(3)}x${d.toFixed(3)}`;
+    let texture = textures.get(key);
+    if (texture == null) {
+      const canvas = document.createElement('canvas');
+      canvas.width = px(w);
+      canvas.height = px(d);
+      const ctx = canvas.getContext('2d');
+      if (ctx != null) {
+        if (style.fill != null) {
+          ctx.fillStyle = style.fill;
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+        }
+        const pw = px(style.pictogram.widthM);
+        const ph = px(style.pictogram.heightM);
+        const box = {
+          x: Math.round((canvas.width - pw) / 2),
+          y: Math.round((canvas.height - ph) / 2),
+          width: pw,
+          height: ph,
+        };
+        drawEvPictogram(ctx, box, paint, style.fill);
       }
-      ctx.globalAlpha = 1;
+      texture = scn.track(new THREE.CanvasTexture(canvas));
+      texture.colorSpace = THREE.SRGBColorSpace;
+      texture.anisotropy = scn.renderer.capabilities.getMaxAnisotropy();
+      textures.set(key, texture);
     }
-    const texture = scn.track(new THREE.CanvasTexture(canvas));
-    texture.wrapS = THREE.RepeatWrapping;
-    texture.wrapT = THREE.RepeatWrapping;
-    texture.colorSpace = THREE.SRGBColorSpace;
-    texture.anisotropy = scn.renderer.capabilities.getMaxAnisotropy();
-    return texture;
+    const geometry = scn.track(new THREE.PlaneGeometry(w, d));
+    geometry.rotateX(-Math.PI / 2);
+    const mesh = new THREE.Mesh(
+      geometry,
+      scn.M('#ffffff', {
+        map: texture,
+        roughness: 0.95,
+        metalness: 0,
+        surface: 'asphalt',
+        transparent: !filled,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      }),
+    );
+    mesh.position.set((mark.minX + mark.maxX) / 2, y, (mark.minZ + mark.maxZ) / 2);
+    mesh.rotation.y = mark.turn;
+    mesh.receiveShadow = true;
+    return mesh;
   }
-  scn.grassTexture = grassTexture;
+  scn.stallMarkingMesh = stallMarkingMesh;
+
+  // The marking of every charging stall of a parking lot, an office or retail
+  // row or a street, by the site's region (none in the US and the EU).
+  function addStallMarkings(palette: Palette): void {
+    const lot = scn.layout.lot;
+    const style = stallMarkingStyle(scn.layout.region, lot.siteType);
+    if (style == null) return;
+    const textures = new Map<string, THREE.CanvasTexture>();
+    for (const mark of chargingStalls(lot, scn.layout.stations)) {
+      scn.site.add(stallMarkingMesh(mark, style, palette.paint, 0.016, textures));
+    }
+  }
+  scn.addStallMarkings = addStallMarkings;
 
   // A soft pulse that runs along a link (its u coordinate), offset every frame.
   function flowTexture(): THREE.CanvasTexture {
@@ -296,20 +444,22 @@ export function installGround(scn: GroundCtx): void {
   scn.haloTexture = null;
   function glowTexture(): THREE.CanvasTexture {
     if (scn.haloTexture != null) return scn.haloTexture;
-    const canvas = document.createElement('canvas');
-    canvas.width = 128;
-    canvas.height = 128;
-    const ctx = canvas.getContext('2d');
-    if (ctx != null) {
-      const g = ctx.createRadialGradient(64, 64, 4, 64, 64, 64);
-      g.addColorStop(0, 'rgba(255,255,255,1)');
-      g.addColorStop(0.35, 'rgba(255,255,255,0.55)');
-      g.addColorStop(1, 'rgba(255,255,255,0)');
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 0, 128, 128);
-    }
-    scn.haloTexture = scn.track(new THREE.CanvasTexture(canvas));
-    return scn.haloTexture;
+    return scn.shared(() => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 128;
+      canvas.height = 128;
+      const ctx = canvas.getContext('2d');
+      if (ctx != null) {
+        const g = ctx.createRadialGradient(64, 64, 4, 64, 64, 64);
+        g.addColorStop(0, 'rgba(255,255,255,1)');
+        g.addColorStop(0.35, 'rgba(255,255,255,0.55)');
+        g.addColorStop(1, 'rgba(255,255,255,0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, 128, 128);
+      }
+      scn.haloTexture = scn.track(new THREE.CanvasTexture(canvas));
+      return scn.haloTexture;
+    });
   }
   scn.glowTexture = glowTexture;
 
@@ -324,19 +474,51 @@ export function installGround(scn: GroundCtx): void {
     const depth = b.maxZ - b.minZ;
     const cx = (b.minX + b.maxX) / 2;
     const H = BUILDING_HEIGHT_M;
-    const wallMaterial = scn.M(palette.building, { roughness: 0.85 });
-    const baseMaterial = scn.M(palette.buildingBase, { roughness: 0.8 });
+    const wallMaterial = scn.M(palette.building, {
+      roughness: 0.85,
+      metalness: 0,
+      surface: 'stucco',
+    });
+    const baseMaterial = scn.M(palette.buildingBase, {
+      roughness: 0.8,
+      metalness: 0,
+      surface: 'stone',
+    });
     const trim = scn.M(palette.buildingTrim, { roughness: 0.6, metalness: 0.2 });
     const glassMaterial = scn.M(palette.window, {
-      roughness: 0.1,
-      metalness: 0.5,
+      roughness: 0.05,
+      metalness: 0.25,
+      surface: 'rooms',
       emissive: scn.theme.dark ? SCENE_COLORS.windowLight : '#000000',
       emissiveIntensity: scn.theme.dark ? 0.35 : 0,
     });
-    const concrete = scn.M(palette.sidewalk, { roughness: 0.95 });
-    const mass = scn.box(width, H, depth, wallMaterial);
-    mass.position.set(cx, H / 2, b.minZ + depth / 2);
+    const concrete = scn.M(palette.sidewalk, { roughness: 0.95, surface: 'concrete' });
+    // The body up to the roof, and the parapet round the roof up to the building height.
+    const roofY = H - PARAPET_M;
+    const mass = scn.box(width, roofY, depth, wallMaterial);
+    mass.position.set(cx, roofY / 2, b.minZ + depth / 2);
     scn.site.add(mass);
+    const membrane = scn.box(
+      width - 2 * PARAPET_WALL_M,
+      0.02,
+      depth - 2 * PARAPET_WALL_M,
+      scn.M(palette.roofMembrane, { roughness: 0.95, metalness: 0, surface: 'membrane' }),
+    );
+    membrane.position.set(cx, roofY + 0.01, b.minZ + depth / 2);
+    scn.site.add(membrane);
+    const w2 = PARAPET_WALL_M / 2;
+    for (const [w, d, x, z] of [
+      [width, PARAPET_WALL_M, cx, b.minZ + w2],
+      [width, PARAPET_WALL_M, cx, b.maxZ - w2],
+      [PARAPET_WALL_M, depth - 2 * PARAPET_WALL_M, b.minX + w2, b.minZ + depth / 2],
+      [PARAPET_WALL_M, depth - 2 * PARAPET_WALL_M, b.maxX - w2, b.minZ + depth / 2],
+    ] as const) {
+      const parapet = scn.box(w, PARAPET_M, d, wallMaterial);
+      parapet.position.set(x, roofY + PARAPET_M / 2, z);
+      const coping = scn.box(w + 0.06, 0.04, d + 0.06, trim);
+      coping.position.set(x, H + 0.02, z);
+      scn.site.add(parapet, coping);
+    }
     const base = scn.box(width, 3.2, FACADE_BASE_PROUD_M, baseMaterial);
     base.position.set(cx, 1.6, FACADE_Z + FACADE_BASE_PROUD_M / 2);
     scn.site.add(base);
@@ -344,10 +526,10 @@ export function installGround(scn: GroundCtx): void {
     const facade = {
       frame: trim,
       glass: glassMaterial,
-      sill: scn.M(palette.concrete, { roughness: 0.9 }),
+      sill: scn.M(palette.concrete, { roughness: 0.9, surface: 'concrete' }),
       // The fascia band in the brand color.
       fascia: scn.M(scn.theme.primary, { roughness: 0.4 }),
-      metal: scn.M(SCENE_COLORS.chargerMetal, { roughness: 0.4, metalness: 0.7 }),
+      metal: scn.M(SCENE_COLORS.chargerMetal, { roughness: 0.4, metalness: 0.45 }),
       light: scn.M(SCENE_COLORS.headlight, {
         emissive: SCENE_COLORS.headlight,
         emissiveIntensity: scn.theme.dark ? 1 : 0.2,
@@ -400,6 +582,27 @@ export function installGround(scn: GroundCtx): void {
       fl.band.bottomM,
       FACADE_Z,
     );
+    // The same window band on the other three sides.
+    const sideBand = Math.max(1, depth - 2 * fl.insetM);
+    for (const [bandM, x, z, turn] of [
+      [bandW, b.maxX - fl.insetM, b.minZ, Math.PI],
+      [sideBand, b.maxX, b.maxZ - fl.insetM, Math.PI / 2],
+      [sideBand, b.minX, b.minZ + fl.insetM, -Math.PI / 2],
+    ] as const) {
+      const band = scn.modelOf(
+        scn.modelKit(`facade-window:${bandM.toFixed(2)}:${String(fl.band.heightM)}`, () =>
+          createFacadeWindowKit({
+            widthM: bandM,
+            heightM: fl.band.heightM,
+            railM: fl.band.railM,
+          }),
+        ),
+        'facade-window',
+        facade,
+      );
+      band.rotation.y = turn;
+      onFacade(band, x, fl.band.bottomM, z);
+    }
     // The cornice along the top.
     onFacade(
       scn.modelOf(
@@ -438,8 +641,8 @@ export function installGround(scn: GroundCtx): void {
       canopySoffitM(),
     );
     // The sidewalk from the facade to the front curb of the lot.
-    const walk = scn.box(width, 0.12, -CURB_M - FACADE_Z, concrete);
-    walk.position.set(cx, 0.06, (FACADE_Z - CURB_M) / 2);
+    const walk = sidewalk(width, -CURB_M - FACADE_Z, concrete);
+    walk.position.set(cx, 0, (FACADE_Z - CURB_M) / 2);
     scn.site.add(walk);
   }
   scn.buildBuilding = buildBuilding;
@@ -462,14 +665,14 @@ export function installGround(scn: GroundCtx): void {
     yardGeometry.rotateX(-Math.PI / 2);
     const yard = new THREE.Mesh(
       yardGeometry,
-      scn.M(palette.asphalt, { roughness: 0.95, metalness: 0 }),
+      scn.M(palette.asphalt, { roughness: 0.95, metalness: 0, surface: 'asphalt' }),
     );
     yard.position.y = 0.012;
     yard.receiveShadow = true;
     scn.site.add(yard);
-    const paint = scn.M(palette.paint, { roughness: 0.6 });
-    const concrete = scn.M(palette.concrete, { roughness: 0.95 });
-    const curb = scn.M(palette.curb, { roughness: 0.9 });
+    const paint = scn.M(palette.paint, { roughness: 0.7, metalness: 0, surface: 'asphalt' });
+    const concrete = scn.M(palette.concrete, { roughness: 0.95, surface: 'concrete' });
+    const curb = scn.M(palette.curb, { roughness: 0.9, surface: 'concrete' });
     const line = (w: number, d: number, x: number, z: number): void => {
       const m = new THREE.Mesh(scn.track(new THREE.BoxGeometry(w, 0.006, d)), paint);
       m.position.set(x, 0.026, z);
@@ -493,7 +696,7 @@ export function installGround(scn: GroundCtx): void {
       strip.position.set((h.minX + h.maxX) / 2, 0.02, (h.minZ + h.maxZ) / 2);
       strip.receiveShadow = true;
       scn.site.add(strip);
-      const edge = scn.box(h.maxX - h.minX, 0.14, 0.2, curb);
+      const edge = curbPiece(h.maxX - h.minX, 0.14, 0.2, curb);
       edge.position.set((h.minX + h.maxX) / 2, 0.07, h.maxZ - 0.1);
       scn.site.add(edge);
     }
@@ -546,7 +749,7 @@ export function installGround(scn: GroundCtx): void {
         m.maxX - m.minX - 0.3,
         0.02,
         m.maxZ - m.minZ - 0.3,
-        scn.M(palette.grass),
+        scn.M(palette.grass, { roughness: 1, metalness: 0, surface: 'grass' }),
       );
       planting.position.set((m.minX + m.maxX) / 2, 0.16, (m.minZ + m.maxZ) / 2);
       scn.site.add(kerb, planting);
@@ -569,21 +772,24 @@ export function installGround(scn: GroundCtx): void {
     marks.repeat.set(length / tile, 1);
     const roadGeometry = scn.track(new THREE.PlaneGeometry(length, lot.depth));
     roadGeometry.rotateX(-Math.PI / 2);
-    const road = new THREE.Mesh(roadGeometry, scn.M('#ffffff', { map: marks, roughness: 0.95 }));
+    const road = new THREE.Mesh(
+      roadGeometry,
+      scn.M('#ffffff', { map: marks, roughness: 0.95, metalness: 0, surface: 'asphalt' }),
+    );
     road.position.set(cx, 0.012, lot.depth / 2);
     road.receiveShadow = true;
     road.frustumCulled = false;
     scn.site.add(road);
-    const curb = scn.M(palette.curb, { roughness: 0.9 });
-    const concrete = scn.M(palette.sidewalk, { roughness: 0.95 });
+    const curb = scn.M(palette.curb, { roughness: 0.9, surface: 'concrete' });
+    const concrete = scn.M(palette.sidewalk, { roughness: 0.95, surface: 'concrete' });
     for (const [curbZ, walkZ] of [
       [-CURB_M / 2, -CURB_M - SIDEWALK_M / 2],
       [lot.depth + CURB_M / 2, lot.depth + CURB_M + SIDEWALK_M / 2],
     ] as const) {
-      const strip = scn.box(length, 0.14, CURB_M, curb);
+      const strip = curbPiece(length, 0.14, CURB_M, curb);
       strip.position.set(cx, 0.07, curbZ);
-      const walk = scn.box(length, 0.12, SIDEWALK_M, concrete);
-      walk.position.set(cx, 0.06, walkZ);
+      const walk = sidewalk(length, SIDEWALK_M, concrete);
+      walk.position.set(cx, 0, walkZ);
       scn.site.add(strip, walk);
     }
   }
@@ -607,7 +813,7 @@ export function installGround(scn: GroundCtx): void {
       for (const z of [spotD, depth - spotD]) {
         ctx.fillRect(0, Math.round(z * px - line / 2), canvas.width, line);
       }
-      const tick = Math.round(0.1 * px);
+      const tick = Math.round(lineWidthM() * px);
       ctx.fillRect(0, 0, tick, Math.round(spotD * px));
       ctx.fillRect(0, Math.round((depth - spotD) * px), tick, Math.round(spotD * px));
       ctx.globalAlpha = 0.85;

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { like, or } from 'drizzle-orm';
@@ -106,7 +106,7 @@ export async function isDriverAiEnabled(): Promise<boolean> {
 /**
  * The AI settings the insight paths run on (scan, generation, translation,
  * the insight routes): reservation insights count as on only while the
- * reservation feature is on too (`reservation.enabled`, owner rule v0.1.45),
+ * reservation feature is on too (`reservation.enabled`),
  * so `insights.reservationEnabled` is the effective switch. Both readers are
  * cached (P6). Throws like `getAiSettings`.
  */

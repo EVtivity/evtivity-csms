@@ -1,7 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-// Review M1 (issue 76, before beta.21): a new pause holds 15 minutes only when
+// A new pause holds 15 minutes only when
 // every station under the node that binds its shortfall was in force, whatever
 // that node is: a circuit, a panel, a transformer, or the station's own unit
 // boxes. A station that boots on another circuit under the same panel must not

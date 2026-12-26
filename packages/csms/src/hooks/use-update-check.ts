@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useEffect, useRef } from 'react';
@@ -12,7 +12,7 @@ import { isNewerVersion } from '@/lib/version-compare';
 
 // The worker reads the latest release from the EVtivity website once a day
 // (system.updateCheckEnabled); the browser asks only the own API, never the
-// website (security review case 385).
+// website.
 const UPDATE_CHECK_PATH = '/v1/system/update-check';
 const DISMISS_KEY = 'csms_update_dismissed';
 const DISMISS_WINDOW_MS = 24 * 60 * 60 * 1000;

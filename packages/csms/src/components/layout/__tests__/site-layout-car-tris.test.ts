@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it } from 'vitest';
@@ -22,6 +22,7 @@ describe('car triangle budget', () => {
       const mats = {
         paint: m,
         glass: m,
+        window: m,
         tire: m,
         rim: m,
         trim: m,

@@ -1,7 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { client, extendFleetSessionCeiling } from '@evtivity/database';
+import { NO_CEILING_CENTS, client, raiseUnderLimits } from '@evtivity/database';
 
 /**
  * The credit a prepaid session may spend: the cost ceiling the Started
@@ -30,12 +30,12 @@ export async function prepaidSessionCeilingCents(
 }
 
 /**
- * Records the cost ceiling the Started response sent the station as
- * `transactionLimit.maxCost` for an account session, so a ceiling that grows
- * later (plan S8, bounded reservation) is sent once on the next
- * TransactionEventResponse (takeGrownAccountCeiling, E16.FR.02).
+ * Records the cost ceiling the response sent the station as
+ * `transactionLimit.maxCost` for a session billed on account or held to its
+ * RFID card's limit, so a ceiling that changes later is sent once on the next
+ * TransactionEventResponse (takeChangedCeiling, E16.FR.02).
  */
-export async function markAccountCeilingSent(
+export async function markCeilingSent(
   stationId: string,
   transactionId: string,
   ceilingCents: number,
@@ -47,88 +47,82 @@ export async function markAccountCeilingSent(
     WHERE st.id = cs.station_id
       AND st.station_id = ${stationId}
       AND cs.transaction_id = ${transactionId}
-      AND cs.billing_mode = 'account'
+      AND cs.billing_mode IS NOT NULL
   `;
 }
 
 /**
- * The grown cost ceiling of a running account session that the station has
- * not been sent yet, claimed as sent in the same statement, so it goes out
- * once (E16.FR.02: the CSMS includes a changed limit once, in the first
- * possible TransactionEventResponse). Only for a session whose station got
- * the first limit at Started (cost_ceiling_sent_cents set); null when nothing
- * new is to be sent.
+ * The cost ceiling of a running session that the station has not been sent
+ * yet, claimed as sent in the same statement, so it goes out once (E16.FR.02:
+ * the CSMS includes a limit it sets or changes once, in the first possible
+ * TransactionEventResponse), NO_CEILING_CENTS for one taken off. Null when
+ * nothing new is to be sent, or the session is stopping.
+ *
+ * A higher ceiling ends a pause at the old one at `at`, the time of the event.
  */
-export async function takeGrownAccountCeiling(
+export async function takeChangedCeiling(
   stationId: string,
   transactionId: string,
+  at: string,
 ): Promise<number | null> {
   const [row] = await client`
     UPDATE charging_sessions cs
-    SET cost_ceiling_sent_cents = cs.cost_ceiling_cents
-    FROM charging_stations st
-    WHERE st.id = cs.station_id
-      AND st.station_id = ${stationId}
-      AND cs.transaction_id = ${transactionId}
-      AND cs.billing_mode = 'account'
+    SET cost_ceiling_sent_cents = cs.cost_ceiling_cents,
+        limit_pauses = CASE
+          WHEN COALESCE(cs.cost_ceiling_cents, ${NO_CEILING_CENTS}) > old.sent
+            AND jsonb_array_length(cs.limit_pauses) > 0
+            AND cs.limit_pauses->-1->>'to' IS NULL
+          THEN jsonb_set(cs.limit_pauses, '{-1,to}', to_jsonb(${at}::timestamptz))
+          ELSE cs.limit_pauses END
+    FROM (
+      SELECT o.id, o.cost_ceiling_sent_cents AS sent
+      FROM charging_sessions o
+      JOIN charging_stations st ON st.id = o.station_id
+      WHERE st.station_id = ${stationId} AND o.transaction_id = ${transactionId}
+    ) old
+    WHERE cs.id = old.id
+      AND cs.billing_mode IS NOT NULL
       AND cs.status = 'active'
-      AND cs.cost_ceiling_sent_cents IS NOT NULL
-      AND cs.cost_ceiling_cents > cs.cost_ceiling_sent_cents
+      AND cs.stopped_reason IS NULL
+      AND cs.cost_ceiling_cents IS DISTINCT FROM old.sent
     RETURNING cs.cost_ceiling_cents
   `;
-  const ceiling = row?.['cost_ceiling_cents'] as number | string | null | undefined;
-  return ceiling != null ? Number(ceiling) : null;
+  if (row == null) return null;
+  const ceiling = row['cost_ceiling_cents'] as number | string | null;
+  return ceiling != null ? Number(ceiling) : NO_CEILING_CENTS;
 }
 
 /**
- * A 2.1 station suspended an account session at the limit it was sent
- * (TransactionEvent Updated, triggerReason CostLimitReached, E16.FR.05). The
- * station resumes when the limit is raised (E16 scenario 2, step 4a), so the
- * ceiling grows now, under the fleet row lock (extendFleetSessionCeiling, from
- * the larger of the sent limit and the running cost), and the same response
- * sends it (takeGrownAccountCeiling). A ceiling that grew earlier but was not
- * sent yet counts as raised too. Returns true when the ceiling is above what
- * the station reached, false when the fleet has no credit left or the session
- * is not a running, unclaimed account session that got a limit. Errors
- * propagate.
+ * A 2.1 station suspended a session at the ceiling it was sent (TransactionEvent
+ * Updated, triggerReason CostLimitReached, E16.FR.05). It resumes when the limit
+ * is raised (E16 scenario 2, step 4a), so a session that goes on gets a new
+ * ceiling now, and the same response sends it (takeChangedCeiling). `costCents`
+ * is the cost at the report. False when its limit is used up, the driver set the
+ * limit it stands at, or the session is not a running one that got a ceiling.
+ * Errors propagate.
  */
-export async function raiseAccountCeilingAtCostLimit(
+export async function raiseCeilingAtCostLimit(
   stationId: string,
   transactionId: string,
+  costCents: number | null,
 ): Promise<boolean> {
-  const [row] = await client`
-    SELECT cs.id, cs.billing_fleet_id, cs.cost_ceiling_sent_cents, cs.current_cost_cents
+  const [row] = await client<Array<{ id: string }>>`
+    SELECT cs.id
     FROM charging_sessions cs
     JOIN charging_stations st ON st.id = cs.station_id
     WHERE st.station_id = ${stationId}
       AND cs.transaction_id = ${transactionId}
-      AND cs.billing_mode = 'account'
-      AND cs.billing_fleet_id IS NOT NULL
+      AND cs.billing_mode IS NOT NULL
       AND cs.status = 'active'
-      AND cs.stopped_reason IS NULL
-      AND cs.cost_ceiling_cents IS NOT NULL
-      AND cs.cost_ceiling_sent_cents IS NOT NULL
     LIMIT 1
   `;
   if (row == null) return false;
-  const reachedCents = Math.max(
-    Number(row['cost_ceiling_sent_cents']),
-    Number(row['current_cost_cents'] ?? 0),
-  );
-  const extension = await extendFleetSessionCeiling(
-    client,
-    row['billing_fleet_id'] as string,
-    row['id'] as string,
-    { pricedCents: reachedCents },
-  );
-  return extension != null && extension.ceilingCents > reachedCents;
+  return (await raiseUnderLimits(client, row.id, costCents))?.raised ?? false;
 }
 
 /**
  * The credit an account session may spend (plan S8): the cost ceiling the
- * payment gate reserved for it from its billing fleet's credit limit
- * (`checkFleetCreditLimit`, the limit minus what the fleet's ended and other
- * active sessions take). The 2.1 TransactionEventResponse sends it as
+ * payment gate gave it (`startUnderLimits`). The 2.1 TransactionEventResponse sends it as
  * `transactionLimit.maxCost`. Returns null when the session of this
  * transaction at the station is not billed on account or has no ceiling (its
  * fleet has no limit, or the gate has not reserved it yet).
@@ -152,8 +146,7 @@ export async function accountSessionCeilingCents(
 
 /**
  * The cost ceiling of a session whose fleet RFID card has a monthly spending
- * limit: what the payment gate reserved for it (the smaller of the fleet
- * credit and what the card may still spend this month). Null when the
+ * limit (`startUnderLimits`). Null when the
  * session has no ceiling or its card no limit.
  */
 export async function cardLimitedSessionCeilingCents(

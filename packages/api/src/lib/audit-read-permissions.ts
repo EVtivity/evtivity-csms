@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyRequest } from 'fastify';
@@ -40,7 +40,7 @@ export const AUDIT_READ_PERMISSION: Readonly<Partial<Record<AuditEntityType, Per
   // Legal document rows name the published versions and the requirement changes.
   legal_document: 'legalDocuments:read',
   // Each type below holds what its resource's routes show only with their read
-  // permission (security review Z-L1 of beta.23): session rows the final cost
+  // permission: session rows the final cost
   // and the stop reason, pricing rows the prices, support case rows the case
   // text, partner rows the roaming credentials' changes.
   session: 'sessions:read',
@@ -63,24 +63,32 @@ export const AUDIT_READ_PERMISSION: Readonly<Partial<Record<AuditEntityType, Per
   sim: 'sims:read',
 };
 
+/** The fields of a site row that need a permission of their own, and which. */
+const SITE_ROW_FIELDS: ReadonlyArray<{ field: string; permission: Permission }> = [
+  // The driver whose cards an automatic site simulation charges with, as its route shows it.
+  { field: 'driverId', permission: 'drivers:read' },
+  // The totals before and after the stored electricity costs were replaced: money, as in the
+  // metrics of the site.
+  { field: 'electricityCostCents', permission: 'payments:read' },
+];
+
 /**
- * Site rows of the automatic site simulation name the driver whose cards the
- * run charges with (`driverId`), which the simulation route shows only with
- * `drivers:read` (security review Z-I2 of beta.23). Without it the id is left
- * out of the row's before and after; the rest of the row stays.
+ * Leaves the fields of `SITE_ROW_FIELDS` the caller may not read out of the before and
+ * after of the site rows; the rest of the row stays.
  */
-export async function hideSiteRowDrivers<
+export async function hideSiteRowFields<
   T extends { entityType: string; before: unknown; after: unknown },
 >(request: FastifyRequest, rows: T[]): Promise<T[]> {
   if (!rows.some((r) => r.entityType === 'site')) return rows;
-  if (await requestHasPermission(request, 'drivers:read')) return rows;
-  const strip = (value: unknown): unknown => {
-    if (value == null || typeof value !== 'object' || Array.isArray(value)) return value;
-    if (!('driverId' in value)) return value;
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>).filter(([key]) => key !== 'driverId'),
-    );
-  };
+  const hidden = new Set<string>();
+  for (const { field, permission } of SITE_ROW_FIELDS) {
+    if (!(await requestHasPermission(request, permission))) hidden.add(field);
+  }
+  if (hidden.size === 0) return rows;
+  const strip = (value: unknown): unknown =>
+    value == null || typeof value !== 'object' || Array.isArray(value)
+      ? value
+      : Object.fromEntries(Object.entries(value).filter(([key]) => !hidden.has(key)));
   return rows.map((r) =>
     r.entityType === 'site' ? { ...r, before: strip(r.before), after: strip(r.after) } : r,
   );

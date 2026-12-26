@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { MemoryRouter } from 'react-router';
@@ -248,6 +248,7 @@ describe('InfrastructureDetail station', () => {
 
   it.each([
     ['over_limit', 'error', 'destructive'],
+    ['above_limit', 'error', 'destructive'],
     ['refused_retrying', 'warning', 'destructive'],
     ['no_reply_retrying', 'warning', 'destructive'],
     ['session_stop_refused', 'warning', 'destructive'],

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState, useMemo } from 'react';
@@ -104,6 +104,7 @@ export function GeneratedReportsTab(): React.JSX.Element {
   });
 
   const deleteMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: (id: string) => api.delete(`/v1/reports/${id}`),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['reports'] });

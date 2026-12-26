@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
@@ -70,7 +70,13 @@ vi.mock('../services/fleet-dashboard.service.js', () => ({
   getFleetDashboardSummary: summary,
   listFleetDashboardSessions: sessions,
 }));
-vi.mock('../lib/session-charging-point.js', () => ({ sessionChargingPointShape: {} }));
+vi.mock('../lib/session-charging-point.js', async () => {
+  const { z } = await import('zod');
+  return {
+    sessionChargingPointShape: {},
+    sessionListStateShape: { co2AvoidedKg: z.number().nullable() },
+  };
+});
 
 import { registerAuth } from '../plugins/auth.js';
 import { fleetDashboardRoutes } from '../routes/fleet-dashboard.js';

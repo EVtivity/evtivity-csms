@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -55,6 +55,14 @@ describe('publishPricingChanged', () => {
     await publishPricingChanged({ pricingGroupId: 'pgr_1', action: 'group.created' });
     await publishPricingChanged({ pricingGroupId: 'pgr_1', action: 'assignment.changed' });
     expect(ocpiPushes()).toEqual([]);
+  });
+
+  it('pushes the location of a site or station that got another pricing group', async () => {
+    const assigned = { pricingGroupId: 'pgr_1', action: 'assignment.changed' as const };
+    await publishPricingChanged({ ...assigned, siteId: 'sit_1', stationId: 'sta_1' });
+    // A driver's or fleet's group changes no connector.
+    await publishPricingChanged({ ...assigned, driverId: 'drv_1' });
+    expect(ocpiPushes()).toEqual([{ type: 'location', siteId: 'sit_1' }]);
   });
 
   it('does not push while roaming is disabled', async () => {

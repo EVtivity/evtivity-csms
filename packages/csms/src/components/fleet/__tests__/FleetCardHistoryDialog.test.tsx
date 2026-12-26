@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -76,6 +76,26 @@ describe('fleet card history', () => {
     ).toEqual([
       'fleets.cards.history.change.taken_back drivers.erasedName',
       'fleets.cards.history.change.renamed Van 1|fleets.cards.history.noLabel',
+    ]);
+  });
+
+  it('names each limit that changed (fleet test 13)', () => {
+    const lines = historyChangeLines(
+      entry({
+        changes: ['limit_changed'],
+        limits: [
+          { limit: 'monthlyLimitCents', to: 2500 },
+          { limit: 'dailySessionLimit', to: null },
+        ],
+      }),
+      t,
+      'USD',
+    );
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toContain('fleets.cards.history.limitTo');
+    // An entry of an earlier version names no limit.
+    expect(historyChangeLines(entry({ changes: ['limit_changed'] }), t)).toEqual([
+      'fleets.cards.history.change.limit_changed',
     ]);
   });
 

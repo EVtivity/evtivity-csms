@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -461,6 +461,17 @@ describe('MessageCorrelator', () => {
       expect(order).toEqual(['first:0', 'second:1']);
     });
 
+    it('tells onSend the message id of the frame it writes', async () => {
+      correlator = new MessageCorrelator(logger);
+      const ws = mockWs();
+      const session = createSessionState('CS-001');
+      const onSend = vi.fn();
+      const call = correlator.sendCall(ws, session, 'Reset', {}, { onSend });
+      expect(onSend).toHaveBeenCalledExactlyOnceWith(sentId(ws, 0));
+      correlator.handleResponse(session, [3, sentId(ws, 0), { status: 'Accepted' }]);
+      await call;
+    });
+
     it('sends the CALL when the onSend hook throws', async () => {
       correlator = new MessageCorrelator(logger);
       const ws = mockWs();
@@ -499,7 +510,7 @@ describe('MessageCorrelator', () => {
     });
   });
 
-  // Issue 76 queue fix (owner decision D4): load management limits carry a
+  // Issue 76 queue fix: load management limits carry a
   // replace key. A queued limit is replaced by a newer one for the same key,
   // keyed CALLs have no queue age limit and wait behind every other CALL.
   describe('replaceable limits (issue 76 queue fix)', () => {
@@ -550,7 +561,7 @@ describe('MessageCorrelator', () => {
       expect(hooks).toEqual(['newer']);
     });
 
-    // D7 (review H1): a clear of a profile never overtakes a queued set of it.
+    // D7: a clear of a profile never overtakes a queued set of it.
     it('D7: an unkeyed ClearChargingProfile queues behind a queued keyed set, never ahead of it', async () => {
       correlator = new MessageCorrelator(logger);
       const ws = mockWs();
@@ -641,7 +652,7 @@ describe('MessageCorrelator', () => {
       ]);
     });
 
-    // Review OE-L1: replacing in place would send the newer limit ahead of a
+    // Replacing in place would send the newer limit ahead of a
     // profile message made before it, and a clear could then remove it.
     it('Q2: a replaced keyed limit never goes out ahead of a profile message queued after the replaced one', async () => {
       correlator = new MessageCorrelator(logger);

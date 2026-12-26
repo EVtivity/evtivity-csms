@@ -1,6 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { stateText } from '@/lib/state-text';
 import { useTranslation } from 'react-i18next';
 import { ExternalLink } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
@@ -64,7 +65,7 @@ export function SessionGuestTab({
       </Row>
       <Row label={t('sessions.guestEmail')}>{guest.guestEmail !== '' ? guest.guestEmail : '-'}</Row>
       <Row label={t('common.status')}>
-        <Badge variant="secondary">{guest.status}</Badge>
+        <Badge variant="secondary">{stateText(t, guest.status)}</Badge>
       </Row>
       <Row label={t('sessions.guestPreAuthAmount')}>
         {guest.preAuthAmountCents != null ? formatCents(guest.preAuthAmountCents, currency) : '-'}

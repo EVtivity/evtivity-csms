@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The dashboard stat card and the stat row it sits in, shared by every stat
@@ -73,7 +73,7 @@ const LAST_SPAN: Record<string, Record<number, string>> = {
  * 7 cards from md) takes the most columns that fit instead, and the last card
  * spans the rest of its row (`statGridLastSpans`, as an odd last card does on
  * phones), so no row ends with an empty cell and the cards never fall back to
- * one full-width column (owner decision 2026-11-13).
+ * one full-width column.
  */
 export function statGridColumns(count: number): number[] {
   const n = Math.max(1, count);

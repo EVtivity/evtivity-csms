@@ -1,10 +1,10 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Every shared picker reads its source list only for a viewer who may read it
 // (the page permission of `ROUTE_ACCESS`): without it the picker renders nothing
-// and sends no request (owner report 2026-12-12: the Finance Manager's site and
-// station search answered 403). With only `sites:search` or `stations:search` (D28)
+// and sends no request (else the Finance Manager's site and
+// station search answers 403). With only `sites:search` or `stations:search` (D28)
 // the site and station pickers search the basic-info lookups instead.
 
 import { afterEach, describe, expect, it, vi } from 'vitest';

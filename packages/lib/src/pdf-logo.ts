@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
@@ -270,7 +270,8 @@ export type DecodedPdfLogo =
   | { kind: 'png'; data: Buffer }
   | { kind: 'jpeg'; data: Buffer };
 
-function decodeDataUri(value: string): { mime: string; data: Buffer } | null {
+/** The declared type and the bytes of a data URI, null for anything else. */
+export function decodeImageDataUri(value: string): { mime: string; data: Buffer } | null {
   const match = /^data:([a-z0-9.+/-]+)(;charset=[\w-]+)?(;base64)?,(.*)$/is.exec(value.trim());
   if (match == null) return null;
   const mime = (match[1] ?? '').toLowerCase();
@@ -299,7 +300,7 @@ export function decodePdfLogo(
   options: { allowJpeg?: boolean } = {},
 ): DecodedPdfLogo | null {
   if (typeof value !== 'string' || value.trim() === '') return null;
-  const decoded = decodeDataUri(value);
+  const decoded = decodeImageDataUri(value);
   if (decoded == null) return null;
   const { mime, data } = decoded;
   if (data.length === 0 || data.length > MAX_PDF_LOGO_BYTES) return null;

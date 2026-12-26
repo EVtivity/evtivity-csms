@@ -1,8 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { z } from 'zod';
-import { ValidationError, zonedMidnight } from '@evtivity/lib';
+import { ValidationError, zonedDay, zonedDayRange } from '@evtivity/lib';
 
 export const dateRangeQuery = z.object({
   days: z
@@ -25,12 +25,6 @@ export const dateRangeQuery = z.object({
     ),
 });
 
-export interface DateRange {
-  since: Date;
-  until: Date | null;
-  daysNum: number;
-}
-
 /** Strictly parse a YYYY-MM-DD string into an epoch ms (UTC midnight).
  * Returns null when the input doesn't round-trip — catches inputs like
  * "2024-02-30" that pass the regex shape check but represent dates the
@@ -47,38 +41,6 @@ export function parseCalendarDate(s: string): number | null {
     return null;
   }
   return date.getTime();
-}
-
-export function parseDateRange(query: { days?: string; from?: string; to?: string }): DateRange {
-  const { days = '7', from, to } = query;
-
-  if (from && to) {
-    const fromDate = new Date(from);
-    const toDate = new Date(to);
-    if (isNaN(fromDate.getTime()) || isNaN(toDate.getTime())) {
-      return { since: new Date(Date.now() - 7 * 86400000), until: null, daysNum: 7 };
-    }
-    toDate.setHours(23, 59, 59, 999);
-    const diffMs = toDate.getTime() - fromDate.getTime();
-    const diffDays = Math.ceil(diffMs / 86400000);
-    if (diffDays < 1) {
-      throw new ValidationError('"from" date must be on or before "to" date');
-    }
-    if (diffDays > 90) {
-      throw new ValidationError('date range cannot exceed 90 days');
-    }
-    const todayEnd = new Date();
-    todayEnd.setHours(23, 59, 59, 999);
-    if (fromDate.getTime() > todayEnd.getTime()) {
-      throw new ValidationError('"from" date cannot be in the future');
-    }
-    return { since: fromDate, until: toDate, daysNum: diffDays };
-  }
-
-  const daysNum = parseDays(days);
-  const since = new Date();
-  since.setDate(since.getDate() - daysNum);
-  return { since, until: null, daysNum };
 }
 
 /** `days` as a whole number of days: at most 90, a value below 1 refused. */
@@ -107,12 +69,7 @@ export interface CalendarDayRange {
 
 /** The calendar date (YYYY-MM-DD) of an instant in a timezone. */
 export function calendarDateIn(at: Date, timeZone: string): string {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(at);
+  return zonedDay(at, timeZone);
 }
 
 function addDays(date: string, days: number): string {
@@ -121,14 +78,10 @@ function addDays(date: string, days: number): string {
   return new Date(ms + days * DAY_MS).toISOString().slice(0, 10);
 }
 
-function midnightOf(date: string, timeZone: string): Date {
-  const [y, m, d] = date.split('-').map(Number);
-  return zonedMidnight(y ?? 0, m ?? 1, d ?? 1, timeZone);
-}
-
 /** Midnight at the start of a calendar date in a timezone and the midnight after it. */
 export function calendarDayBounds(date: string, timeZone: string): { since: Date; until: Date } {
-  return { since: midnightOf(date, timeZone), until: midnightOf(addDays(date, 1), timeZone) };
+  const { startsAt, endsAt } = zonedDayRange(date, date, timeZone);
+  return { since: startsAt, until: endsAt };
 }
 
 /** The calendar date `days` days after `date` (before it when negative). */
@@ -172,8 +125,7 @@ export function resolveCalendarRange(
     first = addDays(today, -daysNum);
     last = today;
   }
-  const since = midnightOf(first, timeZone);
-  const until = midnightOf(addDays(last, 1), timeZone);
+  const { startsAt: since, endsAt: until } = zonedDayRange(first, last, timeZone);
   const dates: string[] = [];
   const lastShown = last < today ? last : today;
   for (let d = first; d <= lastShown; d = addDays(d, 1)) dates.push(d);

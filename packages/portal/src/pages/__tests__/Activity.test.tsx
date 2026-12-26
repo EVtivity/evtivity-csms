@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -115,5 +115,67 @@ describe('Activity', () => {
       screen.getByRole('radio', { name: 'activity.energy' }).getAttribute('aria-checked'),
     ).toBe('true');
     expect(screen.queryByText('common.inclTax')).toBeNull();
+  });
+
+  it.each([
+    [{ status: 'partially_refunded', refundedCents: 300 }, 'activity.refunded'],
+    [{ status: 'failed', refundedCents: 0 }, 'activity.paymentFailed'],
+    [{ status: 'captured', refundedCents: 0 }, null],
+    [null, null],
+  ])('says what became of the payment %j', async (payment, note) => {
+    mockApi(1);
+    const answer = getMock.getMockImplementation() as (path: string) => Promise<unknown>;
+    getMock.mockImplementation((path: string) =>
+      path.startsWith('/v1/portal/sessions?')
+        ? Promise.resolve({ data: [{ ...session('a'), payment }], total: 1 })
+        : answer(path),
+    );
+    renderPage();
+    await screen.findByText('Site a');
+    const shown = ['activity.refunded', 'activity.paymentFailed'].filter(
+      (key) => screen.queryByText(key) != null,
+    );
+    expect(shown).toEqual(note != null ? [note] : []);
+  });
+
+  const showSession = async (over: Record<string, unknown>): Promise<string> => {
+    mockApi(1);
+    const answer = getMock.getMockImplementation() as (path: string) => Promise<unknown>;
+    getMock.mockImplementation((path: string) =>
+      path.startsWith('/v1/portal/sessions?')
+        ? Promise.resolve({ data: [{ ...session('a'), ...over }], total: 1 })
+        : answer(path),
+    );
+    renderPage();
+    return (await screen.findByText('Site a')).closest('a')?.textContent ?? '';
+  };
+
+  it.each([
+    [{ pausedBy: null }, 'sessionDetail.charging'],
+    [{ pausedBy: 'charger' }, 'status.suspended_evse'],
+    [{ pausedBy: 'vehicle' }, 'sessionDetail.idle'],
+  ])('shows the cost and the state of a running session: %j', async (over, state) => {
+    const row = await showSession({
+      ...over,
+      status: 'active',
+      endedAt: null,
+      finalCostCents: null,
+      currentCostCents: 321,
+    });
+    expect(row).toContain('3.21');
+    expect(row).toContain(state);
+  });
+
+  it.each([
+    ['fleet', 'fleetBilling.sessionLine'],
+    ['member', 'fleetBilling.memberSessionLine'],
+  ])('names the fleet a session is billed to (%s)', async (invoicedTo, line) => {
+    const accountBilling = { state: 'unbilled', fleetName: 'Acme', invoicedTo };
+    expect(await showSession({ accountBilling })).toContain(line);
+  });
+
+  it('names no fleet while fleets are off', async () => {
+    const accountBilling = { state: 'unbilled', fleetName: null };
+    expect(await showSession({ accountBilling })).not.toContain('fleetBilling');
   });
 });

@@ -16,6 +16,8 @@ export function classifyConfigSettings(settings: Record<string, unknown>): {
   ignored: string[];
 };
 
+export function typedDeploymentSettingKeys(): Array<[string, 'boolean' | 'number' | 'list']>;
+
 export function checkIgnoredSettingNames(names: unknown): string[];
 
 export function ignoredSettingsMessage(keys: readonly string[]): string;
@@ -28,4 +30,10 @@ export function applyConfigSettings(
     encryptionKey: string | undefined;
     now?: Date;
   },
-): Promise<{ appliedKeys: string[]; ignoredKeys: string[]; changed: number }>;
+): Promise<{
+  appliedKeys: string[];
+  ignoredKeys: string[];
+  changed: number;
+  /** A new reCAPTCHA Secret Key switched reCAPTCHA off. */
+  recaptchaSwitchedOff: boolean;
+}>;

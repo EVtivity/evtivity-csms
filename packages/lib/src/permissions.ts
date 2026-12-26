@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
@@ -259,8 +259,8 @@ export function withinFleetUserPermissions(permissions: readonly string[]): bool
 /**
  * The permissions a new user of the Finance Manager role starts with: invoices, credit
  * notes, payments and reports, plus reading the sessions, drivers, fleets and fleet
- * billing details an invoice refers to, and the audit log. No site or station read
- * (owner correction 2026-12-12): `sites:search` and `stations:search` (D28) let its
+ * billing details an invoice refers to, and the audit log. No site or station read:
+ * `sites:search` and `stations:search` (D28) let its
  * site and station filters search the names-only lookups, nothing more.
  */
 export const FINANCE_DEFAULTS: readonly Permission[] = [
@@ -305,10 +305,11 @@ export function withinFinanceRolePermissions(permissions: readonly string[]): st
 
 /**
  * The report types that hold station data: every station and session report and NEVI.
- * The NEVI routes (`/v1/nevi/*`) hold the same data.
+ * The NEVI routes (`/v1/nevi/*`) hold the same data. The revenue report is not one: per day
+ * and per site it adds up what the session list shows of each session (site, energy, cost,
+ * tax, electricity cost), so it follows the money permission (`reportTypeWithinCeilings`).
  */
 export const STATION_DATA_REPORT_TYPES: readonly string[] = [
-  'revenue',
   'utilization',
   'energy',
   'stationHealth',
@@ -398,12 +399,17 @@ export function ceilingsReachDriverAccounts(ceilings: readonly (readonly string[
 
 /**
  * Whether a user under these role ceilings may produce or read reports of the type:
- * a station data type (`STATION_DATA_REPORT_TYPES`) needs ceilings that reach station data.
+ * a station data type (`STATION_DATA_REPORT_TYPES`) needs ceilings that reach station data,
+ * the revenue report ceilings that hold reports and payments (the Finance Manager,
+ * never a fleet user).
  */
 export function reportTypeWithinCeilings(
   reportType: string,
   ceilings: readonly (readonly string[])[],
 ): boolean {
+  if (reportType === 'revenue') {
+    return ceilings.every((c) => c.includes('reports:read') && c.includes('payments:read'));
+  }
   return !STATION_DATA_REPORT_TYPES.includes(reportType) || ceilingsReachStationData(ceilings);
 }
 

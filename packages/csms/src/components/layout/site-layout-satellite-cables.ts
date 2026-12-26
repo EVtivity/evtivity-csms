@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The holstered cables of a DC split system satellite, without three.js. A
@@ -30,15 +30,15 @@ import {
   holsterPose,
   type ConnectorKind,
 } from './site-layout-connectors';
-import { cableOutOfGland } from './site-layout-model-cable-gland';
+import { cableOutOfGland } from './regions/generic/site-layout-model-cable-gland';
 import {
   CABLE_HOOK,
   cableHookSpec,
   turnsWidth,
   type CableHookSpec,
-} from './site-layout-model-cable-hook';
+} from './regions/generic/site-layout-model-cable-hook';
 import type { Vec3 } from './site-layout-model-kit';
-import { SPLIT_SATELLITE } from './site-layout-model-split-satellite';
+import { SPLIT_SATELLITE } from './regions/generic/site-layout-model-split-satellite';
 
 /** The side wall of the satellite, its x from the center line. */
 export const SATELLITE_SIDE_X = SPLIT_SATELLITE.widthM / 2;
@@ -52,7 +52,7 @@ export const SATELLITE_SIDE_X = SPLIT_SATELLITE.widthM / 2;
  * with the front gland's place, by a search over hook depth and gland height
  * and depth for the layout where every connector's idle cable keeps its
  * length, bends no tighter than 1.9 diameters and never passes through
- * itself (owner decision 2026-11-10, layout review H1).
+ * itself.
  */
 export const SATELLITE_HANGER = { topM: 1.0, zM: -0.03, turnsPerCable: 2 } as const;
 
@@ -61,13 +61,17 @@ const GLAND_Y_M = 0.45;
 
 /**
  * A holster on the side wall `side` (-1 left, 1 right): 15 mm out of the wall
- * at the holster height; a second holster on one side stands as far back as
- * the 0.3 m deep wall allows.
+ * at the holster height `holsterY` (the region's, `RegionProfile.satelliteHolsterYM`);
+ * a second holster on one side stands as far back as the 0.3 m deep wall allows.
  */
-export function satelliteHolster(side: -1 | 1, backM: number): Vec3 {
+export function satelliteHolster(
+  side: -1 | 1,
+  backM: number,
+  holsterY: number = SPLIT_SATELLITE.holsterYM,
+): Vec3 {
   return [
     side * (SATELLITE_SIDE_X + 0.015),
-    SPLIT_SATELLITE.holsterYM,
+    holsterY,
     SPLIT_SATELLITE.rail.zM - Math.min(backM, 0.12),
   ];
 }
@@ -89,8 +93,9 @@ export function satelliteHolsterEntry(
   side: -1 | 1,
   backM: number,
   kind: ConnectorKind,
+  holsterY: number = SPLIT_SATELLITE.holsterYM,
 ): { lead: Vec3; end: Vec3 } {
-  const [x, y, z] = satelliteHolster(side, backM);
+  const [x, y, z] = satelliteHolster(side, backM, holsterY);
   const pose = holsterPose({ x, y, z }, { x: side, z: 0 });
   const entry = handleCableEntry(pose.handle, pose.handleYaw, kind);
   return { lead: entry.lead, end: entry.end };
@@ -148,13 +153,14 @@ export function satelliteHolsterCable(
   kind: ConnectorKind,
   backM: number,
   surface: SurfaceAt = satelliteSurface,
+  holsterY: number = SPLIT_SATELLITE.holsterYM,
 ): Vec3[] {
   const d = diameter(kind);
   const gland = satelliteGland(side);
   const place = satelliteCoilPlace(side, kind);
   const under = surface(place.center[0], place.center[2]);
   const floorY = under + d / 2 + COIL_GROUND_CLEARANCE_M;
-  const key = `${String(side)}|${kind}|${String(backM)}|${floorY.toFixed(4)}`;
+  const key = `${String(side)}|${kind}|${String(backM)}|${floorY.toFixed(4)}|${String(holsterY)}`;
   const known = SATELLITE_IDLE_ROUTES.get(key);
   if (known != null) return known;
   // The gland bends down, the cable hanging in a U up to its hook, when its
@@ -169,7 +175,7 @@ export function satelliteHolsterCable(
       entry: cableOutOfGland(gland.at, gland.axis, d, bend),
       place,
       cableDiameterM: d,
-      handle: satelliteHolsterEntry(side, backM, kind),
+      handle: satelliteHolsterEntry(side, backM, kind, holsterY),
       floorY,
       lengthM: DC_CABLE_M,
       preferTurns: [1, 2],
@@ -183,8 +189,8 @@ export function satelliteHolsterCable(
   const fits = (points: Vec3[]): boolean => Math.abs(routeLength(points) - DC_CABLE_M) < 0.02;
   // Of the routes that take its length, the first that bends no tighter than
   // two diameters (a wider bottom on a short drop folds the legs) and never
-  // passes through itself (`SELF_CLEARANCE_MIN_RATIO` on the drawn points, owner decision
-  // 2026-11-10), else the one that comes closest.
+  // passes through itself (`SELF_CLEARANCE_MIN_RATIO` on the drawn points), else the one that
+  // comes closest.
   const widest = 0.3;
   const minBend = 2 * d;
   let best: { score: number; points: Vec3[] } | null = null;

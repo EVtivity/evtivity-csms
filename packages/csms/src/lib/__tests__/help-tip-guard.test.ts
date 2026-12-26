@@ -1,12 +1,12 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect } from 'vitest';
 
 /**
  * Field, column and value help is the shared `HelpTip` (`components/ui/help-tip.tsx`:
- * the info circle icon, focusable, its tooltip on hover and keyboard focus;
- * owner decision 2026-12-12: one help icon everywhere). `InfoTooltip`, hidden
+ * the info circle icon, focusable, its tooltip on hover and keyboard focus:
+ * one help icon everywhere). `InfoTooltip`, hidden
  * below `lg` and hover only, stays for chart and dashboard widget titles. This
  * guard scans both apps and fails on:
  *

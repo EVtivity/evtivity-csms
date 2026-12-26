@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import {
@@ -8,8 +8,8 @@ import {
   varchar,
   boolean,
   timestamp,
-  jsonb,
   integer,
+  uuid,
   bigint,
   index,
   check,
@@ -17,6 +17,7 @@ import {
   uniqueIndex,
   customType,
 } from 'drizzle-orm/pg-core';
+import { jsonb } from './jsonb.js';
 import { sql } from 'drizzle-orm';
 import type { UserAccessScope } from '@evtivity/lib/user-access-scope';
 import { createId } from '../lib/id.js';
@@ -131,6 +132,9 @@ export const userTokens = pgTable(
     driverId: text('driver_id').references(() => drivers.id, { onDelete: 'cascade' }),
     tokenHash: varchar('token_hash', { length: 255 }).notNull(),
     type: varchar('type', { length: 20 }).notNull(),
+    // A verification link confirms only the address it was sent to: SHA-256 of that
+    // address in lower case. Null for every other type and for links of older releases.
+    emailHash: varchar('email_hash', { length: 64 }),
     expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
     revokedAt: timestamp('revoked_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -186,6 +190,12 @@ export const refreshTokens = pgTable(
     lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
     expiresAt: timestamp('expires_at', { withTimezone: true }),
     revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    // The sign-in this session token comes from: every renewal hands it on, so a
+    // sign-out ends all its tokens. Null before the first renewal by v0.1.57.
+    familyId: uuid('family_id'),
+    // The session token that replaced this one at a renewal. No foreign key: a
+    // successor the retention job deleted counts as not live (session-renewal.service.ts).
+    replacedById: integer('replaced_by_id'),
     permissions: jsonb('permissions'),
     tokenSuffix: varchar('token_suffix', { length: 8 }),
     deviceId: varchar('device_id', { length: 64 }),

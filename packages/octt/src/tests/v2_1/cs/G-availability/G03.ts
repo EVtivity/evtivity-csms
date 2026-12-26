@@ -1,8 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { CsTestCase, StepResult } from '../../../../cs-types.js';
-import { waitForChargingState } from '../../../../cs-test-helpers.js';
+import { makeUnavailable, waitForChargingState } from '../../../../cs-test-helpers.js';
 
 function setupHandler(ctx: {
   server: {
@@ -82,6 +82,7 @@ export const TC_G_04_CS: CsTestCase = {
     const steps: StepResult[] = [];
     const evseId = 1;
     setupHandler(ctx);
+    await makeUnavailable(ctx.server, { id: evseId });
 
     // Step 1-2: Send ChangeAvailabilityRequest Operative
     const changeRes = await ctx.server.sendCommand('ChangeAvailability', {
@@ -176,6 +177,7 @@ export const TC_G_08_CS: CsTestCase = {
     const evseId = 1;
     const connectorId = 1;
     setupHandler(ctx);
+    await makeUnavailable(ctx.server, { id: evseId, connectorId });
 
     const changeRes = await ctx.server.sendCommand('ChangeAvailability', {
       operationalStatus: 'Operative',
@@ -257,6 +259,7 @@ export const TC_G_10_CS: CsTestCase = {
     const steps: StepResult[] = [];
     const evseId = 1;
     setupHandler(ctx);
+    await makeUnavailable(ctx.server, { id: evseId });
 
     const changeRes = await ctx.server.sendCommand('ChangeAvailability', {
       operationalStatus: 'Inoperative',
@@ -383,6 +386,7 @@ export const TC_G_16_CS: CsTestCase = {
     const evseId = 1;
     const connectorId = 1;
     setupHandler(ctx);
+    await makeUnavailable(ctx.server, { id: evseId, connectorId });
 
     const changeRes = await ctx.server.sendCommand('ChangeAvailability', {
       operationalStatus: 'Inoperative',

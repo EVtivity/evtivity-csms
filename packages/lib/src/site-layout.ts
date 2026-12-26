@@ -1,11 +1,9 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-// The site layout grid, shared by the API placement, the migration test, the
-// 2D card view and the 3D view. Positions are pixels on the 2D board; slot
-// (c, r) sits at x = 20 + 200 c, y = 20 + 140 r. The 3D view shows slot (c, r)
-// as parking spot (c, r) of the paved lot, so both views read and write the
-// same positions. The site type decides which spots exist (`layoutRowLengths`):
+// The site layout grid the generated layout stands its stations on. Slot (c, r)
+// sits at x = 20 + 200 c, y = 20 + 140 r and is parking spot (c, r) of the
+// paved lot. The site type decides which spots exist (`layoutRowLengths`):
 // the rows of a parking lot, the one row along the building of an office or
 // retail site, the two curbs of a street, or the bus bays and truck lanes of a
 // depot. Spot sizes are standard real dimensions (`STANDARD_DIMENSIONS`,
@@ -17,9 +15,6 @@ import type { ChargingKind } from './station-data-plan.js';
 import type { TransformerKind } from '@evtivity/load-rules/load-allocation';
 import type { EnergyAssetType } from '@evtivity/load-rules/energy-supply';
 import { DEFAULT_VEHICLE_BODY_TYPE } from './vehicle-appearance.js';
-
-/** Columns of the grid a new station is placed on. */
-export const LAYOUT_COLUMNS = 5;
 /** Horizontal distance between two slots, in px. */
 export const LAYOUT_SPACING_X = 200;
 /** Vertical distance between two slots, in px. */
@@ -97,6 +92,22 @@ export const STANDARD_DIMENSIONS = {
   parallelSpotWidthM: 2.4,
   travelLaneM: 3.5,
 } as const;
+
+/**
+ * The real dimensions a lot is drawn and measured with, in meters. Every
+ * function that takes them defaults to `STANDARD_DIMENSIONS`; the CSMS 3D
+ * view passes its site region's stall, aisle and parallel stall (the region
+ * profiles), so a region changes only meters, never the stored slots.
+ */
+export interface SiteDimensions {
+  readonly spotWidthM: number;
+  readonly spotDepthM: number;
+  readonly laneWidthM: number;
+  readonly islandWidthM: number;
+  readonly parallelSpotLengthM: number;
+  readonly parallelSpotWidthM: number;
+  readonly travelLaneM: number;
+}
 
 /**
  * The precast concrete wheel stop in front of each AC charging spot (the 3D
@@ -197,7 +208,7 @@ export const EV_SIGNS = {
 
 /**
  * The paved parking lot of a parking lot site. Positions stay grid slots of
- * the 2D board: slot (c, r) is spot (c, r). Everything outside the lot is
+ * the layout: slot (c, r) is spot (c, r). Everything outside the lot is
  * grass.
  */
 export interface SiteLayoutGrid {
@@ -210,7 +221,7 @@ export interface SiteLayoutGrid {
 }
 
 /**
- * Where a transformer stands on the layout (sites.layout_settings): `id` is a
+ * Where a transformer stands on the layout: `id` is a
  * `transformers` row of the site, whose kind, name and rating live in the
  * table (`LayoutPowerEquipment`). `x` and `z` are meters in lot coordinates:
  * spot (0, 0) has its front left corner at (0, 0), columns run along x and
@@ -224,7 +235,7 @@ export interface LayoutTransformer {
 }
 
 /**
- * Where an energy asset stands on the layout (sites.layout_settings): `id` is
+ * Where an energy asset stands on the layout: `id` is
  * a `site_energy_assets` row of the site, whose type, name and ratings live in
  * the table. A battery stands at `x`, `z`; a solar canopy covers `row` of a
  * parking lot, or stands freely at `x`, `z`, turned `rotationDeg` (a custom
@@ -287,7 +298,7 @@ export type ChargerPlacement = (typeof CHARGER_PLACEMENTS)[number];
 export const DEFAULT_CHARGER_PLACEMENT: ChargerPlacement = 'islands';
 
 /**
- * The layout settings of a site (sites.layout_settings). Every site type's
+ * The layout settings of a site. Every site type's
  * fields are kept, so switching the type back restores its values: the
  * parking lot (`spotsPerRow`, `rows`, `facingDeg`, `transformers`,
  * `energyAssets`), the office or retail row (`chargers`, `mounting`), the
@@ -313,6 +324,12 @@ export interface SiteLayoutSettings extends SiteLayoutGrid {
   busBays?: number | undefined;
   /** Depot: truck pull-through lanes (row 1), one station each. */
   truckLanes?: number | undefined;
+  /**
+   * The chargers of a parking lot stand in whole rows (`placeInRows`), so the
+   * panelboards of a row stand at its end, outside the lot where the first
+   * charger leaves no room. Set by the automatic arrangement of a large lot.
+   */
+  wholeRows?: true | undefined;
   /** Positions of the site's transformers, by id. */
   transformers: LayoutTransformer[];
   /**
@@ -588,8 +605,8 @@ export const LAYOUT_GRID_LIMITS = {
   chargersPerSide: { min: 0, max: 100 },
   /** Depot bus bays and truck lanes (0 allowed; both together at least 1). */
   depotSpots: { min: 0, max: 100 },
-  /** Transformer positions a layout stores. */
-  transformers: { max: 10 },
+  /** Transformer positions a layout stores: a lot of 1000 chargers has about 30 (site-layout-standards.md). */
+  transformers: { max: 60 },
   /** Battery and solar canopy positions a layout stores. */
   energyAssets: { max: 10 },
   /** How far from the lot a transformer may stand, in meters. */
@@ -645,8 +662,11 @@ export function parkingHeadStrip(after: number, rows: number): boolean {
 }
 
 /** The front edge of row `row` of a parking lot of `rows` rows, in lot meters (rows past the lot continue it). */
-export function parkingRowZ(row: number, rows: number): number {
-  const d = STANDARD_DIMENSIONS;
+export function parkingRowZ(
+  row: number,
+  rows: number,
+  d: SiteDimensions = STANDARD_DIMENSIONS,
+): number {
   let z = 0;
   for (let r = 0; r < row; r++) {
     z += d.spotDepthM + (parkingRowGap(r, rows) === 'island' ? d.islandWidthM : d.laneWidthM);
@@ -698,9 +718,12 @@ export function parkingChargerOnIsland(row: number, rows: number): boolean {
  * meters: on the island past the row's edge, else `stationIntoSpotM` into
  * the head of the spot (the lot edge, or a row whose back faces an aisle).
  */
-export function parkingChargerZ(row: number, rows: number): number {
-  const d = STANDARD_DIMENSIONS;
-  const front = parkingRowZ(row, rows);
+export function parkingChargerZ(
+  row: number,
+  rows: number,
+  d: SiteDimensions = STANDARD_DIMENSIONS,
+): number {
+  const front = parkingRowZ(row, rows, d);
   const back = parkingChargersAtBack(row, rows);
   if (parkingChargerOnIsland(row, rows)) {
     return back
@@ -716,19 +739,29 @@ export function parkingChargerZ(row: number, rows: number): number {
  * between rows facing each other and a center island between rows back to
  * back (`parkingRowZ`).
  */
-export function lotExtentM(grid: SiteLayoutGrid): { width: number; depth: number } {
-  const d = STANDARD_DIMENSIONS;
+export function lotExtentM(
+  grid: SiteLayoutGrid,
+  d: SiteDimensions = STANDARD_DIMENSIONS,
+): { width: number; depth: number } {
   const rows = Math.max(1, grid.rows);
   return {
     width: grid.spotsPerRow * d.spotWidthM,
-    depth: parkingRowZ(rows - 1, rows) + d.spotDepthM,
+    depth: parkingRowZ(rows - 1, rows, d) + d.spotDepthM,
   };
+}
+
+/** The spots of one row (`layoutRowLengths`), without building the list of all rows. */
+function rowLength(row: number, settings: LayoutShape): number {
+  const type = siteTypeOf(settings);
+  if (type !== 'parking_lot' && type !== 'custom') return layoutRowLengths(settings)[row] ?? 0;
+  if (!Number.isInteger(row) || row < 0 || row >= settings.rows) return 0;
+  const inner = row > 0 && row < settings.rows - 1;
+  return inner && chargerPlacementOf(settings) === 'lot_edge' ? 0 : settings.spotsPerRow;
 }
 
 /** Whether a slot is a spot of the layout (`layoutRowLengths`). */
 export function bayInLayout(bay: LayoutBay, settings: LayoutShape): boolean {
-  const lengths = layoutRowLengths(settings);
-  return bay.row >= 0 && bay.col >= 0 && bay.col < (lengths[bay.row] ?? 0);
+  return bay.col >= 0 && bay.col < rowLength(bay.row, settings);
 }
 
 /** Spots of the layout; a custom site has no limit (every station brings its own spots). */
@@ -737,65 +770,21 @@ export function layoutCapacity(settings: LayoutShape): number {
   return layoutRowLengths(settings).reduce((sum, n) => sum + n, 0);
 }
 
-/** Whether two lots are the same settings. */
-export function sameLayoutGrid(a: SiteLayoutGrid, b: SiteLayoutGrid): boolean {
-  return a.spotsPerRow === b.spotsPerRow && a.rows === b.rows && a.facingDeg === b.facingDeg;
-}
-
-function sameEnergyAsset(
-  a: LayoutEnergyAssetPosition,
-  b: LayoutEnergyAssetPosition | undefined,
-): boolean {
-  return (
-    b != null &&
-    a.id === b.id &&
-    a.row === b.row &&
-    a.x === b.x &&
-    a.z === b.z &&
-    a.rotationDeg === b.rotationDeg
-  );
-}
-
-/**
- * Whether two layout settings are the same (site type, lot, and the
- * transformer and energy asset positions by id, in order; absent energy
- * assets equal none).
- */
-export function sameLayoutSettings(a: SiteLayoutSettings, b: SiteLayoutSettings): boolean {
-  const assetsA = energyAssetsOf(a);
-  const assetsB = energyAssetsOf(b);
-  return (
-    siteTypeOf(a) === siteTypeOf(b) &&
-    a.chargers === b.chargers &&
-    a.mounting === b.mounting &&
-    chargerPlacementOf(a) === chargerPlacementOf(b) &&
-    a.chargersLeft === b.chargersLeft &&
-    a.chargersRight === b.chargersRight &&
-    a.busBays === b.busBays &&
-    a.truckLanes === b.truckLanes &&
-    assetsA.length === assetsB.length &&
-    assetsA.every((asset, i) => sameEnergyAsset(asset, assetsB[i])) &&
-    sameLayoutGrid(a, b) &&
-    a.transformers.length === b.transformers.length &&
-    a.transformers.every((t, i) => {
-      const o = b.transformers[i];
-      return o != null && o.id === t.id && o.x === t.x && o.z === t.z;
-    })
-  );
-}
-
 /**
  * The paved ground equipment keeps clear of, in meters: the parking lot from
  * its front left corner, or the paved yard of a depot (`depotLayout`).
  */
-export function layoutEquipmentGround(settings: LayoutShape): {
+export function layoutEquipmentGround(
+  settings: LayoutShape,
+  d: SiteDimensions = STANDARD_DIMENSIONS,
+): {
   minX: number;
   maxX: number;
   minZ: number;
   maxZ: number;
 } {
   if (usesDepotSpots(settings)) return depotLayout(settings).yard;
-  const { width, depth } = lotExtentM(settings);
+  const { width, depth } = lotExtentM(settings, d);
   return { minX: 0, maxX: width, minZ: 0, maxZ: depth };
 }
 
@@ -809,8 +798,9 @@ export function snapTransformerToGrass(
   x: number,
   z: number,
   grid: LayoutShape,
+  d: SiteDimensions = STANDARD_DIMENSIONS,
 ): { x: number; z: number } {
-  const g = { ...layoutEquipmentGround(grid) };
+  const g = { ...layoutEquipmentGround(grid, d) };
   // A depot yard's back edge steps between its areas (`depotLayout` outline):
   // behind the shallower bus area the yard ends sooner, so a pad stands its
   // clearance behind that area's edge, not behind the deeper truck area's.
@@ -842,10 +832,13 @@ export function snapTransformerToGrass(
 }
 
 /** Where the first transformer of a lot stands by default: at the lot edge right of the first row. */
-function firstTransformerRawPoint(grid: SiteLayoutGrid): { x: number; z: number } {
+function firstTransformerRawPoint(
+  grid: SiteLayoutGrid,
+  d: SiteDimensions = STANDARD_DIMENSIONS,
+): { x: number; z: number } {
   return {
-    x: lotExtentM(grid).width + TRANSFORMER_CLEARANCE_M,
-    z: Math.min(STANDARD_DIMENSIONS.spotDepthM / 2, lotExtentM(grid).depth / 2),
+    x: lotExtentM(grid, d).width + TRANSFORMER_CLEARANCE_M,
+    z: Math.min(d.spotDepthM / 2, lotExtentM(grid, d).depth / 2),
   };
 }
 
@@ -873,6 +866,7 @@ export function layoutStationPlaces(
     freePosition?: { x: number; z: number } | null | undefined;
   }>,
   settings: LayoutShape,
+  d: SiteDimensions = STANDARD_DIMENSIONS,
 ): LayoutStationPlace[] {
   const free = usesFreePositions(settings);
   return stations.flatMap((st) => {
@@ -887,13 +881,13 @@ export function layoutStationPlaces(
       const p = depotSlotPlacement(bay, settings);
       return [{ id: st.id, x: p.x, z: p.z }];
     }
-    return [{ id: st.id, ...spotCenterM(bay, settings) }];
+    return [{ id: st.id, ...spotCenterM(bay, settings, d) }];
   });
 }
 
 /**
- * Where a transformer without a stored position stands (owner report
- * 2026-11-04: "as close to the site as possible"), next to the stations it
+ * Where a transformer without a stored position stands (as close to the
+ * site as possible), next to the stations it
  * feeds (`group`, their places), the rule the demo seed follows
  * (`groupTransformerPoints`, site-layout-standards: 2.5 m center from the
  * lot edge, level with its group): a parking lot on the grass
@@ -910,6 +904,7 @@ export function groupTransformerPoint(
   group: readonly LayoutStationPlace[],
   all: readonly LayoutStationPlace[],
   taken: ReadonlyArray<{ x: number; z: number }>,
+  d: SiteDimensions = STANDARD_DIMENSIONS,
 ): { x: number; z: number } {
   const pitch = DEFAULT_TRANSFORMER_PITCH_M;
   const mean = (vs: number[]): number => vs.reduce((a, b) => a + b, 0) / vs.length;
@@ -936,9 +931,9 @@ export function groupTransformerPoint(
     const z = mean(around.map((p) => p.z));
     return firstClear({ x, z }, { x: 0, z: pitch }, (p) => clampFreePoint(p.x, p.z));
   }
-  const ground = layoutEquipmentGround(settings);
+  const ground = layoutEquipmentGround(settings, d);
   const snap = (p: { x: number; z: number }): { x: number; z: number } =>
-    snapTransformerToGrass(p.x, p.z, settings);
+    snapTransformerToGrass(p.x, p.z, settings, d);
   if (usesDepotSpots(settings)) {
     const x = group.length > 0 ? mean(group.map((p) => p.x)) : ground.minX + 4;
     return firstClear({ x, z: ground.minZ - TRANSFORMER_CLEARANCE_M }, { x: pitch, z: 0 }, snap);
@@ -946,27 +941,8 @@ export function groupTransformerPoint(
   const z =
     group.length > 0
       ? mean(group.map((p) => p.z))
-      : firstTransformerRawPoint(layoutGridOf(settings)).z;
+      : firstTransformerRawPoint(layoutGridOf(settings), d).z;
   return firstClear({ x: ground.maxX + TRANSFORMER_CLEARANCE_M, z }, { x: 0, z: pitch }, snap);
-}
-
-/**
- * Where a transformer without a stored position and without known stations
- * stands, `index` the transformers placed before it the same way: the
- * `groupTransformerPoint` place with no group, each one pitch on from the
- * one before.
- */
-export function newTransformerPoint(
-  settings: LayoutShape,
-  index: number,
-): { x: number; z: number } {
-  const taken: Array<{ x: number; z: number }> = [];
-  let at = groupTransformerPoint(settings, [], [], taken);
-  for (let i = 0; i < index; i++) {
-    taken.push(at);
-    at = groupTransformerPoint(settings, [], [], taken);
-  }
-  return at;
 }
 
 /**
@@ -979,6 +955,7 @@ export function newBatteryPoint(
   settings: LayoutShape,
   index: number,
   stations: readonly LayoutStationPlace[] = [],
+  d: SiteDimensions = STANDARD_DIMENSIONS,
 ): { x: number; z: number } {
   if (usesFreePositions(settings)) {
     // Next to the stations (a custom site's stations can stand anywhere within reach).
@@ -990,11 +967,12 @@ export function newBatteryPoint(
     }
     return clampFreePoint(-6 - 5 * index, -6);
   }
-  const ground = layoutEquipmentGround(settings);
+  const ground = layoutEquipmentGround(settings, d);
   return snapTransformerToGrass(
     Math.min(ground.maxX, ground.minX + 6 + 5 * index),
     ground.minZ - TRANSFORMER_CLEARANCE_M,
     settings,
+    d,
   );
 }
 
@@ -1051,6 +1029,7 @@ export function placePowerEquipment(
   settings: SiteLayoutSettings,
   equipment: LayoutPowerEquipment,
   stations?: readonly LayoutStationPlace[],
+  d: SiteDimensions = STANDARD_DIMENSIONS,
 ): PlacedLayoutSettings {
   const txAt = new Map(settings.transformers.map((t) => [t.id, t]));
   const assetAt = new Map(energyAssetsOf(settings).map((a) => [a.id, a]));
@@ -1071,7 +1050,7 @@ export function placePowerEquipment(
         const p = placeOf.get(id);
         return p != null ? [p] : [];
       });
-      at = groupTransformerPoint(settings, group, stations ?? [], taken);
+      at = groupTransformerPoint(settings, group, stations ?? [], taken, d);
       taken.push(at);
     }
     transformers.push({
@@ -1094,7 +1073,7 @@ export function placePowerEquipment(
       const point =
         at?.x != null && at.z != null
           ? { x: at.x, z: at.z }
-          : newBatteryPoint(settings, batteries, stations);
+          : newBatteryPoint(settings, batteries, stations, d);
       batteries++;
       energyAssets.push(
         placeEnergyAsset(
@@ -1106,6 +1085,7 @@ export function placePowerEquipment(
             ...point,
           },
           settings,
+          d,
         ),
       );
       continue;
@@ -1134,38 +1114,7 @@ export function placePowerEquipment(
 }
 
 /**
- * Settings whose energy asset positions follow their type's place rule
- * (`placeEnergyAsset`): a battery on the grass beside the lot (a custom site:
- * within reach), a canopy's row within the lot. `types` are the assets' table
- * types by id; a position of an unknown asset stays as it is. Fills in no
- * default place (positions only, as stored).
- */
-export function placeEnergyAssetPositions(
-  settings: SiteLayoutSettings,
-  types: ReadonlyMap<string, EnergyAssetType>,
-): SiteLayoutSettings {
-  if (settings.energyAssets == null) return settings;
-  return {
-    ...settings,
-    energyAssets: settings.energyAssets.map((a) => {
-      const type = types.get(a.id);
-      if (type === 'battery' && a.x != null && a.z != null) {
-        const placed = placeEnergyAsset(
-          { id: a.id, type, name: '', capacityKwh: null, x: a.x, z: a.z },
-          settings,
-        );
-        return placed.type === 'battery' ? { ...a, x: placed.x, z: placed.z } : a;
-      }
-      if (type === 'solar' && a.row != null) {
-        return { ...a, row: Math.min(settings.rows - 1, Math.max(0, Math.round(a.row))) };
-      }
-      return a;
-    }),
-  };
-}
-
-/**
- * The positions of placed settings, as `sites.layout_settings` holds them:
+ * The positions of placed settings:
  * each transformer `{ id, x, z }` and each energy asset by id with the fields
  * of its place (a battery `x`, `z`; a canopy `row`, and `x`, `z`,
  * `rotationDeg` when it stands freely).
@@ -1192,12 +1141,16 @@ export function layoutPositionsOf(settings: PlacedLayoutSettings): SiteLayoutSet
  * An energy asset where the lot lets it stand: a battery on the grass (the
  * transformer rule), a solar canopy over a row of the lot (clamped into it).
  */
-export function placeEnergyAsset(asset: LayoutEnergyAsset, grid: LayoutShape): LayoutEnergyAsset {
+export function placeEnergyAsset(
+  asset: LayoutEnergyAsset,
+  grid: LayoutShape,
+  d: SiteDimensions = STANDARD_DIMENSIONS,
+): LayoutEnergyAsset {
   // A custom site has no lot: a battery stands where it was put (within reach).
   if (asset.type === 'battery') {
     const spot = usesFreePositions(grid)
       ? clampFreePoint(asset.x, asset.z)
-      : snapTransformerToGrass(asset.x, asset.z, grid);
+      : snapTransformerToGrass(asset.x, asset.z, grid, d);
     return { ...asset, ...spot };
   }
   return { ...asset, row: Math.min(grid.rows - 1, Math.max(0, Math.round(asset.row))) };
@@ -1426,6 +1379,7 @@ function knownFields(stored: SiteLayoutSettings): SiteLayoutSettings {
     ...(stored.chargersRight != null ? { chargersRight: stored.chargersRight } : {}),
     ...(stored.busBays != null ? { busBays: stored.busBays } : {}),
     ...(stored.truckLanes != null ? { truckLanes: stored.truckLanes } : {}),
+    ...(stored.wholeRows === true ? { wholeRows: true as const } : {}),
     transformers: stored.transformers,
     ...(stored.energyAssets != null ? { energyAssets: stored.energyAssets } : {}),
   };
@@ -1437,16 +1391,18 @@ function knownFields(stored: SiteLayoutSettings): SiteLayoutSettings {
  * `stationCount` where absent, transformer positions moved onto the grass,
  * solar canopy rows clamped into the lot's rows, energy assets filled in as
  * none when absent, unknown keys dropped); a site that never saved any gets
- * a parking lot: the default 10 by 2 lot, grown to hold the stations it
- * already has (`bays`), with no equipment positions. Positions only: the
+ * a parking lot sized from its stations (`narrowLot`, `automaticLotSteps`) and
+ * the slots they hold (`bays`), with no equipment positions. Positions only: the
  * equipment itself joins in through `placePowerEquipment`.
  * `stationCount` is the stations at the site (`bays` counted when not given;
  * a depot reads the bus and truck stations of `LayoutStationCounts`).
+ * `d` is the lot the transformers keep clear of (the site region's).
  */
 export function effectiveLayoutSettings(
   stored: SiteLayoutSettings | null | undefined,
   bays: Iterable<LayoutBay> = [],
   stationCount?: number | LayoutStationCounts,
+  d: SiteDimensions = STANDARD_DIMENSIONS,
 ): SiteLayoutSettings {
   const bayList = [...bays];
   const count = stationCount ?? bayList.length;
@@ -1458,7 +1414,7 @@ export function effectiveLayoutSettings(
       ...known,
       transformers: known.transformers.map((t) => ({
         id: t.id,
-        ...(free ? clampFreePoint(t.x, t.z) : snapTransformerToGrass(t.x, t.z, known)),
+        ...(free ? clampFreePoint(t.x, t.z) : snapTransformerToGrass(t.x, t.z, known, d)),
       })),
       // The type of an asset lives in its table row, so its place follows
       // there (`placePowerEquipment`); a canopy's row stays within the lot.
@@ -1467,34 +1423,151 @@ export function effectiveLayoutSettings(
       ),
     };
   }
-  let spotsPerRow = DEFAULT_LAYOUT_GRID.spotsPerRow;
-  // Without stored settings the lot holds every station (and the access
-  // aisle of the accessible space), so automatic placement puts each one in
-  // its charging kind's group (`firstFreeSlotFor`) instead of in rows below
-  // the lot in creation order, where AC and DC would interleave. Rows come in
-  // pairs (double-loaded, back to back on an island), with one row to spare:
-  // the two groups fill from opposite ends and pedestals take spot pairs.
-  // A station with units holds its spots in one row (`stationSpanCount`).
-  if (typeof count !== 'number' && count.widestSpan != null) {
-    spotsPerRow = Math.min(
+  const counts = layoutStationCounts(count);
+  const step = automaticLotSteps(counts, DEFAULT_CHARGER_PLACEMENT)[0];
+  if (step == null) return narrowLot(counts, bayList);
+  return {
+    siteType: DEFAULT_SITE_TYPE,
+    facingDeg: DEFAULT_LAYOUT_GRID.facingDeg,
+    // A slot off the lot (positions of an earlier lot) still widens and deepens it.
+    spotsPerRow: Math.min(
       LAYOUT_GRID_LIMITS.spotsPerRow.max,
-      Math.max(spotsPerRow, Math.round(count.widestSpan)),
+      Math.max(step.spotsPerRow, ...bayList.map((x) => x.col + 1)),
+    ),
+    rows: Math.min(
+      LAYOUT_GRID_LIMITS.rows.max,
+      Math.max(step.rows, ...bayList.map((x) => x.row + 1)),
+    ),
+    transformers: [],
+    energyAssets: [],
+  };
+}
+
+/** Up to this many stations an automatic lot is 10 spots wide (`narrowLot`). */
+export const NARROW_LOT_STATIONS = 20;
+
+type LotStep = Pick<SiteLayoutGrid, 'spotsPerRow' | 'rows'>;
+
+/**
+ * No charger of an automatic lot stands further than this from the end of its
+ * row, where its panelboard or switchboard stands: the 80 m Kempower
+ * recommends between a power unit and its satellites (`SPLIT_SYSTEM`), and
+ * about the reach of a 208 V, 32 A circuit on 4 AWG copper within the 3
+ * percent voltage drop of the NEC note (site-layout-standards.md, "Row length").
+ */
+export const ROW_REACH_M = 80;
+
+/**
+ * How many spots a row of an automatic lot of more than `NARROW_LOT_STATIONS`
+ * stations has, by the spots its stations take (up to `spots`): about as wide
+ * as deep with the stalls of every region (2.6 to 2.65 m wide, a row about
+ * 10 m deep with its half of aisle and island), at most two reaches of
+ * `ROW_REACH_M`, with equipment at both row ends. Few widths, so a station
+ * added seldom moves the others.
+ */
+const ROW_WIDTHS: ReadonlyArray<{ spots: number; perRow: number }> = [
+  { spots: 47, perRow: 16 },
+  { spots: 99, perRow: 20 },
+  { spots: 209, perRow: 30 },
+  { spots: 359, perRow: 40 },
+  { spots: 549, perRow: 50 },
+  { spots: Infinity, perRow: 60 },
+];
+/**
+ * The lots with the chargers at the lot edge, which stand on the first and the
+ * last row only: at most twice as wide as deep, so the rows between, plain
+ * parking, stay few.
+ */
+const LOT_EDGE_STEPS: readonly LotStep[] = (
+  [
+    [16, 4],
+    [20, 4],
+    [30, 4],
+    [40, 6],
+    [50, 8],
+    [60, 8],
+    [80, 12],
+    [100, 14],
+  ] as const
+).map(([spotsPerRow, rows]) => ({ spotsPerRow, rows }));
+
+/**
+ * The rows of an automatic lot whose chargers fill `used` of them: in pairs,
+ * back to back on their islands, with one or two to spare.
+ */
+export function lotRowsFor(used: number): number {
+  return Math.min(LAYOUT_GRID_LIMITS.rows.max, used + 1 + ((used + 1) % 2));
+}
+
+/**
+ * The sizes to try for the automatic lot of a site (it has no saved design,
+ * so nobody chose its spots per row), the first that should hold its stations
+ * first; past the last size the last one. With the chargers on the islands
+ * the rows are those the arrangement fills (`placeInRows`, `lotRowsFor`); the
+ * number here is what the spots alone need. With one spot a station the
+ * width changes at 21, 48, 100, 210, 360 and 550 stations, the lot with the
+ * chargers at the edge at 21, 31, 39, 59, 79, 99, 119 and 159. Empty for a
+ * small site, whose lot is `narrowLot`.
+ */
+export function automaticLotSteps(
+  counts: LayoutStationCounts,
+  placement: ChargerPlacement,
+): readonly LotStep[] {
+  return counts.total <= NARROW_LOT_STATIONS ? [] : lotStepsFor(counts, placement);
+}
+
+/** `automaticLotSteps` whatever the number of stations: for a small site its narrow lot cannot hold. */
+export function lotStepsFor(
+  counts: LayoutStationCounts,
+  placement: ChargerPlacement,
+): readonly LotStep[] {
+  const spots = counts.spots ?? counts.total;
+  const widest = counts.widestSpan ?? 1;
+  if (placement === 'lot_edge') {
+    const from = LOT_EDGE_STEPS.findIndex(
+      (l) => l.spotsPerRow >= widest && 2 * l.spotsPerRow >= spots + 2,
     );
+    return LOT_EDGE_STEPS.slice(from < 0 ? LOT_EDGE_STEPS.length - 1 : from);
   }
-  const spots = typeof count === 'number' ? count : (count.spots ?? count.total);
-  const needed = Math.ceil((spots + 1) / spotsPerRow) + 1;
+  const from = ROW_WIDTHS.findIndex((w) => spots <= w.spots);
+  const wide = Math.min(LAYOUT_GRID_LIMITS.spotsPerRow.max, widest + (widest % 2));
+  return ROW_WIDTHS.slice(from).map(({ perRow }) => {
+    const spotsPerRow = Math.max(perRow, wide);
+    return { spotsPerRow, rows: lotRowsFor(Math.ceil(spots / spotsPerRow)) };
+  });
+}
+
+/**
+ * The automatic lot of a small site, and of every site up to v0.1.56: 10
+ * spots a row and as many rows as its stations need. It holds every station
+ * (and the access aisle of the accessible space), so automatic placement puts
+ * each one in its charging kind's group (`firstFreeSlotFor`). Rows come in
+ * pairs (double-loaded, back to back on an island), with one row to spare:
+ * the two groups fill from opposite ends and pedestals take spot pairs. A
+ * station with units holds its spots in one row (`stationSpanCount`).
+ */
+export function narrowLot(
+  counts: LayoutStationCounts,
+  bays: Iterable<LayoutBay> = [],
+): SiteLayoutSettings {
+  let spotsPerRow = Math.min(
+    LAYOUT_GRID_LIMITS.spotsPerRow.max,
+    Math.max(DEFAULT_LAYOUT_GRID.spotsPerRow, Math.round(counts.widestSpan ?? 1)),
+  );
+  const needed = Math.ceil(((counts.spots ?? counts.total) + 1) / spotsPerRow) + 1;
   let rows = Math.min(
     LAYOUT_GRID_LIMITS.rows.max,
     Math.max(DEFAULT_LAYOUT_GRID.rows, needed + (needed % 2)),
   );
-  for (const b of bayList) {
+  for (const b of bays) {
     spotsPerRow = Math.min(LAYOUT_GRID_LIMITS.spotsPerRow.max, Math.max(spotsPerRow, b.col + 1));
     rows = Math.min(LAYOUT_GRID_LIMITS.rows.max, Math.max(rows, b.row + 1));
   }
-  const grid = { ...DEFAULT_LAYOUT_GRID, spotsPerRow, rows };
   return {
     siteType: DEFAULT_SITE_TYPE,
-    ...grid,
+    ...DEFAULT_LAYOUT_GRID,
+    spotsPerRow,
+    rows,
     transformers: [],
     energyAssets: [],
   };
@@ -1522,6 +1595,19 @@ export function layoutGridOf(settings: SiteLayoutGrid): SiteLayoutGrid {
   };
 }
 
+/** Whether a station of `placed` holds a grid slot: at once for stations on the grid. */
+function slotTaken(placed: readonly LayoutPoint[]): (slot: LayoutPoint) => boolean {
+  const onGrid = new Set<string>();
+  const offGrid: LayoutPoint[] = [];
+  for (const p of placed) {
+    const at = bayToPosition(positionToBay(p));
+    if (at.x === p.x && at.y === p.y) onGrid.add(`${String(p.x)}:${String(p.y)}`);
+    else offGrid.push(p);
+  }
+  return (slot) =>
+    onGrid.has(`${String(slot.x)}:${String(slot.y)}`) || offGrid.some((p) => cardsOverlap(p, slot));
+}
+
 /**
  * The first slot whose card overlaps none of `placed`: row by row through the
  * spots of the layout, then the rows below it (a station placed there stands
@@ -1533,11 +1619,12 @@ export function firstFreeSlot(
 ): LayoutPoint {
   const lengths = layoutRowLengths(settings);
   const beyond = Math.max(1, ...lengths);
+  const taken = slotTaken(placed);
   for (let row = 0; ; row++) {
     const cols = lengths[row] ?? beyond;
     for (let col = 0; col < cols; col++) {
       const slot = bayToPosition({ col, row });
-      if (!placed.some((p) => cardsOverlap(p, slot))) return slot;
+      if (!taken(slot)) return slot;
     }
   }
 }
@@ -1553,10 +1640,11 @@ export function firstFreeSlotBelowLayout(
 ): LayoutPoint {
   const lengths = layoutRowLengths(settings);
   const cols = Math.max(1, ...lengths);
+  const taken = slotTaken(placed);
   for (let row = lengths.length; ; row++) {
     for (let col = 0; col < cols; col++) {
       const slot = bayToPosition({ col, row });
-      if (!placed.some((p) => cardsOverlap(p, slot))) return slot;
+      if (!taken(slot)) return slot;
     }
   }
 }
@@ -1575,8 +1663,11 @@ export function layoutEquipmentPoint(
 }
 
 /** The middle of spot (c, r) in lot meters (standard dimensions), for the grouping order. */
-export function spotCenterM(bay: LayoutBay, settings: LayoutShape): { x: number; z: number } {
-  const d = STANDARD_DIMENSIONS;
+export function spotCenterM(
+  bay: LayoutBay,
+  settings: LayoutShape,
+  d: SiteDimensions = STANDARD_DIMENSIONS,
+): { x: number; z: number } {
   switch (siteTypeOf(settings)) {
     case 'curbside': {
       const depth = 2 * d.parallelSpotWidthM + 2 * d.travelLaneM;
@@ -1590,7 +1681,7 @@ export function spotCenterM(bay: LayoutBay, settings: LayoutShape): { x: number;
     default:
       return {
         x: d.spotWidthM * (bay.col + 0.5),
-        z: parkingRowZ(bay.row, settings.rows) + d.spotDepthM / 2,
+        z: parkingRowZ(bay.row, settings.rows, d) + d.spotDepthM / 2,
       };
   }
 }
@@ -1644,7 +1735,9 @@ export type PlacedSlot = LayoutPoint & {
  * multi-outlet DC sites. Kempower S-Series Charging Satellite, Technical
  * Datasheet North America (2022): "One C-Series CPU can be connected to up to
  * 8 charging outputs: 4 double satellites or 8 single satellites"; a single
- * satellite 300 x 1518 x 300 mm (W x H x D) with one charging output;
+ * satellite with one charging output; the Kempower Satellite Version 2
+ * Datasheet Rev. 1.70 (June 2026) gives 300 x 1738 x 300 mm (W x H x D),
+ * https://inchargeus.com/wp-content/uploads/2026/08/KEMPOWER-SATELLITE-VERSION-2-DATASHEET-REV.1.70-06-2026-EN-NA.pdf;
  * "recommended cabling distance between C-Series charging power unit and
  * S-Series charging satellite is up to 262 feet / 80 meters",
  * https://www.nee.ca/wp-content/uploads/2023/08/Kempower-S-Series-ETL-Datasheet-Rev-2.2-0622.pdf.
@@ -1654,7 +1747,7 @@ export type PlacedSlot = LayoutPoint & {
  * In OCPP the system is one charging station with one EVSE per output: a DC
  * station with three or more EVSEs is drawn as one cabinet on its group's
  * equipment pad and one dispenser per EVSE, each at its own spot, contiguous
- * in the DC group (owner decision 2026-11-01). A DC station with one or two
+ * in the DC group. A DC station with one or two
  * EVSEs is one dispenser with a cable per connector (a dual-outlet
  * dispenser, or a multi-standard one such as the ABB Terra 54 CJG with CCS,
  * CHAdeMO and an AC Type 2 cable, which charges one vehicle on DC at a time:
@@ -1668,15 +1761,15 @@ export const SPLIT_SYSTEM = {
   maxDispensers: 8,
   /** The double power cabinet (1250 x 2195 x 841 mm). */
   cabinet: { widthM: 1.25, heightM: 2.195, depthM: 0.841 },
-  /** A single satellite (300 x 1518 x 300 mm). */
-  dispenser: { widthM: 0.3, heightM: 1.518, depthM: 0.3 },
+  /** A single satellite (300 x 1738 x 300 mm, Kempower Satellite Version 2, 2026). */
+  dispenser: { widthM: 0.3, heightM: 1.738, depthM: 0.3 },
   /** Recommended cable run from the power unit to a satellite, at most (80 m). */
   maxCableM: 80,
 } as const;
 
 /**
- * The most EVSEs and connectors one charger unit is drawn with (owner
- * decision 2026-11-02, items checked against manufacturer datasheets):
+ * The most EVSEs and connectors one charger unit is drawn with (items checked against
+ * manufacturer datasheets):
  * - AC Level 2 pedestal or wall box: at most 2 EVSEs (ports), one connector
  *   each (owner's number; ChargePoint CPF50 is sold single or dual port, one
  *   J1772 or J3400 cable per port, https://www.chargepoint.com/products/stations/cpf50/specs).
@@ -1781,7 +1874,7 @@ export interface LayoutUnitInput {
 }
 
 /**
- * One charger a station with units draws (owner decision D5, 2026-11-11): a
+ * One charger a station with units draws: a
  * unit is one physical charger box under one OCPP station, such as the ABL
  * eM4 master and its extenders, 2 charging points per box, behind one Charge
  * Point ID (GitHub discussion 59). The layout draws each box as its own
@@ -1805,7 +1898,7 @@ export interface UnitCharger extends UnitChargerKind {
  * without a unit. A unit whose EVSEs the station does not list (none, or only
  * retired ones) draws nothing. A station without units, or whose units hold
  * none of its EVSEs, returns null and every caller keeps today's
- * single-charger path (owner decision D3: a station without units looks and
+ * single-charger path (a station without units looks and
  * behaves exactly as before).
  */
 export function stationUnitChargers(station: {
@@ -1868,7 +1961,7 @@ export function unitChargerKinds(
  * charger at two EVSEs). At a depot a plug-in DC bus unit with two or more
  * EVSEs is a dual-outlet bus charger over two bays, on a street an AC unit
  * with two or more a two-port curb post over two spots, one vehicle per EVSE
- * (owner decision 2026-11-13; `station` gives the station's depot spot and
+ * (`station` gives the station's depot spot and
  * pantograph flag, which a unit shares); else one. One on a custom site.
  */
 export function unitChargerSpotCount(
@@ -1902,13 +1995,13 @@ export function stationSpanCount(kind: SpanKind | null | undefined, settings: La
   const type = siteTypeOf(settings);
   if (units.length === 0) {
     // A dual-outlet bus charger between two bays, a two-port curb post between
-    // two parallel spots (owner decisions 2026-11-12).
+    // two parallel spots.
     if (type === 'depot' && dualOutletBusCharger(kind)) return DUAL_OUTLET_BUS_CHARGER.outlets;
     if (type === 'curbside' && twoPortCurbPost(kind)) return TWO_PORT_CURB_POST.outlets;
     return splitDispenserCount(kind, settings);
   }
-  // A depot gives each unit its own bay or lane, a street its own curb post
-  // (owner decision 2026-11-12), two for a two-EVSE unit (2026-11-13),
+  // A depot gives each unit its own bay or lane, a street its own curb post,
+  // two for a two-EVSE unit (2026-11-13),
   // contiguous along the row from the slot.
   if (
     type !== 'parking_lot' &&
@@ -1960,7 +2053,7 @@ export function dualOutletBusCharger(kind: SpanKind | null | undefined): boolean
 
 /**
  * A two-port street charging post on the line between two parallel parking
- * spots, one car per port (owner decision 2026-11-12): EVSE 1's car in the
+ * spots, one car per port: EVSE 1's car in the
  * spot on its left seen from the street, EVSE 2's on its right (the OCPP
  * left to right numbering). Generic class; references: the Alfen Eve Double
  * PG-line, a two-socket public post
@@ -2011,8 +2104,8 @@ export function unitChargerSpans(
  * pedestals ("two stations back to back centered on four spaces", CPF50 Site
  * Design Guide, Civil and Mechanical Design,
  * https://docs.chargepoint.com/cpdocs-sec/content/2-ac/cpf50/sdg/cvl-and-mchncl-dsgn.htm),
- * and a dual-outlet DC dispenser (a DC station with exactly two EVSEs, owner
- * decision 2026-11-09): ChargePoint places a dual-cable Express Plus station
+ * and a dual-outlet DC dispenser (a DC station with exactly two EVSEs): ChargePoint places a
+ * dual-cable Express Plus station
  * "in front of every other parking space" (PL2000 Site Design Guidelines,
  * https://docs.chargepoint.com/cpdocs-sec/content/3-dc/expp/sdg/pl2/site-design-guidelines.htm)
  * (an AC guide makes the same choice for parallel spaces: "a dual holster
@@ -2022,8 +2115,8 @@ export function unitChargerSpans(
  * EVSE keeps one spot, a split system (three or more) a spot per dispenser
  * (`splitDispenserCount`). On an office or retail row with wall boxes a
  * two-port wall box (an AC station with two or more EVSEs) hangs on the
- * facade on the line between two spots and serves both, one car per port
- * (owner decision 2026-11-10), the pedestal rule above applied to a wall
+ * facade on the line between two spots and serves both, one car per port,
+ * the pedestal rule above applied to a wall
  * unit: the CT4000 site design guide puts dual-port stations at "adjacent
  * parking or adjoining parking spaces" (Site Design Guidelines,
  * https://docs.chargepoint.com/cpdocs-sec/content/2-ac/ct4000/sdg/st-dsgn-gdlns.htm),
@@ -2032,7 +2125,7 @@ export function unitChargerSpans(
  * between the two spots is the pedestal rule, not a cited wall rule. A
  * two-port post on an office or retail row with posts at the stalls
  * (`stall` mounting) stands on the line between two stalls too, behind the
- * stall head on the sidewalk, one car per port (owner decision 2026-11-10):
+ * stall head on the sidewalk, one car per port:
  * the dual-port pedestal rule above (CPF50 "two stations back to back
  * centered on four spaces", one side of it on a single row). Other site
  * types keep one spot per station (a custom site gives a station one car
@@ -2123,7 +2216,7 @@ export function spotPairPartner(bay: LayoutBay, settings: LayoutShape): LayoutBa
  * 2.6 - 1.52 = 3.68 m, wider than 11 ft) and the striped aisle. Its length
  * stays the row's 5.5 m spot depth, shorter than the recommended 20 ft (the
  * rows keep one depth). The Access Board recommends at least two spaces with
- * accessible mobility features; the owner chose at least one per public site.
+ * accessible mobility features; here every public site has at least one.
  */
 export const ACCESSIBLE_SPACE = {
   vehicleMinWidthM: 3.35,
@@ -2424,8 +2517,8 @@ export interface GridFit<K> {
 /**
  * Fits stations into the layout: a station whose slot is a spot keeps its
  * position; any other moves to the nearest free spot (in the order given), or
- * is listed in `unfit` when no spot is free. Positions are the px positions
- * of the 2D board.
+ * is listed in `unfit` when no spot is free. Positions are grid
+ * slots (`bayToPosition`).
  */
 export function fitPositionsToGrid<K>(
   stations: ReadonlyArray<{ key: K; position: LayoutPoint; kind?: LayoutStationKind | undefined }>,
@@ -2463,69 +2556,6 @@ export function fitPositionsToGrid<K>(
     moved.set(key, bayToPosition(target));
   }
   return { moved, unfit };
-}
-
-/** The 2D board area of the layout: the card of the last spot of the longest and of the last row ends inside it. */
-export function gridBoardExtent(settings: LayoutShape): { width: number; height: number } {
-  const lengths = layoutRowLengths(settings);
-  const cols = Math.max(1, ...lengths);
-  return {
-    width: LAYOUT_PADDING + (cols - 1) * LAYOUT_SPACING_X + LAYOUT_CARD_WIDTH,
-    height: LAYOUT_PADDING + (lengths.length - 1) * LAYOUT_SPACING_Y + LAYOUT_CARD_HEIGHT,
-  };
-}
-
-export interface LayoutBounds {
-  /** Board width in px (the card must end inside it). */
-  width: number;
-  /** Board height in px. */
-  height: number;
-}
-
-function snap(value: number): number {
-  return Math.round(value / LAYOUT_SNAP) * LAYOUT_SNAP;
-}
-
-/**
- * Where a 2D card dropped at `target` lands: snapped to the 20 px grid, inside
- * the board, and on no other card. When the snapped spot overlaps another card,
- * the nearest free grid point (by distance from the drop) wins; when the board
- * has no free point, the card stays at `fallback`.
- */
-export function resolveCardDrop(
-  target: LayoutPoint,
-  others: readonly LayoutPoint[],
-  bounds: LayoutBounds,
-  fallback: LayoutPoint,
-): LayoutPoint {
-  const maxX = Math.max(
-    0,
-    Math.floor((bounds.width - LAYOUT_CARD_WIDTH) / LAYOUT_SNAP) * LAYOUT_SNAP,
-  );
-  const maxY = Math.max(
-    0,
-    Math.floor((bounds.height - LAYOUT_CARD_HEIGHT) / LAYOUT_SNAP) * LAYOUT_SNAP,
-  );
-  const clamp = (p: LayoutPoint): LayoutPoint => ({
-    x: Math.min(maxX, Math.max(0, snap(p.x))),
-    y: Math.min(maxY, Math.max(0, snap(p.y))),
-  });
-  const start = clamp(target);
-  const free = (p: LayoutPoint): boolean => !others.some((o) => cardsOverlap(o, p));
-  if (free(start)) return start;
-  let best: LayoutPoint | null = null;
-  let bestDistance = Infinity;
-  for (let y = 0; y <= maxY; y += LAYOUT_SNAP) {
-    for (let x = 0; x <= maxX; x += LAYOUT_SNAP) {
-      const p = { x, y };
-      const d = (x - start.x) ** 2 + (y - start.y) ** 2;
-      if (d < bestDistance && free(p)) {
-        best = p;
-        bestDistance = d;
-      }
-    }
-  }
-  return best ?? fallback;
 }
 
 /**
@@ -2972,15 +3002,6 @@ export interface FreeStation<K> {
   spots: number;
 }
 
-/** The keys of stations whose spots overlap another station's, in the order given. */
-export function overlappingFreeStations<K>(stations: ReadonlyArray<FreeStation<K>>): K[] {
-  const out: K[] = [];
-  stations.forEach((s, i) => {
-    if (stations.some((o, j) => j !== i && freeFootprintsOverlap(s, o))) out.push(s.key);
-  });
-  return out;
-}
-
 /**
  * The positions after moving every station whose spots overlap an earlier
  * station's: it slides along its own row (local x) in `snapM` steps,
@@ -3141,29 +3162,71 @@ export function freeStationsBox(
 }
 
 /**
- * Where a new station of a custom site stands: at the origin on an empty
- * site, else unturned right of every placed station, its spots level with the
- * frontmost ones, moved right until it overlaps nothing. A new station counts
- * with two spots until its EVSEs are known.
+ * The rearmost row of the stations: its head line, and the right end of all that reach past it.
  */
-export function firstFreePlacement(
+function lastFreeRow(
   placed: ReadonlyArray<{ placement: FreePlacement; spots: number }>,
-  spots = 2,
-): FreePlacement {
-  const box = freeStationsBox(placed);
-  if (box == null) return { x: 0, z: 0, rotationDeg: 0 };
-  const e = freeSpotsExtent(spots);
-  let candidate = snapFreePlacement({
-    x: box.maxX - e.minX + 1,
-    z: box.minZ - e.front,
-    rotationDeg: 0,
-  });
-  for (let i = 0; i < 400; i++) {
-    const c = candidate;
-    if (!placed.some((o) => freeFootprintsOverlap({ placement: c, spots }, o))) break;
-    candidate = { ...candidate, x: candidate.x + FREE_LAYOUT.snapM };
+  backZ: number,
+  extent: { front: number; back: number },
+): { head: number; endX: number } {
+  const head = backZ - (extent.back - extent.front);
+  let endX = -Infinity;
+  for (const p of placed) {
+    const corners = freeFootprint(p.placement, p.spots);
+    if (corners.some((c) => c.z > head)) endX = Math.max(endX, ...corners.map((c) => c.x));
   }
-  return candidate;
+  // The first stations themselves came in the row on hand: the next row is a new one.
+  return { head, endX: endX === -Infinity ? Infinity : endX };
+}
+
+/**
+ * Gives the new stations of a custom site their places, one after the other:
+ * the first at the origin of an empty site, the next unturned right of every
+ * station, its spots level with the frontmost ones. Where that row would pass
+ * `FREE_LAYOUT.reachM`, a new row starts behind the stations. A new station
+ * counts with two spots until its EVSEs are known. Each place takes the same
+ * time however many stations there are.
+ */
+export function freePlacer(
+  placed: ReadonlyArray<{ placement: FreePlacement; spots: number }>,
+): (spots?: number) => FreePlacement {
+  const reach = FREE_LAYOUT.reachM;
+  const box = freeStationsBox(placed) ?? {
+    minX: Infinity,
+    maxX: -Infinity,
+    minZ: Infinity,
+    maxZ: -Infinity,
+  };
+  /** The row filled last behind the stations: its head line and where it ends. */
+  let row: { head: number; endX: number } | null = null;
+  const grow = (at: FreePlacement, spots: number): FreePlacement => {
+    for (const c of freeFootprint(at, spots)) {
+      box.minX = Math.min(box.minX, c.x);
+      box.maxX = Math.max(box.maxX, c.x);
+      box.minZ = Math.min(box.minZ, c.z);
+      box.maxZ = Math.max(box.maxZ, c.z);
+    }
+    return at;
+  };
+  return (spots = 2) => {
+    if (box.minX === Infinity) return grow({ x: 0, z: 0, rotationDeg: 0 }, spots);
+    const e = freeSpotsExtent(spots);
+    const x = box.maxX - e.minX + 1;
+    if (x <= reach) {
+      return grow(snapFreePlacement({ x, z: box.minZ - e.front, rotationDeg: 0 }), spots);
+    }
+    row ??= lastFreeRow(placed, box.maxZ, e);
+    if (row.endX - e.minX + 1 > reach) {
+      row = { head: box.maxZ + 1, endX: Math.max(box.minX, -reach) - 1 };
+    }
+    const at = snapFreePlacement({
+      x: row.endX - e.minX + 1,
+      z: row.head - e.front,
+      rotationDeg: 0,
+    });
+    row.endX = at.x + e.maxX;
+    return grow(at, spots);
+  };
 }
 
 /**
@@ -3186,10 +3249,14 @@ function rowTurned(row: number, settings: LayoutShape): boolean {
  * way); a curb post becomes a charger behind the curb of its parallel spot
  * facing the street, the right curb turned; a depot bay or lane keeps its
  * charger point and turn, with car spots. Not snapped (`resolveFreeOverlaps`
- * then moves stations whose spots overlap).
+ * then moves stations whose spots overlap). `d` is the lot the slot stands
+ * on (the site region's).
  */
-export function freePlacementFromSlot(bay: LayoutBay, settings: LayoutShape): FreePlacement {
-  const d = STANDARD_DIMENSIONS;
+export function freePlacementFromSlot(
+  bay: LayoutBay,
+  settings: LayoutShape,
+  d: SiteDimensions = STANDARD_DIMENSIONS,
+): FreePlacement {
   const behind = CHARGER_BEHIND_STALL_HEAD_M;
   const cm = (v: number): number => Math.round(v * 100) / 100;
   if (usesDepotSpots(settings)) {
@@ -3207,7 +3274,7 @@ export function freePlacementFromSlot(bay: LayoutBay, settings: LayoutShape): Fr
   // The stall head: a parking lot row's charger edge (an island curb too); an office or retail row has one row.
   const front =
     siteTypeOf(settings) === 'parking_lot'
-      ? parkingRowZ(bay.row, settings.rows)
+      ? parkingRowZ(bay.row, settings.rows, d)
       : (d.spotDepthM + d.laneWidthM) * bay.row;
   const z = turned ? front + d.spotDepthM + behind : front - behind;
   return {
@@ -3243,7 +3310,11 @@ export function solarCanopySize(capacityKwp: number | null): { lengthM: number; 
  * position, else (custom) over the middle of its row of the parking lot grid,
  * or (depot) over staff parking on the grass behind the yard, unturned.
  */
-export function freeSolarPlacement(asset: LayoutSolarCanopy, grid: LayoutShape): FreePlacement {
+export function freeSolarPlacement(
+  asset: LayoutSolarCanopy,
+  grid: LayoutShape,
+  d: SiteDimensions = STANDARD_DIMENSIONS,
+): FreePlacement {
   if (asset.x != null && asset.z != null) {
     return { x: asset.x, z: asset.z, rotationDeg: normalizeRotationDeg(asset.rotationDeg ?? 0) };
   }
@@ -3255,11 +3326,10 @@ export function freeSolarPlacement(asset: LayoutSolarCanopy, grid: LayoutShape):
       rotationDeg: 0,
     };
   }
-  const d = STANDARD_DIMENSIONS;
   const row = Math.min(grid.rows - 1, Math.max(0, asset.row));
   return {
-    x: lotExtentM(grid).width / 2,
-    z: parkingRowZ(row, grid.rows) + d.spotDepthM / 2,
+    x: lotExtentM(grid, d).width / 2,
+    z: parkingRowZ(row, grid.rows, d) + d.spotDepthM / 2,
     rotationDeg: 0,
   };
 }
@@ -3380,13 +3450,24 @@ function depotCounts(settings: LayoutShape): { bus: number; truck: number } {
   return { bus: settings.busBays ?? 1, truck: settings.truckLanes ?? 0 };
 }
 
+/** The last yard drawn: every station of a depot asks for the same one. */
+let lastYard: DepotLayout | null = null;
+
 /** The yard of a depot: bays, lanes, islands, roads and the yard edge (`DEPOT_LAYOUT`, `FREE_SPOT_DIMENSIONS`). */
 export function depotLayout(settings: LayoutShape): DepotLayout {
+  const counts = depotCounts(settings);
+  if (lastYard?.busBays !== counts.bus || lastYard.truckLanes !== counts.truck) {
+    lastYard = drawDepotLayout(counts);
+  }
+  return lastYard;
+}
+
+function drawDepotLayout(counts: { bus: number; truck: number }): DepotLayout {
   const d = DEPOT_LAYOUT;
   const bus = FREE_SPOT_DIMENSIONS.bus_bay;
   const truck = FREE_SPOT_DIMENSIONS.truck_pull_through;
   const island = FREE_LAYOUT.truckIslandM;
-  const { bus: busBays, truck: truckLanes } = depotCounts(settings);
+  const { bus: busBays, truck: truckLanes } = counts;
   // Centimeters, so sums of the dimensions stay exact.
   const cm = (v: number): number => Math.round(v * 100) / 100 + 0;
   const front = bus.lengthM;
@@ -3557,10 +3638,14 @@ export function firstFreeDepotSlot(
     }
     return firstFreeSlotBelowLayout(placed, settings);
   }
+  // The bays a station with units holds after its own are taken too.
+  const held = heldSpots(placed, settings, false);
+  const taken = slotTaken(placed);
   for (const row of [DEPOT_ROWS[kind], 1 - DEPOT_ROWS[kind]]) {
     for (let col = 0; col < (lengths[row] ?? 0); col++) {
       const slot = bayToPosition({ col, row });
-      if (!placed.some((p) => cardsOverlap(p, slot))) return slot;
+      if (held.has(bayKey({ col, row })) || taken(slot)) continue;
+      return slot;
     }
   }
   return firstFreeSlot(placed, settings);

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyBaseLogger, FastifyInstance } from 'fastify';
@@ -12,6 +12,7 @@ import {
   PG_FOREIGN_KEY_VIOLATION,
 } from '@evtivity/database';
 import { stationImages } from '@evtivity/database';
+import { hideInvisibleUsers } from '../lib/user-management-scope.js';
 import { getAuditActor } from '../lib/audit-actor.js';
 import { zodSchema } from '../lib/zod-schema.js';
 import {
@@ -152,11 +153,12 @@ export function stationImageRoutes(app: FastifyInstance): void {
         await reply.status(404).send({ error: 'Station not found', code: 'STATION_NOT_FOUND' });
         return;
       }
-      return db
+      const images = await db
         .select()
         .from(stationImages)
         .where(eq(stationImages.stationId, id))
         .orderBy(asc(stationImages.sortOrder), asc(stationImages.id));
+      return hideInvisibleUsers(request, images, ['uploadedBy']);
     },
   );
 
@@ -436,7 +438,7 @@ export function stationImageRoutes(app: FastifyInstance): void {
         request.log,
       );
 
-      return updated;
+      return (await hideInvisibleUsers(request, [updated], ['uploadedBy']))[0];
     },
   );
 

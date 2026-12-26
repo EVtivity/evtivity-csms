@@ -1,10 +1,10 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { sql, type Column, type SQL } from 'drizzle-orm';
 import { db } from '@evtivity/database';
 import { getUserSiteIds } from './site-access.js';
-import { readStationSiteWindows } from './site-layout-replay.js';
+import { readStationSiteWindows } from '@evtivity/services/station-site-windows';
 
 /**
  * From when a caller may read a station's log rows: null (no bound) for an

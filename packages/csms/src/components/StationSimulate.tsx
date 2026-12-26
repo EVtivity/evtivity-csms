@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -20,7 +20,7 @@ import {
   CAR_DC_LIMIT_RANGE,
   carLimitsFrom,
 } from '@/lib/simulate-actions';
-import { SimulateTokenPicker } from '@/components/SimulateTokenPicker';
+import { DriverTokenPicker } from '@/components/DriverTokenPicker';
 import { useSimulateAction } from '@/hooks/use-simulate-action';
 import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
 import { DisabledWithReason } from '@/components/ui/disabled-with-reason';
@@ -176,7 +176,8 @@ export function StationSimulate({
                 clearLabel={t('common.clear')}
               />
             </div>
-            <SimulateTokenPicker
+            <DriverTokenPicker
+              simulatorDriverFirst
               onPick={(value) => {
                 setIdToken(value);
                 simulate.clearTokenError();

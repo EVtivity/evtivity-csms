@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import postgres from 'postgres';
@@ -8,13 +8,17 @@ import type { EventBus, DomainEvent, PubSubClient, ConnectionRegistry } from '@e
 // not `unknown`). We hand it OCPP payloads typed loosely as Record<string, unknown>;
 // the values are always JSON-serializable at runtime, so we widen via this helper.
 type JSONValue = Parameters<postgres.Sql['json']>[0];
-const asJson = (v: unknown): JSONValue => v as JSONValue;
+// The shared client sends a string under jsonb as JSON text unchanged (Drizzle and
+// `${text}::jsonb` hand it text), so a payload that is itself a string is encoded here.
+/** Two readings of one moment may differ by this much (100 Wh: a second at 360 kW). */
+const SAME_MOMENT_WH = 100;
+
+const asJson = (v: unknown): JSONValue =>
+  typeof v === 'string' ? JSON.stringify(v) : (v as JSONValue);
 const sessionChargingKind = (v: unknown): 'ac' | 'dc' | null =>
   v === 'ac' || v === 'dc' ? v : null;
 import {
-  cardLimitBindsSession,
   energyLimitReached,
-  usageSpendBindsSession,
   client,
   isSplitBillingEnabled,
   getOfflineCommandTtlHours,
@@ -41,8 +45,10 @@ import {
   resolveStationTariff,
   priceSessionAt,
   storeRunningCost,
+  chargeUnderLimits,
   switchTariffSegment,
-  applySessionEnergyReading,
+  judgeSessionTime,
+  measureSession,
   applySessionMeterSummary,
   eventTimeAtMostNow,
   sendSessionTariffChange,
@@ -60,8 +66,12 @@ import {
   isSimProviderSwitchOn,
   markSitePlanStale,
 } from '@evtivity/database';
-import { recordSessionPhases, recordAllocationEntryReply } from '@evtivity/database';
-import type { LoadAllocationReply } from '@evtivity/database';
+import {
+  isRoamingEnabled,
+  recordSessionPhases,
+  recordAllocationEntryReply,
+} from '@evtivity/database';
+import type { MoneyLimitKind, LoadAllocationReply } from '@evtivity/database';
 import { phasesFromReadings } from '@evtivity/load-rules/ev-phases';
 import { getSecuritySeverity } from '@evtivity/lib/security-severity';
 import { paymentContext } from '../lib/payments.js';
@@ -81,12 +91,14 @@ import {
 import {
   ceilingStopReason,
   costLimitReported,
-  resendUsageLimitStop,
+  repeatSessionStop,
   stopSessionForPayment,
 } from './session-lifecycle/payment-stop.js';
+import { createRefusedStopRetry } from './session-lifecycle/refused-stop-retry.js';
+import { arrivalOfEvent, judgedText, newestTimestamp } from './station-queue.js';
 import { projectNotifySettlement, settleTransactionEnded } from './session-lifecycle/settlement.js';
+import { reusedTransaction } from './session-lifecycle/reused-transaction.js';
 import { CostUpdatedThrottle, FleetCreditThrottle } from './session-lifecycle/state.js';
-import { growAccountCeiling } from './session-lifecycle/account-ceiling.js';
 import {
   isFreeToPaidSwitch,
   runDuePaymentGate,
@@ -187,6 +199,7 @@ import {
   syncLocalControllerAfterBoot,
 } from './local-controller.js';
 import {
+  registerEntry,
   DEFAULT_LOCATION,
   DEFAULT_MEASURAND,
   applyMultiplier,
@@ -195,8 +208,9 @@ import {
   overallValue,
   phaseCurrentReadings,
   readingSummary,
+  sampledNumber,
 } from './meter-units.js';
-import type { PhaseSample } from './meter-units.js';
+import type { PhaseSample, RegisterSample } from './meter-units.js';
 
 const OCPP_STATUS_MAP: Record<string, string> = {
   // OCPP 2.1 connector statuses
@@ -236,6 +250,16 @@ const OCPP_CONNECTOR_TYPE_MAP: Record<string, string> = {
 function mapOcppConnectorType(value: string): string {
   return OCPP_CONNECTOR_TYPE_MAP[value] ?? value;
 }
+
+/**
+ * Events the station deletes its copy of once they are answered, stored before
+ * the answer (`requirePersisted`): their projection keeps trying for about a
+ * minute, since nobody sends them again.
+ */
+const STORED_BEFORE_ANSWER_EVENTS: ReadonlySet<string> = new Set([
+  'ocpp.TransactionEvent',
+  'ocpp.NotifySettlement',
+]);
 
 export interface ProjectionOptions {
   registry?: ConnectionRegistry;
@@ -364,8 +388,9 @@ export function registerProjections(
     costUpdated: new CostUpdatedThrottle(COST_UPDATED_THROTTLE_MS),
     fleetCredit: new FleetCreditThrottle(FLEET_CREDIT_THROTTLE_MS),
     energyLimit: new CostUpdatedThrottle(ENERGY_LIMIT_THROTTLE_MS),
+    reusedIdStops: new Map(),
   };
-  const projector = new TransactionProjector(deps, state);
+  const projector = new TransactionProjector(deps, state, projectMeterValues);
 
   function enqueueForStation(
     id: string,
@@ -389,7 +414,7 @@ export function registerProjections(
     const retryOptions =
       options.retryOnConnectionError !== true
         ? { ...PROJECTION_RETRY_DEFAULTS, maxAttempts: 1 }
-        : eventType === 'ocpp.TransactionEvent'
+        : STORED_BEFORE_ANSWER_EVENTS.has(eventType)
           ? TRANSACTION_RETRY
           : PROJECTION_RETRY_DEFAULTS;
     eventBus.subscribe(eventType, (event: DomainEvent) => {
@@ -500,6 +525,27 @@ export function registerProjections(
     }
   }
 
+  /** The active session of an EVSE, for a reading that names no transaction. */
+  async function activeSessionOnEvse(evseUuid: string): Promise<string | null> {
+    const [row] = await sql`
+      SELECT id FROM charging_sessions WHERE evse_id = ${evseUuid} AND status = 'active'
+      ORDER BY started_at DESC LIMIT 1
+    `;
+    return (row?.id as string | undefined) ?? null;
+  }
+
+  // The newest session of an EVSE in any status, for a reading that names no
+  // transaction (1.6 without a transactionId, a standalone 2.x MeterValues).
+  // One that ended over a day ago is not what the EVSE meters now.
+  async function latestSessionIdOnEvse(evseUuid: string): Promise<string | null> {
+    const [row] = await sql`
+      SELECT id, (ended_at IS NULL OR ended_at > now() - interval '1 day') AS recent
+      FROM charging_sessions WHERE evse_id = ${evseUuid}
+      ORDER BY started_at DESC LIMIT 1
+    `;
+    return row?.recent === true ? (row.id as string) : null;
+  }
+
   // The session a transaction-scoped meter reading belongs to, with its EVSE.
   // A transactionId is unique per station, so it decides alone and matches any status (a
   // reading can arrive after the session ended or faulted). An unknown
@@ -509,17 +555,22 @@ export function registerProjections(
     stationUuid: string,
     evseUuid: string | null,
     transactionId: string | undefined,
-  ): Promise<{ id: string; evseUuid: string | null; transactionId: string | null } | null> {
+  ): Promise<{
+    id: string;
+    evseUuid: string | null;
+    transactionId: string | null;
+    active: boolean;
+  } | null> {
     const rows =
       transactionId != null
         ? await sql`
-            SELECT id, evse_id, transaction_id FROM charging_sessions
+            SELECT id, evse_id, transaction_id, status FROM charging_sessions
             WHERE station_id = ${stationUuid} AND transaction_id = ${transactionId}
             LIMIT 1
           `
         : evseUuid != null
           ? await sql`
-              SELECT id, evse_id, transaction_id FROM charging_sessions
+              SELECT id, evse_id, transaction_id, status FROM charging_sessions
               WHERE evse_id = ${evseUuid} AND status = 'active'
               ORDER BY started_at DESC
               LIMIT 1
@@ -531,6 +582,7 @@ export function registerProjections(
       id: row.id as string,
       evseUuid: (row.evse_id as string | null) ?? null,
       transactionId: (row.transaction_id as string | null) ?? transactionId ?? null,
+      active: row.status === 'active',
     };
   }
 
@@ -1127,7 +1179,9 @@ export function registerProjections(
 
       await sql`
         UPDATE charging_stations
-        SET last_heartbeat = now(), updated_at = now()
+        -- Not updated_at: a heartbeat changes nothing a partner sees, and it is
+        -- part of the last_updated of the published OCPI location.
+        SET last_heartbeat = now()
         WHERE id = ${stationUuid}
       `;
 
@@ -1321,20 +1375,34 @@ export function registerProjections(
       // a station-side SuspendedEVSE, Finishing, Faulted (1.6 and 2.1),
       // Unavailable, Available, Reserved. OCPP 2.1 Occupied says nothing about
       // the charging state (the TransactionEvent chargingState decides there).
-      const statusTimestamp = (payload.timestamp as string | undefined) ?? new Date().toISOString();
+      const [activeSession] = await sql`
+        SELECT id, transaction_id, (idle_started_at IS NOT NULL
+          AND idle_notified_at IS DISTINCT FROM idle_started_at) AS idle_notice_open
+        FROM charging_sessions
+        WHERE station_id = ${stationUuid} AND status = 'active' AND evse_id = ${resolvedEvseUuid}
+        ORDER BY started_at DESC LIMIT 1
+      `;
+      // The status time on the clock of the session it belongs to.
+      const statusTimestamp =
+        reportedTimestamp != null && activeSession != null
+          ? judgedText(
+              await judgeSessionTime(
+                sql,
+                activeSession.id as string,
+                new Date(reportedTimestamp),
+                arrivalOfEvent(payload.arrival, event.occurredAt),
+              ),
+              reportedTimestamp,
+            )
+          : (reportedTimestamp ?? new Date().toISOString());
       // An idle period of the EVSE's active session open for
       // IDLE_NOTICE_MIN_SECONDS at this status notifies first, before this
       // status can end it (JB-2).
-      const [idleSession] = await sql`
-        SELECT id, transaction_id FROM charging_sessions
-        WHERE station_id = ${stationUuid} AND status = 'active' AND evse_id = ${resolvedEvseUuid}
-          AND idle_started_at IS NOT NULL AND idle_notified_at IS DISTINCT FROM idle_started_at
-      `;
-      if (idleSession != null) {
+      if (activeSession?.idle_notice_open === true) {
         await notify.dispatchDueIdlingNotification(
-          idleSession.id as string,
+          activeSession.id as string,
           event.aggregateId,
-          idleSession.transaction_id as string,
+          activeSession.transaction_id as string,
           statusTimestamp,
         );
       }
@@ -1391,331 +1459,401 @@ export function registerProjections(
   // per reading (a rerun of an earlier reading's open would reopen a period a
   // later reading closed), and the active sessions keep their first read (a
   // rerun would see the cost the first run stored as the previous cost).
-  safeSubscribe(
-    'ocpp.MeterValues',
-    async (event: DomainEvent, attempt: ProjectionAttempt) => {
-      const payload = event.payload;
-      const stationId = payload.stationId as string;
-      let stationUuid = await lookups.resolveStationUuid(stationId);
-      if (stationUuid == null) return;
+  safeSubscribe('ocpp.MeterValues', projectMeterValues, { retryOnConnectionError: true });
 
-      const ocppEvseId =
-        typeof payload.evseId === 'number'
-          ? payload.evseId
-          : typeof payload.evseId === 'string'
-            ? parseInt(payload.evseId, 10)
-            : 0;
-      const transactionId = payload.transactionId as string | undefined;
-      const source = (payload.source as string | undefined) ?? null;
-      // The chargingState of the 2.1 TransactionEvent that carried these
-      // readings. A station that reports chargingState decides the idle state
-      // itself (finding JB-1): the meter fallbacks below apply only to
-      // sessions whose events never carried one (1.6, and 2.1 stations
-      // without chargingState).
-      const eventChargingState =
-        typeof payload.chargingState === 'string' ? payload.chargingState : null;
+  interface StorableSample {
+    timestamp: string;
+    measurand: string;
+    value: number;
+    unit: string | null;
+    phase: string | null;
+    location: string | null;
+    context: string | null;
+    signed_data: unknown;
+  }
 
-      const reportedEvseUuid = await lookups.resolveEvseUuid(stationUuid, ocppEvseId);
-      // Link meter values to a session when they came from a TransactionEvent or
-      // when the MeterValues message includes a transactionId (OCPP 1.6 always does this).
-      const isTransactionScoped = source === 'TransactionEvent' || transactionId != null;
-      const session = isTransactionScoped
-        ? await resolveMeterValueSession(stationUuid, reportedEvseUuid, transactionId)
-        : null;
-      const sessionId = session?.id ?? null;
+  /** The samples of one MeterValue with a number, as meter_values stores them. */
+  function storableSamples(mv: Record<string, unknown>, stationId: string): StorableSample[] {
+    const samples: StorableSample[] = [];
+    const sampledValues = (mv.sampledValue ?? []) as Array<Record<string, unknown>>;
+    for (const sv of sampledValues) {
+      const measurand = getString(sv, 'measurand') ?? DEFAULT_MEASURAND;
+      // 2.1: sv.unitOfMeasure.unit, 1.6: sv.unit
+      const unitOfMeasure = sv.unitOfMeasure as Record<string, unknown> | undefined;
+      const unit = unitOfMeasure != null ? getString(unitOfMeasure, 'unit') : getString(sv, 'unit');
+      // 2.1 only. Stored values carry the multiplier applied, so every reader of
+      // meter_values sees the value in `unit` without knowing the multiplier.
+      const multiplier =
+        typeof unitOfMeasure?.multiplier === 'number' ? unitOfMeasure.multiplier : 0;
+      const value = applyMultiplier(sampledNumber(sv.value), multiplier);
+      // A value that is no number (finding F6): the column would take NaN,
+      // and every sum over it would be NaN. The message log keeps it.
+      if (!Number.isFinite(value)) {
+        logger.warn(
+          { stationId, measurand, unit, value: sv.value },
+          'Meter value is not a number; not stored',
+        );
+        continue;
+      }
+      samples.push({
+        timestamp: mv.timestamp as string,
+        measurand,
+        value,
+        unit,
+        phase: getString(sv, 'phase'),
+        location: getString(sv, 'location'),
+        context: getString(sv, 'context'),
+        signed_data: sv.signedMeterValue ?? null,
+      });
+    }
+    return samples;
+  }
 
-      if (sessionId == null && transactionId != null && isTransactionScoped) {
-        state.txBuffer.add(stationId, transactionId, event);
-        return;
+  /** What meter_values holds once per station, session and EVSE. */
+  function sampleKey(sample: Record<string, unknown>): string {
+    const { timestamp, measurand, phase, location } = sample;
+    const ms = new Date(timestamp as string | Date).getTime();
+    return JSON.stringify([ms, measurand, phase, location]);
+  }
+
+  /** Stores samples; the keys of those not stored before. Nothing for a deleted station. */
+  async function storeMeterValues(
+    stationUuid: string,
+    target: { evseUuid: string | null; sessionId: string | null; source: string | null },
+    samples: readonly StorableSample[],
+  ): Promise<string[]> {
+    if (samples.length === 0) return [];
+    const inserted = await sql`
+      INSERT INTO meter_values (
+        station_id, evse_id, session_id, timestamp, measurand, value, unit,
+        phase, location, context, signed_data, source
+      )
+      SELECT st.id, (SELECT id FROM evses WHERE id = ${target.evseUuid}), ${target.sessionId},
+             s.timestamp, s.measurand, s.value, s.unit, s.phase, s.location, s.context,
+             NULLIF(s.signed_data, 'null'::jsonb), ${target.source}
+      FROM charging_stations st
+      CROSS JOIN jsonb_to_recordset(${sql.json(asJson(samples))}) AS s(
+        timestamp timestamptz, measurand text, value numeric, unit text,
+        phase text, location text, context text, signed_data jsonb
+      )
+      WHERE st.id = ${stationUuid}
+      ON CONFLICT DO NOTHING
+      RETURNING timestamp, measurand, phase, location
+    `;
+    return inserted.map(sampleKey);
+  }
+
+  /**
+   * The keys of samples that are stored with another value. A repeated message brings
+   * the same values. Another value at a known time is a new reading from a clock that
+   * was set back: it is not stored, but judged.
+   */
+  async function changedSamples(
+    stationUuid: string,
+    sessionId: string,
+    samples: readonly StorableSample[],
+  ): Promise<string[]> {
+    if (samples.length === 0) return [];
+    const stored = await sql`
+      SELECT timestamp, measurand, phase, location, value, unit FROM meter_values
+      WHERE station_id = ${stationUuid} AND session_id = ${sessionId}
+        AND timestamp = ANY(${samples.map((s) => s.timestamp)}::timestamptz[])
+    `;
+    const known = new Map(stored.map((row) => [sampleKey(row), row]));
+    return samples
+      .filter((sample) => {
+        const row = known.get(sampleKey({ ...sample }));
+        return row != null && (Number(row.value) !== sample.value || row.unit !== sample.unit);
+      })
+      .map((sample) => sampleKey({ ...sample }));
+  }
+
+  async function projectMeterValues(event: DomainEvent, attempt: ProjectionAttempt): Promise<void> {
+    const payload = event.payload;
+    const stationId = payload.stationId as string;
+    let stationUuid = await lookups.resolveStationUuid(stationId);
+    if (stationUuid == null) return;
+
+    const ocppEvseId =
+      typeof payload.evseId === 'number'
+        ? payload.evseId
+        : typeof payload.evseId === 'string'
+          ? parseInt(payload.evseId, 10)
+          : 0;
+    const transactionId = payload.transactionId as string | undefined;
+    const source = (payload.source as string | undefined) ?? null;
+    // The readings of an Ended, projected as part of it: nothing about a session
+    // that goes on (running cost, limits, a repeated stop) follows from them.
+    const ending = payload.ending === true;
+    const arrival = arrivalOfEvent(payload.arrival, event.occurredAt);
+    // The chargingState of the 2.1 TransactionEvent that carried these
+    // readings. A station that reports chargingState decides the idle state
+    // itself (finding JB-1): the meter fallbacks below apply only to
+    // sessions whose events never carried one (1.6, and 2.1 stations
+    // without chargingState).
+    const eventChargingState =
+      typeof payload.chargingState === 'string' ? payload.chargingState : null;
+
+    const reportedEvseUuid = await lookups.resolveEvseUuid(stationUuid, ocppEvseId);
+    // Link meter values to a session when they came from a TransactionEvent or
+    // when the MeterValues message includes a transactionId (OCPP 1.6 always does this).
+    const isTransactionScoped = source === 'TransactionEvent' || transactionId != null;
+    const session = isTransactionScoped
+      ? await resolveMeterValueSession(stationUuid, reportedEvseUuid, transactionId)
+      : null;
+    const sessionId = session?.id ?? null;
+
+    // Readings of a new charge under the id of an ended session belong to no session, and must
+    // not reach another one of the EVSE either. Late ones from before the end go on.
+    if (session?.active === false && transactionId != null && !ending) {
+      const at =
+        getString(payload, 'messageAt') ??
+        newestTimestamp((payload.meterValues ?? []) as { timestamp: string }[]) ??
+        null;
+      const seqNo = typeof payload.seqNo === 'number' ? payload.seqNo : null;
+      if ((await reusedTransaction(sql, { stationUuid, transactionId, at, seqNo })) != null) return;
+    }
+
+    if (sessionId == null && transactionId != null && isTransactionScoped) {
+      // An Ended without its session waits there itself.
+      if (!ending) state.txBuffer.add(stationId, transactionId, event);
+      return;
+    }
+
+    // A 2.1 station names the EVSE only in the first TransactionEvent, so take it
+    // from the session.
+    const evseUuid = session?.evseUuid ?? reportedEvseUuid;
+    // Session updates below target the matched session only, so a late reading
+    // for an ended session never lands on a newer session on the same EVSE.
+    // Without a match, a reading on a known EVSE updates that EVSE's active
+    // session. A station-wide reading (EVSE 0, 1.6 connector 0, or a 2.1
+    // event without an EVSE) belongs to no session and is only stored.
+    const appliesToSession = sessionId != null || evseUuid != null;
+
+    const meterValues = payload.meterValues as Array<Record<string, unknown>> | undefined;
+    if (meterValues == null) return;
+    // The time of the message: its readings are judged at their distance to it.
+    const messageAt =
+      typeof payload.messageAt === 'string'
+        ? payload.messageAt
+        : (newestTimestamp(meterValues as { timestamp: string }[]) ?? '');
+
+    // Readings whose session effects ran in this delivery (see below).
+    let projectedReadings = 0;
+    // The newest timestamp among the readings projected in this delivery:
+    // the time a split billing segment switch applies at (finding B5).
+    let latestReadingMs: number | null = null;
+    // The session energy at that newest reading, when it was the session's
+    // newest projected register reading (not stale): a reading at or before
+    // a switch the boundary job made moves the boundary energy up to it.
+    let latestReadingEnergy: { sessionId: string; energyWh: number } | null = null;
+    // The newest reading names the time of the one before and brings more energy: the clock
+    // of the station stands still, its time says nothing.
+    let clockStands = false;
+    // The meter summary of the readings projected in this delivery.
+    let summaryPeakW: number | null = null;
+    let summarySoc: number | null = null;
+    let summarySocAtMs: number | null = null;
+    // The per-phase currents of the newest reading of this delivery.
+    let phaseReadings: { phase: string; amps: number }[] = [];
+    let phaseReadingsAtMs: number | null = null;
+
+    // Every sample of the message, stored in one statement: the end of a session can
+    // list hundreds. Memoized: a projection retry keeps the first run's answer,
+    // although that run's rows now conflict.
+    const samples = meterValues.map((mv) => storableSamples(mv, stationId));
+    const rows = samples.flat();
+    const known = stationUuid;
+    const stored = await attempt.memo('mv:stored', async () => {
+      const first = await storeMeterValues(known, { evseUuid, sessionId, source }, rows);
+      if (first.length > 0 || rows.length === 0) return { stationUuid: known, keys: first };
+      lookups.invalidateStationCache(stationId);
+      const resolved = await lookups.resolveStationUuid(stationId);
+      if (resolved == null) return null;
+      const target = { evseUuid, sessionId, source };
+      return { stationUuid: resolved, keys: await storeMeterValues(resolved, target, rows) };
+    });
+    if (stored == null) return;
+    stationUuid = stored.stationUuid;
+    const newKeys = new Set(stored.keys);
+    const repeated = rows.filter((sample) => !newKeys.has(sampleKey({ ...sample })));
+    if (sessionId != null && repeated.length > 0) {
+      const changed = await attempt.memo('mv:changed', () =>
+        changedSamples(stored.stationUuid, sessionId, repeated),
+      );
+      for (const key of changed) newKeys.add(key);
+    }
+
+    for (const [reading, mv] of meterValues.entries()) {
+      const mvTimestamp = mv.timestamp as string;
+      const sampledValues = mv.sampledValue as Array<Record<string, unknown>> | undefined;
+      if (sampledValues == null) continue;
+      const energySamples: RegisterSample[] = [];
+      const powerSamples: PhaseSample[] = [];
+      const usableSamples = samples[reading] ?? [];
+
+      for (const { measurand, value, unit, phase, location, context } of usableSamples) {
+        // Session energy and idle state use the overall Outlet value of each
+        // MeterValue, collected here and applied once after the loop, so
+        // per-phase or Inlet samples never overwrite them.
+        if ((location ?? DEFAULT_LOCATION) === DEFAULT_LOCATION) {
+          if (measurand === DEFAULT_MEASURAND) {
+            // Session energy and meter_start are in Wh; a kWh register is converted.
+            const wh = energyToWh(value, unit);
+            if (wh == null) {
+              logger.warn(
+                { stationId, unit, value },
+                'Energy register reading with an unsupported unit; session energy not updated',
+              );
+            } else {
+              energySamples.push({ value: wh, phase, context });
+            }
+          } else if (measurand === 'Power.Active.Import') {
+            powerSamples.push({ value, phase });
+          }
+        }
       }
 
-      // A 2.1 station names the EVSE only in the first TransactionEvent, so take it
-      // from the session.
-      const evseUuid = session?.evseUuid ?? reportedEvseUuid;
-      // Session updates below target the matched session only, so a late reading
-      // for an ended session never lands on a newer session on the same EVSE.
-      // Without a match, a reading on a known EVSE updates that EVSE's active
-      // session. A station-wide reading (EVSE 0, 1.6 connector 0, or a 2.1
-      // event without an EVSE) belongs to no session and is only stored.
-      const appliesToSession = sessionId != null || evseUuid != null;
+      // A reading of a session that stored no new sample is one the
+      // station sent again (a resent MeterValues or TransactionEvent after
+      // a reconnect, finding JB-6): the meter_values unique key already
+      // holds it, so its energy, idle and notice effects ran with the first
+      // delivery. Applying them again would set the energy back to an
+      // older register reading. A reading without a usable value changes nothing.
+      // Each key counts once: a message can list the same sample twice.
+      const isNew = usableSamples.filter((s) => newKeys.delete(sampleKey({ ...s }))).length > 0;
+      if (usableSamples.length === 0 || (sessionId != null && !isNew)) continue;
+      projectedReadings++;
 
-      const meterValues = payload.meterValues as Array<Record<string, unknown>> | undefined;
-      if (meterValues == null) return;
-
-      // Readings whose session effects ran in this delivery (see below).
-      let projectedReadings = 0;
-      // The newest timestamp among the readings projected in this delivery:
-      // the time a split billing segment switch applies at (finding B5).
-      let latestReadingMs: number | null = null;
-      // The session energy at that newest reading, when it was the session's
-      // newest projected register reading (not stale): a reading at or before
-      // a switch the boundary job made moves the boundary energy up to it.
-      let latestReadingEnergy: { sessionId: string; energyWh: number } | null = null;
-      // The meter summary of the readings projected in this delivery.
-      let summaryPeakW: number | null = null;
-      let summarySoc: number | null = null;
-      let summarySocAtMs: number | null = null;
-      // The per-phase currents of the newest reading of this delivery.
-      let phaseReadings: { phase: string; amps: number }[] = [];
-      let phaseReadingsAtMs: number | null = null;
-      for (const [reading, mv] of meterValues.entries()) {
-        const mvTimestamp = mv.timestamp as string;
-        const sampledValues = mv.sampledValue as Array<Record<string, unknown>> | undefined;
-        if (sampledValues == null) continue;
-        const energySamples: PhaseSample[] = [];
-        const powerSamples: PhaseSample[] = [];
-        let storedSamples = 0;
-
-        for (const [sample, sv] of sampledValues.entries()) {
-          const measurand = getString(sv, 'measurand') ?? DEFAULT_MEASURAND;
-          // 2.1: sv.unitOfMeasure.unit, 1.6: sv.unit
-          const unitOfMeasure = sv.unitOfMeasure as Record<string, unknown> | undefined;
-          const unit =
-            unitOfMeasure != null ? getString(unitOfMeasure, 'unit') : getString(sv, 'unit');
-          // 2.1 only. Stored values carry the multiplier applied, so every reader of
-          // meter_values sees the value in `unit` without knowing the multiplier.
-          const multiplier =
-            typeof unitOfMeasure?.multiplier === 'number' ? unitOfMeasure.multiplier : 0;
-          const value = applyMultiplier(Number(sv.value), multiplier);
-          const phase = getString(sv, 'phase');
-          const location = getString(sv, 'location');
-          const context = getString(sv, 'context');
-          const signedMeterValue = sv.signedMeterValue ?? null;
-
-          // Memoized per sample: a projection retry keeps the first run's
-          // answer, although that run's rows now conflict.
-          const knownStationUuid = stationUuid;
-          const stored = await attempt.memo(
-            `mv:${String(reading)}:${String(sample)}:stored`,
-            async (): Promise<{ stationUuid: string; count: number } | null> => {
-              const mvInserted = await sql`
-          INSERT INTO meter_values (
-            station_id, evse_id, session_id, timestamp, measurand, value, unit,
-            phase, location, context, signed_data, source
-          )
-          SELECT
-            ${knownStationUuid},
-            (SELECT id FROM evses WHERE id = ${evseUuid} LIMIT 1),
-            ${sessionId},
-            ${mvTimestamp},
-            ${measurand},
-            ${value},
-            ${unit},
-            ${phase},
-            ${location},
-            ${context},
-            ${signedMeterValue != null ? sql.json(asJson(signedMeterValue)) : null},
-            ${source}
-          WHERE EXISTS (SELECT 1 FROM charging_stations WHERE id = ${knownStationUuid})
-          ON CONFLICT DO NOTHING
-        `;
-              if (mvInserted.count !== 0) {
-                return { stationUuid: knownStationUuid, count: mvInserted.count };
-              }
-              lookups.invalidateStationCache(stationId);
-              const resolved = await lookups.resolveStationUuid(stationId);
-              if (resolved == null) return null;
-              const retried = await sql`
-            INSERT INTO meter_values (
-              station_id, evse_id, session_id, timestamp, measurand, value, unit,
-              phase, location, context, signed_data, source
-            )
-            VALUES (
-              ${resolved},
-              (SELECT id FROM evses WHERE id = ${evseUuid} LIMIT 1),
-              ${sessionId},
-              ${mvTimestamp},
-              ${measurand},
-              ${value},
-              ${unit},
-              ${phase},
-              ${location},
-              ${context},
-              ${signedMeterValue != null ? sql.json(asJson(signedMeterValue)) : null},
-              ${source}
-            )
-            ON CONFLICT DO NOTHING
-          `;
-              return { stationUuid: resolved, count: retried.count };
-            },
-          );
-          if (stored == null) return;
-          stationUuid = stored.stationUuid;
-          storedSamples += stored.count;
-
-          // Session energy and idle state use the overall Outlet value of each
-          // MeterValue, collected here and applied once after the loop, so
-          // per-phase or Inlet samples never overwrite them.
-          if ((location ?? DEFAULT_LOCATION) === DEFAULT_LOCATION) {
-            if (measurand === DEFAULT_MEASURAND) {
-              // Session energy and meter_start are in Wh; a kWh register is converted.
-              const wh = energyToWh(value, unit);
-              if (wh == null) {
-                logger.warn(
-                  { stationId, unit, value: sv.value },
-                  'Energy register reading with an unsupported unit; session energy not updated',
-                );
-              } else {
-                energySamples.push({ value: wh, phase });
-              }
-            } else if (measurand === 'Power.Active.Import') {
-              powerSamples.push({ value, phase });
-            }
-          }
-        }
-
-        // A reading of a session that stored no new sample is one the
-        // station sent again (a resent MeterValues or TransactionEvent after
-        // a reconnect, finding JB-6): the meter_values unique key already
-        // holds it, so its energy, idle and notice effects ran with the first
-        // delivery. Applying them again would set the energy back to an
-        // older register reading.
-        if (sessionId != null && storedSamples === 0) continue;
-        projectedReadings++;
-        const readingMs = new Date(mvTimestamp).getTime();
-
-        // The session meter summary of this delivery (peak power, newest
-        // state of charge), stored once after the loop.
-        const summary = readingSummary(sampledValues);
-        if (summary.powerW != null && (summaryPeakW == null || summary.powerW > summaryPeakW)) {
-          summaryPeakW = summary.powerW;
-        }
-        if (
-          summary.socPercent != null &&
-          !Number.isNaN(readingMs) &&
-          (summarySocAtMs == null || readingMs > summarySocAtMs)
-        ) {
-          summarySoc = summary.socPercent;
-          summarySocAtMs = readingMs;
-        }
-        const currents = phaseCurrentReadings(sampledValues);
-        if (
-          currents.length > 0 &&
-          !Number.isNaN(readingMs) &&
-          (phaseReadingsAtMs == null || readingMs > phaseReadingsAtMs)
-        ) {
-          phaseReadings = currents;
-          phaseReadingsAtMs = readingMs;
-        }
-        if (!Number.isNaN(readingMs) && (latestReadingMs == null || readingMs > latestReadingMs)) {
-          latestReadingMs = readingMs;
-          latestReadingEnergy = null;
-        }
-
-        // An idle period open for IDLE_NOTICE_MIN_SECONDS at this reading
-        // notifies first, before this reading can end it (JB-2). Readings a
-        // TransactionEvent carried are checked by its own projection, at the
-        // event timestamp.
-        if (session?.transactionId != null && source !== 'TransactionEvent') {
-          await notify.dispatchDueIdlingNotification(
-            session.id,
-            stationId,
-            session.transactionId,
-            mvTimestamp,
-          );
-        }
-
-        // Update energy_delivered_wh on the session when we get an energy reading.
-        // Transaction-scoped readings (TransactionEvent, 1.6 MeterValues with transactionId)
-        // update their own session while it is active. Standalone 2.1 MeterValues on an
-        // EVSE update the active session on that EVSE.
-        const meterValue = overallValue(energySamples);
-        if (appliesToSession && meterValue != null) {
-          // The target session and when its energy last rose, for flat-reading idle detection
-          const prevRows = await attempt.memo(
-            `mv:${String(reading)}:prev`,
-            () => sql`
-          SELECT id, COALESCE(energy_rose_at, started_at) AS last_rise_at
-          FROM charging_sessions
-          WHERE station_id = ${stationUuid} AND status = 'active'
-            AND (id = ${sessionId} OR (${sessionId}::text IS NULL AND evse_id = ${evseUuid}))
-        `,
-          );
-          const targetSessionId = prevRows[0]?.id as string | undefined;
-          const lastRiseAt = prevRows[0]?.last_rise_at as Date | string | null | undefined;
-
-          // Registers are cumulative: energy = register + offset - meter_start
-          // (applySessionEnergyReading, finding B10). The first reading of a
-          // 2.1 transaction sets meter_start. A reading older than the newest
-          // projected one never changes the energy, and a newer reading below
-          // it (a meter reset or replacement, J02.FR.16) adds the drop to the
-          // offset, so the energy never goes down. energy_rose_at records the
-          // reading that raised the energy by 1 Wh or more (the flat-energy
-          // fallback below measures the flat time from it). Memoized: a rerun
-          // sees the result of the first run, with its previous energy.
-          const energy =
-            targetSessionId == null
-              ? null
-              : await attempt.memo(`mv:${String(reading)}:energy`, () =>
-                  applySessionEnergyReading(sql, {
-                    sessionId: targetSessionId,
-                    registerWh: meterValue,
-                    at: new Date(mvTimestamp),
-                  }),
-                );
-          if (energy != null && targetSessionId != null && readingMs === latestReadingMs) {
-            latestReadingEnergy =
-              energy.kind === 'stale'
-                ? null
-                : { sessionId: targetSessionId, energyWh: energy.energyWh };
-          }
-          if (energy?.kind === 'drop') {
-            logger.warn(
-              {
-                stationId,
+      // When the reading was taken and the energy of the session at it, from
+      // the one judge of both (session-measurement.ts). Transaction-scoped
+      // readings (TransactionEvent, 1.6 MeterValues with a transactionId)
+      // belong to their own session while it is active, standalone ones on an
+      // EVSE to the active session there. Memoized: a rerun sees the result of
+      // the first run, with the energy before the reading.
+      const targetSessionId =
+        sessionId ??
+        (evseUuid != null
+          ? await attempt.memo(`mv:${String(reading)}:target`, () => activeSessionOnEvse(evseUuid))
+          : null);
+      const registers = registerEntry(energySamples);
+      const energy =
+        targetSessionId == null
+          ? null
+          : await attempt.memo(`mv:${String(reading)}:energy`, () =>
+              measureSession(sql, {
                 sessionId: targetSessionId,
-                registerWh: meterValue,
-                offsetWh: energy.offsetWh,
-              },
-              'Energy register dropped during the transaction (meter reset or replacement); rebased',
+                stationAt: new Date(messageAt),
+                readingAt: new Date(mvTimestamp),
+                arrival,
+                end: !ending ? undefined : reading === meterValues.length - 1 ? 'last' : 'reading',
+                samples: registers.map((r) => ({ ...r, stationAt: new Date(mvTimestamp) })),
+              }),
             );
-          }
-          const prevEnergyWh = energy?.previousEnergyWh ?? -1;
+      const at = judgedText(energy?.at, mvTimestamp);
+      const readingMs = new Date(at).getTime();
 
-          // Flat energy reading idle detection (Priority 3 fallback).
-          // If energy_delivered_wh did not change after this reading and has not
-          // risen for a full sample interval (isFlatEnergyReading), no power is
-          // flowing. A sample sent a moment after a periodic one (clock-aligned,
-          // transaction end) shows almost no new energy while the EV charges,
-          // so it opens nothing (finding J3).
-          // The idle_started_at IS NULL guard ensures higher-priority signals are not overwritten.
-          // Neither meter fallback opens a period while the session's connector
-          // is faulted, suspended by the station (suspended_evse), finishing
-          // (1.6), or in OCPP 2.1 Idle or EVConnected: idle fees accrue only
-          // while the EV suspends. Neither fallback opens or closes a period
-          // for a reading older than the newest status the station reported
-          // for the session's EVSE, or the event's EVSE for a session without
-          // one (connectors.status_reported_at): a reading replayed from an
-          // offline queue after a live status is stale.
-          // A stale (older) reading or the first reading opens and closes
-          // nothing, nor does a register drop (meter reset or replacement):
-          // its energy is the energy kept from before the drop, not a flat
-          // reading (TC-T2-07).
-          if (
-            eventChargingState == null &&
-            energy != null &&
-            energy.kind !== 'first' &&
-            energy.kind !== 'stale' &&
-            energy.kind !== 'drop' &&
-            prevEnergyWh >= 0
-          ) {
-            const newEnergyWh = energy.energyWh;
-            if (Math.abs(newEnergyWh - prevEnergyWh) < 1) {
-              const flat =
-                lastRiseAt != null &&
-                isFlatEnergyReading({
-                  previousEnergyWh: prevEnergyWh,
-                  energyWh: newEnergyWh,
-                  lastRiseAt: new Date(lastRiseAt),
-                  readingAt: new Date(mvTimestamp),
-                });
-              // Energy flat for a full interval: mark idle if not already set
-              if (flat) {
-                await attempt.memo(
-                  `mv:${String(reading)}:energy-idle-open`,
-                  () => sql`
+      // The session meter summary of this delivery (peak power, newest
+      // state of charge), stored once after the loop.
+      const summary = readingSummary(sampledValues);
+      if (summary.powerW != null && (summaryPeakW == null || summary.powerW > summaryPeakW)) {
+        summaryPeakW = summary.powerW;
+      }
+      if (
+        summary.socPercent != null &&
+        !Number.isNaN(readingMs) &&
+        (summarySocAtMs == null || readingMs > summarySocAtMs)
+      ) {
+        summarySoc = summary.socPercent;
+        summarySocAtMs = readingMs;
+      }
+      const currents = phaseCurrentReadings(sampledValues);
+      if (
+        currents.length > 0 &&
+        !Number.isNaN(readingMs) &&
+        (phaseReadingsAtMs == null || readingMs > phaseReadingsAtMs)
+      ) {
+        phaseReadings = currents;
+        phaseReadingsAtMs = readingMs;
+      }
+      if (!Number.isNaN(readingMs) && (latestReadingMs == null || readingMs > latestReadingMs)) {
+        latestReadingMs = readingMs;
+        latestReadingEnergy = null;
+        clockStands =
+          energy?.kind === 'advance' &&
+          readingMs === energy.lastRiseAt.getTime() &&
+          (energy.energyWh ?? 0) - (energy.previousEnergyWh ?? 0) > SAME_MOMENT_WH;
+      }
+
+      // An idle period open for IDLE_NOTICE_MIN_SECONDS at this reading
+      // notifies first, before this reading can end it (JB-2). Readings a
+      // TransactionEvent carried are checked by its own projection, at the
+      // event timestamp.
+      if (session?.transactionId != null && source !== 'TransactionEvent') {
+        await notify.dispatchDueIdlingNotification(
+          session.id,
+          stationId,
+          session.transactionId,
+          at,
+        );
+      }
+
+      if (energy?.kind != null) {
+        if (targetSessionId != null && readingMs === latestReadingMs) {
+          latestReadingEnergy =
+            energy.kind === 'stale'
+              ? null
+              : { sessionId: targetSessionId, energyWh: energy.energyWh ?? 0 };
+        }
+        if (energy.kind === 'jump' || energy.kind === 'corrected') {
+          logger.warn(
+            { stationId, sessionId: targetSessionId, registers },
+            energy.kind === 'jump'
+              ? 'Energy register jumped (meter reset or replacement); energy kept'
+              : 'Energy register back at the readings before the last one; the last one was wrong',
+          );
+        }
+        const prevEnergyWh = energy.previousEnergyWh ?? -1;
+
+        // Flat energy reading idle detection (Priority 3 fallback).
+        // If energy_delivered_wh did not change after this reading and has not
+        // risen for a full sample interval (isFlatEnergyReading), no power is
+        // flowing. A sample sent a moment after a periodic one (clock-aligned,
+        // transaction end) shows almost no new energy while the EV charges,
+        // so it opens nothing (finding J3).
+        // The idle_started_at IS NULL guard ensures higher-priority signals are not overwritten.
+        // Neither meter fallback opens a period while the session's connector
+        // is faulted, suspended by the station (suspended_evse), finishing
+        // (1.6), or in OCPP 2.1 Idle or EVConnected: idle fees accrue only
+        // while the EV suspends. Neither fallback opens or closes a period
+        // for a reading older than the newest status the station reported
+        // for the session's EVSE, or the event's EVSE for a session without
+        // one (connectors.status_reported_at): a reading replayed from an
+        // offline queue after a live status is stale.
+        // Only a reading that fits the one before counts: a stale (older) or
+        // first reading, a replaced meter (TC-T2-07) and one that does not fit
+        // open and close nothing.
+        if (
+          eventChargingState == null &&
+          energy.kind === 'advance' &&
+          energy.energyWh != null &&
+          prevEnergyWh >= 0
+        ) {
+          const newEnergyWh = energy.energyWh;
+          if (Math.abs(newEnergyWh - prevEnergyWh) < 1) {
+            const flat = isFlatEnergyReading({
+              previousEnergyWh: prevEnergyWh,
+              energyWh: newEnergyWh,
+              lastRiseAt: energy.lastRiseAt,
+              readingAt: energy.at,
+            });
+            // Energy flat for a full interval: mark idle if not already set
+            if (flat) {
+              await attempt.memo(
+                `mv:${String(reading)}:energy-idle-open`,
+                () => sql`
                 UPDATE charging_sessions
-                SET idle_started_at = ${mvTimestamp}, updated_at = now()
+                SET idle_started_at = ${at}, updated_at = now()
                 WHERE station_id = ${stationUuid} AND status = 'active' AND idle_started_at IS NULL
                   AND (id = ${sessionId} OR (${sessionId}::text IS NULL AND evse_id = ${evseUuid}))
                   AND NOT EXISTS (
@@ -1735,21 +1873,21 @@ export function registerProjections(
                       AND c.status_reported_at > ${mvTimestamp}::timestamptz
                   )
               `,
-                );
-              }
-            } else {
-              // Energy increased: accumulate idle time and clear idle_started_at,
-              // unless the station reports this idle period (see below).
-              await attempt.memo(
-                `mv:${String(reading)}:energy-idle-close`,
-                () => sql`
+              );
+            }
+          } else {
+            // Energy increased: accumulate idle time and clear idle_started_at,
+            // unless the station reports this idle period (see below).
+            await attempt.memo(
+              `mv:${String(reading)}:energy-idle-close`,
+              () => sql`
               UPDATE charging_sessions
-              SET idle_minutes = idle_minutes + GREATEST(0, EXTRACT(EPOCH FROM (${mvTimestamp}::timestamptz - idle_started_at)) / 60),
+              SET idle_minutes = idle_minutes + GREATEST(0, EXTRACT(EPOCH FROM (${at}::timestamptz - idle_started_at)) / 60),
                   idle_started_at = NULL,
                   updated_at = now()
               WHERE station_id = ${stationUuid} AND status = 'active' AND idle_started_at IS NOT NULL
                 AND (id = ${sessionId} OR (${sessionId}::text IS NULL AND evse_id = ${evseUuid}))
-                AND idle_started_at <= ${mvTimestamp}::timestamptz
+                AND idle_started_at <= ${at}::timestamptz
                 AND NOT EXISTS (
                   SELECT 1 FROM transaction_events te
                   WHERE te.session_id = charging_sessions.id
@@ -1767,35 +1905,35 @@ export function registerProjections(
                     AND c.status_reported_at > ${mvTimestamp}::timestamptz
                 )
             `,
-              );
-            }
+            );
           }
         }
+      }
 
-        // Power-based idle detection (fallback for OCPP 1.6 and 2.1 stations
-        // that never report chargingState: a reading carried by an event with
-        // chargingState, or of a session whose events carried one, changes
-        // nothing, JB-1). Only transaction-scoped readings update idle state.
-        // A reading older than the newest projected register reading (an
-        // offline replay) opens and closes nothing, and a close never ends a
-        // period that opened after the reading (finding B11).
-        const powerValue = overallValue(powerSamples);
-        if (
-          eventChargingState == null &&
-          appliesToSession &&
-          isTransactionScoped &&
-          powerValue != null
-        ) {
-          if (powerValue === 0) {
-            // No power flowing: mark idle start if not already set
-            await attempt.memo(
-              `mv:${String(reading)}:power-idle-open`,
-              () => sql`
+      // Power-based idle detection (fallback for OCPP 1.6 and 2.1 stations
+      // that never report chargingState: a reading carried by an event with
+      // chargingState, or of a session whose events carried one, changes
+      // nothing, JB-1). Only transaction-scoped readings update idle state.
+      // A reading older than the newest projected register reading (an
+      // offline replay) opens and closes nothing, and a close never ends a
+      // period that opened after the reading (finding B11).
+      const powerValue = overallValue(powerSamples);
+      if (
+        eventChargingState == null &&
+        appliesToSession &&
+        isTransactionScoped &&
+        powerValue != null
+      ) {
+        if (powerValue === 0) {
+          // No power flowing: mark idle start if not already set
+          await attempt.memo(
+            `mv:${String(reading)}:power-idle-open`,
+            () => sql`
             UPDATE charging_sessions
-            SET idle_started_at = ${mvTimestamp}, updated_at = now()
+            SET idle_started_at = ${at}, updated_at = now()
             WHERE station_id = ${stationUuid} AND status = 'active' AND idle_started_at IS NULL
               AND (id = ${sessionId} OR (${sessionId}::text IS NULL AND evse_id = ${evseUuid}))
-              AND (meter_last_register_at IS NULL OR meter_last_register_at <= ${mvTimestamp}::timestamptz)
+              AND (meter_last_register_at IS NULL OR meter_last_register_at <= ${at}::timestamptz)
               AND NOT EXISTS (
                 SELECT 1 FROM transaction_events te
                 WHERE te.session_id = charging_sessions.id
@@ -1813,24 +1951,24 @@ export function registerProjections(
                   AND c.status_reported_at > ${mvTimestamp}::timestamptz
               )
           `,
-            );
-          } else {
-            // Power resumed: accumulate idle time and clear idle_started_at.
-            // The meter fallbacks never end a period the station reports: while
-            // the session's connector is suspended_ev (1.6 SuspendedEV status)
-            // only the station's next state ends it, and a 2.1 session that
-            // reports chargingState never takes the fallbacks (JB-1).
-            await attempt.memo(
-              `mv:${String(reading)}:power-idle-close`,
-              () => sql`
+          );
+        } else {
+          // Power resumed: accumulate idle time and clear idle_started_at.
+          // The meter fallbacks never end a period the station reports: while
+          // the session's connector is suspended_ev (1.6 SuspendedEV status)
+          // only the station's next state ends it, and a 2.1 session that
+          // reports chargingState never takes the fallbacks (JB-1).
+          await attempt.memo(
+            `mv:${String(reading)}:power-idle-close`,
+            () => sql`
             UPDATE charging_sessions
-            SET idle_minutes = idle_minutes + GREATEST(0, EXTRACT(EPOCH FROM (${mvTimestamp}::timestamptz - idle_started_at)) / 60),
+            SET idle_minutes = idle_minutes + GREATEST(0, EXTRACT(EPOCH FROM (${at}::timestamptz - idle_started_at)) / 60),
                 idle_started_at = NULL,
                 updated_at = now()
             WHERE station_id = ${stationUuid} AND status = 'active' AND idle_started_at IS NOT NULL
               AND (id = ${sessionId} OR (${sessionId}::text IS NULL AND evse_id = ${evseUuid}))
-              AND idle_started_at <= ${mvTimestamp}::timestamptz
-              AND (meter_last_register_at IS NULL OR meter_last_register_at <= ${mvTimestamp}::timestamptz)
+              AND idle_started_at <= ${at}::timestamptz
+              AND (meter_last_register_at IS NULL OR meter_last_register_at <= ${at}::timestamptz)
               AND NOT EXISTS (
                 SELECT 1 FROM transaction_events te
                 WHERE te.session_id = charging_sessions.id
@@ -1848,68 +1986,78 @@ export function registerProjections(
                   AND c.status_reported_at > ${mvTimestamp}::timestamptz
               )
           `,
-            );
-          }
+          );
         }
       }
+    }
 
-      // Session meter summary (peak power, last state of charge): one guarded
-      // UPDATE per delivery, so it outlives the meter_values retention. Not in
-      // the energy UPDATE above, which runs only for register readings of an
-      // active session and skips older readings. The matched session takes it
-      // in any status, else the EVSE's active session, as session energy.
-      if (appliesToSession && (summaryPeakW != null || summarySoc != null)) {
-        const reading = {
-          peakPowerW: summaryPeakW,
-          socPercent: summarySoc,
-          socAt: summarySocAtMs != null ? new Date(summarySocAtMs) : null,
-        };
-        const summaryStationUuid = stationUuid;
-        await attempt.memo('mv:summary', () =>
-          applySessionMeterSummary(sql, {
-            stationUuid: summaryStationUuid,
+    // Session meter summary (peak power, last state of charge): one guarded
+    // UPDATE per delivery, so it outlives the meter_values retention. Not in
+    // the energy UPDATE above, which runs only for register readings of an
+    // active session and skips older readings. The matched session takes it
+    // in any status, else the EVSE's active session, as session energy.
+    if (appliesToSession && (summaryPeakW != null || summarySoc != null)) {
+      const reading = {
+        peakPowerW: summaryPeakW,
+        socPercent: summarySoc,
+        socAt: summarySocAtMs != null ? new Date(summarySocAtMs) : null,
+      };
+      const summaryStationUuid = stationUuid;
+      await attempt.memo('mv:summary', () =>
+        applySessionMeterSummary(sql, {
+          stationUuid: summaryStationUuid,
+          sessionId,
+          evseUuid,
+          reading,
+        }),
+      );
+    }
+
+    // The phases the session charges on, for the per-phase load management
+    // split. Readings under 1 A on every line (a paused EV) change nothing.
+    const phases = phasesFromReadings(phaseReadings, null);
+    if (appliesToSession && phases != null) {
+      const phasesStationUuid = stationUuid;
+      try {
+        const phasesChanged = await attempt.memo('mv:phases', () =>
+          recordSessionPhases(sql, {
+            stationUuid: phasesStationUuid,
             sessionId,
             evseUuid,
-            reading,
+            phases,
           }),
         );
+        if (phasesChanged) await recomputeLoadManagement(stationId, 'ev_phases_changed');
+      } catch (err: unknown) {
+        logger.warn({ err, stationId, sessionId }, 'Recording the session phases failed');
       }
+    }
 
-      // The phases the session charges on, for the per-phase load management
-      // split. Readings under 1 A on every line (a paused EV) change nothing.
-      const phases = phasesFromReadings(phaseReadings, null);
-      if (appliesToSession && phases != null) {
-        const phasesStationUuid = stationUuid;
-        try {
-          const phasesChanged = await attempt.memo('mv:phases', () =>
-            recordSessionPhases(sql, {
-              stationUuid: phasesStationUuid,
-              sessionId,
-              evseUuid,
-              phases,
-            }),
-          );
-          if (phasesChanged) await recomputeLoadManagement(stationId, 'ev_phases_changed');
-        } catch (err: unknown) {
-          logger.warn({ err, stationId, sessionId }, 'Recording the session phases failed');
-        }
-      }
+    // Notify for all MeterValues (both standalone and transaction-scoped).
+    // Cost recalculation and session updates follow below when active sessions exist.
 
-      // Notify for all MeterValues (both standalone and transaction-scoped).
-      // Cost recalculation and session updates follow below when active sessions exist.
-
-      // Update the running cost of active sessions for this station from their
-      // price snapshots. JOIN to charging_stations so the CostUpdated dispatch
-      // path below has the transactionId and ocpp_protocol without a second SQL
-      // round-trip per cost-change event.
-      // Every reading was a resend: the running cost was updated when they
-      // first arrived.
-      const resent = sessionId != null && projectedReadings === 0;
-      const activeSessions =
-        appliesToSession && !resent
-          ? await attempt.memo(
-              'mv:active-sessions',
-              () => sql`
+    // Update the running cost of active sessions for this station from their
+    // price snapshots. JOIN to charging_stations so the CostUpdated dispatch
+    // path below has the transactionId and ocpp_protocol without a second SQL
+    // round-trip per cost-change event.
+    // Every reading was a resend: the running cost was updated when they
+    // first arrived.
+    const resent = sessionId != null && projectedReadings === 0;
+    // The station still meters a transaction the CSMS asked it to stop.
+    const stoppedSessionId =
+      resent || ending
+        ? null
+        : (sessionId ?? (evseUuid != null ? await latestSessionIdOnEvse(evseUuid) : null));
+    if (stoppedSessionId != null) {
+      await attempt.memo('mv:repeat-stop', () =>
+        repeatSessionStop(deps, stationId, stoppedSessionId),
+      );
+    }
+    const activeSessions =
+      appliesToSession && !resent
+        ? await attempt.memo(
+            'mv:active-sessions',
+            () => sql`
           SELECT cs.id, cs.transaction_id, cs.tariff_id, cs.driver_id, cs.token_id,
                  cs.charging_kind,
                  COALESCE(cs.pricing_group_id,
@@ -1922,7 +2070,16 @@ export function registerProjections(
                  cs.energy_delivered_wh, cs.current_cost_cents, cs.cost_ceiling_cents,
                  cs.idle_started_at, cs.idle_minutes, st.ocpp_protocol,
                  cs.billing_mode, cs.billing_fleet_id, cs.stopped_reason, cs.energy_limit_wh,
+                 cs.limits_saved_at,
                  f.credit_limit_cents AS fleet_credit_limit_cents,
+                 (cs.billing_mode IS NOT NULL AND (cs.cost_ceiling_cents IS NOT NULL
+                   OR f.credit_limit_cents IS NOT NULL OR f.monthly_spend_limit_cents IS NOT NULL
+                   OR f.member_monthly_spend_limit_cents IS NOT NULL
+                   OR EXISTS (SELECT 1 FROM driver_tokens lt WHERE lt.id = cs.token_id
+                              AND lt.monthly_limit_cents IS NOT NULL)
+                   OR EXISTS (SELECT 1 FROM money_limit_changes ml
+                              WHERE (ml.fleet_id = f.id OR ml.token_id = cs.token_id)
+                                AND ml.replaced_at >= cs.started_at))) AS money_limited,
                  (f.daily_session_limit IS NOT NULL OR f.concurrent_session_limit IS NOT NULL
                    OR f.monthly_energy_limit_kwh IS NOT NULL OR f.monthly_spend_limit_cents IS NOT NULL
                    OR f.member_monthly_spend_limit_cents IS NOT NULL) AS fleet_has_usage_limits,
@@ -1933,342 +2090,323 @@ export function registerProjections(
           JOIN charging_stations st ON st.id = cs.station_id
           LEFT JOIN fleets f ON f.id = cs.billing_fleet_id AND cs.billing_mode = 'account'
           WHERE cs.station_id = ${stationUuid} AND cs.status = 'active'
+            -- A free vend session costs nothing while it runs, as at its end.
+            AND NOT cs.free_vend
             AND (cs.tariff_id IS NOT NULL OR cs.energy_limit_wh IS NOT NULL)
             AND (cs.id = ${sessionId} OR (${sessionId}::text IS NULL AND cs.evse_id = ${evseUuid}))
         `,
-            )
-          : [];
+          )
+        : [];
 
-      const splitBillingEnabled = await isSplitBillingEnabled();
-      for (const session of activeSessions) {
-        const sessionId = session.id as string;
-        const now = new Date();
-        const energyWh = Number(session.energy_delivered_wh ?? 0);
+    const splitBillingEnabled = await isSplitBillingEnabled();
+    for (const session of activeSessions) {
+      const sessionId = session.id as string;
+      const now = new Date();
+      const energyWh = Number(session.energy_delivered_wh ?? 0);
 
-        // Usage limit alerts while charging: for an account session whose
-        // billing fleet has a usage limit, or a session with an energy limit
-        // (of its card or fleet). Fire-and-forget and fail-open (P9).
-        const accountFleetId =
-          session.billing_mode === 'account' ? (session.billing_fleet_id as string | null) : null;
-        const trackUsageNotices = (): void => {
-          if (
-            session.stopped_reason != null ||
-            !(
-              (accountFleetId != null && session.fleet_has_usage_limits === true) ||
-              session.energy_limit_wh != null
-            )
-          ) {
-            return;
-          }
-          const cardFleetId = session.card_fleet_id as string | null;
-          trackRunningUsageLimitNotices(
-            deps,
-            {
-              tokenId: cardFleetId != null ? (session.token_id as string | null) : null,
-              fleetId: accountFleetId,
-              driverId: accountFleetId != null ? (session.driver_id as string | null) : null,
-              cardFleetId,
-            },
-            state.fleetCredit,
-          );
-        };
+      // Measured before a lowered limit was saved: priced at its own time, billed up to
+      // the limit of that time.
+      const limitsSavedMs =
+        session.limits_saved_at != null
+          ? new Date(session.limits_saved_at as string | Date).getTime()
+          : null;
+      const beforeLimit =
+        limitsSavedMs != null && latestReadingMs != null && latestReadingMs <= limitsSavedMs;
+      // A reading that arrives live was taken now, whatever the clock of the station says:
+      // the stop goes by its arrival. One from the queue, or the first of a connection,
+      // which may have waited too, is judged by its time, unless its clock stands still.
+      const waited = !clockStands && (arrival.queued || arrival.first === true);
+      const stopAt =
+        waited && latestReadingMs != null ? new Date(latestReadingMs) : arrival.receivedAt;
 
-        // Energy limit of the card or the fleet (stamped at the start): the
-        // session stops at the first checked reading where the month's
-        // energy, this session included, reaches the limit. Billed up to the
-        // stop. Runs for every session with an energy limit, with or without
-        // a tariff (a free session's energy counts toward the limit too). The
-        // read runs at most once a minute per session, and always at a reading
-        // where the session's own energy reaches the energy left it was
-        // stamped with. Once the session is claimed at the usage limit, the
-        // stop is sent again once a minute until the session ends.
-        const stopAtEnergyLimit = async (): Promise<void> => {
-          const energyTxId = session.transaction_id as string | null;
-          if (
-            session.energy_limit_wh == null ||
-            energyTxId == null ||
-            (session.stopped_reason != null && session.stopped_reason !== 'UsageLimit')
-          ) {
-            return;
-          }
-          const checkAtMs = Date.now();
-          const claimed = session.stopped_reason === 'UsageLimit';
-          const ownEnergyReached = energyWh >= Number(session.energy_limit_wh);
-          if (!state.energyLimit.due(sessionId, checkAtMs) && (claimed || !ownEnergyReached)) {
-            return;
-          }
-          state.energyLimit.markSent(sessionId, checkAtMs);
-          const target = {
-            sessionId,
-            transactionId: energyTxId,
-            ocppStationId: stationId,
-            stationDbId: stationUuid,
-          };
-          if (claimed) {
-            logger.info(
-              { sessionId, energyWh },
-              'Usage limit stop still running, sending it again',
-            );
-            await resendUsageLimitStop(deps, target);
-            return;
-          }
-          if (!(await sessionEnergyLimitReached(sql, sessionId, logger))) return;
-          logger.info({ sessionId, energyWh }, 'Energy limit reached, stopping the transaction');
-          await stopSessionForPayment(deps, target, 'UsageLimit', { atCeiling: true });
-        };
-
-        // A session without a tariff has no running cost: only its energy
-        // limit is checked (it reached this loop because it has one).
-        if (session.tariff_id == null) {
-          trackUsageNotices();
-          await stopAtEnergyLimit();
-          continue;
-        }
-
-        // Split billing: when the tariff that applies at the newest reading
-        // (its timestamp, at most now; finding B5) differs from the one of the
-        // open segment, close that segment and open one priced from the new
-        // tariff at that reading. The session's energy so far selects an
-        // energy-threshold tariff once the threshold is crossed. Under the
-        // session row lock, with a compare-and-set close, so a concurrent
-        // boundary job switch never opens a second segment (finding B1); a
-        // reading not after the open segment's start switches nothing. The
-        // session keeps the tariff snapshot it started with.
-        if (splitBillingEnabled) {
-          // Only within the pricing group the session started in (B7): an
-          // assignment or fleet membership change applies to the next session.
-          const switchAt = eventTimeAtMostNow(
-            latestReadingMs != null ? new Date(latestReadingMs) : null,
-            now,
-          );
-          const currentTariff = await resolveStationTariff(
-            {
-              stationUuid,
-              driverUuid: session.driver_id as string | null,
-              at: switchAt,
-              sessionEnergyKwh: energyWh / 1000,
-              pricingGroupId: session.pricing_group_id as string | null,
-              // Within the session's charging kind: a DC session never moves
-              // onto an AC tariff.
-              chargingKind: sessionChargingKind(session.charging_kind),
-            },
-            sql,
-          );
-          if (currentTariff != null) {
-            const switched = await switchTariffSegment(sql, {
-              sessionId,
-              tariff: currentTariff,
-              at: switchAt,
-              energyWh,
-              readingEnergyWh:
-                latestReadingEnergy?.sessionId === sessionId ? latestReadingEnergy.energyWh : null,
-            });
-            if (switched != null) {
-              // A station that calculates the cost locally gets the tariff
-              // that applies from now, unless its tariff already describes it
-              // (I11). Fail-open inside: billing follows the segments.
-              await sendSessionTariffChange(sql, pubsub, { sessionId, at: now, energyWh });
-              // A session that started free and moved to a paid tariff runs
-              // the payment gate now (B3): a card hold, or a stop by the gate
-              // rules.
-              if (isFreeToPaidSwitch(sessionStartTariff(session), currentTariff)) {
-                await runSegmentPaymentGate(deps, sessionId, currentTariff);
-              }
-            }
-          }
-        }
-
-        // The worker's tariff boundary job moved this session from a free to
-        // a paid tariff: the gate runs here, once per mark (claimed below).
-        if (session.payment_gate_due_at != null) {
-          await runDuePaymentGate(deps, sessionId);
-        }
-
-        // The running cost, from the one cost assembly the final cost uses
-        // (segments, idle grace, and the reservation holding fee).
-        let breakdown = await priceSessionAt(sql, sessionId, now, energyWh);
-        if (breakdown == null) {
-          await stopAtEnergyLimit();
-          continue;
-        }
-
-        // Account session of a credit-limited fleet (bounded
-        // reservation): near its ceiling the ceiling grows by another slice
-        // of the fleet credit, and the cost is priced again under the grown
-        // ceiling, so the session is neither capped nor stopped while the
-        // fleet has credit. "Near" also scales with the cost this reading
-        // added, so a large reading grows the ceiling before a 2.1 station
-        // reaches its old maxCost. Not after the session was claimed at the
-        // ceiling (stopped_reason AccountCreditLimit).
-        let ceilingCents =
-          session.cost_ceiling_cents != null ? Number(session.cost_ceiling_cents) : null;
+      // Usage limit alerts while charging: for an account session whose
+      // billing fleet has a usage limit, or a session with an energy limit
+      // (of its card or fleet). Fire-and-forget and fail-open (P9).
+      const accountFleetId =
+        session.billing_mode === 'account' ? (session.billing_fleet_id as string | null) : null;
+      const trackUsageNotices = (): void => {
         if (
-          ceilingCents != null &&
-          session.billing_mode === 'account' &&
-          session.billing_fleet_id != null &&
-          session.stopped_reason !== 'AccountCreditLimit'
+          ending ||
+          session.stopped_reason != null ||
+          !(
+            (accountFleetId != null && session.fleet_has_usage_limits === true) ||
+            session.energy_limit_wh != null
+          )
         ) {
-          const pricedCents = breakdown.pricedGrossCents ?? breakdown.grossCents;
-          const storedCostCents =
-            session.current_cost_cents != null ? Number(session.current_cost_cents) : null;
-          const grown = await growAccountCeiling(deps, state.fleetCredit, {
-            sessionId,
-            fleetId: session.billing_fleet_id as string,
-            ceilingCents,
-            pricedCents,
-            lastReadingCents:
-              storedCostCents != null ? Math.max(pricedCents - storedCostCents, 0) : 0,
-          });
-          if (grown > ceilingCents) {
-            ceilingCents = grown;
-            breakdown = await priceSessionAt(sql, sessionId, now, energyWh);
-            if (breakdown == null) {
-              await stopAtEnergyLimit();
-              continue;
-            }
-          }
+          return;
         }
-        const totalCents = breakdown.grossCents;
-        const previousCostCents = session.current_cost_cents as number | null;
+        const cardFleetId = session.card_fleet_id as string | null;
+        trackRunningUsageLimitNotices(
+          deps,
+          {
+            tokenId: cardFleetId != null ? (session.token_id as string | null) : null,
+            fleetId: accountFleetId,
+            driverId: accountFleetId != null ? (session.driver_id as string | null) : null,
+            cardFleetId,
+          },
+          state.fleetCredit,
+        );
+      };
 
-        if (!(await storeRunningCost(sql, sessionId, breakdown))) continue;
-
-        // The TransactionEvent projection renders the screen before this cost is
-        // stored, so render it again with the new energy and cost.
-        if (previousCostCents !== totalCents) {
-          await notify.publishStationMessageTransaction(
-            { stationUuid, stationId, protocol: session.ocpp_protocol as string | null },
-            sessionId,
-            'updated',
-            null,
-          );
-        }
-
-        // Fleet credit limit notices: a running account session's
-        // cost raises its fleet's exposure, so the warning and reached notices
-        // also go out while it charges, once per fleet and month each (the
-        // claim in dispatchFleetCreditLimitNotices). Only for a fleet with a
-        // limit and a changed cost; read without the fleet lock, nothing is
-        // reserved. Fire-and-forget and fail-open (P9).
+      // Energy limit of the card or the fleet (stamped at the start): the
+      // session stops at the first checked reading where the month's
+      // energy, this session included, reaches the limit. Billed up to the
+      // stop. Runs for every session with an energy limit, with or without
+      // a tariff (a free session's energy counts toward the limit too). The
+      // read runs at most once a minute per session, and always at a reading
+      // where the session's own energy reaches the energy left it was
+      // stamped with. The stop repeats like every other (repeatSessionStop).
+      const stopAtEnergyLimit = async (): Promise<void> => {
+        const energyTxId = session.transaction_id as string | null;
         if (
-          previousCostCents !== totalCents &&
-          session.billing_mode === 'account' &&
-          session.billing_fleet_id != null &&
-          session.fleet_credit_limit_cents != null
+          ending ||
+          (limitsSavedMs != null && stopAt.getTime() <= limitsSavedMs) ||
+          session.energy_limit_wh == null ||
+          energyTxId == null ||
+          session.stopped_reason != null
         ) {
-          trackRunningFleetCreditNotices(
-            deps,
-            session.billing_fleet_id as string,
-            state.fleetCredit,
-          );
+          return;
         }
+        const checkAtMs = Date.now();
+        const ownEnergyReached = energyWh >= Number(session.energy_limit_wh);
+        if (!state.energyLimit.due(sessionId, checkAtMs) && !ownEnergyReached) return;
+        state.energyLimit.markSent(sessionId, checkAtMs);
+        const target = {
+          sessionId,
+          transactionId: energyTxId,
+          ocppStationId: stationId,
+          stationDbId: stationUuid,
+        };
+        if (!(await sessionEnergyLimitReached(sql, sessionId, logger))) return;
+        logger.info({ sessionId, energyWh }, 'Energy limit reached, stopping the transaction');
+        await stopSessionForPayment(deps, target, 'UsageLimit', { atCeiling: true });
+      };
 
+      // A session without a tariff has no running cost: only its energy
+      // limit is checked (it reached this loop because it has one).
+      if (session.tariff_id == null) {
         trackUsageNotices();
+        await stopAtEnergyLimit();
+        continue;
+      }
 
-        // Cost ceiling: a guest's card hold (the authorization is the ceiling
-        // for the cost, C25), a prepaid token's credit (C17.FR.03), stamped
-        // by the Started projection, or the fleet credit an account session
-        // reserved at the payment gate. The cost assembly bills at most
-        // cost_ceiling_cents, so energy, time and idle fees past it are not
-        // paid for. OCPP 1.6 and 2.0.1 have no transaction limit: the CSMS stops the
-        // transaction once the cost reaches the ceiling. An OCPP 2.1 station
-        // got the ceiling as transactionLimit.maxCost and suspends itself
-        // (E16.FR.05), keeping the transaction open until the driver unplugs;
-        // the CSMS stops it only when a later reading finds the ceiling already
-        // reached and the station never reported CostLimitReached (it ignores
-        // or does not support the limit, E16.FR.12, P11). An account
-        // session's ceiling grew above while its fleet had credit, so it
-        // stops here only when the fleet has none left.
-        const ceilingTxId = session.transaction_id as string | null;
-        if (ceilingCents != null && ceilingTxId != null && totalCents >= ceilingCents) {
-          const stopNow =
-            !isOcpp21(session.ocpp_protocol as string | null) ||
+      // Split billing: when the tariff that applies at the newest reading
+      // (its timestamp, at most now; finding B5) differs from the one of the
+      // open segment, close that segment and open one priced from the new
+      // tariff at that reading. The session's energy so far selects an
+      // energy-threshold tariff once the threshold is crossed. Under the
+      // session row lock, with a compare-and-set close, so a concurrent
+      // boundary job switch never opens a second segment (finding B1); a
+      // reading not after the open segment's start switches nothing. The
+      // session keeps the tariff snapshot it started with.
+      if (splitBillingEnabled) {
+        // Only within the pricing group the session started in (B7): an
+        // assignment or fleet membership change applies to the next session.
+        const switchAt = eventTimeAtMostNow(
+          latestReadingMs != null ? new Date(latestReadingMs) : null,
+          now,
+        );
+        const currentTariff = await resolveStationTariff(
+          {
+            stationUuid,
+            driverUuid: session.driver_id as string | null,
+            at: switchAt,
+            sessionEnergyKwh: energyWh / 1000,
+            pricingGroupId: session.pricing_group_id as string | null,
+            // Within the session's charging kind: a DC session never moves
+            // onto an AC tariff.
+            chargingKind: sessionChargingKind(session.charging_kind),
+          },
+          sql,
+        );
+        if (currentTariff != null) {
+          const switched = await switchTariffSegment(sql, {
+            sessionId,
+            tariff: currentTariff,
+            at: switchAt,
+            energyWh,
+            readingEnergyWh:
+              latestReadingEnergy?.sessionId === sessionId ? latestReadingEnergy.energyWh : null,
+          });
+          if (switched != null) {
+            // A station that calculates the cost locally gets the tariff
+            // that applies from now, unless its tariff already describes it
+            // (I11). Fail-open inside: billing follows the segments.
+            await sendSessionTariffChange(sql, pubsub, { sessionId, at: now, energyWh });
+            // A session that started free and moved to a paid tariff runs
+            // the payment gate now (B3): a card hold, or a stop by the gate
+            // rules.
+            if (isFreeToPaidSwitch(sessionStartTariff(session), currentTariff)) {
+              await runSegmentPaymentGate(deps, sessionId, currentTariff, {
+                transactionEnded: ending,
+              });
+            }
+          }
+        }
+      }
+
+      // The worker's tariff boundary job moved this session from a free to
+      // a paid tariff: the gate runs here, once per mark (claimed below).
+      if (session.payment_gate_due_at != null) {
+        await runDuePaymentGate(deps, sessionId);
+      }
+
+      if (ending) continue;
+
+      // The running cost, from the one cost assembly the final cost uses
+      // (segments, idle grace, and the reservation holding fee).
+      const measuredAt = latestReadingMs != null ? new Date(latestReadingMs) : now;
+      const priced = await priceSessionAt(sql, sessionId, beforeLimit ? measuredAt : now, energyWh);
+      if (priced == null) {
+        await stopAtEnergyLimit();
+        continue;
+      }
+
+      // Under a money limit of its fleet or RFID card the cost is stored up to
+      // what the limit leaves, and the limit decides whether the session goes
+      // on (`features/fleet-billing.md`, "Money limits of running sessions").
+      let breakdown = priced;
+      let stopFor: MoneyLimitKind | null = null;
+      if (session.money_limited === true) {
+        const charge = await chargeUnderLimits(sql, sessionId, priced, { measuredAt, stopAt });
+        if (charge == null) continue;
+        ({ breakdown, stopFor } = charge);
+      } else if (!(await storeRunningCost(sql, sessionId, priced))) continue;
+      const totalCents = breakdown.grossCents;
+      const previousCostCents = session.current_cost_cents as number | null;
+
+      // The TransactionEvent projection renders the screen before this cost is
+      // stored, so render it again with the new energy and cost.
+      if (previousCostCents !== totalCents) {
+        await notify.publishStationMessageTransaction(
+          { stationUuid, stationId, protocol: session.ocpp_protocol as string | null },
+          sessionId,
+          'updated',
+          null,
+        );
+      }
+
+      // Fleet credit limit notices: a running account session's
+      // cost raises its fleet's exposure, so the warning and reached notices
+      // also go out while it charges, once per fleet and month each (the
+      // claim in dispatchFleetCreditLimitNotices). Only for a fleet with a
+      // limit and a changed cost; read without the fleet lock, nothing is
+      // reserved. Fire-and-forget and fail-open (P9).
+      if (
+        previousCostCents !== totalCents &&
+        session.billing_mode === 'account' &&
+        session.billing_fleet_id != null &&
+        session.fleet_credit_limit_cents != null
+      ) {
+        trackRunningFleetCreditNotices(deps, session.billing_fleet_id as string, state.fleetCredit);
+      }
+
+      trackUsageNotices();
+
+      // A money limit that is used up stops the session. A guest's card hold
+      // (the authorization is the ceiling for the cost, C25) and a prepaid
+      // token's credit (C17.FR.03) are the ceiling of their session, stamped by
+      // the Started projection, and the cost assembly bills at most that. OCPP
+      // 1.6 and 2.0.1 have no transaction limit: the CSMS stops the transaction
+      // once the cost reaches the ceiling. An OCPP 2.1 station got it as
+      // transactionLimit.maxCost and suspends itself (E16.FR.05), keeping the
+      // transaction open until the driver unplugs: the CSMS stops it only when a
+      // later reading finds the ceiling already reached and the station never
+      // reported CostLimitReached (it ignores or does not support the limit,
+      // E16.FR.12, P11).
+      const stopTxId = session.transaction_id as string | null;
+      const billingMode = session.billing_mode as string | null;
+      const ceilingCents =
+        billingMode == null && session.cost_ceiling_cents != null
+          ? Number(session.cost_ceiling_cents)
+          : null;
+      if (stopTxId != null && session.stopped_reason == null) {
+        const atCeiling =
+          ceilingCents != null &&
+          totalCents >= ceilingCents &&
+          (!isOcpp21(session.ocpp_protocol as string | null) ||
             (previousCostCents != null &&
               previousCostCents >= ceilingCents &&
-              !(await costLimitReported(sql, sessionId)));
-          if (stopNow) {
-            // The reason from how the session is paid: an account session
-            // (its ceiling is the fleet credit it reserved), a prepaid token's
-            // credit, or a guest's hold (no driver token).
-            const tokenId = session.token_id as string | null;
-            const cardLimitBound =
-              tokenId != null && (await ceilingIsCardLimit(sql, sessionId, ceilingCents, logger));
-            const reason = ceilingStopReason({
-              billingMode: session.billing_mode as string | null,
-              tokenId,
-              cardLimitBound,
-              usageLimitBound:
-                !cardLimitBound &&
-                session.billing_mode === 'account' &&
-                (await ceilingIsUsageLimit(sql, sessionId, ceilingCents, logger)),
-            });
-            logger.info(
-              {
-                sessionId,
-                ceilingCents,
-                pricedCents: breakdown.pricedGrossCents ?? totalCents,
-                protocol: session.ocpp_protocol as string | null,
-                reason,
-              },
-              'Cost ceiling reached, stopping the transaction',
-            );
-            await stopSessionForPayment(
-              deps,
-              {
-                sessionId,
-                transactionId: ceilingTxId,
-                ocppStationId: stationId,
-                stationDbId: stationUuid,
-              },
+              !(await costLimitReported(sql, sessionId))));
+        if (stopFor != null || atCeiling) {
+          const reason = ceilingStopReason({
+            billingMode,
+            tokenId: session.token_id as string | null,
+            limit: stopFor,
+          });
+          logger.info(
+            {
+              sessionId,
+              totalCents,
+              pricedCents: priced.pricedGrossCents ?? priced.grossCents,
+              protocol: session.ocpp_protocol as string | null,
               reason,
-              { atCeiling: true },
-            );
-          }
+            },
+            'Cost limit reached, stopping the transaction',
+          );
+          await stopSessionForPayment(
+            deps,
+            {
+              sessionId,
+              transactionId: stopTxId,
+              ocppStationId: stationId,
+              stationDbId: stationUuid,
+            },
+            reason,
+            { atCeiling: true },
+          );
         }
+      }
 
-        await stopAtEnergyLimit();
+      await stopAtEnergyLimit();
 
-        // Send CostUpdated to station when cost changes (OCPP 2.x).
-        // Throttled per session via state.costUpdated to keep dispatch volume
-        // bounded under high MeterValues cadence.
-        if (previousCostCents !== totalCents) {
-          const nowMs = now.getTime();
-          if (state.costUpdated.due(sessionId, nowMs)) {
-            const txId = session.transaction_id as string | null;
-            const protocol = session.ocpp_protocol as string | null;
-            if (txId != null && isOcpp2x(protocol)) {
-              try {
-                await publishOcppCommand(pubsub, {
-                  stationId,
-                  action: 'CostUpdated',
-                  payload: {
-                    totalCost: totalCents / 100,
-                    transactionId: txId,
-                  },
-                });
-                state.costUpdated.markSent(sessionId, nowMs);
-              } catch (err) {
-                logger.debug(
-                  { err, sessionId },
-                  'CostUpdated command publish failed; continuing meter processing',
-                );
-              }
+      // Send CostUpdated to station when cost changes (OCPP 2.x).
+      // Throttled per session via state.costUpdated to keep dispatch volume
+      // bounded under high MeterValues cadence.
+      if (previousCostCents !== totalCents) {
+        const nowMs = now.getTime();
+        if (state.costUpdated.due(sessionId, nowMs)) {
+          const txId = session.transaction_id as string | null;
+          const protocol = session.ocpp_protocol as string | null;
+          if (txId != null && isOcpp2x(protocol)) {
+            try {
+              await publishOcppCommand(pubsub, {
+                stationId,
+                action: 'CostUpdated',
+                payload: {
+                  totalCost: totalCents / 100,
+                  transactionId: txId,
+                },
+              });
+              state.costUpdated.markSent(sessionId, nowMs);
+            } catch (err) {
+              logger.debug(
+                { err, sessionId },
+                'CostUpdated command publish failed; continuing meter processing',
+              );
             }
           }
         }
       }
+    }
 
-      const siteId = await lookups.resolveSiteId(stationUuid);
-      await notify.notifyChange('meter.values', stationUuid, siteId);
-      // A MeterValues message of a session (OCPP 1.6, and 2.1 MeterValues with
-      // a transactionId) refreshes its session page as a TransactionEvent
-      // does through session.updated (sessions:read; meter.values is stations:read).
-      if (source === 'MeterValues' && sessionId != null) {
-        await notify.notifyChange('session.updated', stationUuid, siteId, sessionId);
+    const siteId = await lookups.resolveSiteId(stationUuid);
+    await notify.notifyChange('meter.values', stationUuid, siteId);
+    // A MeterValues message of a session (OCPP 1.6, and 2.1 MeterValues with
+    // a transactionId) refreshes its session page as a TransactionEvent
+    // does through session.updated (sessions:read; meter.values is stations:read).
+    if (source === 'MeterValues' && sessionId != null) {
+      await notify.notifyChange('session.updated', stationUuid, siteId, sessionId);
+      // An OCPP 1.6 session has no other message while it charges: its partner
+      // saw 0 kWh until the end. Only a roaming session has a partner.
+      if (await isRoamingEnabled()) {
+        const roaming = await sql`
+          SELECT 1 FROM charging_sessions WHERE id = ${sessionId} AND is_roaming
+        `;
+        if (roaming.length > 0) await notify.notifyOcpiPush('session', { sessionId });
       }
-    },
-    { retryOnConnectionError: true },
-  );
+    }
+  }
 
   // Refreshes a station tab (Firmware, Configurations) after its rows were
   // written. The site read sits inside the try: a failed lookup or publish
@@ -2558,9 +2696,13 @@ export function registerProjections(
 
   // ---- Payment Projections ----
 
-  safeSubscribe('ocpp.NotifySettlement', async (event: DomainEvent) => {
-    await projectNotifySettlement(deps, event);
-  });
+  // Retried on a lost connection: one record per session (its unique key), and
+  // each notice is sent once (`settlement:` keys).
+  safeSubscribe(
+    'ocpp.NotifySettlement',
+    (event, attempt) => projectNotifySettlement(deps, event, attempt),
+    { retryOnConnectionError: true },
+  );
 
   // Retried on a lost connection: the outcome is kept (`settle:outcome`) and
   // each notice is sent once (`settle:` keys).
@@ -2812,20 +2954,18 @@ export function registerProjections(
     if (stationUuid == null) return;
 
     const payload = event.payload;
-    const { handleCertificateSignedResult } =
-      await import('../services/pki/certificate-projections.js');
-    await handleCertificateSignedResult(
+    const { recordCertificateSignedAnswer } =
+      await import('../services/pki/station-certificate-signing.js');
+    await recordCertificateSignedAnswer(
       sql,
       stationUuid,
       payload.certificateChain as string,
       payload.certificateType as string,
-      payload.status as string,
+      { status: payload.status as string, reason: (payload.reason as string | undefined) ?? null },
     );
 
-    if (payload.status === 'Accepted') {
-      const siteId = await lookups.resolveSiteId(stationUuid);
-      await notify.notifyChange('certificate.signed', stationUuid, siteId);
-    }
+    const siteId = await lookups.resolveSiteId(stationUuid);
+    await notify.notifyChange('certificate.signed', stationUuid, siteId);
   });
 
   safeSubscribe('pnc.InstallCertificateResult', async (event: DomainEvent) => {
@@ -2999,7 +3139,7 @@ export function registerProjections(
   // newest replaces the older). `isLocalGeneration = true` (2.1) is local
   // generation the station may draw on top of its load management limit
   // (K27.FR.05), so the entry's purpose is LocalGeneration; load management
-  // reserves it as a fixed load (owner decision D11). Else the entry is a
+  // reserves it as a fixed load. Else the entry is a
   // ChargingStationExternalConstraints limit. A GetChargingProfiles report of
   // the same EVSE replaces it (the report holds the LocalGeneration profile
   // too, K27.FR.02), ClearedChargingLimit removes it.
@@ -3417,7 +3557,7 @@ export function registerProjections(
         transactionId,
         credit,
         ...(evseDefault != null ? { evseDefault } : {}),
-        // A timed-out send backs off like a refusal (I9, review L1).
+        // A timed-out send backs off like a refusal (I9).
         ...(event.payload.timedOut === true ? { timedOut: true } : {}),
       },
       'Recording the lost load management limit failed',
@@ -3724,7 +3864,7 @@ export function registerProjections(
     const criteria = chargingProfileClearCriteria(request);
     const filter = chargingProfileClearFilter(criteria);
     // A clear by id matches only the station's own load management and credit
-    // profile ids, never an EVSE limit TxProfile id (review 8). Read before the
+    // profile ids, never an EVSE limit TxProfile id. Read before the
     // delete; when the read fails, any id from the load management id up counts.
     let stationProfileId = LOAD_MANAGEMENT_PROFILE_ID;
     let profileIdUnknown = false;
@@ -4161,6 +4301,11 @@ export function registerProjections(
   // command.ReserveNow: Accepted records the station's acknowledgement, any
   // other answer rolls back a hold the station never accepted
   // (reservation-projections.ts).
+  const retryRefusedStop = createRefusedStopRetry(deps);
+  safeSubscribe('command.StopRefused', async (event: DomainEvent) => {
+    await retryRefusedStop(event.aggregateId, String(event.payload.transactionId));
+  });
+
   safeSubscribe('command.ReserveNow', async (event: DomainEvent) => {
     await projectReserveNowResult(deps, event);
   });
@@ -4327,8 +4472,8 @@ export function registerProjections(
     const data = payload.data ?? [];
 
     await sql`
-      INSERT INTO periodic_event_streams (station_id, stream_id, data)
-      VALUES (${stationUuid}, ${streamId}, ${sql.json(asJson(data))})
+      INSERT INTO periodic_event_streams (station_id, stream_id, base_time, data)
+      VALUES (${stationUuid}, ${streamId}, ${getString(payload, 'basetime')}, ${sql.json(asJson(data))})
     `;
   });
 
@@ -4368,10 +4513,7 @@ export function registerProjections(
     const controlType = (payload.controlType as string | undefined) ?? null;
     const ts = (payload.timestamp as string | undefined) ?? null;
     const gridEventFault = payload.gridEventFault ?? null;
-    // gridEventFault is a string enum, and the jsonb serializer sends a string as
-    // JSON text unchanged, so it is encoded first.
-    const gridEventFaultJson =
-      gridEventFault != null ? sql.json(asJson(JSON.stringify(gridEventFault))) : null;
+    const gridEventFaultJson = gridEventFault != null ? sql.json(asJson(gridEventFault)) : null;
 
     await sql`
       INSERT INTO der_alarm_events (station_id, control_type, timestamp, grid_event_fault)
@@ -4469,26 +4611,6 @@ export function registerProjections(
 }
 
 /**
- * True when a session's cost ceiling is its fleet card's monthly limit (the
- * stop then names the card limit). A failed read counts as false (warn): the
- * session still stops at its ceiling, under the reason of how it is paid.
- */
-/** Whether a ceiling is the pool or member spending limit (a failed read: false, warn). */
-async function ceilingIsUsageLimit(
-  sql: postgres.Sql,
-  sessionId: string,
-  ceilingCents: number,
-  log: Pick<ProjectionDeps['logger'], 'warn'>,
-): Promise<boolean> {
-  try {
-    return await usageSpendBindsSession(sql, sessionId, ceilingCents);
-  } catch (err) {
-    log.warn({ err, sessionId }, 'Fleet spending limit read failed at the cost ceiling');
-    return false;
-  }
-}
-
-/**
  * Whether a session with an energy limit reached it. A failed read is logged
  * at warn and the next reading checks again.
  */
@@ -4501,20 +4623,6 @@ async function sessionEnergyLimitReached(
     return await energyLimitReached(sql, sessionId);
   } catch (err) {
     log.warn({ err, sessionId }, 'Energy limit read failed; the next reading checks again');
-    return false;
-  }
-}
-
-async function ceilingIsCardLimit(
-  sql: postgres.Sql,
-  sessionId: string,
-  ceilingCents: number,
-  log: Pick<ProjectionDeps['logger'], 'warn'>,
-): Promise<boolean> {
-  try {
-    return await cardLimitBindsSession(sql, sessionId, ceilingCents);
-  } catch (err) {
-    log.warn({ err, sessionId }, 'Fleet card monthly limit read failed at the cost ceiling');
     return false;
   }
 }

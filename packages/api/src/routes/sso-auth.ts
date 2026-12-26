@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import crypto from 'node:crypto';
@@ -18,7 +18,6 @@ import {
 import { generateId, permissionCatalog } from '@evtivity/lib';
 import { FINANCE_ROLE_NAME, FLEET_MANAGER_ROLE_NAME } from '@evtivity/lib/user-access-scope';
 import { config as apiConfig } from '../lib/config.js';
-import { errorWith } from '../lib/response-schemas.js';
 import { linkSsoSubject, rememberPendingSsoLink } from '../lib/sso-link.js';
 import { emailEquals } from '../lib/email-match.js';
 import { recordAuthAudit } from '../lib/auth-audit.js';
@@ -40,7 +39,6 @@ import {
   ssoEmailDomainAllowed,
 } from '../lib/saml-request-cache.js';
 
-import { ERROR_CODES } from '../lib/error-codes.generated.js';
 import { zodSchema } from '../lib/zod-schema.js';
 
 const ssoLoginQuery = z.object({
@@ -141,28 +139,41 @@ export function ssoAuthRoutes(app: FastifyInstance): void {
         operationId: 'ssoLogin',
         security: [],
         querystring: zodSchema(ssoLoginQuery),
-        response: { 400: errorWith('Sso disabled', [ERROR_CODES.SSO_DISABLED]) },
+        response: {
+          302: {
+            type: 'null' as const,
+            description:
+              'To the identity provider, or back to /login?error=sso_config_error when single sign-on is off or cannot start',
+          },
+        },
       },
     },
     async (request, reply) => {
       const config = await getSsoConfig();
       if (config == null) {
-        await reply.status(400).send({ error: 'SSO is not configured', code: 'SSO_DISABLED' });
+        // The browser came here by itself: an error page of the API would be a dead end.
+        await reply.redirect('/login?error=sso_config_error');
         return;
       }
 
       // The request id is stored so the callback accepts only a reply to it, with
       // the hash of this browser's binding cookie.
       const binding = crypto.randomBytes(32).toString('base64url');
-      const saml = buildSaml(
-        config,
-        `${getBaseUrl()}/v1/auth/sso/callback`,
-        new RedisSamlRequestCache(undefined, samlBindingHash(binding)),
-      );
-
       // The IdP returns RelayState unchanged; '/' when the CSMS sent no state.
       const state = ssoState((request.query as z.infer<typeof ssoLoginQuery>).state);
-      const loginUrl = await saml.getAuthorizeUrlAsync(state ?? '/', request.hostname, {});
+      let loginUrl: string;
+      try {
+        const saml = buildSaml(
+          config,
+          `${getBaseUrl()}/v1/auth/sso/callback`,
+          new RedisSamlRequestCache(undefined, samlBindingHash(binding)),
+        );
+        loginUrl = await saml.getAuthorizeUrlAsync(state ?? '/', request.hostname, {});
+      } catch (err) {
+        request.log.error({ err }, 'Single sign-on could not start, back to the sign-in page');
+        await reply.redirect('/login?error=sso_config_error');
+        return;
+      }
       const bindingCookie = ssoBindingCookie(isSecureRequest(request));
       void reply.setCookie(bindingCookie.name, binding, {
         ...bindingCookie.options,
@@ -577,6 +588,7 @@ export function ssoMfaFragment(
     ssoMfaMethod: pending.mfaMethod,
   });
   if (pending.challengeId != null) params.set('ssoMfaChallengeId', String(pending.challengeId));
+  if (pending.sentTo != null) params.set('ssoMfaSentTo', pending.sentTo);
   params.set('ssoMfaFactors', pending.factors.join(','));
   if (pending.mfaMethodDisabled === true) params.set('ssoMfaMethodDisabled', '1');
   if (state != null) params.set('ssoState', state);

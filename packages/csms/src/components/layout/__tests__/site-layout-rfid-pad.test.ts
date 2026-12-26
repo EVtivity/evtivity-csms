@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it } from 'vitest';
@@ -16,9 +16,13 @@ import {
   drawRfidPictogram,
   rfidLabelLines,
   type LabelContext,
-} from '../site-layout-model-rfid-pad';
-import { ENGLISH_SIGN_TEXTS, SIGN_TEXT_KEYS } from '../site-layout-signs';
-import { AC_WALL_BOX, wallBoxRingReaders, wallBoxRings } from '../site-layout-model-wall-box';
+} from '../regions/generic/site-layout-model-rfid-pad';
+import { ENGLISH_SIGN_TEXTS, SIGN_TEXT_KEYS } from '../regions/us/site-layout-sign-faces';
+import {
+  AC_WALL_BOX,
+  wallBoxRingReaders,
+  wallBoxRings,
+} from '../regions/generic/site-layout-model-wall-box';
 import { WALL_BOX_BOTTOM_M } from '../site-layout-marker';
 import { SURFACE_M } from '../site-layout-cable-surface';
 import en from '@/i18n/locales/en.json';
@@ -45,7 +49,7 @@ const PADS: Record<IdleChargerModel, number | 'per-satellite'> = {
   pantograph: 1,
 };
 
-/** The wall boxes, whose status ring is the reader of its port (owner decision 2026-11-10). */
+/** The wall boxes, whose status ring is the reader of its port. */
 const RING_READERS: Partial<Record<IdleChargerModel, number>> = {
   'wall-box': 1,
   'wall-box-dual': 2,

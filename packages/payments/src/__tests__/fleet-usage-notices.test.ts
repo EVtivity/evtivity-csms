@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -34,7 +34,9 @@ vi.mock('@evtivity/lib', async (importOriginal) => ({
 import type { UsageLimitsCheck } from '@evtivity/database';
 import type { UsageLimitState } from '@evtivity/lib/fleet-usage-limits';
 import {
+  dispatchTooLittleLeftNotice,
   dispatchUsageLimitNotices,
+  FLEET_LIMIT_TOO_LITTLE_LEFT_EVENT,
   FLEET_USAGE_LIMIT_REACHED_EVENT,
   FLEET_USAGE_LIMIT_WARNING_EVENT,
 } from '../fleet-usage-notices.js';
@@ -43,7 +45,7 @@ const log = { warn: vi.fn(), info: vi.fn(), error: vi.fn(), debug: vi.fn() };
 const deps = { templatesDirs: ['/t'] };
 
 function check(states: UsageLimitState[]): UsageLimitsCheck {
-  return { states, reached: null, alertPercent: 80, ceilingCents: null, energyLimitWh: null };
+  return { states, reached: null, alertPercent: 80, energyLimitWh: null };
 }
 
 const SUBJECT = {
@@ -300,5 +302,53 @@ describe('dispatchUsageLimitNotices', () => {
       expect.objectContaining({ fleetId: 'flt_bill' }),
       'No recipient for the fleet usage limit notice',
     );
+  });
+});
+
+describe('dispatchTooLittleLeftNotice', () => {
+  const refusal = { kind: 'fleet_credit' as const, limitCents: 5000, usedCents: 4900 };
+
+  it('tells managers and operators once a month and limit what is left', async () => {
+    await dispatchTooLittleLeftNotice(refusal, SUBJECT, deps, log);
+    expect(h.claim).toHaveBeenCalledWith(expect.anything(), {
+      fleetId: 'flt_bill',
+      subject: 'fleet',
+      kind: 'fleet_credit',
+      level: 'too_low',
+      limitValue: 5000,
+    });
+    const s = sent();
+    expect(s.map((x) => [x.event, x.to])).toEqual([
+      [FLEET_LIMIT_TOO_LITTLE_LEFT_EVENT, 'mgr@example.com'],
+      [FLEET_LIMIT_TOO_LITTLE_LEFT_EVENT, 'ops@example.com'],
+    ]);
+    expect(s[1]?.vars).toMatchObject({
+      limitLabel: 'Kreditlimit',
+      leftFormatted: { cents: 100, currency: 'EUR' },
+    });
+    // The second time in the month.
+    h.claim.mockResolvedValueOnce(false);
+    await dispatchTooLittleLeftNotice(refusal, SUBJECT, deps, log);
+    expect(sent()).toHaveLength(2);
+  });
+
+  it('names the RFID card of its fleet', async () => {
+    await dispatchTooLittleLeftNotice({ ...refusal, kind: 'card_spend' }, SUBJECT, deps, log);
+    expect(h.claim.mock.calls[0]?.[1]).toMatchObject({
+      fleetId: 'flt_card',
+      subject: 'card:dtk_1',
+    });
+    expect(sent()[0]?.vars).toMatchObject({ isCardLimit: true, cardLabel: 'Van 7' });
+  });
+
+  it('says nothing for a limit that is used up, with Fleets off, and never throws', async () => {
+    await dispatchTooLittleLeftNotice({ ...refusal, usedCents: 5000 }, SUBJECT, deps, log);
+    h.fleetEnabled.mockResolvedValueOnce(false);
+    await dispatchTooLittleLeftNotice(refusal, SUBJECT, deps, log);
+    expect(h.claim).not.toHaveBeenCalled();
+    h.claim.mockRejectedValueOnce(new Error('db down'));
+    await dispatchTooLittleLeftNotice(refusal, SUBJECT, deps, log);
+    expect(log.warn).toHaveBeenCalledTimes(1);
+    expect(h.dispatch).not.toHaveBeenCalled();
   });
 });

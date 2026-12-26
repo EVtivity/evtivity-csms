@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -8,8 +8,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/input';
 import { SaveButton } from '@/components/save-button';
 import { SavedMessage } from '@/components/saved-message';
-import { api } from '@/lib/api';
 import { useLoadedValues, useSavedBaseline } from '@/hooks/use-loaded-values';
+import { useSettingsSave } from '@/hooks/use-settings-save';
 import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
 import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
@@ -52,19 +52,21 @@ export function SmartChargingDefaultsSettings({ settings }: Props): React.JSX.El
     iso15118Enabled: typeof storedIso === 'boolean' ? storedIso : true,
     defaultMaxPowerW: typeof storedPower === 'number' ? String(storedPower) : '22000',
   };
-  const [values, setValues, takeNextLoad] = useLoadedValues(loaded, () => {
+  const [values, setValues, takeNextLoad, base] = useLoadedValues(loaded, () => {
     setHasSubmitted(false);
   });
+  const saveSettings = useSettingsSave(base);
   const [baseline, setBaseline] = useSavedBaseline(loaded);
   const hasUnsavedChanges = JSON.stringify(values) !== JSON.stringify(baseline);
   const maxPowerW = parseMaxPowerW(values.defaultMaxPowerW);
   const maxPowerInvalid = hasSubmitted && maxPowerW == null;
 
   const mutation = useMutation({
-    mutationFn: async (body: { iso15118Enabled: boolean; defaultMaxPowerW: number }) => {
-      await api.put(`/v1/settings/${ISO15118_KEY}`, { value: body.iso15118Enabled });
-      await api.put(`/v1/settings/${MAX_POWER_KEY}`, { value: body.defaultMaxPowerW });
-    },
+    mutationFn: (body: { iso15118Enabled: boolean; defaultMaxPowerW: number }) =>
+      saveSettings(
+        { [ISO15118_KEY]: body.iso15118Enabled, [MAX_POWER_KEY]: body.defaultMaxPowerW },
+        { [ISO15118_KEY]: base.iso15118Enabled, [MAX_POWER_KEY]: Number(base.defaultMaxPowerW) },
+      ),
     onSuccess: (_data, body) => {
       const saved = {
         iso15118Enabled: body.iso15118Enabled,

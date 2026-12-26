@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type postgres from 'postgres';
@@ -253,13 +253,16 @@ export async function seedRebillSessions(
       action: 'manual_billing',
       actor: 'operator',
       actorUserId: input.actorUserId,
-      before: { status: 'faulted', stoppedReason: SESSION_END_FAILED_REASON, finalCostCents: 0 },
+      before: { status: 'faulted', finalCostCents: 0 },
       after: {
         status: 'completed',
+        finalCostCents: breakdown.grossCents,
+      },
+      facts: {
+        previousStoppedReason: SESSION_END_FAILED_REASON,
         rebillStatus: 'manual',
         result: 'manual',
         manualReason: 'payment_failed',
-        finalCostCents: breakdown.grossCents,
         currency: input.currency,
         endedAt: endedAt.toISOString(),
         paymentRecordId: manual.paymentRecordId,

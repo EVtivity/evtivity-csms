@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { and, asc, eq, ilike, inArray, or, sql, type SQL } from 'drizzle-orm';
@@ -11,14 +11,15 @@ import { ERROR_CODES } from '../lib/error-codes.generated.js';
 import { paginationQuery } from '../lib/pagination.js';
 import { ID_PARAMS } from '../lib/id-validation.js';
 import { containsPattern } from '../lib/like-pattern.js';
+import { stationIdMatches } from '../lib/station-id-search.js';
 import { getUserSiteIds } from '../lib/site-access.js';
 import { siteSearchCondition } from '../lib/site-search.js';
 import { authorize } from '../middleware/rbac.js';
 import type { JwtPayload } from '../plugins/auth.js';
 
 /**
- * Basic-info lookups for the site and station search pickers (owner decision D28,
- * 2026-12-13). `sites:search` and `stations:search` (implied by the read) open them,
+ * Basic-info lookups for the site and station search pickers.
+ * `sites:search` and `stations:search` (implied by the read) open them,
  * so a user who filters sessions, invoices, payments or reports by site or station
  * without reading sites or stations (the Finance Manager) finds them by name: the
  * fields below and nothing else. Scoped by the caller's site access; fleet users
@@ -48,6 +49,7 @@ const stationLookupItem = z
     model: z.string().nullable().describe('Station model'),
     isOnline: z.boolean().describe('Whether the station is connected'),
     siteName: z.string().nullable().describe('Name of the site, or null without a site'),
+    siteTimezone: z.string().nullable().describe('IANA time zone of the site'),
   })
   .strict();
 
@@ -97,6 +99,7 @@ const stationColumns = {
   model: chargingStations.model,
   isOnline: chargingStations.isOnline,
   siteName: sites.name,
+  siteTimezone: sites.timezone,
 };
 
 /** The site scope condition of the caller, or false when it reaches no site. */
@@ -215,7 +218,7 @@ export function lookupRoutes(app: FastifyInstance): void {
         const pattern = containsPattern(search);
         conditions.push(
           or(
-            ilike(chargingStations.stationId, pattern),
+            stationIdMatches(chargingStations.stationId, search),
             ilike(chargingStations.model, pattern),
             ilike(sites.name, pattern),
           ),

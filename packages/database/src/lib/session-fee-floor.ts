@@ -1,12 +1,13 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type postgres from 'postgres';
-import { grossUnitPrice, taxRateFraction } from '@evtivity/lib';
-import type { TaxBasis } from '@evtivity/lib';
+import { grossPriceCents } from '@evtivity/lib';
 import { loadStationPricingChain, resolveStationTariff } from './tariff-resolution.js';
-import { startChargingKinds } from './charging-kind.js';
+import type { ChargingKind } from '@evtivity/lib';
+import { evseStartKinds, loadStationEvseKinds, startChargingKinds } from './charging-kind.js';
 import { getCompanyTaxBasis } from './system-settings.js';
+import { startWorthCents } from './limit-room.js';
 
 /**
  * A hold below the session fee cannot cover a single session: a guest's
@@ -14,18 +15,6 @@ import { getCompanyTaxBasis } from './system-settings.js';
  * readers give the session fee a hold must cover, tax included, in cents,
  * rounded up so a hold of that amount covers it.
  */
-
-function grossFeeCents(
-  pricePerSession: string | null | undefined,
-  taxRate: string | null | undefined,
-  basis: TaxBasis,
-): number {
-  const fee = Number(pricePerSession ?? 0);
-  if (!Number.isFinite(fee) || fee <= 0) return 0;
-  const cents = grossUnitPrice(fee, taxRateFraction(taxRate), basis) * 100;
-  // Float noise (0.5 * 1.0825 * 100 = 54.12499999...) must not round a cent up.
-  return Math.ceil(Math.round(cents * 1e6) / 1e6);
-}
 
 /** The session fee, with tax, of the tariff that applies to the driver (null: a guest) at the station now. 0 without one. */
 export async function sessionFeeGrossCents(
@@ -39,7 +28,7 @@ export async function sessionFeeGrossCents(
   for (const chargingKind of await startChargingKinds(sql, { stationUuid: q.stationUuid })) {
     const tariff = await resolveStationTariff({ ...q, chargingKind }, sql);
     if (tariff == null) continue;
-    max = Math.max(max, grossFeeCents(tariff.pricePerSession, tariff.taxRate, basis));
+    max = Math.max(max, grossPriceCents(tariff.pricePerSession, tariff.taxRate, basis));
   }
   return max;
 }
@@ -63,8 +52,45 @@ export async function siteMaxSessionFeeGrossCents(
     // to the next one, so any of their tariffs can price a session.
     const chain = await loadStationPricingChain({ stationUuid: station.id, driverUuid: null }, sql);
     for (const tariff of chain.flatMap((p) => p.tariffs)) {
-      max = Math.max(max, grossFeeCents(tariff.pricePerSession, tariff.taxRate, basis));
+      max = Math.max(max, grossPriceCents(tariff.pricePerSession, tariff.taxRate, basis));
     }
   }
   return max;
+}
+
+/** The kinds a start may be priced at: of the EVSE, else of the EVSEs the station has. */
+async function startKinds(
+  q: { stationUuid: string; evseUuid?: string | null },
+  sql: postgres.Sql,
+): Promise<Array<ChargingKind | null>> {
+  if (q.evseUuid != null) return startChargingKinds(sql, q);
+  const evses = await loadStationEvseKinds(sql, q.stationUuid);
+  const kinds = new Set([...evses.values()].flatMap(evseStartKinds));
+  return kinds.size === 0 ? [null] : [...kinds];
+}
+
+/**
+ * What a start at the station needs of a money limit: the session fee and the first kWh at the
+ * tariff it would get now (startWorthCents), as the payment gate resolves it: by the driver, for
+ * a fleet's RFID card no member holds by its fleet (`fleetUuid`). At the EVSE when it is known,
+ * else the lowest among the EVSEs of the station, so nobody is refused who could charge; a cent
+ * without a tariff. The tariffs for both kinds count only where the kind can be unknown: their
+ * price at a DC-only station let starts through that the payment gate then refused.
+ */
+export async function stationStartWorthCents(
+  q: {
+    stationUuid: string;
+    evseUuid?: string | null;
+    driverUuid: string | null;
+    fleetUuid?: string | null;
+  },
+  sql: postgres.Sql,
+): Promise<number> {
+  const basis = await getCompanyTaxBasis();
+  const worths: number[] = [];
+  for (const chargingKind of await startKinds(q, sql)) {
+    const tariff = await resolveStationTariff({ ...q, chargingKind }, sql);
+    if (tariff != null) worths.push(startWorthCents(tariff, basis));
+  }
+  return worths.length === 0 ? 1 : Math.min(...worths);
 }

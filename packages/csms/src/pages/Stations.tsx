@@ -1,7 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { ListPageHeader } from '@/components/ui/list-page-header';
@@ -18,43 +18,36 @@ import { ColumnVisibilityToggle } from '@/components/ColumnVisibilityToggle';
 import { ListFilterBar } from '@/components/FilterBar';
 import { useColumnVisibility } from '@/hooks/use-column-visibility';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
+import { useUrlFilters } from '@/hooks/use-url-filters';
 import { useUrlSearch } from '@/hooks/use-url-search';
 import { useListSort } from '@/hooks/use-list-sort';
 import { useUserTimezone } from '@/lib/timezone';
 import { useCanPickSites } from '@/components/picker-lookups';
+
+/** The filters of the list, under the names `GET /v1/stations` takes. */
+const STATION_FILTERS = [
+  'siteId',
+  'status',
+  'onboardingStatus',
+  'isOnline',
+  'isSimulator',
+  'aiInsights',
+] as const;
 
 export function Stations(): React.JSX.Element {
   const timezone = useUserTimezone();
   const canPickSites = useCanPickSites();
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const [filterSiteId, setFilterSiteId] = useState('');
-  const [filterStatus, setFilterStatus] = useState('');
-  const [filterOnboardingStatus, setFilterOnboardingStatus] = useState('');
-  const [filterOnline, setFilterOnline] = useState('');
-  const [filterSimulator, setFilterSimulator] = useState('');
-  const [filterAiInsights, setFilterAiInsights] = useState('');
+  // In the URL, so another page (the Dashboard faults number) can link to the filtered list.
+  const filters = useUrlFilters(STATION_FILTERS);
 
   const listSort = useListSort(STATION_SORT_KEYS);
 
   const extraParams = useMemo(() => {
-    const params: Record<string, string> = { ...listSort.params };
-    if (filterSiteId !== '') params.siteId = filterSiteId;
-    if (filterStatus !== '') params.status = filterStatus;
-    if (filterOnboardingStatus !== '') params.onboardingStatus = filterOnboardingStatus;
-    if (filterOnline !== '') params.isOnline = filterOnline;
-    if (filterSimulator !== '') params.isSimulator = filterSimulator;
-    if (filterAiInsights !== '') params.aiInsights = filterAiInsights;
+    const params = { ...listSort.params, ...filters.params };
     return Object.keys(params).length > 0 ? params : undefined;
-  }, [
-    filterSiteId,
-    filterStatus,
-    filterOnboardingStatus,
-    filterOnline,
-    filterSimulator,
-    filterAiInsights,
-    listSort.params,
-  ]);
+  }, [filters.params, listSort.params]);
 
   const listSearch = useUrlSearch();
   const {
@@ -99,16 +92,16 @@ export function Stations(): React.JSX.Element {
             className="w-full"
           />
         );
-        const filters = (
+        const filterFields = (
           <>
             {canPickSites && (
               <FormField id="field-sites-title" label={t('sites.title')} as="custom">
                 <SiteCombobox
                   aria-label={t('sites.title')}
-                  value={filterSiteId}
+                  value={filters.values.siteId}
                   placeholder={t('stations.allSites')}
                   onChange={(id) => {
-                    setFilterSiteId(id);
+                    filters.set({ siteId: id });
                   }}
                 />
               </FormField>
@@ -116,13 +109,14 @@ export function Stations(): React.JSX.Element {
             <FormField id="field-common-status" label={t('common.status')} as="custom">
               <Select
                 aria-label={t('common.status')}
-                value={filterStatus}
+                value={filters.values.status}
                 onChange={(e) => {
-                  setFilterStatus(e.target.value);
+                  filters.set({ status: e.target.value });
                 }}
               >
                 <option value="">{t('stations.allStatuses')}</option>
                 <option value="charging">{t('status.charging')}</option>
+                <option value="ev_connected">{t('status.ev_connected')}</option>
                 <option value="reserved">{t('status.reserved')}</option>
                 <option value="available">{t('status.available')}</option>
                 <option value="faulted">{t('status.faulted')}</option>
@@ -136,9 +130,9 @@ export function Stations(): React.JSX.Element {
             >
               <Select
                 aria-label={t('stations.connectivity')}
-                value={filterOnline}
+                value={filters.values.isOnline}
                 onChange={(e) => {
-                  setFilterOnline(e.target.value);
+                  filters.set({ isOnline: e.target.value });
                 }}
               >
                 <option value="">{t('stations.allOnline')}</option>
@@ -153,9 +147,9 @@ export function Stations(): React.JSX.Element {
             >
               <Select
                 aria-label={t('stations.onboardingStatus')}
-                value={filterOnboardingStatus}
+                value={filters.values.onboardingStatus}
                 onChange={(e) => {
-                  setFilterOnboardingStatus(e.target.value);
+                  filters.set({ onboardingStatus: e.target.value });
                 }}
               >
                 <option value="">{t('stations.onboardingStatusFilter')}</option>
@@ -167,9 +161,9 @@ export function Stations(): React.JSX.Element {
             <FormField id="field-stations-type" label={t('stations.type')} as="custom">
               <Select
                 aria-label={t('stations.type')}
-                value={filterSimulator}
+                value={filters.values.isSimulator}
                 onChange={(e) => {
-                  setFilterSimulator(e.target.value);
+                  filters.set({ isSimulator: e.target.value });
                 }}
               >
                 <option value="">{t('stations.allTypes')}</option>
@@ -184,9 +178,9 @@ export function Stations(): React.JSX.Element {
             >
               <Select
                 aria-label={t('stations.aiInsights.label')}
-                value={filterAiInsights}
+                value={filters.values.aiInsights}
                 onChange={(e) => {
-                  setFilterAiInsights(e.target.value);
+                  filters.set({ aiInsights: e.target.value });
                 }}
               >
                 <option value="">{t('stations.aiInsights.allScopes')}</option>
@@ -196,13 +190,7 @@ export function Stations(): React.JSX.Element {
             </FormField>
           </>
         );
-        const activeFilterCount =
-          (filterSiteId !== '' ? 1 : 0) +
-          (filterStatus !== '' ? 1 : 0) +
-          (filterOnline !== '' ? 1 : 0) +
-          (filterOnboardingStatus !== '' ? 1 : 0) +
-          (filterSimulator !== '' ? 1 : 0) +
-          (filterAiInsights !== '' ? 1 : 0);
+        const activeFilterCount = Object.keys(filters.params).length;
         const columnsToggle = (
           <ColumnVisibilityToggle
             tableKey="stations"
@@ -217,16 +205,9 @@ export function Stations(): React.JSX.Element {
               <ListFilterBar
                 search={searchInput}
                 searchLabel={t('stations.search')}
-                filters={filters}
+                filters={filterFields}
                 activeCount={activeFilterCount}
-                onClearAll={() => {
-                  setFilterSiteId('');
-                  setFilterStatus('');
-                  setFilterOnline('');
-                  setFilterOnboardingStatus('');
-                  setFilterSimulator('');
-                  setFilterAiInsights('');
-                }}
+                onClearAll={filters.clear}
                 columns={columnsToggle}
                 gridClassName="md:grid-cols-4 lg:grid-cols-7"
               />

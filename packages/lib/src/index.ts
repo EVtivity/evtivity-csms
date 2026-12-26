@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 export { createBullMQConnection, logBullMQErrors } from './bullmq.js';
@@ -13,7 +13,8 @@ export {
 export { withLock } from './redis-lock.js';
 export { isAllowedSimulatorTarget } from './simulator-target.js';
 export { SIMULATOR_CLIENT_CERTIFICATE_PROBE } from './simulator-commands.js';
-export { aiArgsHash, canonicalJson } from './canonical-json.js';
+export { canonicalJson } from './canonical-json.js';
+export { aiArgsHash } from './ai-args-hash.js';
 export type { WithLockOptions, WithLockResult } from './redis-lock.js';
 
 export { createLogger, logFormatOptions } from './logger.js';
@@ -43,6 +44,9 @@ export {
   formatRelativeTime,
   isValidTimezone,
   zonedMidnight,
+  zonedDay,
+  zonedDayRange,
+  addZonedDays,
 } from './timezone.js';
 
 export { encryptString, decryptString, decryptSettingOrNull } from './encryption.js';
@@ -107,7 +111,7 @@ export { PNC_COMMANDS_CHANNEL, PNC_COMMAND_RESULTS_CHANNEL } from './pnc-command
 export type { PncCommand, PncCommandResult } from './pnc-commands.js';
 export { RedisPubSubClient } from './pubsub-redis.js';
 export { logRedisErrors } from './redis-errors.js';
-export { createRedisClient, redisTlsOptions } from './redis-client.js';
+export { createRedisClient, redisTlsOptions, REDIS_PROTOCOL } from './redis-client.js';
 
 export { RedisConnectionRegistry } from './connection-registry.js';
 export type { ConnectionRegistry } from './connection-registry.js';
@@ -162,6 +166,8 @@ export {
   resolveTaxBasis,
   netUnitPrice,
   grossUnitPrice,
+  grossPriceCents,
+  kwhCents,
   priceForDisplay,
   unitPriceForDisplay,
   taxRateFraction,
@@ -428,6 +434,7 @@ export type {
   SplitCostBreakdown,
   TariffSegment,
   SessionSegmentInput,
+  LimitPause,
   SessionPricingInput,
 } from './cost-calculator.js';
 
@@ -442,6 +449,7 @@ export {
 export type { ChargeTax } from './platform-fee.js';
 
 export {
+  ActorValue,
   LocalizedValue,
   MoneyValue,
   UnitPriceValue,
@@ -456,8 +464,9 @@ export {
   receiptBilling,
   receiptCapturedCents,
   sessionReceiptVariables,
+  sessionCostLines,
 } from './session-receipt.js';
-export type { SessionReceiptInput } from './session-receipt.js';
+export type { SessionCostLine, SessionReceiptInput } from './session-receipt.js';
 
 export {
   tariffRestrictionsSchema,
@@ -509,6 +518,8 @@ export {
   redactSensitiveNotificationContent,
   webhookSignature,
   WEBHOOK_SIGNING_SECRET_KEY,
+  EMAIL_FAILURE_REASONS,
+  emailFailureReason,
   smtpTransportOptions,
   DEFAULT_SMTP_PORT,
 } from './notification-dispatch.js';
@@ -767,12 +778,14 @@ export {
   deriveElectricityRatePriority,
   electricityRateRestrictionsSchema,
   computeSessionElectricityCost,
+  electricityRateChanges,
 } from './electricity-rate.js';
 export type {
   ElectricityRatePeriod,
   ElectricityRatePeriodRestrictions,
   SessionElectricityCost,
   SessionElectricityCostSkipReason,
+  SessionEnergyReading,
 } from './electricity-rate.js';
 export {
   MOBILE_APP_URL_SCHEMES_KEY,
@@ -836,6 +849,14 @@ export {
   parseOcpp16SignalKeys,
   normalizeSimGeneralSettings,
 } from './sim-settings.js';
+export {
+  BOOLEAN_SETTING_KEYS,
+  LIST_SETTING_KEYS,
+  NUMBER_SETTING_KEYS,
+  typedSettingValue,
+  settingText,
+  TEXT_SETTING_KEYS,
+} from './setting-value-types.js';
 export type { SimGeneralSettings } from './sim-settings.js';
 export {
   IDTECH_ENVIRONMENTS,
@@ -891,6 +912,9 @@ export type {
   SignalUnit,
 } from './signal-grade.js';
 
+export { maskedIdToken, maskTokenNumbers } from './masked-id-token.js';
+export { RESERVATION_CANCEL_CAUSES, reservationCancelCause } from './reservation-cancel-cause.js';
+export type { ReservationCancelCause } from './reservation-cancel-cause.js';
 export { reservationHoldingMinutes } from './reservation-holding.js';
 
 export {
@@ -1144,3 +1168,4 @@ export {
   FIRMWARE_UPDATE_TIMEOUT_GRACE_MS,
   OCPP_COMMAND_TIMEOUT_MS,
 } from './ocpp-command-timeout.js';
+export { trimTrailingSlashes } from './trailing-slashes.js';

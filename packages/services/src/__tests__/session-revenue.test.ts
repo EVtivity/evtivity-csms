@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -6,6 +6,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 const mockExecute = vi.fn();
 vi.mock('@evtivity/database', () => ({
   db: { execute: (q: unknown) => mockExecute(q) },
+  standingPaymentSql: (alias: string) => `STANDING(${alias})`,
   operatorStationIdSql: (column: string) => `OPERATOR_STATION(${column})`,
 }));
 
@@ -15,8 +16,7 @@ import {
   queryRevenue,
   queryRevenueTotal,
   EMPTY_REVENUE,
-  profitCents,
-  profitOf,
+  itemProfitCents,
 } from '../session-revenue.js';
 
 describe('aggregateRevenueRows', () => {
@@ -37,6 +37,9 @@ describe('aggregateRevenueRows', () => {
       billedOnAccountCents: 0,
       billedOnAccountCount: 0,
       billedOnAccountElectricityCostCents: 0,
+      uncollectedCents: 0,
+      uncollectedCount: 0,
+      uncollectedElectricityCostCents: 0,
       sessionElectricityCostCents: 0,
       costMissingCount: 0,
       costMissingGrossCents: 0,
@@ -52,6 +55,9 @@ describe('aggregateRevenueRows', () => {
       billedOnAccountCents: 0,
       billedOnAccountCount: 0,
       billedOnAccountElectricityCostCents: 0,
+      uncollectedCents: 0,
+      uncollectedCount: 0,
+      uncollectedElectricityCostCents: 0,
       sessionElectricityCostCents: 0,
       costMissingCount: 0,
       costMissingGrossCents: 0,
@@ -107,10 +113,54 @@ describe('aggregateRevenueRows', () => {
       billedOnAccountCents: 4760,
       billedOnAccountCount: 2,
       billedOnAccountElectricityCostCents: 0,
+      uncollectedCents: 0,
+      uncollectedCount: 0,
+      uncollectedElectricityCostCents: 0,
       sessionElectricityCostCents: 0,
       costMissingCount: 0,
       costMissingGrossCents: 0,
       costMissingNetCents: 0,
+    });
+  });
+
+  it('keeps sessions nobody can be billed for out of revenue, tax and profit', () => {
+    const totals = aggregateRevenueRows([
+      {
+        key: null,
+        taxRate: '0.19',
+        grossCents: 1190,
+        source: 'session',
+        electricityCostCents: 100,
+        count: 1,
+      },
+      {
+        key: null,
+        taxRate: '0.19',
+        grossCents: 238,
+        source: 'uncollected',
+        electricityCostCents: 40,
+        costMissing: true,
+        count: 3,
+      },
+    ]).get(null);
+    expect(totals).toMatchObject({
+      grossCents: 1190,
+      netCents: 1000,
+      taxCents: 190,
+      sessionCount: 1,
+      itemCount: 1,
+      sessionElectricityCostCents: 100,
+      costMissingCount: 0,
+      billedOnAccountCents: 0,
+      uncollectedCents: 3 * 238,
+      uncollectedCount: 3,
+      uncollectedElectricityCostCents: 40,
+    });
+    expect(itemProfitCents(totals ?? EMPTY_REVENUE)).toBe(1000 - 100);
+    expect(sumRevenue([totals ?? EMPTY_REVENUE, totals ?? EMPTY_REVENUE])).toMatchObject({
+      uncollectedCents: 6 * 238,
+      uncollectedCount: 6,
+      uncollectedElectricityCostCents: 80,
     });
   });
 
@@ -153,6 +203,9 @@ describe('aggregateRevenueRows with stored splits', () => {
       billedOnAccountCents: 0,
       billedOnAccountCount: 0,
       billedOnAccountElectricityCostCents: 0,
+      uncollectedCents: 0,
+      uncollectedCount: 0,
+      uncollectedElectricityCostCents: 0,
       sessionElectricityCostCents: 0,
       costMissingCount: 0,
       costMissingGrossCents: 0,
@@ -170,6 +223,7 @@ describe('sessions without an electricity cost', () => {
         grossCents: '1190',
         source: 'session',
         costMissing: false,
+        electricityCostCents: '700',
         count: '2',
       },
       {
@@ -205,17 +259,25 @@ describe('sessions without an electricity cost', () => {
       costMissingNetCents: 2 * 500 + 100,
     });
     // Profit: net revenue of the sessions with a cost (2000) plus the fee (300), minus the cost.
-    expect(profitCents(a ?? EMPTY_REVENUE, 700)).toBe(2000 + 300 - 700);
+    expect(itemProfitCents(a ?? EMPTY_REVENUE)).toBe(2000 + 300 - 700);
   });
 
   it('gives the plain net revenue minus cost when every session has a cost', () => {
     const byKey = aggregateRevenueRows([
-      { key: null, taxRate: '0', grossCents: 500, source: 'session', costMissing: false, count: 2 },
+      {
+        key: null,
+        taxRate: '0',
+        grossCents: 500,
+        source: 'session',
+        costMissing: false,
+        electricityCostCents: 400,
+        count: 2,
+      },
     ]);
     const total = byKey.get(null) ?? EMPTY_REVENUE;
     expect(total.costMissingCount).toBe(0);
     expect(total.costMissingGrossCents).toBe(0);
-    expect(profitCents(total, 400)).toBe(600);
+    expect(itemProfitCents(total)).toBe(600);
   });
 
   it('marks a session with energy and no electricity cost in the query', async () => {
@@ -262,16 +324,8 @@ describe('unpaid account sessions and profit', () => {
     ]);
     const total = byKey.get(null) ?? EMPTY_REVENUE;
     expect(total.billedOnAccountElectricityCostCents).toBe(500);
-    // The caller's cost covers both sessions (800): only the paid one's 300 counts.
-    expect(profitCents(total, 800)).toBe(1000 - 300);
-    expect(
-      profitOf({
-        netCents: 1000,
-        costMissingNetCents: 0,
-        electricityCostCents: 800,
-        billedOnAccountElectricityCostCents: 500,
-      }),
-    ).toBe(700);
+    // Only the paid session's electricity (300) counts.
+    expect(itemProfitCents(total)).toBe(1000 - 300);
   });
 
   it('reads the electricity cost of each item and filters by the indexed dates with occurredSince', async () => {
@@ -304,6 +358,9 @@ describe('sumRevenue', () => {
       billedOnAccountCents: 300,
       billedOnAccountCount: 1,
       billedOnAccountElectricityCostCents: 0,
+      uncollectedCents: 0,
+      uncollectedCount: 0,
+      uncollectedElectricityCostCents: 0,
       sessionElectricityCostCents: 20,
       costMissingCount: 0,
       costMissingGrossCents: 0,
@@ -319,6 +376,9 @@ describe('sumRevenue', () => {
       billedOnAccountCents: 300,
       billedOnAccountCount: 1,
       billedOnAccountElectricityCostCents: 0,
+      uncollectedCents: 0,
+      uncollectedCount: 0,
+      uncollectedElectricityCostCents: 0,
       sessionElectricityCostCents: 20,
       costMissingCount: 0,
       costMissingGrossCents: 0,
@@ -348,7 +408,7 @@ describe('queryRevenue', () => {
     mockExecute.mockResolvedValueOnce([]);
     await queryRevenue({ companyCurrency: 'EUR' });
     const text = JSON.stringify(mockExecute.mock.calls[0]?.[0]);
-    expect(text).toContain("cs.billing_mode = 'account' AND pr.id IS NULL");
+    expect(text).toContain("cs.billing_mode = 'account' AND (pr.id IS NULL OR NOT ");
     expect(text).toContain("inv.status IS DISTINCT FROM 'paid'");
     expect(text).toContain('LEFT JOIN invoices inv ON inv.id = cs.invoice_id');
     // Dated by the collection date once paid; a zero-cost one is not billed on account.

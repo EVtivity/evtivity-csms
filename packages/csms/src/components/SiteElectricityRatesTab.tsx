@@ -1,9 +1,11 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { isoWeekdayNames } from '@/lib/depot-time';
 import { useEffect, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import { Button } from '@/components/ui/button';
 import { CreateButton } from '@/components/create-button';
 import { DecimalInput } from '@/components/ui/decimal-input';
@@ -41,6 +43,7 @@ import { TimeInput } from '@/components/ui/time-input';
 import { EditIconButton } from '@/components/edit-icon-button';
 import { RemoveIconButton } from '@/components/remove-icon-button';
 import { FormField } from '@/components/ui/form-field';
+import { EMPTY_RESTRICTION_FIELDS, restrictionErrors } from '@/lib/tariff-restrictions';
 
 interface RateRestrictions {
   timeRange?: { startTime: string; endTime: string };
@@ -60,7 +63,11 @@ interface ElectricityRate {
 
 type RestrictionType = 'always' | 'time' | 'timeDays' | 'date';
 
-const DAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+/** The weekday names in the language of the page, Sunday first (`daysOfWeek` counts from Sunday). */
+function dayLabels(): string[] {
+  const monday = isoWeekdayNames();
+  return [monday[6] ?? '', ...monday.slice(0, 6)];
+}
 
 interface FormState {
   name: string;
@@ -108,6 +115,34 @@ function buildRestrictions(form: FormState): RateRestrictions | null {
   }
 }
 
+/** What the form still needs: an empty rate is no rate of 0, that has to be typed. */
+function formErrors(form: FormState, t: TFunction): Record<string, string> {
+  const errors: Record<string, string> = {};
+  if (form.name.trim() === '') errors.name = t('validation.required');
+  if (form.ratePerKwh.trim() === '') errors.ratePerKwh = t('validation.required');
+  else if (!Number.isFinite(Number(form.ratePerKwh))) {
+    errors.ratePerKwh = t('validation.invalidNumber');
+  }
+  const type =
+    form.type === 'time'
+      ? 'time'
+      : form.type === 'timeDays'
+        ? 'dayTime'
+        : form.type === 'date'
+          ? 'seasonal'
+          : 'default';
+  const incomplete = restrictionErrors(type, {
+    ...EMPTY_RESTRICTION_FIELDS,
+    startTime: form.startTime,
+    endTime: form.endTime,
+    days: form.daysOfWeek,
+    startDate: form.startDate,
+    endDate: form.endDate,
+  });
+  for (const [field, key] of Object.entries(incomplete)) errors[field] = t(key);
+  return errors;
+}
+
 export function SiteElectricityRatesTab({
   siteId,
   siteName,
@@ -123,6 +158,8 @@ export function SiteElectricityRatesTab({
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<ElectricityRate | null>(null);
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
+  const [submitted, setSubmitted] = useState(false);
+  const errors = submitted ? formErrors(form, t) : {};
   const [deleteTarget, setDeleteTarget] = useState<ElectricityRate | null>(null);
 
   const queryKey = ['site-electricity-rates', siteId];
@@ -153,7 +190,7 @@ export function SiteElectricityRatesTab({
     if (r == null) return t('sites.electricityRateAlways');
     const parts: string[] = [];
     if (r.daysOfWeek != null) {
-      parts.push(r.daysOfWeek.map((d) => DAY_LABELS[d]).join(', '));
+      parts.push(r.daysOfWeek.map((d) => dayLabels()[d]).join(', '));
     }
     if (r.timeRange != null) {
       parts.push(`${r.timeRange.startTime}–${r.timeRange.endTime}`);
@@ -206,11 +243,13 @@ export function SiteElectricityRatesTab({
   function openCreate(): void {
     setEditing(null);
     setForm(EMPTY_FORM);
+    setSubmitted(false);
     setDialogOpen(true);
   }
 
   function openEdit(rate: ElectricityRate): void {
     setEditing(rate);
+    setSubmitted(false);
     const type = restrictionTypeOf(rate.restrictions);
     setForm({
       name: rate.name,
@@ -236,8 +275,10 @@ export function SiteElectricityRatesTab({
 
   function handleSubmit(e: React.SyntheticEvent): void {
     e.preventDefault();
+    setSubmitted(true);
+    if (Object.keys(formErrors(form, t)).length > 0) return;
     saveMutation.mutate({
-      name: form.name,
+      name: form.name.trim(),
       ratePerKwh: Number(form.ratePerKwh),
       restrictions: buildRestrictions(form),
     });
@@ -328,7 +369,7 @@ export function SiteElectricityRatesTab({
             </DialogTitle>
           </DialogHeader>
           <form onSubmit={handleSubmit} noValidate className="grid gap-4">
-            <FormField id="rate-name" label={t('sites.electricityRateName')}>
+            <FormField id="rate-name" label={t('sites.electricityRateName')} error={errors.name}>
               <Input
                 id="rate-name"
                 value={form.name}
@@ -338,7 +379,7 @@ export function SiteElectricityRatesTab({
                 required
               />
             </FormField>
-            <FormField id="rate-value" label={t('sites.ratePerKwh')}>
+            <FormField id="rate-value" label={t('sites.ratePerKwh')} error={errors.ratePerKwh}>
               <DecimalInput
                 id="rate-value"
                 value={form.ratePerKwh}
@@ -365,7 +406,11 @@ export function SiteElectricityRatesTab({
 
             {(form.type === 'time' || form.type === 'timeDays') && (
               <div className="grid grid-cols-2 gap-4 items-start">
-                <FormField id="rate-start-time" label={t('pricing.startTime')}>
+                <FormField
+                  id="rate-start-time"
+                  label={t('pricing.startTime')}
+                  error={errors.startTime}
+                >
                   <TimeInput
                     id="rate-start-time"
                     value={form.startTime}
@@ -374,7 +419,7 @@ export function SiteElectricityRatesTab({
                     }}
                   />
                 </FormField>
-                <FormField id="rate-end-time" label={t('pricing.endTime')}>
+                <FormField id="rate-end-time" label={t('pricing.endTime')} error={errors.endTime}>
                   <TimeInput
                     id="rate-end-time"
                     value={form.endTime}
@@ -391,9 +436,10 @@ export function SiteElectricityRatesTab({
                 id="field-sites-electricity-rate-days-of-week"
                 label={t('sites.electricityRateDaysOfWeek')}
                 as="group"
+                error={errors.days}
               >
                 <div className="flex flex-wrap gap-2">
-                  {DAY_LABELS.map((label, day) => (
+                  {dayLabels().map((label, day) => (
                     <Button
                       key={label}
                       type="button"
@@ -412,7 +458,11 @@ export function SiteElectricityRatesTab({
 
             {form.type === 'date' && (
               <div className="grid grid-cols-2 gap-4 items-start">
-                <FormField id="rate-start-date" label={t('pricing.startDate')}>
+                <FormField
+                  id="rate-start-date"
+                  label={t('pricing.startDate')}
+                  error={errors.startDate}
+                >
                   <Input
                     id="rate-start-date"
                     placeholder="MM-DD"
@@ -422,7 +472,7 @@ export function SiteElectricityRatesTab({
                     }}
                   />
                 </FormField>
-                <FormField id="rate-end-date" label={t('pricing.endDate')}>
+                <FormField id="rate-end-date" label={t('pricing.endDate')} error={errors.endDate}>
                   <Input
                     id="rate-end-date"
                     placeholder="MM-DD"

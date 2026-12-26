@@ -84,7 +84,7 @@ for (const [svc, def] of Object.entries(config.services)) {
   }
 }
 
-// Bind addresses (owner decision 2026-12-17). Without BIND_IP every
+// Bind addresses. Without BIND_IP every
 // published port listens on 127.0.0.1 only. BIND_IP=0.0.0.0 opens the
 // user-facing ports and leaves the infrastructure ports on 127.0.0.1.
 // service -> container ports that bind BIND_IP.

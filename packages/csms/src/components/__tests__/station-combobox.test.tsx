@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The station picker takes an id for its Label and marks a form error.
@@ -113,6 +113,10 @@ describe('StationCombobox', () => {
     fireEvent.keyDown(input, { key: 'ArrowDown' });
     expect(input.getAttribute('aria-activedescendant')).toBe(options[0]?.id);
     fireEvent.keyDown(input, { key: 'Enter' });
-    expect(onSelect).toHaveBeenCalledWith({ id: 'sta_2', stationId: 'CS-002' });
+    expect(onSelect).toHaveBeenCalledWith({
+      id: 'sta_2',
+      stationId: 'CS-002',
+      siteTimezone: null,
+    });
   });
 });

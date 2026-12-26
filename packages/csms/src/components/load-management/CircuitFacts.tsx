@@ -1,10 +1,12 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
 import { Badge } from '@/components/ui/badge';
 import { formatNumber } from '@/lib/formatting';
 import { AllocationBar } from './AllocationBar';
+import { treeCircuitMinimumKwMissed } from './circuit-minimum';
+import { CircuitMinimumWarning } from './CircuitMinimumWarning';
 import { FactPair } from './FactPair';
 import { FactRow } from './FactRow';
 import { type DetailCircuit, type DetailNode } from './infrastructure-detail-tree';
@@ -20,6 +22,7 @@ export function CircuitFacts({
 }): React.JSX.Element {
   const { t } = useTranslation();
   const capacityTip = panel == null ? null : circuitCapacityFormula(t, circuit, panel);
+  const missedMinimumKw = panel == null ? null : treeCircuitMinimumKwMissed(circuit, panel);
   return (
     <>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -38,6 +41,9 @@ export function CircuitFacts({
             </Badge>
           )}
       </FactRow>
+      {missedMinimumKw != null && (
+        <CircuitMinimumWarning capacityKw={circuit.maxContinuousKw} minimumKw={missedMinimumKw} />
+      )}
       <AllocationBar value={circuit.currentDrawKw} limit={circuit.maxContinuousKw} />
     </>
   );

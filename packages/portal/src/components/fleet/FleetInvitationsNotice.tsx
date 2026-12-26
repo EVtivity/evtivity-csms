@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useNavigate } from 'react-router';
@@ -10,6 +10,7 @@ import { api } from '@/lib/api';
 import { usePortalFeatures } from '@/hooks/use-portal-features';
 import { FLEET_INVITATIONS_QUERY_KEY } from '@/lib/fleet-invitations';
 import type { FleetInvitationView } from '@/lib/fleet-invitations';
+import { PressArea } from '@/components/ui/press-area';
 
 /** The open fleet invitations of the driver, linking to the page that answers them. */
 export function FleetInvitationsNotice(): React.JSX.Element | null {
@@ -26,8 +27,7 @@ export function FleetInvitationsNotice(): React.JSX.Element | null {
   const count = data?.length ?? 0;
   if (!fleetEnabled || count === 0) return null;
   return (
-    <button
-      type="button"
+    <PressArea
       className="block w-full cursor-pointer text-left"
       onClick={() => {
         void navigate('/fleet-invitations');
@@ -43,6 +43,6 @@ export function FleetInvitationsNotice(): React.JSX.Element | null {
           {t('fleetInvitations.notice', { count })}
         </AlertDescription>
       </Alert>
-    </button>
+    </PressArea>
   );
 }

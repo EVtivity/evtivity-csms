@@ -1,29 +1,43 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { client, toDateOrNull } from '@evtivity/database';
 import {
   LOCAL_CONTROLLER_VENDOR_ID,
   ZONE_CONFIG_MESSAGE_ID,
+  isCompatibleLocalControllerVersion,
   parseZoneStatus,
+  readZoneCount,
   zoneConfigHash,
-  zoneStatusBounded,
   type ZoneConfig,
   type ZoneConfigNode,
   type ZoneConfigStation,
 } from '@evtivity/lib/local-controller';
 import type { LoadAllocationStrategy } from '@evtivity/load-rules/load-allocation';
 import { DEFAULT_TARIFF_LOAD_PRIORITY } from '@evtivity/load-rules/load-allocation';
-import { nodeCapacityKw, ownFixedKw } from '@evtivity/load-rules/load-management-rules';
+import { nodeCapacityKw, ownFixedKw, zoneLoad } from '@evtivity/load-rules/load-management-rules';
+import {
+  ZONE_SCHEMA_VERSION,
+  type ZoneStatus,
+  aboveBudgetKw,
+  evenLoad,
+  highestLoad,
+  loadWithin,
+} from '@evtivity/load-rules/load-management-zone';
 import {
   LOAD_MANAGEMENT_PROFILE_ID,
   LOAD_MANAGEMENT_STACK_LEVEL,
 } from '@evtivity/load-rules/load-management-profiles';
 import type { AppliedAllocation } from '@evtivity/load-rules/load-limit-records';
 import { limitPartKw } from '@evtivity/load-rules/load-limit-state';
-import { stationLimitRecord } from '@evtivity/load-rules/load-limit-might';
+import { stationLimitRecord, stationMaximumKw } from '@evtivity/load-rules/load-limit-might';
 import { limitRecordStatus } from '@evtivity/load-rules/load-limit-views';
-import type { HierarchyNode, StationPowerInfo } from '@evtivity/load-rules/load-management-model';
+import type {
+  HierarchyNode,
+  StationPowerInfo,
+  ZoneCount,
+  ZoneLoad,
+} from '@evtivity/load-rules/load-management-model';
 import type { SendCommand } from './local-controller-sync.js';
 
 // Local power sharing (plan 2026-12-12, Phase 5, safety spec 10.6): a panel
@@ -37,21 +51,63 @@ export interface DelegatedZone {
   panelId: string;
   controllerDbId: string;
   controllerOcppId: string;
-  /** The controller's own connection is open. */
+  /**
+   * The controller's own connection is open and its version is one this CSMS works with. Any other
+   * gets no zone and no budget (LCD-84 Z5).
+   */
   online: boolean;
-  zoneStatus: unknown;
-  zoneStatusAt: Date | null;
+  /** Its last status, its count held to what the CSMS knows its stations can draw. */
+  status: ZoneStatus | null;
+  statusAt: Date | null;
   /** The zone configuration hash the controller last accepted. */
   configHash: string | null;
 }
 
-/** The delegated panels of a site, with their controller. */
-export async function readDelegatedZones(siteId: string): Promise<DelegatedZone[]> {
+/** The capacity of the panel of a zone for its stations, kW, without battery and solar credit. */
+const zoneCapacityKw = (panel: HierarchyNode): number =>
+  Math.max(0, nodeCapacityKw({ ...panel, supplyCreditKw: 0 }));
+
+/**
+ * The most the stations below a panel can draw as the CSMS knows them, each at its maximum on the
+ * phases it uses, and at least the capacity of the panel. A status that counts more counts here.
+ */
+function zoneBound(panel: HierarchyNode): ZoneLoad {
+  const ratings = subtreeStations(panel).map((s) => [s.id, stationMaximumKw(s)] as const);
+  return highestLoad(evenLoad(zoneCapacityKw(panel)), zoneLoad(panel, new Map(ratings)));
+}
+
+/** A count of a controller held to `zoneBound`, with one line in the log when it was above. */
+function heldCount(
+  { most, least }: ZoneCount,
+  panel: HierarchyNode,
+  controller: string,
+  logger: Logger | undefined,
+): ZoneCount {
+  const bound = zoneBound(panel);
+  if (aboveBudgetKw(most.kw, bound.kw)) {
+    logger?.warn(
+      { stationId: controller, countedKw: most.kw, boundKw: bound.kw },
+      'The Local Controller counts more power than its stations can draw, held to what they can',
+    );
+  }
+  return { most: loadWithin(most, bound), least: loadWithin(least, bound) };
+}
+
+/**
+ * The delegated panels of a site, with their controller. The one reader of what a controller
+ * reports for the plan: a report is not trusted beyond what its panel in `roots` can draw.
+ */
+export async function readDelegatedZones(
+  siteId: string,
+  roots: readonly HierarchyNode[],
+  logger?: Logger,
+): Promise<DelegatedZone[]> {
   const rows = await client<
     {
       panel_id: string;
       controller_id: string;
       controller_ocpp_id: string;
+      firmware_version: string | null;
       is_online: boolean;
       zone_status: unknown;
       zone_status_at: Date | string | null;
@@ -59,21 +115,29 @@ export async function readDelegatedZones(siteId: string): Promise<DelegatedZone[
     }[]
   >`
     SELECT p.id AS panel_id, cs.id AS controller_id, cs.station_id AS controller_ocpp_id,
-      cs.is_online, lc.zone_status, lc.zone_status_at, lc.zone_config_hash
+      cs.firmware_version, cs.is_online, lc.zone_status, lc.zone_status_at, lc.zone_config_hash
     FROM panels p
     JOIN charging_stations cs ON cs.id = p.local_controller_id AND cs.kind = 'local_controller'
     JOIN local_controllers lc ON lc.station_id = cs.id
     WHERE p.site_id = ${siteId}
   `;
-  return rows.map((r) => ({
-    panelId: r.panel_id,
-    controllerDbId: r.controller_id,
-    controllerOcppId: r.controller_ocpp_id,
-    online: r.is_online,
-    zoneStatus: r.zone_status,
-    zoneStatusAt: toDateOrNull(r.zone_status_at),
-    configHash: r.zone_config_hash,
-  }));
+  return rows.map((r) => {
+    const status = parseZoneStatus(r.zone_status);
+    const panel = findPanel(roots, r.panel_id);
+    const counted =
+      status?.counted == null || panel == null
+        ? null
+        : heldCount(status.counted, panel, r.controller_ocpp_id, logger);
+    return {
+      panelId: r.panel_id,
+      controllerDbId: r.controller_id,
+      controllerOcppId: r.controller_ocpp_id,
+      online: r.is_online && isCompatibleLocalControllerVersion(r.firmware_version),
+      status: status == null ? null : { ...status, counted },
+      statusAt: toDateOrNull(r.zone_status_at),
+      configHash: r.zone_config_hash,
+    };
+  });
 }
 
 /** The station fields the zone configuration carries; the controller reads the rest live. */
@@ -83,7 +147,6 @@ const STATIC_STATION_FIELDS = [
   'circuitId',
   'maxPowerKw',
   'loadPriority',
-  'minPowerKw',
   'configuredMinPowerKw',
   'hasDcEvse',
   'rateUnit',
@@ -107,11 +170,24 @@ const STATIC_STATION_FIELDS = [
   'singlePhaseOnThreePhase',
 ] as const satisfies readonly (keyof StationPowerInfo)[];
 
+/**
+ * The lists of a station (EVSEs, units, rate units) in one order. The database lists rows as it
+ * likes, and another order is another hash: the controller would get its zone again and again,
+ * and no budget until it accepted it.
+ */
+function inOneOrder(value: unknown): unknown {
+  if (!Array.isArray(value)) return value;
+  return value
+    .map((item: unknown) => [JSON.stringify(item), item] as const)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([, item]) => item);
+}
+
 function zoneStation(station: StationPowerInfo): ZoneConfigStation {
   const out: Record<string, unknown> = {};
   for (const key of STATIC_STATION_FIELDS) {
     const value = station[key];
-    if (value !== undefined) out[key] = value;
+    if (value !== undefined) out[key] = inOneOrder(value);
   }
   // F78: inside a zone every member is held by its station limit (the method the
   // controller sends), whatever its settings say for direct load management.
@@ -119,6 +195,12 @@ function zoneStation(station: StationPowerInfo): ZoneConfigStation {
   out['balancingMode'] = 'station';
   return out as unknown as ZoneConfigStation;
 }
+
+/** To 1 W: a sum of the same loads in another order differs in its last digit. */
+const toWatt = (kw: number): number => Math.round(kw * 1000) / 1000;
+
+const byId = (a: { id: string }, b: { id: string }): number =>
+  a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 
 function zoneNode(node: HierarchyNode): ZoneConfigNode {
   return {
@@ -129,12 +211,13 @@ function zoneNode(node: HierarchyNode): ZoneConfigNode {
     maxContinuousKw: node.maxContinuousKw,
     ...(node.continuousLoad != null ? { continuousLoad: node.continuousLoad } : {}),
     safetyMarginKw: node.safetyMarginKw,
-    unmanagedLoadKw: node.unmanagedLoadKw,
+    unmanagedLoadKw: toWatt(node.unmanagedLoadKw),
     // Battery and solar: no credit inside a zone, a battery's load at its no-reading value.
-    supplyLoadKw: node.fallbackSupplyLoadKw ?? node.supplyLoadKw ?? 0,
-    supplySinglePhaseLoadKw:
+    supplyLoadKw: toWatt(node.fallbackSupplyLoadKw ?? node.supplyLoadKw ?? 0),
+    supplySinglePhaseLoadKw: toWatt(
       node.fallbackSupplySinglePhaseLoadKw ?? node.supplySinglePhaseLoadKw ?? 0,
-    localGenerationKw: node.localGenerationKw ?? 0,
+    ),
+    localGenerationKw: toWatt(node.localGenerationKw ?? 0),
     phases: node.phases,
     breakerRatingAmps: node.breakerRatingAmps,
     voltageV: node.voltageV,
@@ -142,7 +225,9 @@ function zoneNode(node: HierarchyNode): ZoneConfigNode {
     phaseConnections: node.phaseConnections,
     perPhaseCapacityKw: node.perPhaseCapacityKw,
     ...(node.ownVoltageV !== undefined ? { ownVoltageV: node.ownVoltageV } : {}),
-    stations: node.stations.map(zoneStation),
+    stations: [...node.stations].sort(byId).map(zoneStation),
+    // In the order of the panel schedule, never by id: the rules read it (which car is paused
+    // first when a panel is short).
     children: node.children.map(zoneNode),
   };
 }
@@ -151,14 +236,15 @@ function zoneNode(node: HierarchyNode): ZoneConfigNode {
  * The zone configuration of a delegated panel (plan 7.6): its subtree without
  * the per-cycle values, and the site strategy. Tariff load priority runs as
  * Priority with every session at the default tariff priority (F57): the
- * controller has no tariff data.
+ * controller has no tariff data. It holds no value of the running sessions: every
+ * start and stop would be another zone.
  */
 export function zoneConfigOf(panel: HierarchyNode, strategy: LoadAllocationStrategy): ZoneConfig {
   const zone = {
     strategy: strategy === 'priority_based' ? 'priority_based' : 'equal_share',
     root: zoneNode(panel),
   } as const;
-  return { schemaVersion: 1, hash: zoneConfigHash(zone), ...zone };
+  return { schemaVersion: ZONE_SCHEMA_VERSION, hash: zoneConfigHash(zone), ...zone };
 }
 
 function findPanel(nodes: readonly HierarchyNode[], id: string): HierarchyNode | null {
@@ -183,8 +269,8 @@ function subtreeFixedKw(node: HierarchyNode): number {
 /**
  * The controller as one station of the CSMS tree (safety spec 10.6): its
  * capacity is the panel's, its sessions the members' at the default tariff
- * priority, and it is unbound (counted at the panel capacity) unless its last
- * zone status says the zone is bounded and is fresh.
+ * priority. It counts by its last zone status while that can be trusted (Z4),
+ * else as unbound, at the panel capacity.
  */
 function controllerStation(
   zone: DelegatedZone,
@@ -198,16 +284,16 @@ function controllerStation(
     (m.sessions ?? []).map((s) => ({ ...s, tariffLoadPriority: DEFAULT_TARIFF_LOAD_PRIORITY })),
   );
   const drawKw = members.reduce((sum, m) => sum + m.currentDrawKw, 0);
-  // The controller refuses a budget before it runs a zone configuration, so the
-  // budget goes out only once it accepted the current one. Until then it counts
-  // as offline at the panel capacity: reserved, sent nothing (fail closed).
+  // The controller refuses a budget before it runs a zone configuration, so it is
+  // sent none until it accepted one: offline at the panel capacity (fail closed).
   const configAccepted = currentHash == null || zone.configHash === currentHash;
-  // A status of another zone configuration than the current one never counts
-  // as bounded (CSMS review M1): a member the old configuration lacks is not limited.
-  const bounded =
-    configAccepted &&
-    zoneStatusBounded(zone.zoneStatus, zone.zoneStatusAt, zone.online, nowMs) &&
-    (currentHash == null || parseZoneStatus(zone.zoneStatus)?.configHash === currentHash);
+  // A status of another zone configuration than the current one says nothing
+  // about this one: a member the old configuration lacks is not limited.
+  const { status, statusAt } = zone;
+  const count =
+    configAccepted && (currentHash == null || status?.configHash === currentHash)
+      ? readZoneCount(status, statusAt, zone.online, nowMs)
+      : null;
   return {
     id: zone.controllerDbId,
     stationId: zone.controllerOcppId,
@@ -215,8 +301,13 @@ function controllerStation(
     currentDrawKw: drawKw,
     phasePowerKw: null,
     maxPowerKw: capacityKw,
+    zone: {
+      status: count != null && statusAt != null ? { ...count, atMs: statusAt.getTime() } : null,
+      ...(status?.counted != null ? { last: status.counted.most } : {}),
+    },
     loadPriority: members.reduce((max, m) => Math.max(max, m.loadPriority), 0),
-    isOnline: zone.online && configAccepted,
+    // While another configuration is on its way, a controller that runs one takes its budgets (Z3).
+    isOnline: zone.online && (configAccepted || status?.configHash != null),
     hasActiveSession: sessions.length > 0,
     departureTime: null,
     minPowerKw: 0,
@@ -227,7 +318,7 @@ function controllerStation(
     supportedRateUnits: ['A'],
     profileId: LOAD_MANAGEMENT_PROFILE_ID,
     // No credit profile: the controller takes its budget only from the load
-    // management profile (CSMS review H1, controller M1), so the budget stays
+    // management profile (controller M1), so the budget stays
     // the base allocation.
     maxStackLevel: LOAD_MANAGEMENT_STACK_LEVEL,
     ocpp2x: true,
@@ -240,7 +331,6 @@ function controllerStation(
     circuitPhases: panel.phases,
     circuitCapacityKw: capacityKw,
     hasAcEvse: members.length === 0 || members.some((m) => m.hasAcEvse !== false),
-    ...(bounded ? {} : { foreignProfile: true as const }),
   };
 }
 
@@ -269,7 +359,7 @@ export function withDelegatedZones(
   const replace = (node: HierarchyNode): HierarchyNode => {
     const zone = node.type !== 'circuit' ? byPanel.get(node.id) : undefined;
     if (zone == null) return { ...node, children: node.children.map(replace) };
-    const capacityKw = Math.max(0, nodeCapacityKw({ ...node, supplyCreditKw: 0 }));
+    const capacityKw = zoneCapacityKw(node);
     const circuit: HierarchyNode = {
       type: 'circuit',
       id: `${node.id}:local-controller`,
@@ -400,14 +490,9 @@ export async function forgetStoredLimits(
   `;
 }
 
-/** Budget values within this of each other are the same budget (A to kW rounding). */
-function sameBudgetToleranceKw(kw: number): number {
-  return Math.max(0.1, kw * 0.01);
-}
-
 /**
  * True when a zone's budget was lowered and its controller has not yet named
- * the new budget in a status (CSMS review M1, spec 10.3 "CSMS lowers the
+ * the new budget in a status (spec 10.3 "CSMS lowers the
  * budget"): its record is accepted at a budget below the one its last status
  * enforces, so its members may still draw up to the old budget. The cycle then
  * holds every raise of the site (cuts first, R8) until a status names the new
@@ -415,10 +500,10 @@ function sameBudgetToleranceKw(kw: number): number {
  * does not parse leaves the zone unbounded (counted at its panel capacity).
  */
 export function zoneBudgetUnconfirmed(
-  zone: Pick<DelegatedZone, 'controllerDbId' | 'zoneStatus'>,
+  zone: Pick<DelegatedZone, 'controllerDbId' | 'status'>,
   previous: readonly AppliedAllocation[] | null,
 ): boolean {
-  const status = parseZoneStatus(zone.zoneStatus);
+  const { status } = zone;
   if (status == null) return false;
   const entry = (previous ?? []).find((a) => a.stationDbId === zone.controllerDbId);
   if (entry == null) return false;
@@ -426,5 +511,5 @@ export function zoneBudgetUnconfirmed(
   if (limitRecordStatus(record) !== 'accepted') return false;
   const acceptedKw = limitPartKw(record);
   if (acceptedKw == null) return false;
-  return status.budgetKw > acceptedKw + sameBudgetToleranceKw(acceptedKw);
+  return aboveBudgetKw(status.budgetKw, acceptedKw);
 }

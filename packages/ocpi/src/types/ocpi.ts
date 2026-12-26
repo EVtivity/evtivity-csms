@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // OCPI 2.2.1 base types shared across both versions
@@ -218,6 +218,8 @@ export type OcpiConnectorType =
   | 'IEC_62196_T2_COMBO'
   | 'IEC_62196_T3A'
   | 'IEC_62196_T3C'
+  /** 2.3.0 only. */
+  | 'MCS'
   | 'NEMA_5_20'
   | 'NEMA_6_30'
   | 'NEMA_6_50'
@@ -227,6 +229,8 @@ export type OcpiConnectorType =
   | 'NEMA_14_50'
   | 'PANTOGRAPH_BOTTOM_UP'
   | 'PANTOGRAPH_TOP_DOWN'
+  /** 2.3.0 only. */
+  | 'SAE_J3400'
   | 'TESLA_R'
   | 'TESLA_S';
 
@@ -309,7 +313,8 @@ export interface OcpiEnvironmentalImpact {
 
 // Token types
 
-export type OcpiTokenType = 'AD_HOC_USER' | 'APP_USER' | 'OTHER' | 'RFID';
+/** EMAID is in 2.3.0 only. */
+export type OcpiTokenType = 'AD_HOC_USER' | 'APP_USER' | 'EMAID' | 'OTHER' | 'RFID';
 
 export type OcpiWhitelist = 'ALWAYS' | 'ALLOWED' | 'ALLOWED_OFFLINE' | 'NEVER';
 

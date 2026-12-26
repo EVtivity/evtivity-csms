@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it } from 'vitest';
@@ -18,7 +18,7 @@ describe('normalizeDiscountPercent', () => {
     expect(normalizeDiscountPercent('12.5')).toBe('12.50');
     expect(normalizeDiscountPercent('0.01')).toBe('0.01');
     expect(normalizeDiscountPercent('100')).toBe('100.00');
-    expect(normalizeDiscountPercent('7,25')).toBe('7.25');
+    expect(normalizeDiscountPercent('7.25')).toBe('7.25');
   });
 
   it('refuses 0, above 100, three decimals and text', () => {
@@ -32,7 +32,7 @@ describe('discountAmountCents', () => {
   it('reads major units as cents', () => {
     expect(discountAmountCents('2')).toBe(200);
     expect(discountAmountCents('0.01')).toBe(1);
-    expect(discountAmountCents('1,50')).toBe(150);
+    expect(discountAmountCents('1.50')).toBe(150);
   });
 
   it('refuses 0, three decimals and text', () => {

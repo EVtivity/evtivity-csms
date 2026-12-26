@@ -1,7 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-// The natural bend of a charging cable (owner decision 2026-11-09): a cable
+// The natural bend of a charging cable: a cable
 // is stiff, so it never folds at a point. A route built from arcs, lines and
 // catenaries meets itself at corners where the pieces join; between the
 // points that hold the cable (the gland, a hook, the boot of the handle)

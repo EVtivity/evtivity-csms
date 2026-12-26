@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Pure helpers of the Dashboard finance cards (discussion 80, D11, D14):
@@ -42,13 +42,12 @@ export function periodChange(current: number, previous: number): number | null {
 }
 
 /**
- * Whole days an invoice is past its due date at `now`, counted as the age
- * buckets count them: overdue starts the instant after the due date, so up to
- * 24 hours late is day 1.
+ * Whole days an invoice is past its due date at `now`, as the Outstanding
+ * Invoices report counts them: 0 on the first day.
  */
 export function overdueDays(dueAt: string, now: Date): number {
   const late = now.getTime() - Date.parse(dueAt);
-  return late <= 0 ? 0 : Math.ceil(late / DAY_MS);
+  return late <= 0 ? 0 : Math.floor(late / DAY_MS);
 }
 
 /** A list URL with its filters; empty values are left out. */

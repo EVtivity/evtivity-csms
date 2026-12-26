@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
@@ -29,6 +29,14 @@ export interface FleetCardHistoryMember {
   erased: boolean;
 }
 
+const FLEET_CARD_LIMITS = [
+  'monthlyLimitCents',
+  'dailySessionLimit',
+  'concurrentSessionLimit',
+  'monthlyEnergyLimitKwh',
+] as const;
+export type FleetCardLimit = (typeof FLEET_CARD_LIMITS)[number];
+
 export interface FleetCardHistoryEntry {
   id: number;
   createdAt: Date | string;
@@ -38,6 +46,7 @@ export interface FleetCardHistoryEntry {
   memberAfter: FleetCardHistoryMember | null;
   labelBefore: string | null;
   labelAfter: string | null;
+  limits: Array<{ limit: FleetCardLimit; to: number | null }>;
   actor: { kind: FleetCardActorKind; name: string | null; viaApiKey: boolean };
 }
 
@@ -112,6 +121,13 @@ export function fleetCardHistoryEntries(
     const shownBefore = beforeIn ? before : null;
     const shownAfter = afterIn ? after : null;
     const changes: FleetCardChange[] = [];
+    // The new value only: the card list shows every limit to the same reader.
+    const limits =
+      shownBefore != null && shownAfter != null
+        ? FLEET_CARD_LIMITS.filter((limit) => shownBefore[limit] !== shownAfter[limit]).map(
+            (limit) => ({ limit, to: shownAfter[limit] }),
+          )
+        : [];
 
     if (row.action === 'created' || row.action === 'imported') changes.push('added');
     else if (row.action === 'deleted') changes.push('deleted');
@@ -129,15 +145,7 @@ export function fleetCardHistoryEntries(
         changes.push(shownAfter.driverId == null ? 'taken_back' : 'given');
       }
       if (shownBefore.label !== shownAfter.label) changes.push('renamed');
-      // The amounts stay out, like the earlier values of every other field.
-      if (
-        shownBefore.monthlyLimitCents !== shownAfter.monthlyLimitCents ||
-        shownBefore.dailySessionLimit !== shownAfter.dailySessionLimit ||
-        shownBefore.concurrentSessionLimit !== shownAfter.concurrentSessionLimit ||
-        shownBefore.monthlyEnergyLimitKwh !== shownAfter.monthlyEnergyLimitKwh
-      ) {
-        changes.push('limit_changed');
-      }
+      if (limits.length > 0) changes.push('limit_changed');
       // The sites stay out too: a fleet user may not see every site an operator chose.
       if (
         shownBefore.chargeScope !== shownAfter.chargeScope ||
@@ -174,6 +182,7 @@ export function fleetCardHistoryEntries(
       memberAfter: member(shownAfter?.driverId),
       labelBefore: shownBefore?.label ?? null,
       labelAfter: shownAfter?.label ?? null,
+      limits,
       actor,
     };
   });

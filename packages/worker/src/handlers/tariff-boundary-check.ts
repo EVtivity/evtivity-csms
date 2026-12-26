@@ -1,7 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import {
   db,
   client,
@@ -14,7 +14,7 @@ import {
   priceSessionAt,
   resolveStationTariff,
   sendSessionTariffChange,
-  storeRunningCost,
+  chargeUnderLimits,
   switchTariffSegment,
 } from '@evtivity/database';
 import type { Logger } from 'pino';
@@ -67,7 +67,8 @@ export async function tariffBoundaryCheckHandler(log: Logger): Promise<void> {
       })
       .from(chargingSessions)
       .innerJoin(chargingStations, eq(chargingSessions.stationId, chargingStations.id))
-      .where(eq(chargingSessions.status, 'active'));
+      // A free vend session costs nothing, whatever tariff applies.
+      .where(and(eq(chargingSessions.status, 'active'), eq(chargingSessions.freeVend, false)));
 
     const pubsub = getPubSub();
     const heartbeatSecondsByPlan = {
@@ -167,13 +168,15 @@ export async function tariffBoundaryCheckHandler(log: Logger): Promise<void> {
       }
 
       // The running cost at the boundary, from the one cost assembly, stored
-      // with its split and sent to the station below. storeRunningCost writes
-      // active sessions only: false means the session ended meanwhile, and its
+      // with its split, at most what a money limit leaves, and sent to the
+      // station below. Only an active session is written: null means the session ended meanwhile, and its
       // final cost (already sent with the Ended response) is not overwritten
       // on the station by a stale CostUpdated.
-      const breakdown = await priceSessionAt(client, session.sessionId, now, energyWh);
+      const priced = await priceSessionAt(client, session.sessionId, now, energyWh);
       const stored =
-        breakdown != null && (await storeRunningCost(client, session.sessionId, breakdown));
+        priced == null
+          ? null
+          : await chargeUnderLimits(client, session.sessionId, priced, { measuredAt: now });
 
       log.info(
         {
@@ -193,12 +196,12 @@ export async function tariffBoundaryCheckHandler(log: Logger): Promise<void> {
       // Only a live station gets here (the liveness gate above), so the
       // command is never queued for an offline station and replayed later
       // with a stale cost.
-      if (breakdown != null && stored && isOcpp2x(session.ocppProtocol)) {
+      if (stored != null && isOcpp2x(session.ocppProtocol)) {
         await publishOcppCommand(pubsub, {
           stationId: session.stationOcppId,
           action: 'CostUpdated',
           payload: {
-            totalCost: breakdown.grossCents / 100,
+            totalCost: stored.breakdown.grossCents / 100,
             transactionId: session.transactionId,
           },
           version: session.ocppProtocol,

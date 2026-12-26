@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -381,6 +381,22 @@ describe('PaymentSettings Stripe tab', () => {
     expect(await screen.findByText('settings.webhookScopes.connect')).toBeTruthy();
     expect(screen.getByText('account.updated')).toBeTruthy();
     expect(screen.queryByTestId('other-webhook-endpoints')).toBeNull();
+  });
+
+  it('says which events the webhook at this URL lacks, and only then', async () => {
+    mockGets();
+    renderSettings();
+    expect(await screen.findByText('settings.stripeWebhookMissingEvents')).toBeDefined();
+    cleanup();
+
+    const all = ENDPOINTS.map((e) => (e.scope === 'platform' ? { ...e, enabledEvents: ['*'] } : e));
+    for (const endpoints of [all, []]) {
+      mockGets(() => Promise.resolve(webhookSetup(endpoints)));
+      renderSettings();
+      await screen.findByText('settings.stripeWebhookPlatformSecret');
+      expect(screen.queryByText('settings.stripeWebhookMissingEvents')).toBeNull();
+      cleanup();
+    }
   });
 
   it('does not query the webhook setup before the Stripe secret key is configured', async () => {

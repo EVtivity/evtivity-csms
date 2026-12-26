@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest';
@@ -19,6 +19,8 @@ vi.mock('@evtivity/database', async () => {
   selectFn.mockReturnValue({ from: fromFn });
 
   return {
+    // The lookups these mocks do not cover count as an unreachable database.
+    isPgUnreachable: () => true,
     // The real station token rule, on this file's mocked driverTokens.
     ...(await vi.importActual<Record<string, unknown>>(
       '../../../database/src/lib/station-token-match.js',

@@ -1,8 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance } from 'fastify';
-import { eq, and, sql } from 'drizzle-orm';
+import { eq, and } from 'drizzle-orm';
 import { db, ocpiExternalTariffs } from '@evtivity/database';
 import { ocpiSuccess, ocpiError, OcpiStatusCode } from '../../lib/ocpi-response.js';
 import { ocpiAuthenticate } from '../../middleware/ocpi-auth.js';
@@ -13,6 +13,8 @@ import {
   fitsOcpiString,
   patchChangesIdentity,
 } from '../../lib/ocpi-fields.js';
+import { isOlderThanStored } from '../../lib/received-order.js';
+import { storeReceivedTariffs } from '../../services/received-store.js';
 import type { OcpiVersion, OcpiTariff } from '../../types/ocpi.js';
 
 function isValidTariff(body: unknown): body is OcpiTariff {
@@ -25,6 +27,18 @@ function isValidTariff(body: unknown): body is OcpiTariff {
     fitsOcpiString(obj['currency'], 3) &&
     Array.isArray(obj['elements'])
   );
+}
+
+/** What is wrong with a tariff PATCH, or null. */
+function tariffPatchProblem(
+  patch: Record<string, unknown>,
+  key: { id: string; country_code: string; party_id: string },
+): string | null {
+  const identity = patchChangesIdentity(patch, key, ['id', 'country_code', 'party_id']);
+  if (identity != null) return `Cannot change ${identity}`;
+  if (patch['currency'] != null && !fitsOcpiString(patch['currency'], 3)) return 'Invalid currency';
+  if (patch['elements'] != null && !Array.isArray(patch['elements'])) return 'Invalid elements';
+  return null;
 }
 
 function registerEmspTariffRoutes(app: FastifyInstance, version: OcpiVersion): void {
@@ -118,31 +132,7 @@ function registerEmspTariffRoutes(app: FastifyInstance, version: OcpiVersion): v
         return;
       }
 
-      // Upsert on the unique (partner, country, party, tariff id), so two
-      // concurrent first PUTs store one row.
-      await db
-        .insert(ocpiExternalTariffs)
-        .values({
-          partnerId: partner.partnerId,
-          countryCode: country_code,
-          partyId: party_id,
-          tariffId: tariff_id,
-          currency: body.currency,
-          tariffData: body,
-        })
-        .onConflictDoUpdate({
-          target: [
-            ocpiExternalTariffs.partnerId,
-            ocpiExternalTariffs.countryCode,
-            ocpiExternalTariffs.partyId,
-            ocpiExternalTariffs.tariffId,
-          ],
-          set: {
-            currency: sql`excluded.currency`,
-            tariffData: sql`excluded.tariff_data`,
-            updatedAt: sql`now()`,
-          },
-        });
+      await storeReceivedTariffs(partner.partnerId, [body]);
 
       return ocpiSuccess(null);
     },
@@ -182,68 +172,50 @@ function registerEmspTariffRoutes(app: FastifyInstance, version: OcpiVersion): v
         return;
       }
 
-      const [existing] = await db
-        .select()
-        .from(ocpiExternalTariffs)
-        .where(
-          and(
-            eq(ocpiExternalTariffs.partnerId, partner.partnerId),
-            eq(ocpiExternalTariffs.countryCode, country_code),
-            eq(ocpiExternalTariffs.partyId, party_id),
-            eq(ocpiExternalTariffs.tariffId, tariff_id),
-          ),
-        )
-        .limit(1);
+      const patch = rawPatch as Record<string, unknown>;
+      const problem = tariffPatchProblem(patch, { id: tariff_id, country_code, party_id });
+      const { partnerId } = partner;
 
-      if (existing == null) {
+      // The row is locked: a patch merges into the tariff as it is stored now.
+      const found = await db.transaction(async (tx) => {
+        const [existing] = await tx
+          .select()
+          .from(ocpiExternalTariffs)
+          .where(
+            and(
+              eq(ocpiExternalTariffs.partnerId, partnerId),
+              eq(ocpiExternalTariffs.countryCode, country_code),
+              eq(ocpiExternalTariffs.partyId, party_id),
+              eq(ocpiExternalTariffs.tariffId, tariff_id),
+            ),
+          )
+          .limit(1)
+          .for('update');
+        if (existing == null) return false;
+        const current = existing.tariffData as Record<string, unknown>;
+        if (problem != null) return true;
+        if (isOlderThanStored(current, patch)) {
+          request.log.info({ partnerId, tariffId: tariff_id }, 'Ignored an older tariff patch');
+          return true;
+        }
+        await tx
+          .update(ocpiExternalTariffs)
+          .set({
+            tariffData: { ...current, ...patch },
+            ...(typeof patch['currency'] === 'string' ? { currency: patch['currency'] } : {}),
+            updatedAt: new Date(),
+          })
+          .where(eq(ocpiExternalTariffs.id, existing.id));
+        return true;
+      });
+      if (!found) {
         await reply.status(404).send(ocpiError(OcpiStatusCode.CLIENT_ERROR, 'Tariff not found'));
         return;
       }
-
-      const patch = rawPatch as Record<string, unknown>;
-      const identity = patchChangesIdentity(patch, { id: tariff_id, country_code, party_id }, [
-        'id',
-        'country_code',
-        'party_id',
-      ]);
-      if (identity != null) {
-        await reply
-          .status(400)
-          .send(ocpiError(OcpiStatusCode.CLIENT_INVALID_PARAMS, `Cannot change ${identity}`));
+      if (problem != null) {
+        await reply.status(400).send(ocpiError(OcpiStatusCode.CLIENT_INVALID_PARAMS, problem));
         return;
       }
-      if (patch['currency'] != null && !fitsOcpiString(patch['currency'], 3)) {
-        await reply
-          .status(400)
-          .send(ocpiError(OcpiStatusCode.CLIENT_INVALID_PARAMS, 'Invalid currency'));
-        return;
-      }
-      if (patch['elements'] != null && !Array.isArray(patch['elements'])) {
-        await reply
-          .status(400)
-          .send(ocpiError(OcpiStatusCode.CLIENT_INVALID_PARAMS, 'Invalid elements'));
-        return;
-      }
-      const currentData = existing.tariffData as Record<string, unknown>;
-      const mergedData = { ...currentData, ...patch };
-
-      const updateFields: {
-        tariffData: Record<string, unknown>;
-        updatedAt: Date;
-        currency?: string;
-      } = {
-        tariffData: mergedData,
-        updatedAt: new Date(),
-      };
-
-      if (typeof patch['currency'] === 'string') {
-        updateFields.currency = patch['currency'];
-      }
-
-      await db
-        .update(ocpiExternalTariffs)
-        .set(updateFields)
-        .where(eq(ocpiExternalTariffs.id, existing.id));
 
       return ocpiSuccess(null);
     },

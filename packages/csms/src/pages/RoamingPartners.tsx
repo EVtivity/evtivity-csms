@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useMemo } from 'react';
@@ -26,6 +26,7 @@ interface Partner {
   countryCode: string;
   partyId: string;
   status: string;
+  approvedRoles: string[];
   version: string | null;
   createdAt: string;
   updatedAt: string;
@@ -144,8 +145,16 @@ export function RoamingPartners(): React.JSX.Element {
                     </TableCell>
                     <TableCell>
                       <Badge variant={roamingPartnerStatusVariant(partner.status)}>
-                        {partner.status}
+                        {t(
+                          `roaming.partnerStatuses.${partner.status}` as 'roaming.partnerStatuses.connected',
+                          { defaultValue: partner.status },
+                        )}
                       </Badge>
+                      {partner.status === 'connected' && partner.approvedRoles.length === 0 && (
+                        <Badge variant="warning" className="ml-2">
+                          {t('roaming.partners.noApprovedRoleBadge')}
+                        </Badge>
+                      )}
                     </TableCell>
                     <TableCell>{partner.version ?? '-'}</TableCell>
                     <TableCell>{formatDateTime(partner.createdAt, timezone)}</TableCell>

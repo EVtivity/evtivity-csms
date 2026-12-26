@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
@@ -37,6 +37,13 @@ export interface DataRetentionDefinition {
 
 /** The fewest days the audit, sign-in and security event history is kept. */
 export const SECURITY_HISTORY_MIN_DAYS = 30;
+
+/**
+ * Days the status changes that begin or end an outage of a connector are kept, also when
+ * `logs.portStatus.retentionDays` is shorter: 13 months, so a NEVI report covers the last
+ * four full quarters and the uptime figures a full year.
+ */
+export const PORT_OUTAGE_RETENTION_DAYS = 400;
 
 /** Upper bound of the settings whose job takes any whole number (10 years). */
 export const DATA_RETENTION_MAX_DAYS = 3650;

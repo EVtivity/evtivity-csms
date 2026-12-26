@@ -1,8 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useMemo } from 'react';
-import ReactApexChart from 'react-apexcharts';
+import { ApexChart } from '@/components/ui/apex-chart';
 import type { ApexOptions } from 'apexcharts';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useTranslation } from 'react-i18next';
@@ -112,7 +112,13 @@ export function StationPowerChart({ data }: StationPowerChartProps): React.JSX.E
         <CardTitle className="text-base">{t('charts.powerKw')}</CardTitle>
       </CardHeader>
       <CardContent>
-        <ReactApexChart options={options} series={series} type="line" height={300} />
+        <ApexChart
+          label={t('charts.powerKw')}
+          options={options}
+          series={series}
+          type="line"
+          height={300}
+        />
       </CardContent>
     </Card>
   );

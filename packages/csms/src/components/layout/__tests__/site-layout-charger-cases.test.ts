@@ -1,7 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-// The two charger cases of the site layout (owner rule 2026-11-12):
+// The two charger cases of the site layout:
 // A, two EVSEs of one connector each that charge at once: two ports, an
 // EVSE number plate and an own status light each, up to two vehicles, each on
 // its own EVSE's cable.
@@ -185,7 +185,7 @@ function plateLights(
   built.group.traverse((o) => {
     if (o.userData['model'] === 'evse-plate') plates.push(o);
     if (o.userData['evseLight'] === true && o instanceof THREE.Mesh) {
-      portLights.push((o.material as THREE.MeshStandardMaterial).color.getHexString());
+      portLights.push((o.material as THREE.MeshStandardMaterial).emissive.getHexString());
     }
   });
   const plateColors = plates.map((p) => {
@@ -196,7 +196,7 @@ function plateLights(
         o.material instanceof THREE.MeshStandardMaterial &&
         o.material.emissiveIntensity > 0.5
       ) {
-        hex = o.material.color.getHexString();
+        hex = o.material.emissive.getHexString();
       }
     });
     return hex;

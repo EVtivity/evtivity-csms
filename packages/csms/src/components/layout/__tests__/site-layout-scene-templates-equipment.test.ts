@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The prop templates of the 3D site scene that stand on their own: the EV
@@ -9,7 +9,7 @@ import { describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import { EV_SIGNS } from '@evtivity/lib/site-layout';
 import { SCENE_COLORS } from '../site-layout-colors';
-import { dryTransformerSize } from '../site-layout-model-dry-transformer';
+import { dryTransformerSize } from '../regions/us/site-layout-model-dry-transformer';
 import { installCables } from '../site-layout-scene-cables';
 import { installConnectors } from '../site-layout-scene-connectors';
 import type { SceneCtx } from '../site-layout-scene-context';
@@ -17,9 +17,11 @@ import { installKit } from '../site-layout-scene-kit';
 import { installTemplates } from '../site-layout-scene-templates';
 import type { StationSigns } from '../site-layout-signs';
 
-function scene() {
+function scene(region: SceneCtx['layout']['region'] = 'us') {
   const scn = {} as SceneCtx;
   scn.theme = { dark: false } as SceneCtx['theme'];
+  // The region picks the supply equipment (the US pad-mounted transformer, the EU compact substation).
+  scn.layout = { region } as SceneCtx['layout'];
   scn.chargeFlowTextures = [];
   installKit(scn);
   installCables(scn);
@@ -142,6 +144,7 @@ describe('power equipment and card readers', () => {
     expect(t.panelboard().userData['model']).toBe('rack-panelboard');
     expect(t.wallPanelboard().userData['model']).toBe('wall-panelboard');
     expect(t.dryTransformer(45).userData['model']).toBe('dry-transformer');
+    expect(scene('de').t.transformer().userData['model']).toBe('compact-substation');
   });
 
   it('puts the textured warning label on the panel doors', () => {
@@ -194,9 +197,7 @@ describe('power equipment and card readers', () => {
     const offMats = materialsOf(offline);
     expect(offMats.some((m) => m.emissive.getHexString() === screen)).toBe(false);
     const offLight = SCENE_COLORS.terminalOffline.slice(1).toLowerCase();
-    expect(offMats.find((m) => m.emissive.getHexString() === offLight)?.emissiveIntensity).toBe(
-      0.1,
-    );
+    expect(offMats.find((m) => m.color.getHexString() === offLight)?.emissiveIntensity).toBe(0);
     expect(t.terminal(false, true).userData['model']).toBe('reader-contactless');
   });
 });

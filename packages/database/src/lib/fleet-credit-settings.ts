@@ -1,6 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { requireNumberSettingRule } from '@evtivity/lib/number-settings';
 import { eq } from 'drizzle-orm';
 import { createLogger } from '@evtivity/lib';
 import { db } from '../config.js';
@@ -14,7 +15,9 @@ export const FLEET_CREDIT_RESERVATION_KEY = 'fleet.creditReservationCents';
 export const DEFAULT_FLEET_CREDIT_RESERVATION_CENTS = 5000;
 
 /** Highest slice an operator can store (1,000,000.00 in the company currency). */
-export const MAX_FLEET_CREDIT_RESERVATION_CENTS = 100_000_000;
+export const MAX_FLEET_CREDIT_RESERVATION_CENTS = requireNumberSettingRule(
+  'fleet.creditReservationCents',
+).max;
 
 /**
  * The stored slice when it is a whole number of cents from 1 to

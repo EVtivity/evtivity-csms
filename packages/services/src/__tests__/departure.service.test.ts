@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   deleteUnusedScheduleOccurrences: vi.fn(),
   markSitePlanStale: vi.fn(),
   vehicleDayDepartureCounts: vi.fn(),
+  vehicleDepartureMinutes: vi.fn(),
   writeAudit: vi.fn(),
   getDepotSystem: vi.fn(),
 }));
@@ -28,6 +29,7 @@ vi.mock('@evtivity/database', () => ({
   db: { transaction: (fn: (tx: unknown) => Promise<unknown>) => fn({ tx: true }) },
   vehicleDepartureAuditLog: { name: 'vehicle_departure_audit_log' },
   ...mocks,
+  departureMinute: (at: Date) => Math.floor(at.getTime() / 60_000),
 }));
 
 const {
@@ -126,6 +128,7 @@ beforeEach(() => {
   );
   mocks.markSitePlanStale.mockResolvedValue(true);
   mocks.vehicleDayDepartureCounts.mockResolvedValue(new Map());
+  mocks.vehicleDepartureMinutes.mockResolvedValue(new Set());
   // By default nothing refers to an occurrence, so every one can be removed.
   mocks.deleteUnusedScheduleOccurrences.mockImplementation((ids: string[]) =>
     Promise.resolve(ids.map((id) => departure({ id }))),
@@ -377,6 +380,21 @@ describe('schedules', () => {
       departureAt: Date;
     }>;
     expect(rows.map((r) => r.departureAt.toISOString())).toEqual(['2026-11-03T07:15:00.000Z']);
+  });
+
+  it('skips an occurrence at a minute the vehicle leaves already', async () => {
+    mocks.getDepartureSchedule.mockResolvedValue(schedule({ daysOfWeek: [2] }));
+    await expandScheduleOccurrences('vds_1', NOW);
+    const first = (
+      mocks.insertScheduleOccurrences.mock.calls[0]?.[0] as Array<{ departureAt: Date }>
+    )[0]?.departureAt;
+    mocks.insertScheduleOccurrences.mockClear();
+    mocks.vehicleDepartureMinutes.mockResolvedValue(
+      new Set([Math.floor((first?.getTime() ?? 0) / 60_000)]),
+    );
+    await expandScheduleOccurrences('vds_1', NOW);
+    const rows = mocks.insertScheduleOccurrences.mock.calls[0]?.[0] as Array<{ departureAt: Date }>;
+    expect(rows.map((r) => r.departureAt.getTime())).not.toContain(first?.getTime());
   });
 
   it('skips occurrences on a local day that already holds 20 departures of the vehicle', async () => {

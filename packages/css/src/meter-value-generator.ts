@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 export interface ChargingProfile {
@@ -94,8 +94,22 @@ export interface SessionBattery {
 // Largest battery the simulator accepts (the vehicle battery limit of the CSMS).
 const MAX_BATTERY_KWH = 2000;
 
-/** The lowest share of its allowed power a simulated AC car draws (owner decision 2026-12-03). */
+/** The lowest share of its allowed power a simulated AC car draws. */
 export const AC_DRAW_MIN_SHARE = 0.97;
+
+/** The time one reading stands for at least: the first of a session, and a faster interval. */
+export const METER_TICK_SECONDS = 10;
+
+/**
+ * How long the car has charged since the last reading. At a 60 second interval that is 60
+ * seconds, not one tick (it gave a sixth of the energy before). At most two intervals, so a
+ * laptop that slept adds no hours of energy.
+ */
+export function meterTickSeconds(lastMs: number | null, nowMs: number, intervalMs: number): number {
+  if (lastMs == null) return METER_TICK_SECONDS;
+  const elapsed = Math.min(nowMs - lastMs, 2 * intervalMs) / 1000;
+  return Math.max(METER_TICK_SECONDS, elapsed);
+}
 
 export class MeterValueGenerator {
   private meterWh = 0;
@@ -134,8 +148,11 @@ export class MeterValueGenerator {
     this.carLimitW = limitW != null && Number.isFinite(limitW) && limitW > 0 ? limitW : null;
   }
 
-  /** Call once per meter interval to advance simulation state */
-  tick(idle: boolean, powerLimitW: number | null): void {
+  /**
+   * Call once per meter interval to advance the simulation by `seconds`, the time
+   * since the last reading.
+   */
+  tick(idle: boolean, powerLimitW: number | null, seconds = METER_TICK_SECONDS): void {
     this.tickCount++;
     this.draw(idle, powerLimitW);
 
@@ -143,7 +160,7 @@ export class MeterValueGenerator {
       // Temperature slowly cools down when idle
       this.temperature = Math.max(25, this.temperature - 0.2);
     } else {
-      this.addEnergy();
+      this.addEnergy(seconds);
       this.temperature = Math.min(45, 25 + this.tickCount * 0.5);
     }
 
@@ -183,11 +200,11 @@ export class MeterValueGenerator {
     this.currentA = this.powerW / this.voltage / this.phasesInUse;
   }
 
-  // One 10 s tick of energy at the current power; the SoC rises by that energy
+  // The energy of `seconds` at the current power; the SoC rises by that energy
   // over the battery size (1 % is capacityKwh x 10 Wh).
-  private addEnergy(): void {
+  private addEnergy(seconds: number): void {
     // The register counts whole Wh: the fraction carries to the next tick, so low power still counts.
-    const exactWh = (this.powerW * 10) / 3600;
+    const exactWh = (this.powerW * seconds) / 3600;
     const total = this.fractionWh + exactWh;
     const deltaWh = Math.floor(total);
     this.fractionWh = total - deltaWh;

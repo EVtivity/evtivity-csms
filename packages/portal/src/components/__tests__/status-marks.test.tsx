@@ -1,7 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-// The shared status marks (owner decisions 2026-12-12): offline is a grey dot,
+// The shared status marks: offline is a grey dot,
 // and each count badge meaning has one style.
 
 import { afterEach, describe, expect, it } from 'vitest';

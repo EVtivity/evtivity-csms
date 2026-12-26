@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
@@ -7,6 +7,7 @@ import {
   OPERATOR_ACCOUNT_EVENTS,
   OPERATOR_SUPPORT_EVENTS,
   OPERATOR_SESSION_EVENTS,
+  OPERATOR_PAYMENT_EVENTS,
   OPERATOR_PAYMENT_TERMINAL_EVENTS,
   OPERATOR_LOAD_MANAGEMENT_EVENTS,
   OPERATOR_LOCAL_CONTROLLER_EVENTS,
@@ -33,6 +34,7 @@ export function SystemEvents(): React.JSX.Element {
         { title: t('notifications.operatorEvents'), events: OPERATOR_ACCOUNT_EVENTS },
         { title: t('notifications.supportEvents'), events: OPERATOR_SUPPORT_EVENTS },
         { title: t('notifications.sessionAlertEvents'), events: OPERATOR_SESSION_EVENTS },
+        { title: t('notifications.paymentAlertEvents'), events: OPERATOR_PAYMENT_EVENTS },
         {
           title: t('notifications.paymentTerminalAlertEvents'),
           events: OPERATOR_PAYMENT_TERMINAL_EVENTS,

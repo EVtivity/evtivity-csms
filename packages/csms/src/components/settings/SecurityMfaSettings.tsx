@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useMemo, useState } from 'react';
@@ -11,7 +11,9 @@ import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { Checkbox } from '@/components/ui/checkbox';
 import { useLoadedValues, useSavedBaseline } from '@/hooks/use-loaded-values';
-import { api } from '@/lib/api';
+import { api, getApiErrorCode, ApiError } from '@/lib/api';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { formatNumber } from '@/lib/formatting';
 import { getErrorMessage } from '@/lib/error-message';
 import { SavedMessage } from '@/components/saved-message';
 import type { MfaRequiredMode } from '@evtivity/lib/mfa-config';
@@ -54,6 +56,12 @@ interface Props {
   canWrite: boolean;
   loadFailed?: boolean;
   onRetry?: () => void;
+}
+
+/** The 409 MFA_METHOD_IN_USE of `PUT /v1/security/mfa`. */
+interface AffectedAccounts {
+  operators: number;
+  drivers: number;
 }
 
 interface MfaValues {
@@ -141,6 +149,9 @@ export function SecurityMfaSettings({
     requireDrivers,
   } = values;
 
+  // Accounts that have only the methods this save switches off: the API counts them and asks.
+  const [affected, setAffected] = useState<AffectedAccounts | null>(null);
+
   // Check if SMTP and Twilio are configured
   const { data: allSettings } = useQuery({
     queryKey: ['settings'],
@@ -167,8 +178,10 @@ export function SecurityMfaSettings({
       webauthnEnabled: boolean;
       passkeyLoginEnabled: boolean;
       requireDrivers: boolean;
+      acceptAffected?: true;
     }) => api.put<{ success: boolean }>('/v1/security/mfa', vals),
     onSuccess: () => {
+      setAffected(null);
       void queryClient.invalidateQueries({ queryKey: ['security-settings'] });
       // The sign-in page reads the passkey sign-in switch from the public settings.
       void queryClient.invalidateQueries({ queryKey: ['security-public'] });
@@ -191,7 +204,7 @@ export function SecurityMfaSettings({
     validationErrors['requireDrivers'] = t('settings.mfaRequiredNoMethod');
   }
 
-  function handleSave(): void {
+  function handleSave(acceptAffected = false): void {
     setHasSubmitted(true);
     if (Object.keys(validationErrors).length > 0) return;
     const saved = values;
@@ -207,11 +220,19 @@ export function SecurityMfaSettings({
         // Passkey sign-in needs passkeys, so it is saved off while they are off.
         passkeyLoginEnabled: webauthnEnabled && passkeyLoginEnabled,
         requireDrivers,
+        ...(acceptAffected ? { acceptAffected: true as const } : {}),
       },
       {
         onSuccess: () => {
           setHasSubmitted(false);
           markSaved(saved);
+        },
+        onError: (err) => {
+          setAffected(
+            err instanceof ApiError && getApiErrorCode(err) === 'MFA_METHOD_IN_USE'
+              ? (err.body as AffectedAccounts)
+              : null,
+          );
         },
       },
     );
@@ -377,7 +398,7 @@ export function SecurityMfaSettings({
             )}
           </div>
 
-          {mutation.isError && (
+          {mutation.isError && getApiErrorCode(mutation.error) !== 'MFA_METHOD_IN_USE' && (
             <SaveError>{getErrorMessage(mutation.error, t, 'settings.mfaSaveFailed')}</SaveError>
           )}
           {canWrite && (
@@ -394,6 +415,22 @@ export function SecurityMfaSettings({
             </div>
           )}
         </form>
+        <ConfirmDialog
+          open={affected != null}
+          onOpenChange={(open) => {
+            if (!open) setAffected(null);
+          }}
+          title={t('settings.mfaAffectedTitle')}
+          description={t('settings.mfaAffected', {
+            operators: formatNumber(affected?.operators ?? 0, 0),
+            drivers: formatNumber(affected?.drivers ?? 0, 0),
+          })}
+          confirmLabel={t('settings.mfaAffectedConfirm')}
+          isPending={mutation.isPending}
+          onConfirm={() => {
+            handleSave(true);
+          }}
+        />
       </CardContent>
     </Card>
   );

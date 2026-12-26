@@ -1,9 +1,9 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The worker's Prometheus endpoint: the depth of every BullMQ queue it owns,
 // read with its own Redis access at most once per cache window, however often
-// it is asked (platform review PL-L4: an unauthenticated scrape loop must not
+// it is asked (an unauthenticated scrape loop must not
 // load Redis). It listens inside the container network only (Compose
 // publishes no port for it), and only while WORKER_METRICS_PORT is set.
 

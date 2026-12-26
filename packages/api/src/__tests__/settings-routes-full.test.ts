@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
@@ -76,6 +76,7 @@ vi.mock('@evtivity/database', () => ({
   writeStationUnitsSetting: vi.fn(),
   getCompanyCurrency: vi.fn(() => Promise.resolve('USD')),
   getCompanyTaxBasis: vi.fn(() => Promise.resolve('net')),
+  getSystemTimezone: () => Promise.resolve('Europe/Berlin'),
   getCompanyPriceDisplay: vi.fn(() => Promise.resolve('net')),
   clearSystemSettingsCache: vi.fn(),
   clearGuestChargingCache: vi.fn(),
@@ -172,6 +173,7 @@ vi.mock('drizzle-orm', () => ({
 vi.mock('@evtivity/lib', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@evtivity/lib')>();
   return {
+    typedSettingValue: actual.typedSettingValue,
     DEFAULT_SMTP_PORT: 587,
     OCTT_PENDING_RESTORE_SETTING_KEY: actual.OCTT_PENDING_RESTORE_SETTING_KEY,
     WEBHOOK_SIGNING_SECRET_KEY: actual.WEBHOOK_SIGNING_SECRET_KEY,
@@ -564,6 +566,7 @@ describe('Settings routes - full coverage', () => {
         currency: 'USD',
         priceDisplay: 'net',
         taxBasis: 'net',
+        timezone: 'Europe/Berlin',
         portalUrl: config.PORTAL_URL,
         // No brand color stored: the charger plates take the default brand blue.
         chargerColorAc: '#2563eb',
@@ -588,7 +591,7 @@ describe('Settings routes - full coverage', () => {
       setupDbResults([
         { key: 'company.theme', value: 123 },
         { key: 'company.supportEmail', value: true },
-        // Not a public branding key (security review AZ-L2): never returned.
+        // Not a public branding key: never returned.
         { key: 'company.active', value: true },
       ]);
       const res = await app.inject({ method: 'GET', url: '/portal/branding' });

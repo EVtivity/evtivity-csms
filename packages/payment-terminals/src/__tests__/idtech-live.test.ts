@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Opt-in run of the ID TECH adapter against the real PSG sandbox. Skipped
@@ -9,8 +9,8 @@
 // or a card value. IDTECH_LIVE_BASE_URL replaces the sandbox URL of
 // contract.ts (a proxy or a renamed host).
 //
-// Required before IDTECH_LIVE_VERIFIED may become true (owner decision
-// 2026-10-29): every assumption of contract.ts this run touches must hold.
+// Required before IDTECH_LIVE_VERIFIED may become true:
+// every assumption of contract.ts this run touches must hold.
 
 import { describe, expect, it } from 'vitest';
 import { IdtechTerminalProvider } from '../idtech/adapter.js';

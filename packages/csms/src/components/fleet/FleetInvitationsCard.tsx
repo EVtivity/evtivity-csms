@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -30,6 +30,8 @@ export interface FleetInvitation {
   id: string;
   email: string;
   status: FleetInvitationStatus;
+  /** Revoked because a newer invitation to the same address took its place. */
+  replaced?: boolean;
   inviterName: string | null;
   createdAt: string;
   expiresAt: string;
@@ -120,7 +122,11 @@ export function FleetInvitationsCard({
                   </TableCell>
                   <TableCell>
                     <Badge variant={STATUS_VARIANT[invitation.status]}>
-                      {t(`fleets.invitations.status.${invitation.status}`)}
+                      {t(
+                        invitation.replaced === true
+                          ? 'fleets.invitations.replaced'
+                          : `fleets.invitations.status.${invitation.status}`,
+                      )}
                     </Badge>
                   </TableCell>
                   {canWrite && (

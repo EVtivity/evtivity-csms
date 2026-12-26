@@ -1,8 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-// Property test of tariff choice by charging kind and site (owner decisions
-// 2026-11-13, D-A and D-E): random groups that pass the overlap check, random
+// Property test of tariff choice by charging kind and site:
+// random groups that pass the overlap check, random
 // kinds, sites, times and energies; the resolver must pick the tariff the
 // independent oracle (`testing/pricing-oracle.ts`) picks, and the oracle must
 // find exactly one winner (no ambiguous level in a valid group).

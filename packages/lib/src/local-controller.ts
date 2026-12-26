@@ -1,7 +1,13 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { createHash } from 'node:crypto';
+import type { ZoneCount, ZoneLoad } from '@evtivity/load-rules/load-management-model';
+import {
+  STACK_LEVEL_UNKNOWN,
+  ZONE_SCHEMA_VERSION,
+  type ZoneStatus,
+} from '@evtivity/load-rules/load-management-zone';
 
 /**
  * OCPP Local Controllers (plan 2026-12-12-evtivity-local-controller). Values
@@ -10,7 +16,7 @@ import { createHash } from 'node:crypto';
  */
 
 /**
- * The company switch for Local Controllers (owner decision 2026-12-15), off by
+ * The company switch for Local Controllers, off by
  * default. Off: the nav entry, the routes and every controller-specific OCPP
  * step are off, and a station reporting a LocalController component is an
  * ordinary station.
@@ -25,7 +31,7 @@ export const LOCAL_CONTROLLER_ERROR_CODES = {
 /**
  * The environment variables that name hosts the CSMS serves: the CSMS and
  * portal pages, every OCPP endpoint and the OCPI base URL. A controller DNS
- * name may never be one of them (security case 772, CSMS review I2).
+ * name may never be one of them (security case 772).
  */
 export const CSMS_SERVED_HOST_ENV = [
   'CSMS_URL',
@@ -39,8 +45,7 @@ export const CSMS_SERVED_HOST_ENV = [
 /**
  * The lower-case host names of the given URLs; unset or invalid URLs are
  * skipped. One trailing dot (a fully qualified `csms.example.com.`) is cut, so
- * the name and suffix checks compare the host as names are registered
- * (security review PL-I2).
+ * the name and suffix checks compare the host as names are registered.
  */
 export function servedHostsOf(urls: readonly (string | null | undefined)[]): string[] {
   const hosts = new Set<string>();
@@ -108,8 +113,8 @@ export interface QueuedMessagesEntry {
 }
 
 /**
- * The optional `queued` list of a HeldMessages report (controller LCD-69, CSMS
- * review L3): members whose TransactionEvents the controller stored and has
+ * The optional `queued` list of a HeldMessages report (controller LCD-69): members whose
+ * TransactionEvents the controller stored and has
  * not delivered, held rows included. An absent list is empty; null when the
  * list is present and not valid.
  */
@@ -152,8 +157,8 @@ export const LC_CERTIFICATE_TYPE = 'LCCertificate';
 export const LC_CERTIFICATE_VALIDITY_DAYS = 90;
 
 /**
- * The operator CA that signs LCCertificates automatically (owner decision
- * 2026-12-15): an encrypted JSON bundle of its PEM certificate and PKCS#8
+ * The operator CA that signs LCCertificates automatically:
+ * an encrypted JSON bundle of its PEM certificate and PKCS#8
  * key. Server managed: no settings route returns or writes it.
  */
 export const LC_OPERATOR_CA_SETTING_KEY = 'localController.operatorCaEnc';
@@ -165,14 +170,10 @@ export const LC_CERTIFICATE_ALERT_DAYS = [30, 14, 7] as const;
  * Controller versions this CSMS works with (plan 19.2): at least `min`, below
  * `below`. Compared with the firmwareVersion of the controller's own
  * BootNotification. Changes whenever a controller minor version or the zone
- * schema changes (workspace cross-repo order, step 1).
+ * schema changes (workspace cross-repo order, step 1). A controller
+ * of any other version gets no zone and no budget.
  */
-export const LOCAL_CONTROLLER_COMPATIBLE_RANGE = { min: '0.0.0', below: '0.2.0' } as const;
-
-/** The range as text for the controller page warning. */
-export function compatibleRangeText(): string {
-  return `>=${LOCAL_CONTROLLER_COMPATIBLE_RANGE.min} <${LOCAL_CONTROLLER_COMPATIBLE_RANGE.below}`;
-}
+export const LOCAL_CONTROLLER_COMPATIBLE_RANGE = { min: '0.1.57', below: '0.2.0' } as const;
 
 function parseVersion(value: string): [number, number, number] | null {
   const match = /^v?(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?$/.exec(value.trim());
@@ -243,9 +244,9 @@ export interface ZoneConfigNode {
   [key: string]: unknown;
 }
 
-/** The zone configuration body (schema version 1). */
+/** The zone configuration body. */
 export interface ZoneConfig {
-  schemaVersion: 1;
+  schemaVersion: typeof ZONE_SCHEMA_VERSION;
   /** SHA-256 of `strategy` and `root`: the configuration's identity. */
   hash: string;
   strategy: 'equal_share' | 'priority_based';
@@ -259,29 +260,58 @@ export function zoneConfigHash(zone: Pick<ZoneConfig, 'strategy' | 'root'>): str
     .digest('hex');
 }
 
-/** The zone status the controller reports (schema version 1). */
-export interface ZoneStatus {
-  schemaVersion: 1;
-  configHash: string | null;
-  /** The zone budget the controller enforces, kW (`zoneBudgetKw`). */
-  budgetKw: number;
-  /** Every member is held by a limit in force, and the members counted fit the budget. */
-  bounded: boolean;
-  /** What the members might draw together as the controller counts them, kW; null: unbound. */
-  countedKw: number | null;
-  members: { stationId: string; state: string; countedKw: number | null }[];
+/** Reasons kept per member, and characters of each: a report is untrusted input. */
+const MAX_ZONE_MEMBER_REASONS = 10;
+const MAX_ZONE_MEMBER_REASON_LENGTH = 32;
+
+function zoneMemberReasons(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return (value as unknown[])
+    .filter((r): r is string => typeof r === 'string' && r.length <= MAX_ZONE_MEMBER_REASON_LENGTH)
+    .slice(0, MAX_ZONE_MEMBER_REASONS);
 }
 
-const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+/** The OCPP identities the controller names for reporting no highest stack level, sorted. */
+export function stationsWithoutStackLevel(status: unknown): string[] {
+  return (parseZoneStatus(status)?.members ?? [])
+    .filter((m) => m.reasons?.includes(STACK_LEVEL_UNKNOWN) === true)
+    .map((m) => m.stationId)
+    .sort();
+}
+
+const powerKw = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+
+/** What the sums of a load may differ by, kW. */
+const LOAD_ROUNDING_KW = 0.01;
+
+/** A load whose numbers fit together: no phase above the sum, the sum not above its phases. */
+function zoneLoadOf(value: unknown): ZoneLoad | null {
+  if (value == null || typeof value !== 'object') return null;
+  const { kw, L1, L2, L3 } = value as Record<string, unknown>;
+  if (!powerKw(kw) || !powerKw(L1) || !powerKw(L2) || !powerKw(L3)) return null;
+  const phases = Math.max(L1, L2, L3) <= kw + LOAD_ROUNDING_KW;
+  return phases && kw <= L1 + L2 + L3 + LOAD_ROUNDING_KW ? { kw, L1, L2, L3 } : null;
+}
+
+function zoneCountOf(value: unknown): ZoneCount | null {
+  if (value == null || typeof value !== 'object') return null;
+  const body = value as Record<string, unknown>;
+  const most = zoneLoadOf(body['most']);
+  const least = zoneLoadOf(body['least']);
+  if (most == null || least == null) return null;
+  const within = (['kw', 'L1', 'L2', 'L3'] as const).every(
+    (key) => least[key] <= most[key] + LOAD_ROUNDING_KW,
+  );
+  return within ? { most, least } : null;
+}
 
 /** A ZoneStatus report, or null when the data is not one. */
 export function parseZoneStatus(data: unknown): ZoneStatus | null {
   if (data == null || typeof data !== 'object' || Array.isArray(data)) return null;
   const body = data as Record<string, unknown>;
-  if (body['schemaVersion'] !== 1 || typeof body['bounded'] !== 'boolean') return null;
-  if (!finite(body['budgetKw']) || body['budgetKw'] < 0) return null;
-  const counted = body['countedKw'];
-  if (counted !== null && (!finite(counted) || counted < 0)) return null;
+  if (body['schemaVersion'] !== ZONE_SCHEMA_VERSION || !powerKw(body['budgetKw'])) return null;
+  const counted = zoneCountOf(body['counted']);
+  if (counted === null && body['counted'] !== null) return null;
   const hash = body['configHash'];
   if (hash !== null && (typeof hash !== 'string' || hash.length > 64)) return null;
   const members = body['members'];
@@ -297,33 +327,32 @@ export function parseZoneStatus(data: unknown): ZoneStatus | null {
       return null;
     }
     if (typeof state !== 'string' || state.length > 32) return null;
-    if (kw !== null && (!finite(kw) || kw < 0)) return null;
-    parsed.push({ stationId, state, countedKw: kw });
+    if (kw !== null && !powerKw(kw)) return null;
+    const reasons = zoneMemberReasons(m['reasons']);
+    parsed.push({ stationId, state, countedKw: kw, ...(reasons.length > 0 ? { reasons } : {}) });
   }
   return {
-    schemaVersion: 1,
+    schemaVersion: ZONE_SCHEMA_VERSION,
     configHash: hash,
     budgetKw: body['budgetKw'],
-    bounded: body['bounded'] && counted !== null,
-    countedKw: counted,
+    counted,
     members: parsed,
   };
 }
 
 /**
- * Whether the CSMS may count a controller at its budget record (safety spec
- * 10.6): its last zone status parses and says bounded, and, while its own
- * connection is online, is at most `ZONE_STATUS_MAX_AGE_MS` old. Otherwise the
- * zone counts at its panel capacity (fail closed).
+ * What the zone counts at by its last status (safety spec LCD-84 Z4). Null when the status is none
+ * to count by: there is none that parses, a station has no limit in force, or it is older than
+ * `ZONE_STATUS_MAX_AGE_MS` while the controller is online. The zone then counts at its panel
+ * capacity (fail closed).
  */
-export function zoneStatusBounded(
-  status: unknown,
+export function readZoneCount(
+  status: ZoneStatus | null,
   statusAt: Date | null,
   online: boolean,
   nowMs: number,
-): boolean {
-  const parsed = parseZoneStatus(status);
-  if (parsed == null || !parsed.bounded || statusAt == null) return false;
-  if (online && nowMs - statusAt.getTime() > ZONE_STATUS_MAX_AGE_MS) return false;
-  return true;
+): ZoneCount | null {
+  if (statusAt == null) return null;
+  if (online && nowMs - statusAt.getTime() > ZONE_STATUS_MAX_AGE_MS) return null;
+  return status?.counted ?? null;
 }

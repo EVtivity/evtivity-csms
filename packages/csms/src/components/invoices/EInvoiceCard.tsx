@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -20,9 +20,15 @@ export interface InvoiceEInvoice {
   reason: 'default' | 'mandate' | 'choice';
 }
 
+/** Why the invoice got no e-invoice although a default format was set at issue. */
+export type EInvoiceNotApplicable = 'buyer_country' | 'buyer_endpoint';
+
 export interface EInvoiceCardProps {
   invoice: { id: string; invoiceNumber: string; status: string };
   einvoice: InvoiceEInvoice | null | undefined;
+  notApplicable?: EInvoiceNotApplicable | null | undefined;
+  /** On a credit note: the invoice it credits, whose e-invoice decision it follows. */
+  creditedInvoiceNumber?: string | undefined;
 }
 
 function fileNameOf(res: Response, fallback: string): string {
@@ -48,7 +54,12 @@ export async function downloadEInvoice(
 }
 
 /** The invoice's e-invoice: its state and one download in the format frozen at issue. */
-export function EInvoiceCard({ invoice, einvoice }: EInvoiceCardProps): React.JSX.Element | null {
+export function EInvoiceCard({
+  invoice,
+  einvoice,
+  notApplicable,
+  creditedInvoiceNumber,
+}: EInvoiceCardProps): React.JSX.Element | null {
   const { t } = useTranslation();
   const { toast } = useToast();
   const [pending, setPending] = useState(false);
@@ -101,7 +112,13 @@ export function EInvoiceCard({ invoice, einvoice }: EInvoiceCardProps): React.JS
             />
           </div>
         ) : (
-          <p className="text-muted-foreground">{t('invoices.einvoice.none')}</p>
+          <p className="text-muted-foreground">
+            {notApplicable != null
+              ? t(`invoices.einvoice.notApplicable.${notApplicable}`)
+              : creditedInvoiceNumber != null
+                ? t('invoices.einvoice.noneCreditNote', { invoice: creditedInvoiceNumber })
+                : t('invoices.einvoice.none')}
+          </p>
         )}
         <p className="text-xs text-muted-foreground">{t('invoices.einvoice.deliveryNote')}</p>
       </CardContent>

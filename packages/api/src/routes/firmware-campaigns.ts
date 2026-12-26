@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import {
@@ -9,7 +9,7 @@ import {
 } from '@evtivity/lib';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { eq, and, count, isNotNull, asc, inArray, type SQL } from 'drizzle-orm';
+import { eq, and, count, isNotNull, asc, inArray, ne, type SQL } from 'drizzle-orm';
 import {
   db,
   client,
@@ -53,6 +53,7 @@ import {
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
 import { FIRMWARE_CHECKSUM_PATTERN } from '@evtivity/lib/local-controller-update';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
+import { hideInvisibleUsers } from '../lib/user-management-scope.js';
 import { getUserSiteIds } from '../lib/site-access.js';
 import {
   findScopedFirmwareCampaign,
@@ -290,8 +291,9 @@ type CampaignTargetFilter = z.infer<typeof createCampaignBody>['targetFilter'];
  * start targets (the start adds the online check).
  */
 function targetFilterConditions(filter: CampaignTargetFilter | null): SQL[] {
-  // Conformance test stations are never a campaign target.
-  const conditions: SQL[] = [isOperatorStation()];
+  // Conformance test stations are never a campaign target, nor is a blocked station: the
+  // CSMS refuses its connections, so the campaign would wait for it forever.
+  const conditions: SQL[] = [isOperatorStation(), ne(chargingStations.onboardingStatus, 'blocked')];
   if (filter?.siteId) conditions.push(eq(chargingStations.siteId, filter.siteId));
   if (filter?.vendorId) conditions.push(eq(chargingStations.vendorId, filter.vendorId));
   if (filter?.model) conditions.push(eq(chargingStations.model, filter.model));
@@ -548,7 +550,11 @@ export function firmwareCampaignRoutes(app: FastifyInstance): void {
 
       const showSecrets = await showsCampaignSecrets(request);
       return {
-        data: data.map((c) => campaignView(c, showSecrets)),
+        data: await hideInvisibleUsers(
+          request,
+          data.map((c) => campaignView(c, showSecrets)),
+          ['createdById'],
+        ),
         total: countResult[0]?.total ?? 0,
       } satisfies PaginatedResponse<(typeof data)[number]>;
     },
@@ -637,8 +643,9 @@ export function firmwareCampaignRoutes(app: FastifyInstance): void {
         counts[row.status] = row.count;
       }
 
+      const [shown = campaign] = await hideInvisibleUsers(request, [campaign], ['createdById']);
       return {
-        ...campaignView(campaign, await showsCampaignSecrets(request)),
+        ...campaignView(shown, await showsCampaignSecrets(request)),
         stations,
         publications,
         stationsTotal: countResult?.total ?? 0,
@@ -684,7 +691,7 @@ export function firmwareCampaignRoutes(app: FastifyInstance): void {
       assertFirmwareSignature(body.signingCertificate, body.signature);
       const createSiteIds = await getUserSiteIds(userId);
       // A campaign without a site or station targets every site: creating
-      // one needs access to every site (owner decision 2026-10-09).
+      // one needs access to every site.
       if (isRestrictedCompanyWideWrite(createSiteIds, body.targetFilter)) {
         await reply.status(404).send(CAMPAIGN_NOT_FOUND);
         return;
@@ -879,7 +886,8 @@ export function firmwareCampaignRoutes(app: FastifyInstance): void {
         request.log,
       );
 
-      return campaignView(updated, await showsCampaignSecrets(request));
+      const [shown = updated] = await hideInvisibleUsers(request, [updated], ['createdById']);
+      return campaignView(shown, await showsCampaignSecrets(request));
     },
   );
 

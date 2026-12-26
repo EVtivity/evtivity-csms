@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
@@ -9,6 +9,7 @@
  * response. Nothing here imports generated OCPP types.
  */
 
+import type { StartRefusal } from '@evtivity/database';
 import type { OcppProtocol } from '@evtivity/lib/ocpp-version';
 import type { VehicleIdCapture } from '@evtivity/lib/vehicle-id';
 import type { AuthorizeOutcome } from './authorize-log.js';
@@ -29,7 +30,7 @@ export interface AuthorizeTokenInput {
   stationId: string;
   /** Not read by the pipeline today: a seam for authorize hooks and per-station rules. */
   stationDbId: string | null;
-  /** Not read by the pipeline today: a seam for authorize hooks and per-EVSE rules. */
+  /** The EVSE of a start, whose tariff the money limits are asked with; null for an Authorize. */
   evseId: number | null;
   /** `type` is null for an OCPP 1.6 idTag, which has no token type. */
   token: { value: string; type: string | null };
@@ -127,6 +128,8 @@ export interface AuthorizeDecision {
    * transactionLimit.maxCost.
    */
   cardMonthlyLimited?: boolean;
+  /** The money limit that refused the start, and the fleet it was asked for. */
+  startRefusal?: StartRefusal & { fleetId: string };
   /**
    * The accepted card's own sessions-at-once value (`concurrent_session_limit`),
    * absent when the card has none. ConcurrentTx reads it through `sessionsAtOnce`.
@@ -188,6 +191,13 @@ export interface AuthorizeContextRules {
    * Started, whose session the payment gate stops or caps), `off` skips it.
    */
   accountCredit: 'refuse' | 'annotate' | 'off';
+  /**
+   * Refuse the RFID card or vehicle of a driver who has to pay and has no
+   * payment method (`no_credit`: 2.x NoCredit, 1.6 Blocked). Only where the
+   * station asks before the start: a transaction that runs is stopped by the
+   * payment gate.
+   */
+  requirePaymentMethod: boolean;
 }
 
 const NO_LOOKUP_NONE: AuthorizeContextRules['noLookupTypes'] = new Map();
@@ -210,6 +220,7 @@ const UNTYPED_BASE: Omit<
   acceptIssuedCentral: false,
   dbErrorLogLevel: 'error',
   concurrentTx: 'every_token',
+  requirePaymentMethod: false,
 };
 
 // TransactionEvent (2.1) Started: the first event carrying the idToken.
@@ -247,6 +258,7 @@ const TYPED_TX_START: AuthorizeContextRules = {
   // credit limit or a pool or member spending limit (plan S8). The gate
   // stops a start without credit.
   accountCredit: 'annotate',
+  requirePaymentMethod: false,
 };
 
 // TransactionEvent (2.1) Updated and Ended: the transaction is running, so
@@ -299,6 +311,7 @@ export const AUTHORIZE_CONTEXT_RULES: Readonly<
       guestAcceptedStatuses: new Set(['payment_authorized']),
       ocpi: true,
       accountCredit: 'refuse',
+      requirePaymentMethod: true,
     },
     // Authorize (2.1)
     typed: {
@@ -327,6 +340,7 @@ export const AUTHORIZE_CONTEXT_RULES: Readonly<
       dbErrorLogLevel: 'error',
       concurrentTx: 'every_token',
       accountCredit: 'refuse',
+      requirePaymentMethod: true,
     },
   },
   tx_start: { untyped: UNTYPED_TX_START, typed: TYPED_TX_START },

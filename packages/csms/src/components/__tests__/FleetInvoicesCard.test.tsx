@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
@@ -15,7 +15,11 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
+  useTranslation: () => ({
+    t: (key: string, values?: { total?: string }) =>
+      values?.total != null ? `${key} ${values.total}` : key,
+    i18n: { language: 'en' },
+  }),
   Trans: ({
     i18nKey,
     values,
@@ -48,9 +52,11 @@ vi.mock('@/lib/auth', async () => {
 vi.mock('@/lib/timezone', () => ({
   useUserTimezone: () => 'UTC',
   formatDateTime: (value: string) => value,
+  formatDate: (value: string) => value,
 }));
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: h.toast }) }));
 
+import { ApiError } from '@/lib/api';
 import {
   FLEET_UNBILLED_DRIVER_SORT_KEYS,
   FleetInvoiceListCard,
@@ -58,7 +64,7 @@ import {
 } from '../fleet/FleetInvoicesCard';
 import { FLEET_MEMBER_SORT_KEYS } from '../fleet/FleetMemberInvoices';
 import type { FleetInvoiceRow, FleetUnbilledPreview } from '../fleet/FleetInvoicesCard';
-import { previousMonth } from '@/lib/fleet-invoice';
+import { currentMonth, previousMonth } from '@/lib/fleet-invoice';
 
 function preview(overrides: Partial<FleetUnbilledPreview> = {}): FleetUnbilledPreview {
   return {
@@ -193,6 +199,76 @@ describe('FleetInvoicesCard', () => {
     expect(screen.queryByTestId('fleet-unbilled-before-discount')).toBeNull();
   });
 
+  it('asks with the amount after the discount and names a missing address (E3)', async () => {
+    mockGet(
+      preview({ beforeDiscount: true, issueTotalCents: 2970, recipientAddressMissing: true }),
+    );
+    wrap();
+    await screen.findByText('Anna Berg');
+    fireEvent.click(screen.getByRole('button', { name: 'fleets.invoices.generate' }));
+    expect(await screen.findByText('fleets.invoices.generateConfirm $29.70')).toBeTruthy();
+    expect(screen.getByTestId('invoice-recipient-address-missing')).toBeTruthy();
+  });
+
+  it('says how many of the sessions ended in earlier months', async () => {
+    mockGet(preview({ earlier: { sessionCount: 1, totalCents: 1100 } }));
+    wrap();
+    expect((await screen.findByTestId('fleet-unbilled-earlier')).textContent).toContain(
+      'fleets.invoices.earlierMonths',
+    );
+    cleanup();
+    mockGet(preview({ earlier: { sessionCount: 0, totalCents: 0 } }));
+    wrap();
+    await screen.findByText('Anna Berg');
+    expect(screen.queryByTestId('fleet-unbilled-earlier')).toBeNull();
+  });
+
+  it('shows the running month as so far, without generating it', async () => {
+    mockGet(preview());
+    h.permissions.add('fleet-user');
+    wrap();
+    // A fleet manager starts on the running month.
+    expect(await screen.findByTestId('fleet-invoice-running-month')).toBeTruthy();
+    expect(h.get).toHaveBeenCalledWith(
+      `/v1/fleets/flt_1/billing/unbilled?period=${currentMonth()}`,
+    );
+    expect(screen.queryByTestId('fleet-invoice-not-invoiced')).toBeNull();
+    expect(
+      screen.getByRole('button', { name: 'fleets.invoices.generate' }).hasAttribute('disabled'),
+    ).toBe(true);
+  });
+
+  it('shows only the member invoices when a fleet that invoices each driver has nothing of its own', async () => {
+    mockGet(
+      preview({
+        sessionCount: 0,
+        totalCents: 0,
+        drivers: [],
+        excluded: [],
+        excludedCount: 0,
+        members: [
+          {
+            driverId: 'drv_3',
+            driverName: 'Mia Member',
+            sessionCount: 2,
+            energyWh: 1000,
+            netCents: 5000,
+            taxCents: 850,
+            totalCents: 5850,
+            existingInvoice: null,
+            hasEmail: true,
+            hasAddress: true,
+          },
+        ],
+      }),
+    );
+    wrap('member');
+    expect(await screen.findByText('Mia Member')).toBeTruthy();
+    expect(screen.queryByTestId('fleet-invoice-nothing')).toBeNull();
+    expect(screen.queryByText('fleets.invoices.net')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'fleets.invoices.generate' })).toBeNull();
+  });
+
   it('says the totals of a reverse charge fleet are nets at 0 % tax (review L5)', async () => {
     mockGet(preview({ reverseCharge: true }));
     wrap();
@@ -247,12 +323,12 @@ describe('FleetInvoicesCard', () => {
     wrap();
     await screen.findByText('Anna Berg');
 
-    // The shared month picker lists the ended months, newest first (the
-    // running month is refused); pick one before the default.
+    // The shared month picker lists the running month (to read, never to invoice) and
+    // the ended ones, newest first; pick one before the default.
     const picker = screen.getByLabelText('fleets.invoices.period');
     if (!(picker instanceof HTMLSelectElement)) throw new Error('the period is not a select');
     const months = Array.from(picker.options).map((o) => o.value);
-    expect(months[0]).toBe(previousMonth());
+    expect(months.slice(0, 2)).toEqual([currentMonth(), previousMonth()]);
     expect(picker.value).toBe(previousMonth());
     const picked = months[2] ?? '';
     fireEvent.change(picker, { target: { value: picked } });
@@ -270,11 +346,43 @@ describe('FleetInvoicesCard', () => {
     fireEvent.click(buttons.at(-1) as HTMLElement);
 
     await waitFor(() => {
-      expect(h.post).toHaveBeenCalledWith('/v1/fleets/flt_1/invoices', { period: picked });
+      expect(h.post).toHaveBeenCalledWith('/v1/fleets/flt_1/invoices', {
+        period: picked,
+        expectedTotalCents: preview().totalCents,
+      });
     });
     expect(h.toast).toHaveBeenCalledWith(
       expect.objectContaining({ title: 'fleets.invoices.generated' }),
     );
+  });
+
+  it('shows the new total and asks again when it changed meanwhile (review L7)', async () => {
+    mockGet(preview());
+    h.post
+      .mockRejectedValueOnce(
+        new ApiError(409, {
+          code: 'INVOICE_TOTAL_CHANGED',
+          details: { totalCents: 3500, currency: 'USD' },
+        }),
+      )
+      .mockResolvedValueOnce({ emailed: true, invoice: { id: 'inv_9' } });
+    wrap();
+    await screen.findByText('Anna Berg');
+    fireEvent.click(screen.getByRole('button', { name: 'fleets.invoices.generate' }));
+    const confirm = async (): Promise<void> => {
+      const buttons = await screen.findAllByRole('button', { name: 'fleets.invoices.generate' });
+      fireEvent.click(buttons.at(-1) as HTMLElement);
+    };
+    await confirm();
+    expect(await screen.findByText('invoices.totalChanged $35.00')).toBeTruthy();
+    expect(screen.getByText('fleets.invoices.generateConfirm $35.00')).toBeTruthy();
+    await confirm();
+    await waitFor(() => {
+      expect(h.post).toHaveBeenLastCalledWith(
+        '/v1/fleets/flt_1/invoices',
+        expect.objectContaining({ expectedTotalCents: 3500 }),
+      );
+    });
   });
 
   it('says so when the issued invoice was not emailed', async () => {
@@ -449,13 +557,14 @@ describe('FleetInvoicesCard member invoices', () => {
     wrap('member');
     const mia = await screen.findByTestId('member-row-drv_3');
     fireEvent.click(within(mia).getByRole('button', { name: 'fleets.invoices.generateMember' }));
-    expect(screen.getByText('fleets.invoices.generateMemberConfirm')).toBeTruthy();
+    expect(screen.getByText(/generateMemberConfirm/)).toBeTruthy();
     const buttons = screen.getAllByRole('button', { name: 'fleets.invoices.generateMember' });
     fireEvent.click(buttons.at(-1) as HTMLElement);
     await waitFor(() => {
       expect(h.post).toHaveBeenCalledWith('/v1/fleets/flt_1/member-invoices', {
         period: previousMonth(),
         driverId: 'drv_3',
+        expectedTotalCents: expect.any(Number) as number,
       });
     });
     expect(h.toast).toHaveBeenCalledWith(

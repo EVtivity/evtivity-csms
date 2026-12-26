@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -48,7 +48,8 @@ interface SignedInUser {
 
 interface EnrollmentConfirmResponse {
   success: true;
-  recoveryCodes: string[];
+  /** Absent for an account that still holds its recovery codes. */
+  recoveryCodes?: string[];
   user?: SignedInUser;
   role?: { id: string; name: string } | null;
 }
@@ -115,7 +116,7 @@ export function MfaSetup(): React.JSX.Element {
           name: t(passkeyDefaultNameKey(credential)),
         }),
       );
-      setConfirmed(data);
+      await confirmedEnrollment(data);
     } catch (err) {
       setPasskeyMessage(passkeyErrorText(err, t));
     } finally {
@@ -129,6 +130,12 @@ export function MfaSetup(): React.JSX.Element {
     void navigate(takeReturnTo() ?? '/', { replace: true });
   }
 
+  // An account that still holds recovery codes gets no new ones: there is nothing to show.
+  async function confirmedEnrollment(data: EnrollmentConfirmResponse): Promise<void> {
+    if ((data.recoveryCodes?.length ?? 0) > 0) setConfirmed(data);
+    else await finish(data);
+  }
+
   return (
     <AuthLayout width="md">
       <AuthCardHeader
@@ -136,7 +143,7 @@ export function MfaSetup(): React.JSX.Element {
         subtitle={confirmed == null ? t('auth.mfaSetupDescription') : null}
       />
       <CardContent>
-        {confirmed != null ? (
+        {confirmed?.recoveryCodes != null ? (
           <RecoveryCodesDisplay
             codes={confirmed.recoveryCodes}
             {...(confirmed.user != null ? { accountEmail: confirmed.user.email } : {})}
@@ -250,7 +257,7 @@ export function MfaSetup(): React.JSX.Element {
                   )
                 }
                 onConfirmed={(data) => {
-                  setConfirmed(data);
+                  void confirmedEnrollment(data);
                 }}
               />
             )}

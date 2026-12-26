@@ -1,10 +1,11 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The one state a station shows on the site layout (2D cards, 3D view, popup):
 // the most severe state first. Icons and colors follow the status indicator
 // mapping of the CSMS design spec (section 12) and STATUS_COLORS.
 
+import { connectorSummaryStatus } from '@evtivity/lib/evse-status';
 import { STATUS_COLORS } from '@/lib/chart-theme';
 
 /** Station states, most severe first. */
@@ -15,6 +16,7 @@ export const STATION_DISPLAY_STATES = [
   'offline',
   'reserved',
   'charging',
+  'ev_connected',
   'available',
   'online',
 ] as const;
@@ -32,11 +34,11 @@ export interface DisplayStateInput {
  * faulted (station status faulted or any connector faulted) > maintenance (an
  * active maintenance event) > unavailable (station status unavailable:
  * disabled, firmware install, station-reported) > offline > reserved (status
- * reserved or any reserved connector) > charging > available > online (an
- * online station whose status is unknown, such as one without connectors).
+ * reserved or any reserved connector) > charging > ev_connected (a vehicle only
+ * plugged in) > available > online (an online station whose status is unknown, such as one without connectors).
  *
- * Maintenance comes before unavailable and offline (owner decision
- * 2026-11-01): a maintenance window sets its stations Inoperative
+ * Maintenance comes before unavailable and offline:
+ * a maintenance window sets its stations Inoperative
  * (ChangeAvailability, `maintenance.service.ts`), so they report Unavailable,
  * and a technician may power one off. Both are the expected effect of the
  * window, and the operator needs to see that the station is in maintenance,
@@ -51,41 +53,39 @@ export function stationDisplayState(station: DisplayStateInput): StationDisplayS
   if (!station.isOnline) return 'offline';
   if (station.status === 'reserved' || connectorStatuses.includes('reserved')) return 'reserved';
   if (station.status === 'charging') return 'charging';
+  if (station.status === 'ev_connected') return 'ev_connected';
   if (station.status === 'available') return 'available';
   return 'online';
 }
 
-/** Connector statuses of an EVSE in use (a car plugged in or a session running). */
-const EVSE_IN_USE = new Set([
-  'occupied',
-  'charging',
-  'discharging',
-  'preparing',
-  'ev_connected',
-  'suspended_ev',
-  'suspended_evse',
-  'idle',
-  'finishing',
-]);
-
 /**
  * The state one EVSE of a station shows on its 2D card, with the same marker
- * set as the station (owner decision 2026-11-01: 2D and 3D use the same
- * status markers): faulted > unavailable > reserved > charging (a car plugged
- * in or a connector in use) > available > online (status unknown).
+ * set as the station (2D and 3D use the same
+ * status markers): faulted > unavailable > reserved > charging (a
+ * connector charges or a session runs) > ev_connected (a car is only plugged in) >
+ * available > online (status unknown).
  */
 export function evseDisplayState(evse: {
-  connectors: ReadonlyArray<{ status: string; isPluggedIn?: boolean | undefined }>;
+  connectors: ReadonlyArray<{
+    status: string;
+    isPluggedIn?: boolean | undefined;
+    /** Set only while a session runs on the connector. */
+    energyDeliveredWh?: number | null | undefined;
+  }>;
 }): StationDisplayState {
   const statuses = evse.connectors.map((c) => c.status.toLowerCase());
   if (statuses.includes('faulted')) return 'faulted';
   if (statuses.length > 0 && statuses.every((s) => s === 'unavailable')) return 'unavailable';
   if (statuses.includes('reserved')) return 'reserved';
-  if (
-    evse.connectors.some((c) => c.isPluggedIn === true) ||
-    statuses.some((s) => EVSE_IN_USE.has(s))
-  )
-    return 'charging';
+  const known = evse.connectors.some((c) => c.energyDeliveredWh !== undefined);
+  const summary = connectorSummaryStatus(
+    statuses,
+    known ? evse.connectors.some((c) => c.energyDeliveredWh != null) : undefined,
+  );
+  if (summary === 'charging') return 'charging';
+  if (summary === 'ev_connected' || evse.connectors.some((c) => c.isPluggedIn === true)) {
+    return 'ev_connected';
+  }
   if (statuses.includes('available')) return 'available';
   return 'online';
 }
@@ -106,7 +106,8 @@ export function stationStateColor(state: StationDisplayState): string {
     case 'faulted':
       return STATUS_COLORS['faulted'] ?? 'hsl(var(--destructive))';
     case 'unavailable':
-      return STATUS_COLORS['unavailable'] ?? 'hsl(var(--destructive))';
+      // Red as a fault, with its own icon: offline is the gray one on the layout.
+      return STATUS_COLORS['faulted'] ?? 'hsl(var(--destructive))';
     case 'maintenance':
       return 'hsl(var(--warning))';
     case 'offline':
@@ -115,6 +116,8 @@ export function stationStateColor(state: StationDisplayState): string {
       return STATUS_COLORS['reserved'] ?? 'hsl(var(--warning))';
     case 'charging':
       return STATUS_COLORS['charging'] ?? 'hsl(var(--success))';
+    case 'ev_connected':
+      return STATUS_COLORS['ev_connected'] ?? 'hsl(var(--info))';
     case 'available':
       return STATUS_COLORS['available'] ?? 'hsl(var(--success))';
     case 'online':

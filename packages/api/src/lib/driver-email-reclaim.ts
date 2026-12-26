@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
@@ -7,7 +7,7 @@
  * no operator set (`drivers.email_set_by_operator`, written with every
  * operator email write and cleared when the driver proves the mailbox). The
  * second lets the owner of an address take back an account someone registered
- * with it (security review AU-M1): the link proves the mailbox, and the reset
+ * with it: the link proves the mailbox, and the reset
  * verifies the address and ends every session. Fail closed: a missing origin
  * counts as set by an operator.
  */

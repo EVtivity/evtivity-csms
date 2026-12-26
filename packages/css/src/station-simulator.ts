@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { randomBytes, randomInt, randomUUID } from 'node:crypto';
@@ -39,7 +39,12 @@ import {
   wrapPnc16,
   type Pnc16MessageId,
 } from '@evtivity/lib';
-import { MeterValueGenerator, batteryKwhFor, isAcConnector } from './meter-value-generator.js';
+import {
+  MeterValueGenerator,
+  batteryKwhFor,
+  isAcConnector,
+  meterTickSeconds,
+} from './meter-value-generator.js';
 import { OcmfMeterSigner } from './signed-meter-values.js';
 import { computeCompositeSchedule, limitNow, limitNowW } from '@evtivity/lib/composite-schedule';
 import { CSS_MANUFACTURER_ROOT_CA_PEM, parseFirmwareImage } from './lib/manufacturer-root.js';
@@ -279,6 +284,12 @@ interface Reservation {
   idToken: string;
   groupIdToken?: string | undefined;
   connectorType?: string | undefined;
+  /**
+   * Made without an EVSE (2.1 no evseId, 1.6 connectorId 0). `evseId` is then the
+   * EVSE kept free for the driver, but the driver may charge at any EVSE of the
+   * requested type (H03.FR.02, H03.FR.03). In memory only, like the connector type.
+   */
+  anyEvse?: boolean | undefined;
   expiryDateTime: string;
 }
 
@@ -429,6 +440,8 @@ export class StationSimulator {
   // Live setTimeout handles paired with each persisted reservation; rebuilt
   // from the cache on boot via scheduleReservationExpiry().
   private readonly reservationTimers = new Map<number, ReturnType<typeof setTimeout>>();
+  // The reservation an authorize used up, by EVSE, until the start of that token reports it.
+  private readonly evseUsedReservation = new Map<number, { id: number; idToken: string }>();
   // One-shot reply override for the next ReserveNow (reservationReply action).
   // In memory only: a test control, not station state.
   private nextReservationReply: ReservationReplyOverride | null = null;
@@ -1384,6 +1397,7 @@ export class StationSimulator {
       this.clearReservationTimer(id);
     }
     this.reservations.clear();
+    this.evseUsedReservation.clear();
 
     this.client.disconnect();
     await this.updateStationStatus('disconnected');
@@ -1624,30 +1638,21 @@ export class StationSimulator {
     ctx.authorizedToken = idToken;
     ctx.authorizedTokenType = tokenType;
 
-    // OCPP 2.1: Consume matching reservation on authorize (1.6 consumes in beginTransaction)
-    if (!this.is16)
-      for (const [resId, res] of this.reservations) {
-        if (res.evseId === evseId || res.evseId === 0) {
-          // Match by idToken or groupIdToken
-          const tokenMatches = res.idToken === idToken;
-          const groupMatches = res.groupIdToken != null && res.groupIdToken === idToken;
-          if (tokenMatches || groupMatches) {
-            this.clearReservationTimer(resId);
-            this.reservations.delete(resId);
-            console.log(
-              `[${this.config.stationId}] Reservation ${String(resId)} consumed by authorize`,
-            );
-            const connId = this.getConnectorId(res.evseId > 0 ? res.evseId : evseId);
-            this.evseConnectorStatus.set(res.evseId > 0 ? res.evseId : evseId, 'Available');
-            void this.sendStatusNotification(
-              res.evseId > 0 ? res.evseId : evseId,
-              connId,
-              'Available',
-            ).catch(() => {});
-            break;
-          }
+    // OCPP 2.1: a matching reservation is used on authorize (1.6 uses it in beginTransaction)
+    if (!this.is16) {
+      const usedId = this.useReservation(evseId, (r) => this.reservationMatchesToken(r, idToken));
+      if (usedId != null) {
+        this.evseUsedReservation.set(evseId, { id: usedId, idToken });
+        // H03.FR.10
+        if (this.evseConnectorStatus.get(evseId) === 'Reserved') {
+          const status = ctx.cablePlugged ? 'Occupied' : 'Available';
+          this.evseConnectorStatus.set(evseId, status);
+          void this.sendStatusNotification(evseId, this.getConnectorId(evseId), status).catch(
+            () => {},
+          );
         }
       }
+    }
 
     // 2.1: check if same token should stop the active transaction
     if (!this.is16 && ctx.transactionId != null) {
@@ -1794,6 +1799,70 @@ export class StationSimulator {
     return this.beginTransaction(evseId, idToken, tokenType, remoteStartId);
   }
 
+  /** Whether a token (or its group) is the one a reservation was made for (H03). */
+  private reservationMatchesToken(reservation: Reservation, idToken: string): boolean {
+    return (
+      reservation.idToken === idToken ||
+      (reservation.groupIdToken != null && reservation.groupIdToken === idToken)
+    );
+  }
+
+  /**
+   * Uses up the first reservation that covers the EVSE and passes `matches`, and
+   * returns its id. A reservation made without an EVSE is used up at any EVSE of its
+   * connector type (H03.FR.02, H03.FR.03); the EVSE that was kept free for it is
+   * reported Available again.
+   */
+  private useReservation(
+    evseId: number,
+    matches: (reservation: Reservation) => boolean,
+  ): number | undefined {
+    for (const [id, r] of this.reservations) {
+      if (!this.reservationCovers(r, evseId) || !matches(r)) continue;
+      this.clearReservationTimer(id);
+      this.reservations.delete(id);
+      console.log(`[${this.config.stationId}] Reservation ${String(id)} used`);
+      if (
+        r.evseId > 0 &&
+        r.evseId !== evseId &&
+        this.evseConnectorStatus.get(r.evseId) === 'Reserved'
+      ) {
+        this.evseConnectorStatus.set(r.evseId, 'Available');
+        void this.sendStatusNotification(
+          r.evseId,
+          this.getConnectorId(r.evseId),
+          'Available',
+        ).catch(() => {});
+      }
+      return id;
+    }
+    return undefined;
+  }
+
+  private reservationCovers(reservation: Reservation, evseId: number): boolean {
+    if (reservation.evseId === evseId || reservation.evseId === 0) return true;
+    if (reservation.anyEvse !== true) return false;
+    return (
+      reservation.connectorType == null ||
+      this.evsesOfConnectorType(reservation.connectorType).some((e) => e.evseId === evseId)
+    );
+  }
+
+  /** The EVSEs with a connector of an OCPP 2.1 connector type. */
+  private evsesOfConnectorType(connectorType: string): StationConfig['evses'] {
+    const ocppToInternalType: Record<string, string> = {
+      cType2: 'ac_type2',
+      cType1: 'ac_type1',
+      cCCS2: 'dc_ccs2',
+      cCCS1: 'dc_ccs1',
+      cCHAdeMO: 'dc_chademo',
+    };
+    return this.config.evses.filter(
+      (e) =>
+        e.connectorType === connectorType || e.connectorType === ocppToInternalType[connectorType],
+    );
+  }
+
   private async beginTransaction(
     evseId: number,
     idToken: string,
@@ -1828,17 +1897,15 @@ export class StationSimulator {
     this.evseMinCurrentPaused.delete(evseId);
     this.evseLastLocalCost.delete(evseId);
 
-    // Consume any reservation on this EVSE
-    let consumedReservationId: number | undefined;
-    for (const [id, r] of this.reservations) {
-      if (r.evseId === evseId || r.evseId === 0) {
-        this.clearReservationTimer(id);
-        consumedReservationId = id;
-        this.reservations.delete(id);
-        console.log(`[${this.config.stationId}] Reservation ${String(id)} consumed by transaction`);
-        break;
-      }
-    }
+    // The reservation this start uses: the one the authorize used (2.1), else one that
+    // the token may use here, else any on this EVSE. The CSMS is told its id with the
+    // start (H01.FR.15, 1.6 section 5.13).
+    const usedAtAuthorize = this.evseUsedReservation.get(evseId);
+    const usedReservationId =
+      (usedAtAuthorize?.idToken === idToken ? usedAtAuthorize.id : undefined) ??
+      this.useReservation(evseId, (r) => this.reservationMatchesToken(r, idToken)) ??
+      this.useReservation(evseId, (r) => r.anyEvse !== true || r.evseId === evseId);
+    this.evseUsedReservation.delete(evseId);
 
     // StatusNotification
     const connectorId = this.getConnectorId(evseId);
@@ -1859,7 +1926,7 @@ export class StationSimulator {
 
     if (this.is16) {
       if (this.client.isConnected) {
-        const response = await this.sendStartTransaction(evseId, idToken, consumedReservationId);
+        const response = await this.sendStartTransaction(evseId, idToken, usedReservationId);
         txId = String(response['transactionId']);
       } else {
         // Queue StartTransaction for replay when back online
@@ -1872,8 +1939,8 @@ export class StationSimulator {
           meterStart: meterStartWh,
           timestamp: new Date().toISOString(),
         };
-        if (consumedReservationId != null) {
-          startPayload['reservationId'] = consumedReservationId;
+        if (usedReservationId != null) {
+          startPayload['reservationId'] = usedReservationId;
         }
         this.queueOfflineMessage('StartTransaction', startPayload, txId);
       }
@@ -1898,6 +1965,7 @@ export class StationSimulator {
         chargingState: 'EVConnected',
         idToken,
         tokenType,
+        ...(usedReservationId != null ? { reservationId: usedReservationId } : {}),
       };
       // C25.FR.04-06, E16.FR.01: limits the EV driver entered for the QR code payment are
       // the station's limits for this transaction, reported once in transactionLimit.
@@ -2223,7 +2291,11 @@ export class StationSimulator {
     if (ctx.transactionId != null) {
       const stopOnDisconnect = this.is16
         ? this.configVariables.get('StopTransactionOnEVSideDisconnect')?.value !== 'false'
-        : this.configVariables.get('TxCtrlr.StopTxOnEVSideDisconnect')?.value !== 'false';
+        : this.configVariables.get('TxCtrlr.StopTxOnEVSideDisconnect')?.value !== 'false' ||
+          // E06.FR.02, E06.FR.06: the disconnected cable is itself the point where it stops.
+          /EVConnected|PowerPathClosed/.test(
+            this.configVariables.get('TxCtrlr.TxStopPoint')?.value ?? '',
+          );
 
       if (stopOnDisconnect) {
         // Stop the transaction and send Available (clamped to Unavailable when
@@ -3335,21 +3407,16 @@ export class StationSimulator {
       : this.getConfigValue('AuthCtrlr.LocalPreAuthorize') === 'true';
     if (localPreAuth) {
       const localEntry = this.localAuthEntries.get(idToken);
-      if (localEntry != null) {
-        const status = (localEntry['authStatus'] as string | undefined) ?? 'Accepted';
-        // Local auth list takes absolute priority over cache (any status)
-        console.log(`[${this.config.stationId}] Authorize (local pre-auth/list): ${status}`);
-        const sf = this.is16 ? 'idTagInfo' : 'idTokenInfo';
-        return { [sf]: { status } };
-      }
-      const cached = this.cachedIdTokenInfo(idToken);
-      if (cached != null) {
-        const status = cached['status'] as string;
-        if (status === 'Accepted') {
-          console.log(`[${this.config.stationId}] Authorize (local pre-auth/cache): ${status}`);
-          const sf = this.is16 ? 'idTagInfo' : 'idTokenInfo';
-          return { [sf]: cached };
-        }
+      // C14.FR.01: the local list has priority over the cache. C14.FR.03: only an Accepted entry
+      // starts without asking the CSMS.
+      const cached = localEntry == null ? this.cachedIdTokenInfo(idToken) : null;
+      const known =
+        localEntry == null ? cached : { status: localEntry['authStatus'] ?? 'Accepted' };
+      if (known?.['status'] === 'Accepted') {
+        console.log(
+          `[${this.config.stationId}] Authorize (local pre-auth/${localEntry == null ? 'cache' : 'list'}): Accepted`,
+        );
+        return { [this.is16 ? 'idTagInfo' : 'idTokenInfo']: known };
       }
     }
 
@@ -3846,6 +3913,7 @@ export class StationSimulator {
       transactionLimit?: { maxEnergy?: number; maxTime?: number; maxCost?: number };
       costDetails?: Record<string, unknown>;
       remoteStartId?: number;
+      reservationId?: number;
     },
   ): Promise<Record<string, unknown>> {
     const seqNo = opts.seqNo ?? this.evseSeqNo.get(evseId) ?? 0;
@@ -3901,6 +3969,8 @@ export class StationSimulator {
       }
       payload['idToken'] = idToken;
     }
+
+    if (opts.reservationId != null) payload['reservationId'] = opts.reservationId;
 
     if (opts.meterValue != null) {
       payload['meterValue'] = opts.meterValue;
@@ -3983,23 +4053,23 @@ export class StationSimulator {
   /**
    * Process TransactionEventResponse fields: transactionLimit and totalCost.
    * When a new limit is received, sends a TransactionEvent Updated with triggerReason LimitSet.
+   * A transaction suspended at the old limit resumes once the new one is above what it reached
+   * (E16.FR.14), and stays suspended without another report while it is not.
    */
   private async processTransactionEventResponse(
     evseId: number,
     transactionId: string,
     response: Record<string, unknown>,
   ): Promise<void> {
-    // Store totalCost from CSMS
     const totalCost = response['totalCost'] as number | undefined;
-    if (totalCost != null) {
-      this.evseTotalCost.set(evseId, totalCost);
-      // Immediately check cost limit (the meter loop check may have already run this tick)
-      if (await this.checkCentralCostLimit(evseId, transactionId)) return;
-    }
+    if (totalCost != null) this.evseTotalCost.set(evseId, totalCost);
 
-    // Process transactionLimit from CSMS
     const limit = response['transactionLimit'] as Record<string, unknown> | undefined;
-    if (limit == null) return;
+    if (limit == null) {
+      // Immediately check cost limit (the meter loop check may have already run this tick)
+      if (totalCost != null) await this.checkCentralCostLimit(evseId, transactionId);
+      return;
+    }
 
     const newLimit: { maxEnergy?: number; maxTime?: number; maxCost?: number } = {};
     if (limit['maxEnergy'] != null) newLimit.maxEnergy = limit['maxEnergy'] as number;
@@ -4011,8 +4081,13 @@ export class StationSimulator {
     const merged = { ...existing, ...newLimit };
     this.evseTransactionLimits.set(evseId, merged);
 
+    const heldByLimit =
+      (this.evseLimitReached.get(evseId) ?? false) &&
+      this.evseChargingState.get(evseId) === 'SuspendedEVSE';
+    const gen = this.meterGens.get(evseId);
+    const stillReached = heldByLimit && gen != null && this.reachedLimit(evseId, gen) != null;
     // Reset limit-reached flag when limits change
-    this.evseLimitReached.set(evseId, false);
+    this.evseLimitReached.set(evseId, stillReached);
 
     // Send TransactionEvent Updated with triggerReason LimitSet
     const seqNo = (this.evseSeqNo.get(evseId) ?? 0) + 1;
@@ -4024,11 +4099,14 @@ export class StationSimulator {
       seqNo,
       transactionLimit: merged,
     });
+    if (stillReached) return;
 
     // Immediately check if limits are already exceeded
-    const gen = this.meterGens.get(evseId);
     if (gen != null && !(this.evseLimitReached.get(evseId) ?? false)) {
       await this.checkTransactionLimits(evseId, transactionId, gen);
+    }
+    if (heldByLimit && !(this.evseLimitReached.get(evseId) ?? false)) {
+      await this.resumeCharging(evseId);
     }
   }
 
@@ -4567,10 +4645,14 @@ export class StationSimulator {
     return url;
   }
 
-  async sendNotifyPeriodicEventStream(
+  sendNotifyPeriodicEventStream(
     payload: Record<string, unknown>,
   ): Promise<Record<string, unknown>> {
-    return this.client.sendCall('NotifyPeriodicEventStream', payload);
+    // A SEND (part 4, 4.2.4): the CSMS never answers it.
+    if (!this.client.sendSend('NotifyPeriodicEventStream', payload)) {
+      return Promise.reject(new Error('NotifyPeriodicEventStream needs a connected 2.1 station'));
+    }
+    return Promise.resolve({});
   }
 
   async sendNotifyDERAlarm(alarmInfo: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -6113,21 +6195,9 @@ export class StationSimulator {
         }
 
         // Filter EVSEs by connectorType if specified (OCPP 2.1)
-        // Map OCPP 2.1 connector type enum to internal CSS type
-        const ocppToInternalType: Record<string, string> = {
-          cType2: 'ac_type2',
-          cType1: 'ac_type1',
-          cCCS2: 'dc_ccs2',
-          cCCS1: 'dc_ccs1',
-          cCHAdeMO: 'dc_chademo',
-        };
         const candidateEvses =
           reserveConnectorType != null
-            ? this.config.evses.filter(
-                (e) =>
-                  e.connectorType === reserveConnectorType ||
-                  e.connectorType === ocppToInternalType[reserveConnectorType],
-              )
+            ? this.evsesOfConnectorType(reserveConnectorType)
             : this.config.evses;
 
         // Check connector status
@@ -6235,6 +6305,7 @@ export class StationSimulator {
           idToken: reserveIdTokenStr,
           ...(groupIdTokenStr != null ? { groupIdToken: groupIdTokenStr } : {}),
           ...(reserveConnectorType != null ? { connectorType: reserveConnectorType } : {}),
+          ...(reserveEvseId === 0 ? { anyEvse: true } : {}),
           expiryDateTime,
         });
         const expiryMs = new Date(expiryDateTime).getTime() - Date.now();
@@ -6316,9 +6387,16 @@ export class StationSimulator {
         // OCPP 1.6 section 5.10: -1 means the Charge Point has no Local Authorization List
         // (feature profile not supported, or LocalAuthListEnabled is false).
         if (this.is16 && !this.localAuthListActive16()) return { listVersion: -1 };
-        return this.is16
-          ? { listVersion: this.localAuthListVersion }
-          : { versionNumber: this.localAuthListVersion };
+        // 0: the list is empty (TC_042_2_CS).
+        if (this.is16)
+          return { listVersion: this.localAuthEntries.size === 0 ? 0 : this.localAuthListVersion };
+        // D02.FR.03: 0 while the Local Authorization List is disabled.
+        return {
+          versionNumber:
+            this.getConfigValue('LocalAuthListCtrlr.Enabled') === 'false'
+              ? 0
+              : this.localAuthListVersion,
+        };
 
       case 'SendLocalList': {
         const updateType = (payload['updateType'] as string | undefined) ?? 'Full';
@@ -9438,7 +9516,7 @@ export class StationSimulator {
       this.pendingCsrRequestIds.get(certificateType) !== requestId
     ) {
       console.log(`[${this.config.stationId}] CertificateSigned rejected: unknown requestId`);
-      return { status: 'Rejected' };
+      return { status: 'Rejected', statusInfo: { reasonCode: 'UnknownRequest' } };
     }
     const chain = parseCertificateChain(chainPem);
     const leaf = chain?.[0];
@@ -9463,7 +9541,20 @@ export class StationSimulator {
         const msg = err instanceof Error ? err.message : String(err);
         console.warn(`[${this.config.stationId}] Security event not sent: ${msg}`);
       });
-      return { status: 'Rejected' };
+      // The 1.6 answer has no statusInfo.
+      if (this.is16) return { status: 'Rejected' };
+      return {
+        status: 'Rejected',
+        statusInfo: {
+          reasonCode: 'InvalidCertificate',
+          additionalInfo:
+            chain == null || leaf == null
+              ? 'The certificate chain does not parse'
+              : privateKey == null
+                ? 'The certificate does not carry the key of the request'
+                : 'No trusted root certificate for this chain is installed',
+        },
+      };
     }
     this.clearCertSigningTimer(certificateType);
     this.pendingCsrRequestIds.delete(certificateType);
@@ -10035,6 +10126,8 @@ export class StationSimulator {
     if (gen == null) return;
 
     let meterTick = 0;
+    let lastTickMs: number | null = null;
+    const intervalMs = this.getSampledIntervalMs();
 
     const sendTick = (): void => {
       meterTick++;
@@ -10064,7 +10157,10 @@ export class StationSimulator {
       }
 
       // Advance simulation state
-      const draw = this.tickMeter(evseId, gen, idle);
+      const nowMs = Date.now();
+      const seconds = meterTickSeconds(lastTickMs, nowMs, intervalMs);
+      lastTickMs = nowMs;
+      const draw = this.tickMeter(evseId, gen, idle, seconds);
       this.followMinimumCurrent(evseId, draw.belowMinimum);
       if (!idle && gen.socPercent >= 100 && this.getActiveTransactionSync(evseId) != null) {
         // A full battery: the EV stops drawing power.
@@ -10158,7 +10254,6 @@ export class StationSimulator {
       }
     };
 
-    const intervalMs = this.getSampledIntervalMs();
     sendTick();
     this.meterTimers.set(evseId, setInterval(sendTick, intervalMs));
   }
@@ -10276,9 +10371,17 @@ export class StationSimulator {
     txId: string,
     gen: MeterValueGenerator,
   ): Promise<void> {
+    const reached = this.reachedLimit(evseId, gen);
+    if (reached == null) return;
+    this.evseLimitReached.set(evseId, true);
+    await this.sendLimitReachedEvent(evseId, txId, reached);
+  }
+
+  /** The trigger reason of the energy, time or cost limit the transaction reached, else null. */
+  private reachedLimit(evseId: number, gen: MeterValueGenerator): string | null {
     const limits = this.evseTransactionLimits.get(evseId);
     const csLimits = this.getDriverSetLimits();
-    if (limits == null && csLimits == null) return;
+    if (limits == null && csLimits == null) return null;
 
     // Merge CSMS limits and driver-set limits (use the most restrictive)
     const effectiveMaxEnergy = this.pickMostRestrictive(limits?.maxEnergy, csLimits?.maxEnergy);
@@ -10287,22 +10390,17 @@ export class StationSimulator {
 
     // Check energy limit (energyWh is cumulative in Wh, maxEnergy is also in Wh)
     if (effectiveMaxEnergy != null && gen.energyWh >= effectiveMaxEnergy) {
-      this.evseLimitReached.set(evseId, true);
-      await this.sendLimitReachedEvent(evseId, txId, 'EnergyLimitReached');
-      return;
+      return 'EnergyLimitReached';
     }
 
     // Check time limit (maxTime in seconds)
-    if (effectiveMaxTime != null) {
-      const startTime = this.evseTransactionStartTime.get(evseId);
-      if (startTime != null) {
-        const elapsedSecs = (Date.now() - startTime) / 1000;
-        if (elapsedSecs >= effectiveMaxTime) {
-          this.evseLimitReached.set(evseId, true);
-          await this.sendLimitReachedEvent(evseId, txId, 'TimeLimitReached');
-          return;
-        }
-      }
+    const startTime = this.evseTransactionStartTime.get(evseId);
+    if (
+      effectiveMaxTime != null &&
+      startTime != null &&
+      (Date.now() - startTime) / 1000 >= effectiveMaxTime
+    ) {
+      return 'TimeLimitReached';
     }
 
     // Check cost limit: local cost calculation (E16.FR.16) or the cost from CSMS (E16.FR.15)
@@ -10310,12 +10408,9 @@ export class StationSimulator {
       const currentCost = this.usesLocalCostCalculation(evseId)
         ? this.calculateLocalCost(evseId, gen)
         : this.evseTotalCost.get(evseId);
-      if (currentCost != null && currentCost >= effectiveMaxCost) {
-        this.evseLimitReached.set(evseId, true);
-        await this.sendLimitReachedEvent(evseId, txId, 'CostLimitReached');
-        return;
-      }
+      if (currentCost != null && currentCost >= effectiveMaxCost) return 'CostLimitReached';
     }
+    return null;
   }
 
   /**
@@ -10421,8 +10516,9 @@ export class StationSimulator {
     txId: string,
     triggerReason: string,
   ): Promise<void> {
-    // Change charging state to SuspendedEVSE
+    // Change charging state to SuspendedEVSE: no energy flows until it resumes
     this.evseChargingState.set(evseId, 'SuspendedEVSE');
+    this.evseIdle.set(evseId, true);
     const connectorId = this.getConnectorId(evseId);
     await this.sendStatusNotification(evseId, connectorId, 'Occupied');
 
@@ -10795,8 +10891,9 @@ export class StationSimulator {
     evseId: number,
     gen: MeterValueGenerator,
     idle: boolean,
+    seconds?: number,
   ): { belowMinimum: boolean } {
-    return this.applyMeterLimit(evseId, gen, idle, 'tick');
+    return this.applyMeterLimit(evseId, gen, idle, 'tick', undefined, seconds);
   }
 
   /** The limit the EVSE's meter follows now, with a key that changes when any part of it does. */
@@ -10841,10 +10938,11 @@ export class StationSimulator {
     idle: boolean,
     mode: 'tick' | 'draw',
     limit = this.meterLimit(evseId),
+    seconds?: number,
   ): { belowMinimum: boolean } {
     gen.setPhasesInUse(limit.phases, limit.phaseToUse);
     gen.setCarLimitW(limit.carLimitW);
-    if (mode === 'tick') gen.tick(idle, limit.powerLimitW);
+    if (mode === 'tick') gen.tick(idle, limit.powerLimitW, seconds);
     else gen.draw(idle, limit.powerLimitW);
     this.evseAppliedLimits.set(evseId, limit.key);
     return { belowMinimum: limit.belowMinimum };

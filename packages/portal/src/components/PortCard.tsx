@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
@@ -14,8 +14,7 @@ import { useConnectorTypeLabel } from '@/hooks/use-connector-type-label';
 // the signed-in charger page, the guest station page and the location page.
 // Each page decides what a tap does; the card only shows the port. The status
 // is the EVSE's (it charges one vehicle at a time through any of its
-// connectors); each connector has its own line with its face, type and power
-// (owner decision 2026-11-13).
+// connectors); each connector has its own line with its face, type and power.
 
 export interface PortCardConnector {
   /** The connector id within the EVSE: the lines follow it when given. */
@@ -36,6 +35,8 @@ export interface PortCardProps {
   selected?: boolean;
   reservationExpiresAt?: string | null;
   timezone?: string | undefined;
+  /** One more sentence of the page about the port. */
+  note?: string | null;
   /** Without it the card only shows the port (the guest page of one port). */
   onSelect?: () => void;
   testId?: string;
@@ -49,6 +50,7 @@ export function PortCard({
   selected = false,
   reservationExpiresAt = null,
   timezone,
+  note = null,
   onSelect,
   testId = 'port-card',
 }: PortCardProps): React.JSX.Element {
@@ -72,6 +74,7 @@ export function PortCard({
     t('stationDetail.connectorPort', { id: evseId }),
     t(`status.${status}`),
     ...lines.map((c) => typeLabel(c.connectorType)),
+    ...(note != null ? [note] : []),
   ].join(', ');
 
   return (
@@ -112,7 +115,7 @@ export function PortCard({
         <div className="flex items-center justify-between">
           <Badge
             variant={connectorStatusVariant()}
-            className={cn('text-xs', connectorStatusClassName(status))}
+            className={cn('max-w-full whitespace-normal text-xs', connectorStatusClassName(status))}
           >
             {t(`status.${status}`)}
           </Badge>
@@ -123,6 +126,11 @@ export function PortCard({
             {reservationExpiresAt != null
               ? t('charger.reservedUntil', { time: formatDate(reservationExpiresAt, timezone) })
               : t('charger.reserved')}
+          </p>
+        )}
+        {note != null && (
+          <p className="text-xs" data-testid="port-card-note">
+            {note}
           </p>
         )}
         <div className="space-y-1.5">

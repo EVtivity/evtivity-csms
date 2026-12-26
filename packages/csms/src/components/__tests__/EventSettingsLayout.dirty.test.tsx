@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
@@ -46,7 +46,7 @@ function templateFor(url: string): Record<string, unknown> {
   };
 }
 
-const WARNING = 'notifications.unsavedChangesWarning';
+const WARNING = 'common.unsavedChangesTitle';
 
 interface RenderOptions {
   withToggle?: boolean;
@@ -129,7 +129,7 @@ describe('EventSettingsLayout unsaved changes', () => {
     expect(saveButton().disabled).toBe(false);
     fireEvent.click(screen.getByText('event.B'));
     expect(screen.getByText(WARNING)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }));
+    fireEvent.click(screen.getByRole('button', { name: 'common.keepEditing' }));
 
     fireEvent.change(subject, { target: { value: 'Subject of event.A' } });
     expect(saveButton().disabled).toBe(true);
@@ -191,7 +191,7 @@ describe('EventSettingsLayout unsaved changes', () => {
     fireEvent.click(toggle);
     fireEvent.click(screen.getByText('event.B'));
     expect(screen.getByText(WARNING)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }));
+    fireEvent.click(screen.getByRole('button', { name: 'common.keepEditing' }));
 
     fireEvent.click(toggle);
     fireEvent.click(screen.getByText('event.B'));

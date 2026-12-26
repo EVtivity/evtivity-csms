@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { CsTestCase, StepResult } from '../../../../cs-types.js';
@@ -117,8 +117,22 @@ export const TC_N_44_CS: CsTestCase = {
   purpose: 'To verify if the Charging Station rejects clearing a hard-coded monitor.',
   execute: async (ctx) => {
     const steps: StepResult[] = [];
-    // Hardwired monitors are seeded at ID 1000+ at boot
-    const res = await ctx.server.sendCommand('ClearVariableMonitoring', { id: [1000] });
+    // Before: the id of a hard-coded monitor, taken from the charging station's own report
+    await ctx.server.sendCommand('SetMonitoringBase', { monitoringBase: 'HardWiredOnly' });
+    await ctx.server.sendCommand('GetMonitoringReport', { requestId: 44 });
+    const report = await ctx.server.waitForMessageOrNull('NotifyMonitoringReport', 15000);
+    await ctx.server.sendCommand('SetMonitoringBase', { monitoringBase: 'All' });
+    const [monitor] = (report?.['monitor'] ?? []) as { variableMonitoring: { id: number }[] }[];
+    const id = monitor?.variableMonitoring[0]?.id;
+    if (id === undefined) {
+      return {
+        status: 'skipped',
+        durationMs: 0,
+        steps,
+        error: 'The charging station has no hard-coded monitor',
+      };
+    }
+    const res = await ctx.server.sendCommand('ClearVariableMonitoring', { id: [id] });
     const r = (res['clearMonitoringResult'] as Array<Record<string, unknown>> | undefined)?.[0];
     steps.push({
       step: 1,

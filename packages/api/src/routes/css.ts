@@ -1,11 +1,12 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { STATION_IDENTITY } from '@evtivity/lib/station-identity';
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { eq, and, or, count, sql, inArray, desc, isNull } from 'drizzle-orm';
-import { db, isOperatorStation, placeStationOnLayout } from '@evtivity/database';
+import { db, isOperatorStation } from '@evtivity/database';
 import {
   cssStations,
   cssEvses,
@@ -78,7 +79,7 @@ import {
   type ReportedStationField,
 } from '../lib/station-reported-fields.js';
 import { auditStationChange } from '../lib/station-audit.js';
-import { tokenHasActiveSession } from '../lib/token-active-session.js';
+import { tokenAtSessionLimit } from '../lib/token-active-session.js';
 import {
   initialStationPassword,
   changeStationPassword,
@@ -309,7 +310,11 @@ const createStationEvse = z.object({
 });
 
 const createStationBody = z.object({
-  stationId: z.string().min(1).describe('Station identifier string'),
+  stationId: z
+    .string()
+    .min(1)
+    .regex(STATION_IDENTITY)
+    .describe('Station identifier string: 1 to 128 letters, digits and * - _ = : + | @ .'),
   ocppProtocol: z.enum(OCPP_PROTOCOLS).optional().describe('OCPP protocol version'),
   securityProfile: z.number().int().min(0).max(3).optional().describe('Security profile (0-3)'),
   targetUrl: z
@@ -1259,14 +1264,14 @@ function actionRoute(
         }
       }
 
-      // A card already charging somewhere is refused before anything is sent,
+      // A card at its Sessions at Once Limit is refused before anything is sent,
       // as the station would get ConcurrentTx for it.
       if (actionName === 'startCharging' || actionName === 'authorize') {
         const { idToken, tokenType } = params as { idToken?: string; tokenType?: string };
         if (typeof idToken === 'string' && idToken !== '') {
           const type = isOcpp2x(station.ocppProtocol) ? (tokenType ?? 'ISO14443') : null;
           const { userId: callerId } = request.user as JwtPayload;
-          if (await tokenHasActiveSession(idToken, type, await getUserSiteIds(callerId))) {
+          if (await tokenAtSessionLimit(idToken, type, await getUserSiteIds(callerId))) {
             return reply.status(409).send({
               error: 'This RFID card already has an active charging session',
               code: 'TOKEN_ALREADY_CHARGING',
@@ -1502,7 +1507,7 @@ export function cssRoutes(app: FastifyInstance): void {
     async (request, reply) => {
       const body = request.body as z.infer<typeof createStationBody>;
       const { userId } = request.user as JwtPayload;
-      // The simulator connects only to the OCPP server (security review AZ-L8).
+      // The simulator connects only to the OCPP server.
       if (await refuseSimulatorTarget(reply, body.targetUrl)) return;
 
       // An existing charging_stations row must be in the caller's sites: a
@@ -1610,10 +1615,6 @@ export function cssRoutes(app: FastifyInstance): void {
             })
             .returning({ id: chargingStations.id });
           chargingStationId = created?.id ?? null;
-          // A station with a site takes the first free slot of the site layout.
-          if (created != null && body.siteId != null) {
-            await placeStationOnLayout(tx, body.siteId, created.id);
-          }
         } else if (!existingCs.isSimulator) {
           await tx
             .update(chargingStations)
@@ -1678,9 +1679,9 @@ export function cssRoutes(app: FastifyInstance): void {
           existingCs == null ? 'created' : 'updated',
           {
             before: existingCs == null ? null : { isSimulator: existingCs.isSimulator },
-            after: {
+            after: { isSimulator: true },
+            facts: {
               stationId: body.stationId,
-              isSimulator: true,
               simulator: {
                 targetUrl: body.targetUrl,
                 sourceType: body.sourceType ?? 'api',
@@ -1869,7 +1870,7 @@ export function cssRoutes(app: FastifyInstance): void {
       const { userId } = request.user as JwtPayload;
       // A security profile change is station configuration.
       if (await refuseSecurityProfileChange(request, reply, body.securityProfile)) return;
-      // The simulator connects only to the OCPP server (security review AZ-L8).
+      // The simulator connects only to the OCPP server.
       if (await refuseSimulatorTarget(reply, body.targetUrl)) return;
 
       if (!(await isCssStationAccessible(stationId, userId))) {

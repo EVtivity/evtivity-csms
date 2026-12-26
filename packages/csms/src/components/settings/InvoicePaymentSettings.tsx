@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useMemo, useState } from 'react';
@@ -25,11 +25,11 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { SettingToggleRow } from '@/components/ui/setting-toggle-row';
-import { api } from '@/lib/api';
 import { useHasCompanyWidePermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
 import { SavedMessage } from '@/components/saved-message';
 import { useLoadedValues } from '@/hooks/use-loaded-values';
+import { useSettingsSave } from '@/hooks/use-settings-save';
 import { FieldError, SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
 
@@ -108,9 +108,10 @@ export function InvoicePaymentSettings({ settings }: Props): React.JSX.Element {
     }),
     [settings],
   );
-  const [form, setForm, takeNextLoad] = useLoadedValues(loaded, () => {
+  const [form, setForm, takeNextLoad, base] = useLoadedValues(loaded, () => {
     setSubmitted(false);
   });
+  const saveSettings = useSettingsSave(base);
   const { values, epcQrEnabled, qrFallback } = form;
   const setValues = (update: (prev: BankValues) => BankValues): void => {
     setForm((prev) => ({ ...prev, values: update(prev.values) }));
@@ -120,12 +121,23 @@ export function InvoicePaymentSettings({ settings }: Props): React.JSX.Element {
   };
 
   const mutation = useMutation({
-    mutationFn: async (next: { values: BankValues; epcQrEnabled: boolean; qrFallback: string }) => {
+    mutationFn: (next: { values: BankValues; epcQrEnabled: boolean; qrFallback: string }) => {
+      const before = {} as BankValues;
       for (const key of INVOICE_PAYMENT_SETTING_KEYS) {
-        await api.put(`/v1/settings/${key}`, { value: next.values[key] });
+        before[key] = normalizeInvoicePaymentSetting(key, base.values[key]) ?? base.values[key];
       }
-      await api.put(`/v1/settings/${INVOICE_EPC_QR_ENABLED_KEY}`, { value: next.epcQrEnabled });
-      await api.put(`/v1/settings/${INVOICE_PAYMENT_QR_FALLBACK_KEY}`, { value: next.qrFallback });
+      return saveSettings(
+        {
+          ...next.values,
+          [INVOICE_EPC_QR_ENABLED_KEY]: next.epcQrEnabled,
+          [INVOICE_PAYMENT_QR_FALLBACK_KEY]: next.qrFallback,
+        },
+        {
+          ...before,
+          [INVOICE_EPC_QR_ENABLED_KEY]: base.epcQrEnabled,
+          [INVOICE_PAYMENT_QR_FALLBACK_KEY]: base.qrFallback,
+        },
+      );
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['settings'] });

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { and, eq, gt, inArray, isNotNull, isNull, or, sql, type SQL } from 'drizzle-orm';
@@ -9,6 +9,7 @@ import {
   getCompanyCurrency,
   invoices,
   paymentRecords,
+  standingPaymentSql,
 } from '@evtivity/database';
 import { AppError } from '@evtivity/lib';
 
@@ -60,6 +61,8 @@ const SETTLED_PAYMENT = sql.raw(`('captured', 'partially_refunded', 'refunded')`
  * - a payment record whose capture or fee charge failed, for a session with a
  *   cost or a reservation fee (one record per session and per fee: a retry or
  *   re-bill moves that record on, so a failed one is still owed);
+ * - a payment captured below the cost whose rest was refused or is not known
+ *   yet (a rest too small to charge is never owed);
  * - a session the CSMS gave up ending (faulted, EndRequestFailed) that no
  *   settled record re-billed yet.
  */
@@ -74,7 +77,7 @@ export function unsettledChargesCondition(driverId: string): SQL {
         AND cs.status = 'completed'
         AND coalesce(cs.final_cost_cents, 0) > 0
         AND (cs.invoice_id IS NULL OR i.status = 'draft')
-        AND NOT EXISTS (SELECT 1 FROM payment_records pr WHERE pr.session_id = cs.id)
+        AND NOT EXISTS (SELECT 1 FROM payment_records pr WHERE pr.session_id = cs.id AND ${sql.raw(standingPaymentSql('pr'))})
     )
     OR EXISTS (
       SELECT 1 FROM payment_records pr
@@ -82,9 +85,21 @@ export function unsettledChargesCondition(driverId: string): SQL {
       WHERE pr.driver_id = ${driverId}
         AND pr.status = 'failed'
         AND (
-          (pr.session_id IS NOT NULL AND coalesce(cs.final_cost_cents, 0) > 0)
+          -- The fleet or its invoice collects an account session whose own payment was refused.
+          (pr.session_id IS NOT NULL AND coalesce(cs.final_cost_cents, 0) > 0
+            AND cs.billing_mode IS DISTINCT FROM 'account')
           OR (pr.session_id IS NULL AND pr.reservation_id IS NOT NULL)
         )
+    )
+    OR EXISTS (
+      SELECT 1 FROM payment_records pr
+      JOIN charging_sessions cs ON cs.id = pr.session_id
+      LEFT JOIN invoices i ON i.id = cs.invoice_id
+      WHERE pr.driver_id = ${driverId}
+        AND pr.status = 'captured'
+        AND (pr.open_call IS NOT NULL OR pr.failure_reason LIKE 'Top-up declined:%')
+        AND cs.final_cost_cents > coalesce(pr.captured_amount_cents, 0)
+        AND i.status IS DISTINCT FROM 'paid'
     )
     OR EXISTS (
       SELECT 1 FROM charging_sessions cs
@@ -103,8 +118,8 @@ export function unsettledChargesCondition(driverId: string): SQL {
  * progress (its hold needs the saved payment method), a payment hold or a
  * provider operation still open (the erasure detaches the methods it settles
  * with), an issued invoice not yet paid (the money owed stays with the
- * operator to collect), or charges not settled yet (`unsettledChargesCondition`,
- * owner decision: block until settled). An operator can still erase the driver
+ * operator to collect), or charges not settled yet (`unsettledChargesCondition`:
+ * blocked until settled). An operator can still erase the driver
  * (POST /v1/drivers/:id/erase). A read error is thrown: the route fails closed.
  */
 export async function selfErasureBlockers(
@@ -171,7 +186,7 @@ export async function selfErasureRefusal(
 /**
  * The prepaid credit left on the driver's own RFID cards (fleet cards excluded:
  * their credit stays with the fleet), in the company currency; null when none.
- * Owner decision 2026-12-05: it does not block a self-service deletion, the
+ * It does not block a self-service deletion, the
  * portal and the app warn that it is lost.
  */
 export async function driverPrepaidCredit(

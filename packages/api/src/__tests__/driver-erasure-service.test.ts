@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -52,6 +52,7 @@ vi.mock('drizzle-orm', () => ({
   eq: vi.fn(),
   inArray: vi.fn(),
   isNull: vi.fn(),
+  isNotNull: vi.fn(),
 }));
 
 const {
@@ -100,6 +101,21 @@ vi.mock('../services/driver-status.service.js', () => ({
   applyDriverDeactivation: deactivateMock,
 }));
 
+const { clearTracesMock, TRACES } = vi.hoisted(() => ({
+  clearTracesMock: vi.fn(async () => undefined),
+  TRACES: { recipients: ['a@test.com'], fullNames: ['A B'], emails: ['a@test.com'] },
+}));
+// Runs against the database in 212-driver-account-data.
+vi.mock('../services/driver-erasure-traces.js', () => ({
+  readDriverTraces: vi.fn(async () => TRACES),
+  clearDriverTraces: clearTracesMock,
+}));
+vi.mock(
+  '../services/driver-email.service.js',
+  async () => (await import('./helpers/driver-email-mock.js')).driverEmailMock,
+);
+
+import { driverEmailMock } from './helpers/driver-email-mock.js';
 import { writeAudit } from '@evtivity/database';
 import { eraseDriver } from '../services/driver-erasure.service.js';
 import type { AuditActorInfo } from '../lib/audit-actor.js';
@@ -164,7 +180,6 @@ describe('eraseDriver', () => {
     expect(setFor('drivers')).toMatchObject({
       firstName: '',
       lastName: '',
-      email: null,
       phone: null,
       passwordHash: null,
       totpSecretEnc: null,
@@ -176,6 +191,17 @@ describe('eraseDriver', () => {
       billingCountry: null,
       erasedAt: expect.any(Date),
     });
+    expect(driverEmailMock.writeDriverEmail).toHaveBeenCalledWith(expect.anything(), DRIVER_ID, {
+      email: null,
+      verified: false,
+      setByOperator: false,
+    });
+    expect(clearTracesMock).toHaveBeenCalledWith(
+      expect.anything(),
+      DRIVER_ID,
+      TRACES,
+      result.erasedAt,
+    );
     expect(chains.filter((c) => c.kind === 'delete')).toHaveLength(4);
     // The notification preferences (channel switches and event choices) go through
     // their one writer, in the erasure transaction.
@@ -217,8 +243,8 @@ describe('eraseDriver', () => {
   });
 
   it('cancels the open reservations as a system cancel without a fee after the commit (PP-L2)', async () => {
-    const created = new Date('2026-12-05T08:00:00.000Z');
-    // 1 driver, 2 active check, 3 anonymize, 4 vehicles, 5-7 deletes, 8 open reservations
+    // 1 driver, 2 active check, 3 anonymize, 4 vehicles, 5 their names on sessions, 6-8 deletes,
+    // 9 open reservations
     dbResults = [
       [{ id: DRIVER_ID, erasedAt: null }],
       [],
@@ -229,20 +255,17 @@ describe('eraseDriver', () => {
       [],
       [],
       [],
+      [],
       [
         {
           id: 'rsv_1',
           reservationId: 41,
-          startsAt: null,
-          createdAt: created,
           stationOcppId: 'CS-1',
           siteId: 'sit_1',
         },
         {
           id: 'rsv_2',
           reservationId: 42,
-          startsAt: created,
-          createdAt: created,
           stationOcppId: 'CS-2',
           siteId: null,
         },
@@ -263,7 +286,6 @@ describe('eraseDriver', () => {
         stationOcppId: 'CS-1',
         reservationOcppId: 41,
         waitForStation: false,
-        startsAt: created,
       }),
     );
     // A failed cancel is logged and the erasure still completes.
@@ -353,7 +375,7 @@ describe('eraseDriver', () => {
       return Promise.resolve({ removed: 0 });
     });
     await eraseDriver(DRIVER_ID, { actor, log });
-    expect(order).toEqual(['methods after 1 updates']);
+    expect(order).toEqual(['methods after 2 updates']);
   });
 
   it('clears the avatar in the transaction and deletes every object of the driver after the commit', async () => {

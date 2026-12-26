@@ -1,6 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { requireNumberSettingRule } from '@evtivity/lib/number-settings';
 import { eq } from 'drizzle-orm';
 import { createLogger } from '@evtivity/lib';
 import { db } from '../config.js';
@@ -14,7 +15,9 @@ export const INVOICE_PAYMENT_TERMS_DAYS_KEY = 'invoice.paymentTermsDays';
 export const DEFAULT_INVOICE_PAYMENT_TERMS_DAYS = 30;
 
 /** Longest payment term an operator can store. */
-export const MAX_INVOICE_PAYMENT_TERMS_DAYS = 365;
+export const MAX_INVOICE_PAYMENT_TERMS_DAYS = requireNumberSettingRule(
+  'invoice.paymentTermsDays',
+).max;
 
 /**
  * The stored payment term when it is a whole number of days from 0 to
@@ -61,7 +64,7 @@ export const FLEET_INVOICE_RUN_DAY_KEY = 'fleet.invoiceRunDay';
 export const DEFAULT_FLEET_INVOICE_RUN_DAY = 1;
 
 /** Latest run day an operator can store: every month has it. */
-export const MAX_FLEET_INVOICE_RUN_DAY = 28;
+export const MAX_FLEET_INVOICE_RUN_DAY = requireNumberSettingRule('fleet.invoiceRunDay').max;
 
 /**
  * The stored run day of the monthly fleet invoice run when it is a whole

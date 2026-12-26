@@ -1,11 +1,11 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import type { LucideIcon } from 'lucide-react';
-import { Zap } from 'lucide-react';
+import { Zap, Pause } from 'lucide-react';
 import { CardContent } from '@/components/ui/card';
 import { LinkCard } from '@/components/ui/link-card';
 import { buttonVariants } from '@/components/ui/button';
@@ -26,6 +26,7 @@ interface Session {
   startedAt: string | null;
   energyDeliveredWh: string | null;
   finalCostCents: number | null;
+  currentCostCents?: number | null;
   taxCents: number | null;
   currency: string;
   stationName: string | null;
@@ -38,6 +39,7 @@ interface SessionsResponse {
 }
 
 interface ActiveSession {
+  siteName?: string | null;
   id: string;
   stationId: string;
   stationName: string | null;
@@ -46,6 +48,8 @@ interface ActiveSession {
   energyDeliveredWh: string | null;
   currentCostCents: number | null;
   currency: string;
+  /** Who paused it, null while it charges. */
+  pausedBy?: 'vehicle' | 'charger' | null;
 }
 
 interface ActiveSessionsResponse {
@@ -88,6 +92,9 @@ export function Home(): React.JSX.Element {
     refetchInterval: 5000,
   });
 
+  const active = activeSessionsResponse?.data[0];
+  const pausedBy = active?.pausedBy ?? null;
+
   // Public feature flags drive whether the Support quick-action is rendered.
   // Default to enabled while loading so the card doesn't flash in/out on
   // page mount. Cached for a minute; toggling the system setting is rare.
@@ -116,18 +123,39 @@ export function Home(): React.JSX.Element {
       {activeSessionsResponse != null && activeSessionsResponse.data.length > 0 && (
         <LinkCard
           to={`/sessions/${activeSessionsResponse.data[0]?.id ?? ''}`}
-          className="border-success bg-success/5 animate-border-pulse"
+          className={
+            pausedBy == null
+              ? 'border-success bg-success/5 animate-border-pulse'
+              : 'border-warning bg-warning/5'
+          }
         >
           <CardContent className="flex items-center gap-3 p-3">
-            <Zap className="h-5 w-5 text-success animate-pulse" />
+            {pausedBy == null ? (
+              <Zap className="h-5 w-5 text-success animate-pulse" />
+            ) : (
+              <Pause className="h-5 w-5 text-warning-text" />
+            )}
             <div>
-              <p className="text-sm font-bold">{t('home.activeSession')}</p>
+              <p className="text-sm font-bold">
+                {t(
+                  pausedBy == null
+                    ? 'home.activeSession'
+                    : pausedBy === 'charger'
+                      ? 'status.suspended_evse'
+                      : 'status.suspended_ev',
+                )}
+              </p>
               <p className="text-xs text-muted-foreground">
-                {activeSessionsResponse.data[0]?.stationName ??
-                  activeSessionsResponse.data[0]?.stationId ??
-                  t('home.unknownStation')}
+                {[
+                  activeSessionsResponse.data[0]?.siteName,
+                  activeSessionsResponse.data[0]?.stationName ?? t('home.unknownStation'),
+                ]
+                  .filter((part) => part != null && part !== '')
+                  .join(', ')}
                 {' - '}
                 {formatEnergy(activeSessionsResponse.data[0]?.energyDeliveredWh)}
+                {active?.currentCostCents != null &&
+                  ` - ${formatCents(active.currentCostCents, active.currency)}`}
               </p>
             </div>
           </CardContent>

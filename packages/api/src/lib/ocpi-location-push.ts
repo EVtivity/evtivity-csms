@@ -1,13 +1,19 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyBaseLogger } from 'fastify';
-import { eq } from 'drizzle-orm';
+import { and, eq, or, sql } from 'drizzle-orm';
 import {
   db,
+  chargingStations,
   evses,
+  isOperatorStation,
   isRoamingEnabled,
   ocpiLocationAudience,
+  ocpiLocationPublish,
+  ocpiPartnerObjects,
+  pricingGroupSites,
+  pricingGroupStations,
   recordRemovedOcpiEvses,
   removedOcpiEvses,
 } from '@evtivity/database';
@@ -60,6 +66,29 @@ export async function publishOcpiLocationPush(
   );
 }
 
+/** The published sites a pricing group prices by assignment, its own or a station's. */
+export async function publishedSitesOfPricingGroup(pricingGroupId: string): Promise<string[]> {
+  const rows = await db
+    .selectDistinct({ siteId: ocpiLocationPublish.siteId })
+    .from(ocpiLocationPublish)
+    .leftJoin(pricingGroupSites, eq(pricingGroupSites.siteId, ocpiLocationPublish.siteId))
+    .leftJoin(
+      chargingStations,
+      and(eq(chargingStations.siteId, ocpiLocationPublish.siteId), isOperatorStation()),
+    )
+    .leftJoin(pricingGroupStations, eq(pricingGroupStations.stationId, chargingStations.id))
+    .where(
+      and(
+        eq(ocpiLocationPublish.isPublished, true),
+        or(
+          eq(pricingGroupSites.pricingGroupId, pricingGroupId),
+          eq(pricingGroupStations.pricingGroupId, pricingGroupId),
+        ),
+      ),
+    );
+  return rows.map((r) => r.siteId);
+}
+
 /**
  * A station moved from one site to another. Its EVSEs are recorded as
  * removed from the site it left (served there as REMOVED, OCPI 8.1), and
@@ -95,8 +124,8 @@ export async function publishOcpiStationSiteMove(
 /** What the OCPI server needs to render a deleted site's location as REMOVED. */
 export interface DeletedSiteLocation {
   siteId: string;
-  ocpiLocationId: string;
-  partnerIds: string[];
+  /** Who sees it now, under its OCPI location id; null: it is not published any more. */
+  audience: { ocpiLocationId: string; partnerIds: string[] } | null;
   site: Pick<
     typeof sites.$inferSelect,
     | 'id'
@@ -117,27 +146,41 @@ export interface DeletedSiteLocation {
   removedEvses: RemovedOcpiEvse[];
 }
 
+/** The locations partners hold of a site, under whatever id. */
+const heldLocationsOf = (siteId: string) =>
+  and(eq(ocpiPartnerObjects.module, 'locations'), eq(ocpiPartnerObjects.siteId, siteId));
+
 /**
  * Captures a site's published location before the site is deleted: the
  * delete cascades its publish row and its removed EVSEs, so the OCPI server
- * could not render it afterwards. Null when no partner has the location (not
- * published, or no EVSE was published there within the retention period).
- * Fail-open: a failed read only skips the push.
+ * could not render it afterwards. Also for a site unpublished earlier whose
+ * removal a partner has not taken yet. Null when no partner has the location
+ * (or no EVSE was published there within the retention period). Fail-open: a
+ * failed read only skips the push.
  */
 export async function captureDeletedSiteLocation(
   site: typeof sites.$inferSelect,
   logger?: FastifyBaseLogger,
 ): Promise<DeletedSiteLocation | null> {
   try {
-    if (!(await isRoamingEnabled())) return null;
-    const audience = await ocpiLocationAudience(site.id);
-    if (audience == null || audience.partnerIds.length === 0) return null;
+    const seen = (await isRoamingEnabled()) ? await ocpiLocationAudience(site.id) : null;
+    const audience = seen != null && seen.partnerIds.length > 0 ? seen : null;
+    if (audience == null) {
+      const [held] = await db
+        .select({ partnerId: ocpiPartnerObjects.partnerId })
+        .from(ocpiPartnerObjects)
+        .where(heldLocationsOf(site.id))
+        .limit(1);
+      if (held == null) return null;
+    }
     const removed = await removedOcpiEvses([site.id]);
     if (removed.length === 0) return null;
     return {
       siteId: site.id,
-      ocpiLocationId: audience.ocpiLocationId,
-      partnerIds: audience.partnerIds,
+      audience:
+        audience == null
+          ? null
+          : { ocpiLocationId: audience.ocpiLocationId, partnerIds: audience.partnerIds },
       site: {
         id: site.id,
         name: site.name,
@@ -163,21 +206,38 @@ export async function captureDeletedSiteLocation(
 }
 
 /**
+ * Keeps the captured location with every partner that holds it, in the
+ * transaction that deletes the site: the OCPI server's sweep removes it at a
+ * partner that cannot be reached now, or when the message below is lost. A
+ * removal that waits already keeps its age.
+ */
+export async function keepDeletedSiteLocation(
+  executor: Pick<typeof db, 'update'>,
+  { siteId, site, removedEvses }: DeletedSiteLocation,
+): Promise<void> {
+  await executor
+    .update(ocpiPartnerObjects)
+    .set({
+      deletedSite: { site, removedEvses },
+      removalSince: sql`COALESCE(${ocpiPartnerObjects.removalSince}, now())`,
+      unsentSince: null,
+    })
+    .where(heldLocationsOf(siteId));
+}
+
+/**
  * Asks the OCPI server to push a deleted site's location, every EVSE
- * REMOVED, to the partners that had it (OCPI 8.1: a Location is removed by
- * setting its EVSEs to REMOVED). Fail-open.
+ * REMOVED, to the partners that saw it (OCPI 8.1: a Location is removed by
+ * setting its EVSEs to REMOVED). Partners it was hidden from earlier get it
+ * from the sweep. Fail-open.
  */
 export async function publishOcpiDeletedSiteLocation(
-  deleted: DeletedSiteLocation,
+  { siteId, audience, site, removedEvses }: DeletedSiteLocation,
   logger?: FastifyBaseLogger,
 ): Promise<void> {
+  if (audience == null) return;
   await publishOcpiPush(
-    {
-      type: 'location',
-      siteId: deleted.siteId,
-      removed: { ocpiLocationId: deleted.ocpiLocationId, partnerIds: deleted.partnerIds },
-      deletedSite: { site: deleted.site, removedEvses: deleted.removedEvses },
-    },
+    { type: 'location', siteId, removed: audience, deletedSite: { site, removedEvses } },
     logger,
   );
 }

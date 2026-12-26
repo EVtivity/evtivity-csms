@@ -108,7 +108,7 @@ export function embeddedInvoiceFonts() {
 
 // The generated font module is about 14 MB of base64. A linked source map would
 // carry it again in sourcesContent, which every process loads with
-// --enable-source-maps, so it is left out of the map (security review PL-I1).
+// --enable-source-maps, so it is left out of the map.
 export function dropEmbeddedFontSources(mapFile) {
   if (!existsSync(mapFile)) return false;
   const map = JSON.parse(readFileSync(mapFile, 'utf8'));

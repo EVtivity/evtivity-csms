@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The raised ground surfaces of a site and a station (curbs, islands,
@@ -7,7 +7,14 @@
 import { describe, expect, it } from 'vitest';
 import { FREE_LAYOUT, freeSpotRects, freeSpotsExtent } from '@evtivity/lib/site-layout';
 import { SURFACE_M } from '../site-layout-cable-surface';
-import { CURB_M, FACADE_Z, SIDEWALK_M, parkingRowGaps, type Lot } from '../site-layout-grid';
+import {
+  US_LOT_DIMENSIONS,
+  CURB_M,
+  FACADE_Z,
+  SIDEWALK_M,
+  parkingRowGaps,
+  type Lot,
+} from '../site-layout-grid';
 import {
   APRON,
   CHARGER_PAD,
@@ -17,12 +24,12 @@ import {
   freeStationRaisedRects,
   lotRaisedRects,
   stationGround,
-  stationToLot,
 } from '../site-layout-ground';
 
 function lotOf(over: Partial<Lot> = {}): Lot {
   return {
     siteType: 'parking_lot',
+    dims: US_LOT_DIMENSIONS,
     rowLengths: [4, 4],
     cols: 4,
     rows: 2,
@@ -169,14 +176,21 @@ describe('chargerPadRects', () => {
   });
 });
 
-describe('stationToLot and stationGround', () => {
-  it('moves a station point by its pose, turned about y', () => {
-    const [x, z] = stationToLot({ x: 10, z: 5, turn: Math.PI / 2 }, 1, 0);
-    expect(x).toBeCloseTo(10);
-    expect(z).toBeCloseTo(4);
-    const [x2, z2] = stationToLot({ x: 10, z: 5, turn: Math.PI / 2 }, 0, 2);
-    expect(x2).toBeCloseTo(12);
-    expect(z2).toBeCloseTo(5);
+describe('stationGround', () => {
+  it('turns the site surfaces with the station, and the highest of several wins in any order', () => {
+    // Around a station at (10, 5): a low plate from it toward +z of the lot, a high step on its far half.
+    const low = { minX: 9, maxX: 11, minZ: 5, maxZ: 9, top: 0.2 };
+    const high = { minX: 9, maxX: 11, minZ: 7, maxZ: 9, top: 0.4 };
+    for (const rects of [
+      [low, high],
+      [high, low],
+    ]) {
+      // A quarter turn: the station's -x is the lot's +z.
+      const ground = stationGround(lotOf(), { x: 10, z: 5, turn: Math.PI / 2 }, [], rects);
+      expect(ground(-1, 0)).toBe(0.2);
+      expect(ground(-3, 0)).toBe(0.4);
+      expect(ground(3, 0)).toBe(SURFACE_M.paving);
+    }
   });
 
   it('reads the highest surface under a point: the station pad, the site curb, else the paving', () => {

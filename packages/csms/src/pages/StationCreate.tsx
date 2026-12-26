@@ -1,7 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useState } from 'react';
+import { STATION_IDENTITY } from '@evtivity/lib/station-identity';
+import { useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -17,7 +18,8 @@ import { useFeatureFlags } from '@/hooks/use-feature-flags';
 import { Select } from '@/components/ui/select';
 import { SiteCombobox } from '@/components/site-combobox';
 import { Card, CardContent } from '@/components/ui/card';
-import { api, getApiErrorFieldDetails } from '@/lib/api';
+import { useFormErrors } from '@/hooks/use-form-errors';
+import { api, getApiErrorCode } from '@/lib/api';
 import { stationPasswordRules, validateStationPassword } from '@evtivity/lib/station-password';
 import { useCreatedToast } from '@/components/saved-message';
 import type { OcppProtocol } from '@evtivity/lib/ocpp-version';
@@ -37,6 +39,8 @@ export function StationCreate(): React.JSX.Element {
   const queryClient = useQueryClient();
   const [searchParams] = useSearchParams();
 
+  const fromLayout = searchParams.get('from') === 'layout';
+
   const [stationId, setStationId] = useState('');
   const [model, setModel] = useState('');
   const [siteId, setSiteId] = useState(searchParams.get('siteId') ?? '');
@@ -52,6 +56,9 @@ export function StationCreate(): React.JSX.Element {
   const [hasSubmitted, setHasSubmitted] = useState(false);
   const passwordRules = stationPasswordRules(ocppProtocol);
 
+  // Set by Save and Create Another: the form stays open for the next station.
+  const another = useRef(false);
+
   const createMutation = useMutation({
     mutationFn: (body: {
       stationId: string;
@@ -65,8 +72,31 @@ export function StationCreate(): React.JSX.Element {
     }) => api.post<Station>('/v1/stations', body),
     onSuccess: (created) => {
       void queryClient.invalidateQueries({ queryKey: ['stations'] });
+      void queryClient.invalidateQueries({ queryKey: ['sites'] });
       createdToast();
-      void navigate(`/stations/${created.id}`);
+      if (!another.current) {
+        // Started from a site's layout, the last station goes back to it.
+        void navigate(
+          fromLayout && siteId !== ''
+            ? `/sites/${encodeURIComponent(siteId)}?tab=layout`
+            : `/stations/${created.id}`,
+        );
+        return;
+      }
+      // The next station of the same kind: only what belongs to one station is empty again.
+      setStationId('');
+      setLatitude('');
+      setLongitude('');
+      setHasSubmitted(false);
+      document.getElementById('stationId')?.focus();
+    },
+    onError: (err) => {
+      // The name is taken: ready to type another one.
+      if (getApiErrorCode(err) !== 'STATION_ID_EXISTS') return;
+      const field = document.getElementById('stationId');
+      if (!(field instanceof HTMLInputElement)) return;
+      field.focus();
+      field.select();
     },
   });
 
@@ -81,6 +111,8 @@ export function StationCreate(): React.JSX.Element {
   function getValidationErrors(): Record<string, string> {
     const errors: Record<string, string> = {};
     if (!stationId.trim()) errors.stationId = t('validation.required');
+    else if (!STATION_IDENTITY.test(stationId.trim()))
+      errors.stationId = t('stations.stationIdInvalid');
     if (siteId === '') errors.siteId = t('validation.selectRequired');
     if (securityProfile !== '0') {
       const passwordError = validateStationPassword(password, ocppProtocol);
@@ -97,14 +129,26 @@ export function StationCreate(): React.JSX.Element {
     return errors;
   }
 
-  const errors = { ...getValidationErrors(), ...getApiErrorFieldDetails(createMutation.error) };
+  const clientErrors = getValidationErrors();
+  const { errors, saveError } = useFormErrors(createMutation, clientErrors, {
+    stationId,
+    model,
+    siteId,
+    ocppProtocol,
+    securityProfile,
+    password,
+    isSimulator,
+    usesUnits,
+    latitude,
+    longitude,
+  });
 
-  function handleSubmit(e: React.SyntheticEvent): void {
-    e.preventDefault();
+  function submit(stay: boolean): void {
+    another.current = stay;
     setHasSubmitted(true);
-    if (Object.keys(errors).length > 0) return;
+    if (Object.keys(clientErrors).length > 0) return;
     createMutation.mutate({
-      stationId,
+      stationId: stationId.trim(),
       ...(model.trim() !== '' ? { model } : {}),
       ...(siteId !== '' ? { siteId } : {}),
       ocppProtocol,
@@ -121,10 +165,18 @@ export function StationCreate(): React.JSX.Element {
     <DetailPage backTo="/stations" title={t('stations.createStation')}>
       <Card>
         <CardContent className="pt-6">
-          <form onSubmit={handleSubmit} noValidate className="space-y-4">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              submit(false);
+            }}
+            noValidate
+            className="space-y-4"
+          >
             <FormField
               id="stationId"
               label={t('stations.stationId')}
+              help={t('stations.stationIdHelp')}
               error={
                 hasSubmitted && errors.stationId
                   ? errors.stationId
@@ -141,7 +193,7 @@ export function StationCreate(): React.JSX.Element {
                 }}
               />
             </FormField>
-            <FormField id="model" label={t('stations.model')}>
+            <FormField id="model" label={t('stations.model')} error={hasSubmitted && errors.model}>
               <Input
                 id="model"
                 value={model}
@@ -160,7 +212,11 @@ export function StationCreate(): React.JSX.Element {
                 invalid={hasSubmitted && errors.siteId != null}
               />
             </FormField>
-            <FormField id="ocppProtocol" label={t('stations.ocppProtocol')}>
+            <FormField
+              id="ocppProtocol"
+              label={t('stations.ocppProtocol')}
+              error={hasSubmitted && errors.ocppProtocol}
+            >
               <Select
                 id="ocppProtocol"
                 value={ocppProtocol}
@@ -173,7 +229,11 @@ export function StationCreate(): React.JSX.Element {
                 <option value="ocpp2.1">OCPP 2.1</option>
               </Select>
             </FormField>
-            <FormField id="securityProfile" label={t('stations.securityProfile')}>
+            <FormField
+              id="securityProfile"
+              label={t('stations.securityProfile')}
+              error={hasSubmitted && errors.securityProfile}
+            >
               <Select
                 id="securityProfile"
                 value={securityProfile}
@@ -221,18 +281,28 @@ export function StationCreate(): React.JSX.Element {
               </FormField>
             )}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-              <FormField id="latitude" label={t('stations.latitude')}>
+              <FormField
+                id="latitude"
+                label={t('stations.latitude')}
+                error={hasSubmitted && errors.latitude}
+              >
                 <DecimalInput
                   id="latitude"
+                  grouping={false}
                   value={latitude}
                   onChange={setLatitude}
                   placeholder="43.338131"
                   allowNegative
                 />
               </FormField>
-              <FormField id="longitude" label={t('stations.longitude')}>
+              <FormField
+                id="longitude"
+                label={t('stations.longitude')}
+                error={hasSubmitted && errors.longitude}
+              >
                 <DecimalInput
                   id="longitude"
+                  grouping={false}
                   value={longitude}
                   onChange={setLongitude}
                   placeholder="-73.695849"
@@ -248,13 +318,20 @@ export function StationCreate(): React.JSX.Element {
                 setLongitude(lng);
               }}
             />
-            {createMutation.isError && !stationIdExistsError && (
-              <SaveError error={createMutation.error} />
-            )}
-            <div className="flex justify-end gap-2">
+            {createMutation.isError && !stationIdExistsError && <SaveError error={saveError} />}
+            <div className="flex flex-wrap justify-end gap-2">
               <CancelButton
                 onClick={() => {
                   void navigate('/stations');
+                }}
+              />
+              <CreateButton
+                access="stations:write"
+                variant="outline"
+                label={t('common.createAnother')}
+                disabled={createMutation.isPending}
+                onClick={() => {
+                  submit(true);
                 }}
               />
               <CreateButton

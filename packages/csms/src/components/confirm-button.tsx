@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { Check } from 'lucide-react';
@@ -16,7 +16,7 @@ interface ConfirmButtonProps {
   testId?: string;
 }
 
-/** Approves a suggested change (an AI action): success color with a check icon. */
+/** Approves something a person looked at (an AI action, a marked session): success color with a check icon. */
 export function ConfirmButton({
   access,
   label,

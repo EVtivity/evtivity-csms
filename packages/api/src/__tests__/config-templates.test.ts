@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
@@ -1078,6 +1078,8 @@ describe('Config template routes', () => {
 
       // MaxCurrent: expected 32, actual 16
       expect(body[0]).toEqual({
+        templateId: 'tpl-1',
+        templateName: 'Config',
         component: 'EVSE',
         variable: 'MaxCurrent',
         variableInstance: null,
@@ -1088,6 +1090,8 @@ describe('Config template routes', () => {
 
       // HeartbeatInterval: expected 60, actual null (missing)
       expect(body[1]).toEqual({
+        templateId: 'tpl-1',
+        templateName: 'Config',
         component: 'ChargingStation',
         variable: 'HeartbeatInterval',
         variableInstance: null,

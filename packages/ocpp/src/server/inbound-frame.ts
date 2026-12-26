@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { isOcpp21, tryParseJson } from '@evtivity/lib';
@@ -7,6 +7,7 @@ import {
   MESSAGE_TYPE_CALL,
   MESSAGE_TYPE_CALLERROR,
   MESSAGE_TYPE_CALLRESULT,
+  MESSAGE_TYPE_SEND,
 } from '@evtivity/ocpp-protocol/protocol/message-types';
 import type { CallError, CallResult } from '@evtivity/ocpp-protocol/protocol/message-types';
 import { OcppErrorCode } from '@evtivity/ocpp-protocol/protocol/error-codes';
@@ -20,6 +21,12 @@ import { OcppErrorCode } from '@evtivity/ocpp-protocol/protocol/error-codes';
  *   (masking, serialization) would overflow the stack on it.
  * - Message id: a string of 1 to 36 characters (OCPP-J "string[36]").
  * - Action: a string of 1 to `MAX_ACTION_LENGTH` characters.
+ *
+ * - Characters PostgreSQL cannot store: a NUL (`\\u0000`) is removed from
+ *   every string, and half of a surrogate pair becomes U+FFFD. Stations send
+ *   fixed-size buffers padded with NUL. Removed, not refused: a refused
+ *   transaction message is lost for good, and the padding means nothing.
+ *   Without it the card lookup fails and the event is never stored (finding F8).
  *
  * A CALL that fails a check is answered with a CALLERROR. A CALL whose message
  * id cannot be read (not a string of 1 to 36 characters) is answered with
@@ -37,7 +44,9 @@ export const UNREADABLE_MESSAGE_ID = '-1';
 // OCPP 2.1 message types this server never answers: CALLRESULTERROR (5) is a
 // reply to one of its own CALLRESULTs, and SEND (6) is unconfirmed.
 const MESSAGE_TYPE_CALLRESULTERROR = 5;
-const MESSAGE_TYPE_SEND = 6;
+
+/** The messages OCPP 2.1 sends as SEND (part 2, N15). Any other action in a SEND is dropped. */
+const SEND_ACTIONS: ReadonlySet<string> = new Set(['NotifyPeriodicEventStream']);
 
 export type DropReason =
   | 'invalid_json'
@@ -57,6 +66,7 @@ export type RefuseReason =
 
 export type InboundFrame =
   | { kind: 'call'; messageId: string; action: string; payload: Record<string, unknown> }
+  | { kind: 'send'; messageId: string; action: string; payload: Record<string, unknown> }
   | { kind: 'response'; message: CallResult | CallError }
   | {
       kind: 'refuse';
@@ -81,6 +91,28 @@ export function exceedsDepth(value: unknown, maxDepth: number): boolean {
     }
   }
   return false;
+}
+
+/** An escaped NUL or an escaped half of a surrogate pair in the frame text. */
+const UNSTORABLE_ESCAPE = /\\u(?:0000|[dD][89a-fA-F][0-9a-fA-F]{2})/;
+
+/** Text without the characters PostgreSQL refuses (NUL, half of a surrogate pair). */
+export function storableText(text: string): string {
+  // UTF-8 has no half surrogates: encoding turns each into U+FFFD.
+  return Buffer.from(text.replaceAll('\u0000', ''), 'utf-8').toString('utf-8');
+}
+
+/**
+ * The value with every string (object keys included) free of characters
+ * PostgreSQL refuses in text and jsonb. Recursive: the caller has checked the depth.
+ */
+function storable(value: unknown): unknown {
+  if (typeof value === 'string') return storableText(value);
+  if (Array.isArray(value)) return value.map(storable);
+  if (value == null || typeof value !== 'object') return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, entry]) => [storable(key) as string, storable(entry)]),
+  );
 }
 
 function usableMessageId(value: unknown): string | null {
@@ -111,13 +143,21 @@ export function parseInboundFrame(raw: string, protocolVersion: string): Inbound
   const frame = json as unknown[];
   const messageType = frame[0];
   const messageId = usableMessageId(frame[1]);
+  // The message id is echoed as it came; everything after it is stored. Only a
+  // frame that holds such an escape pays for the copy.
+  const clean = (part: unknown): unknown => (UNSTORABLE_ESCAPE.test(raw) ? storable(part) : part);
 
   if (messageType === MESSAGE_TYPE_CALLRESULT || messageType === MESSAGE_TYPE_CALLERROR) {
     // A response is never answered: anything wrong with it drops it.
     if (messageId == null) return { kind: 'drop', reason: 'invalid_message_id' };
     if (frame.length < 3) return { kind: 'drop', reason: 'malformed_response' };
     if (exceedsDepth(frame, MAX_FRAME_DEPTH)) return { kind: 'drop', reason: 'too_deep' };
-    return { kind: 'response', message: frame as CallResult | CallError };
+    return {
+      kind: 'response',
+      message: [frame[0], frame[1], ...(clean(frame.slice(2)) as unknown[])] as unknown as
+        | CallResult
+        | CallError,
+    };
   }
 
   if (messageType === MESSAGE_TYPE_CALL) {
@@ -145,7 +185,7 @@ export function parseInboundFrame(raw: string, protocolVersion: string): Inbound
         'malformed_call',
       );
     }
-    const action = frame[2];
+    const action = clean(frame[2]);
     if (typeof action !== 'string' || action.length === 0 || action.length > MAX_ACTION_LENGTH) {
       return refuse(
         messageId,
@@ -154,13 +194,26 @@ export function parseInboundFrame(raw: string, protocolVersion: string): Inbound
         'invalid_action',
       );
     }
-    return { kind: 'call', messageId, action, payload: frame[3] as Record<string, unknown> };
+    return { kind: 'call', messageId, action, payload: clean(frame[3]) as Record<string, unknown> };
   }
 
-  if (
-    isOcpp21(protocolVersion) &&
-    (messageType === MESSAGE_TYPE_CALLRESULTERROR || messageType === MESSAGE_TYPE_SEND)
-  ) {
+  if (isOcpp21(protocolVersion) && messageType === MESSAGE_TYPE_SEND) {
+    // Never answered (part 4, 4.2.4), so anything wrong with it drops it.
+    if (messageId == null) return { kind: 'drop', reason: 'invalid_message_id' };
+    if (exceedsDepth(frame, MAX_FRAME_DEPTH)) return { kind: 'drop', reason: 'too_deep' };
+    const action = clean(frame[2]);
+    if (frame.length < 4 || typeof action !== 'string' || !SEND_ACTIONS.has(action)) {
+      return { kind: 'drop', reason: 'unanswered_type' };
+    }
+    return {
+      kind: 'send',
+      messageId,
+      action,
+      payload: clean(frame[3]) as Record<string, unknown>,
+    };
+  }
+
+  if (isOcpp21(protocolVersion) && messageType === MESSAGE_TYPE_CALLRESULTERROR) {
     return { kind: 'drop', reason: 'unanswered_type' };
   }
 

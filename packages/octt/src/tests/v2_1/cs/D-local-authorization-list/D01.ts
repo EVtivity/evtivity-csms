@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { CsTestCase, StepResult } from '../../../../cs-types.js';
@@ -76,6 +76,18 @@ export const TC_D_02_CS: CsTestCase = {
   execute: async (ctx) => {
     const steps: StepResult[] = [];
     const versionNumber = 3;
+
+    // Memory State: a known list, one version below the update
+    await ctx.server.sendCommand('SendLocalList', {
+      versionNumber: versionNumber - 1,
+      updateType: 'Full',
+      localAuthorizationList: [
+        {
+          idToken: { idToken: 'OCTT-TOKEN-001', type: 'ISO14443' },
+          idTokenInfo: { status: 'Accepted' },
+        },
+      ],
+    });
     const idToken2 = 'OCTT-TOKEN-002';
     const idTokenType2 = 'ISO14443';
 
@@ -132,6 +144,18 @@ export const TC_D_03_CS: CsTestCase = {
   execute: async (ctx) => {
     const steps: StepResult[] = [];
     const versionNumber = 3;
+
+    // Memory State: a known list, one version below the update
+    await ctx.server.sendCommand('SendLocalList', {
+      versionNumber: versionNumber - 1,
+      updateType: 'Full',
+      localAuthorizationList: [
+        {
+          idToken: { idToken: 'OCTT-TOKEN-001', type: 'ISO14443' },
+          idTokenInfo: { status: 'Accepted' },
+        },
+      ],
+    });
 
     // Step 1-2: Send SendLocalListRequest (Differential) with entries that have no idTokenInfo (remove)
     const sendRes = await ctx.server.sendCommand('SendLocalList', {
@@ -235,6 +259,18 @@ export const TC_D_05_CS: CsTestCase = {
   execute: async (ctx) => {
     const steps: StepResult[] = [];
     const versionNumber = 3;
+
+    // Memory State: a known list, one version below the update
+    await ctx.server.sendCommand('SendLocalList', {
+      versionNumber: versionNumber - 1,
+      updateType: 'Full',
+      localAuthorizationList: [
+        {
+          idToken: { idToken: 'OCTT-TOKEN-001', type: 'ISO14443' },
+          idTokenInfo: { status: 'Accepted' },
+        },
+      ],
+    });
 
     // Step 1-2: Send SendLocalListRequest (Differential) with empty list
     const sendRes = await ctx.server.sendCommand('SendLocalList', {

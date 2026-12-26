@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import {
@@ -11,13 +11,14 @@ import {
   numeric,
   boolean,
   timestamp,
-  jsonb,
   index,
   uniqueIndex,
   check,
   primaryKey,
 } from 'drizzle-orm/pg-core';
+import { jsonb } from './jsonb.js';
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
+import type { ChargeTax } from '@evtivity/lib';
 import { sql } from 'drizzle-orm';
 import { sites, chargingStations } from './assets.js';
 import { drivers } from './drivers.js';
@@ -174,7 +175,9 @@ export type PendingPaymentOperation = (typeof PENDING_PAYMENT_OPERATIONS)[number
  * One provider refund of a payment record (`payment_records.provider_refunds`).
  * `refundId` is the provider's reference of the refund (Adyen: the modification
  * pspReference); `paymentId` the charge it refunds (the hold or a top-up).
- * Async refunds start `pending` and move once to `succeeded` or `failed`.
+ * `pending` moves to `succeeded` or `failed`, and `succeeded` to `failed` when a
+ * bank returns the refund. The refunded amounts of the record follow from the
+ * list (`refund-list.ts` in `@evtivity/payments`).
  */
 export interface ProviderRefundEntry {
   refundId: string;
@@ -183,7 +186,114 @@ export interface ProviderRefundEntry {
   state: 'pending' | 'succeeded' | 'failed';
   requestedAt: string;
   settledAt?: string;
+  /** Our idempotency key; absent when the provider did not say it is ours. */
+  key?: string;
+  /**
+   * An amount an earlier release refunded without listing it, `refundId` made
+   * up. Replaced once the refunds of the charge are read at the provider.
+   */
+  kind?: 'earlier';
+  /** It failed after it was done: operators are `to_tell`, then `told` once (the settlement job). */
+  cameBack?: 'to_tell' | 'told';
 }
+
+/** What every open call holds (`payment_records.open_call`). */
+interface OpenPaymentCallBase {
+  /** The idempotency key every try of the call sends. */
+  key: string;
+  /** The first try. The provider keeps the key for a limited time from here. */
+  requestedAt: string;
+  /** The newest try. */
+  triedAt: string;
+  /**
+   * Set when nobody can answer it any more: the provider no longer keeps the
+   * key and cannot look the call up. It is not asked again.
+   */
+  stoppedAt?: string;
+  /**
+   * Set with `stoppedAt` when the provider did not know the payment (the key of
+   * another account): looked up once a day, in case the key is right again.
+   */
+  missing?: true;
+}
+
+/** The charge of what a hold did not cover, on the payment method of the hold. */
+export interface OpenTopUpCall extends OpenPaymentCallBase {
+  operation: 'top_up';
+  request: {
+    capturedCents: number;
+    finalCostCents: number;
+    feeTax: ChargeTax;
+    platformFeePercent: number;
+    description: string;
+    /** Who asked for it, for the record's last action. */
+    askedBy: 'settlement' | 'operator' | 'daily_retry';
+    actorUserId: string | null;
+  };
+}
+
+/** The capture of a hold. */
+export interface OpenCaptureCall extends OpenPaymentCallBase {
+  operation: 'capture';
+  request: {
+    amountCents: number;
+    merchantReference: string;
+    feeTax: ChargeTax;
+    platformFeePercent: number;
+  };
+  /** The hold after an authorisation adjustment raised it. */
+  authorizedCents: number | null;
+  /** What the record says once captured (a cost no top-up can collect). */
+  failureReason: string | null;
+  /** What a refusal does: `fail` the payment, or `keep` the hold for the operator who asked. */
+  onRefusal: 'fail' | 'keep';
+  /** The top-up that becomes the open call when the capture is recorded. */
+  next: OpenTopUpCall | null;
+}
+
+/** The release of a hold. */
+export interface OpenCancelCall extends OpenPaymentCallBase {
+  operation: 'cancel';
+  request: { merchantReference: string };
+  /** Why the cost stays unpaid, when there is one. */
+  failureReason: string | null;
+  onRefusal: 'fail' | 'keep';
+}
+
+/** A refund an operator asked for, as the provider refunds it: one piece per charge. */
+export interface OpenRefundCall extends OpenPaymentCallBase {
+  operation: 'refund';
+  request: {
+    /** The amount the operator asked for. */
+    amountCents: number;
+    merchantReference: string;
+    pieces: Array<{
+      paymentId: string;
+      kind: 'hold' | 'top_up';
+      amountCents: number;
+      key: string;
+    }>;
+    actorUserId: string | null;
+    actionReason: string | null;
+  };
+}
+
+/** A record of a release that took an unanswered call for a decline: looked up once, never charged. */
+export interface OpenCheckCall extends OpenPaymentCallBase {
+  operation: 'check';
+}
+
+/**
+ * A money call whose outcome the CSMS does not know yet: stored before the
+ * provider is asked, cleared with the outcome (features/payments.md, "Payment
+ * outcomes"). A refused call is never open.
+ */
+export type OpenPaymentCall =
+  | OpenCaptureCall
+  | OpenCancelCall
+  | OpenTopUpCall
+  | OpenRefundCall
+  | OpenCheckCall;
 
 export const PAYMENT_CHARGE_TYPES = [
   'session',
@@ -235,6 +345,10 @@ export const paymentRecords = pgTable(
     pendingOperation: varchar('pending_operation', { length: 16 }).$type<PendingPaymentOperation>(),
     pendingOperationRef: varchar('pending_operation_ref', { length: 64 }),
     pendingOperationAt: timestamp('pending_operation_at', { withTimezone: true }),
+    // The money call whose outcome is not known yet; null when none is open.
+    openCall: jsonb('open_call').$type<OpenPaymentCall>(),
+    // The state operators were told about last, so each state is told once.
+    operatorTold: text('operator_told'),
     providerRefunds: jsonb('provider_refunds')
       .$type<ProviderRefundEntry[]>()
       .notNull()
@@ -260,6 +374,15 @@ export const paymentRecords = pgTable(
     index('idx_payment_records_pending_operation')
       .on(table.pendingOperationAt)
       .where(sql`${table.pendingOperation} IS NOT NULL`),
+    index('idx_payment_records_open_call')
+      .on(table.id)
+      .where(sql`${table.openCall} IS NOT NULL`),
+    index('idx_payment_records_pending_refunds')
+      .on(table.id)
+      .where(sql`${table.providerRefunds} @> '[{"state": "pending"}]'::jsonb`),
+    index('idx_payment_records_refunds_to_tell')
+      .on(table.id)
+      .where(sql`${table.providerRefunds} @> '[{"cameBack": "to_tell"}]'::jsonb`),
     uniqueIndex('uq_payment_records_reservation_charge')
       .on(table.reservationId, table.chargeType)
       .where(sql`${table.reservationId} IS NOT NULL`),
@@ -304,6 +427,47 @@ export const stationWebPaymentConfigs = pgTable('station_web_payment_configs', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
+
+// The newest dynamic QR code change of each station (enable or disable, from the
+// station page or a site batch), one row per station. `queued` and `running` with
+// `lease_until` in the future is a live claim: only its holder (`claim_token`) may
+// change the station. A lease that ended reads as interrupted.
+export const stationWebPaymentChanges = pgTable(
+  'station_web_payment_changes',
+  {
+    stationId: text('station_id')
+      .primaryKey()
+      .references(() => chargingStations.id, { onDelete: 'cascade' }),
+    action: varchar('action', { length: 10 }).notNull(),
+    status: varchar('status', { length: 10 }).notNull(),
+    // Why the change failed or was skipped (WebPaymentChangeReason).
+    reason: varchar('reason', { length: 32 }),
+    // The site batch the change belongs to; null for a change from the station page.
+    batchId: text('batch_id'),
+    // The site the batch ran at: a station moved since keeps the batch out of its new site.
+    batchSiteId: text('batch_site_id'),
+    // An enable may have changed the secret at the station without the CSMS
+    // knowing (no answer, a stopped process), until a later change succeeds.
+    unconfirmed: boolean('unconfirmed').notNull().default(false),
+    // When the station last answered that it has no dynamic QR codes.
+    notSupportedAt: timestamp('not_supported_at', { withTimezone: true }),
+    claimToken: text('claim_token').notNull(),
+    leaseUntil: timestamp('lease_until', { withTimezone: true }),
+    requestedAt: timestamp('requested_at', { withTimezone: true }).notNull().defaultNow(),
+    finishedAt: timestamp('finished_at', { withTimezone: true }),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    check(
+      'station_web_payment_changes_action_check',
+      sql`${table.action} IN ('enable', 'disable')`,
+    ),
+    check(
+      'station_web_payment_changes_status_check',
+      sql`${table.status} IN ('queued', 'running', 'done', 'failed', 'skipped')`,
+    ),
+  ],
+);
 
 // The EVSE holds the CSMS sent after a valid dynamic QR code scan
 // (NotifyWebPaymentStarted, OCPP 2.1 C25.FR.21), one row per EVSE. A new hold

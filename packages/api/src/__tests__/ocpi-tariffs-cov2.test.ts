@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
@@ -305,9 +305,9 @@ describe('OCPI tariff mapping routes, uncovered paths', () => {
       });
       expect(publishOcpiTariffPush).toHaveBeenCalledWith({
         targets: [
-          { partnerId: null, ocpiTariffId: 'T-9' },
-          { partnerId: null, ocpiTariffId: 'T-9-AC' },
-          { partnerId: null, ocpiTariffId: 'T-9-DC' },
+          { partnerId: null, ocpiTariffId: 'T-9', tariffId: null, pricingGroupId: GROUP_ID },
+          { partnerId: null, ocpiTariffId: 'T-9-AC', tariffId: null, pricingGroupId: GROUP_ID },
+          { partnerId: null, ocpiTariffId: 'T-9-DC', tariffId: null, pricingGroupId: GROUP_ID },
         ],
       });
     });
@@ -329,12 +329,13 @@ describe('OCPI tariff mapping routes, uncovered paths', () => {
         tariffId: null,
         pricingGroupId: GROUP_ID,
       });
-      // id and partner scope unchanged: only the current target is pushed
+      // The old source names its sites too: their connectors change.
       expect(publishOcpiTariffPush).toHaveBeenCalledWith({
         targets: [
-          { partnerId: null, ocpiTariffId: 'T-1' },
-          { partnerId: null, ocpiTariffId: 'T-1-AC' },
-          { partnerId: null, ocpiTariffId: 'T-1-DC' },
+          { partnerId: null, ocpiTariffId: 'T-1', tariffId: null, pricingGroupId: GROUP_ID },
+          { partnerId: null, ocpiTariffId: 'T-1-AC', tariffId: null, pricingGroupId: GROUP_ID },
+          { partnerId: null, ocpiTariffId: 'T-1-DC', tariffId: null, pricingGroupId: GROUP_ID },
+          { partnerId: null, ocpiTariffId: 'T-1', tariffId: TARIFF_ID, pricingGroupId: null },
         ],
       });
     });
@@ -370,10 +371,10 @@ describe('OCPI tariff mapping routes, uncovered paths', () => {
       });
       expect(publishOcpiTariffPush).toHaveBeenCalledWith({
         targets: [
-          { partnerId: PARTNER_ID, ocpiTariffId: 'T-1' },
-          { partnerId: null, ocpiTariffId: 'T-1' },
-          { partnerId: null, ocpiTariffId: 'T-1-AC' },
-          { partnerId: null, ocpiTariffId: 'T-1-DC' },
+          { partnerId: PARTNER_ID, ocpiTariffId: 'T-1', tariffId: TARIFF_ID, pricingGroupId: null },
+          { partnerId: null, ocpiTariffId: 'T-1', tariffId: null, pricingGroupId: GROUP_ID },
+          { partnerId: null, ocpiTariffId: 'T-1-AC', tariffId: null, pricingGroupId: GROUP_ID },
+          { partnerId: null, ocpiTariffId: 'T-1-DC', tariffId: null, pricingGroupId: GROUP_ID },
         ],
       });
     });

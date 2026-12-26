@@ -1,7 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-// Site availability of tariffs (owner decisions 2026-11-13, D-B): a tariff of
+// Site availability of tariffs: a tariff of
 // a driver or fleet pricing group may apply at selected sites only. The sites
 // live in tariff_sites, written only by the tariff routes in the tariff's
 // transaction. A group with a Selected Sites tariff must not be a station or

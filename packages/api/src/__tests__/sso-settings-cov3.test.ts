@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
@@ -50,6 +50,10 @@ function makeChain() {
 }
 
 const proofState = vi.hoisted(() => ({ allow: true, apiKey: false, calls: 0 }));
+// The certificate itself is checked in sso-certificate.test.ts.
+vi.mock('../lib/sso-certificate.js', () => ({
+  readSsoCertificate: () => ({ expiresAt: new Date('2126-01-01T00:00:00Z') }),
+}));
 vi.mock('../lib/mfa-factor-proof.js', async () => {
   const { z } = await import('zod');
   return { factorProof: z.object({ kind: z.string() }).loose() };
@@ -166,6 +170,7 @@ vi.mock('../middleware/rbac.js', () => ({
 }));
 
 vi.mock('@evtivity/lib', () => ({
+  tryParseJson: (text: string) => JSON.parse(text) as unknown,
   OCTT_PENDING_RESTORE_SETTING_KEY: 'octt.pendingRestore',
   permissionCatalog: { defaultsFor: vi.fn(() => ['stations:read']) },
   WEBHOOK_SIGNING_SECRET_KEY: 'notifications.webhookSigningSecretEnc',
@@ -359,5 +364,25 @@ describe('SSO settings routes, more branches', () => {
     await new Promise((resolve) => setImmediate(resolve));
     expect(sendSecurityNotice).not.toHaveBeenCalled();
     expect(proofState.calls).toBe(0);
+  });
+
+  it('refuses settings that cannot work, by field, and saves nothing', async () => {
+    const response = await put({
+      ...base,
+      enabled: true,
+      entryPoint: 'not a url',
+      issuer: ' ',
+      autoProvision: true,
+      defaultRoleId: '',
+      allowedDomains: ['@@', 'example.com'],
+    });
+    expect(response.statusCode).toBe(400);
+    expect(response.json().code).toBe('VALIDATION_ERROR');
+    expect(Object.keys(response.json().details as object).sort()).toEqual([
+      'allowedDomains',
+      'defaultRoleId',
+      'entryPoint',
+      'issuer',
+    ]);
   });
 });

@@ -1,13 +1,27 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { and, gte, isNull, lt, lte, or, type SQL } from 'drizzle-orm';
+import { chargingSessions } from '@evtivity/database';
 import { buildCsv, isUiLanguage, ValidationError } from '@evtivity/lib';
 import type { UiLanguage } from '@evtivity/lib';
 
 /** The longest start time range one fleet session export covers. */
 export const FLEET_SESSION_EXPORT_MAX_DAYS = 366;
 
+/** At most this many rows go into one session export. */
+export const SESSION_EXPORT_MAX_ROWS = 50_000;
+
 const DAY_MS = 86_400_000;
+
+export interface SessionExportRange {
+  from: Date;
+  to: Date;
+  /** `from` was not given, so older sessions may be left out. */
+  defaultFrom: boolean;
+  /** Neither end was given. */
+  undated: boolean;
+}
 
 /**
  * The start time range of an export: `to` defaults to now and `from` to
@@ -17,7 +31,7 @@ const DAY_MS = 86_400_000;
 export function fleetSessionExportRange(
   query: { from: Date | null; to: Date | null },
   now: Date = new Date(),
-): { from: Date; to: Date } {
+): SessionExportRange {
   const to = query.to ?? now;
   const from = query.from ?? new Date(to.getTime() - FLEET_SESSION_EXPORT_MAX_DAYS * DAY_MS);
   if (from.getTime() > to.getTime()) {
@@ -28,7 +42,40 @@ export function fleetSessionExportRange(
       `The export covers at most ${String(FLEET_SESSION_EXPORT_MAX_DAYS)} days`,
     );
   }
-  return { from, to };
+  return {
+    from,
+    to,
+    defaultFrom: query.from == null,
+    undated: query.from == null && query.to == null,
+  };
+}
+
+/** The rows an export may hold; `cut` when more match. `rows` were read with one more than `max`. */
+export function limitExportRows<T>(
+  rows: readonly T[],
+  max: number = SESSION_EXPORT_MAX_ROWS,
+): { rows: readonly T[]; cut: boolean } {
+  return rows.length > max ? { rows: rows.slice(0, max), cut: true } : { rows, cut: false };
+}
+
+/** The start time condition of an export. A session without a start time is in it while no date is chosen, as in the list. */
+export function exportRangeCondition(range: SessionExportRange): SQL | undefined {
+  const dated = and(
+    gte(chargingSessions.startedAt, range.from),
+    lte(chargingSessions.startedAt, range.to),
+  );
+  return range.undated ? or(isNull(chargingSessions.startedAt), dated) : dated;
+}
+
+/** The sessions the default start of the range leaves out. */
+export function beforeExportRange(range: SessionExportRange): SQL {
+  return lt(chargingSessions.startedAt, range.from);
+}
+
+/** The value of `EXPORT_LIMITED_HEADER`, or null when nothing was cut. */
+export function exportLimits(cut: { days: boolean; rows: boolean }): string | null {
+  const limits = [...(cut.days ? ['days'] : []), ...(cut.rows ? ['rows'] : [])];
+  return limits.length > 0 ? limits.join(',') : null;
 }
 
 /** What an export shows in place of an erased driver's name, in the exporting user's language. */
@@ -72,7 +119,9 @@ export interface FleetSessionExportRow {
 export interface FleetSessionExportColumns {
   /** The cost and its currency (payments:read). */
   cost: boolean;
-  /** The RFID card value and the OCPP transaction id (operators only). */
+  /** The label of the RFID card (operators: tokens:read). */
+  cardLabel: boolean;
+  /** The RFID card value and the OCPP transaction id (operators with tokens:read). */
   operator: boolean;
   /** The exporting user's language, for the erased driver label. */
   language?: string | null | undefined;
@@ -110,7 +159,7 @@ export function fleetSessionsCsv(
     'connector',
     'connectorType',
     'driver',
-    'cardLabel',
+    ...(columns.cardLabel ? ['cardLabel'] : []),
     'energyKwh',
     ...(columns.cost ? ['cost', 'currency'] : []),
     ...(columns.operator ? ['rfidCard', 'transactionId'] : []),
@@ -129,7 +178,7 @@ export function fleetSessionsCsv(
       row.connectorId,
       row.connectorType,
       row.driverErased ? erased : row.driverName,
-      row.cardLabel,
+      ...(columns.cardLabel ? [row.cardLabel] : []),
       kwh(row.energyDeliveredWh),
       ...(columns.cost ? [amount(row), row.currency] : []),
       ...(columns.operator ? [row.idToken, row.transactionId] : []),

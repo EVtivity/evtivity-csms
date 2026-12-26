@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { loadObjectStorage } from '@evtivity/services/storage';
@@ -125,4 +125,18 @@ export function buildStationImageS3Key(
   fileName: string,
 ): string {
   return `stations/${stationId}/${fileId}-${sanitizeFileName(fileName, 'image')}`;
+}
+
+/** Quarantine key of a site floor plan upload; confirm re-encodes it to the site key. */
+export function buildSiteFloorPlanQuarantineKey(
+  siteId: string,
+  fileId: string,
+  fileName: string,
+): string {
+  return `${QUARANTINE_PREFIX}sites/${siteId}/floor-plans/${fileId}/${sanitizeFileName(fileName, 'floor-plan')}`;
+}
+
+/** Key of a confirmed site floor plan picture. */
+export function buildSiteFloorPlanS3Key(siteId: string, fileId: string, fileName: string): string {
+  return `sites/${siteId}/floor-plans/${fileId}-${sanitizeFileName(fileName, 'floor-plan')}`;
 }

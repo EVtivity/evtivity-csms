@@ -1,84 +1,124 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { forwardRef } from 'react';
+import { forwardRef, useContext, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { NumberFormatBase, useNumericFormat } from 'react-number-format';
+import { FieldError } from '@/components/ui/field-error';
+import { FieldMessageContext } from '@/components/ui/field-message';
 import { Input, type InputProps } from '@/components/ui/input';
-import { getDecimalSeparator } from '@/lib/formatting';
+import { formatNumber, getDecimalSeparator } from '@/lib/formatting';
+import { readTypedDecimal, UNREADABLE_NUMBER } from '@/lib/typed-decimal';
 
 export interface DecimalInputProps extends Omit<
   InputProps,
-  | 'type'
-  | 'value'
-  | 'defaultValue'
-  | 'onChange'
-  | 'inputMode'
-  | 'min'
-  | 'max'
-  | 'step'
-  // Clashes with react-number-format's own prefix option.
-  | 'prefix'
+  'type' | 'value' | 'defaultValue' | 'onChange' | 'inputMode' | 'min' | 'max' | 'step'
 > {
   /** Canonical value with "." as decimal separator, or '' when empty. */
   value: string;
-  /** Called with the canonical value ("." as decimal separator), or '' when cleared. */
+  /**
+   * Called with the canonical value ("." as decimal separator), '' when cleared, or
+   * `UNREADABLE_NUMBER` while the text is not a clear number: `Number` gives NaN and
+   * `parseMajorInputToCents` null, so the caller's check refuses it. The field says why.
+   */
   onChange: (value: string) => void;
   allowNegative?: boolean;
-  /** Maximum number of fraction digits the user can enter. */
+  /** The most fraction digits; more are refused with a message, never cut. */
   decimalScale?: number;
+  /** False for numbers nobody writes in groups of three (coordinates). */
+  grouping?: boolean;
 }
 
-const SEPARATORS = /[.,]/g;
-
 /**
- * Text input for decimal numbers that displays and accepts the decimal separator
- * of the selected UI language while exchanging canonical "." strings with the
- * caller, so API payloads never depend on the locale.
- *
- * Thousands separators are not supported, so a single "." or "," is always the
- * decimal separator, whether typed or pasted. Pasted text with several
- * separators (e.g. "1.000,00") is ambiguous across locales and is ignored
- * rather than guessed.
+ * Text input for amounts and other decimal numbers. It takes them as people write them in
+ * their language ("1,234.50", "1.234,50", "1 234,50", `readTypedDecimal`), keeps the text
+ * as typed and exchanges canonical "." strings with the caller. A text that is not clear,
+ * negative or finer than allowed is refused with a message under the field, never changed.
  */
 export const DecimalInput = forwardRef<HTMLInputElement, DecimalInputProps>(function DecimalInput(
-  { value, onChange, allowNegative = false, decimalScale, placeholder, ...rest },
+  {
+    value,
+    onChange,
+    allowNegative = false,
+    decimalScale,
+    grouping = true,
+    placeholder,
+    invalid,
+    onFocus,
+    onBlur,
+    ...rest
+  },
   ref,
 ) {
-  const { i18n } = useTranslation();
-  const decimalSeparator = getDecimalSeparator(i18n.language);
+  const { t, i18n } = useTranslation();
+  const setRowMessage = useContext(FieldMessageContext);
+  const separator = getDecimalSeparator(i18n.language);
+  const [typed, setTyped] = useState<{ text: string; reported: string; language: string } | null>(
+    null,
+  );
+  const [focused, setFocused] = useState(false);
 
-  const { removeFormatting, ...numericProps } = useNumericFormat({
-    ...rest,
-    customInput: Input,
-    getInputRef: ref,
-    inputMode: 'decimal',
-    valueIsNumericString: true,
-    value,
-    decimalSeparator,
-    allowedDecimalSeparators: ['.', ','],
-    thousandSeparator: false,
-    allowNegative,
-    ...(decimalScale !== undefined ? { decimalScale } : {}),
-    placeholder: placeholder?.replace(/(\d)\.(\d)/g, `$1${decimalSeparator}$2`),
-    onValueChange: (values, sourceInfo) => {
-      // Only report user edits; prop-driven reformatting must not mark forms dirty.
-      if (sourceInfo.event !== undefined) onChange(values.value);
-    },
-  });
+  // The typed text stays while the value is the one it gave; another value from outside replaces it.
+  const own =
+    typed != null && typed.reported === value && typed.language === i18n.language ? typed : null;
+  const text =
+    own?.text ?? (value === UNREADABLE_NUMBER ? '' : value.trim().replace('.', separator));
+  const { problem } =
+    own == null
+      ? { problem: undefined }
+      : readTypedDecimal(text, { language: i18n.language, allowNegative, decimalScale, grouping });
 
-  return (
-    <NumberFormatBase
-      {...numericProps}
-      removeFormatting={(inputValue, changeMeta) => {
-        if (removeFormatting == null) return inputValue;
-        const separatorCount = inputValue.match(SEPARATORS)?.length ?? 0;
-        if (separatorCount > 1) {
-          return removeFormatting(changeMeta?.lastValue ?? '', undefined);
-        }
-        // Same length replacement, so the caret positions in changeMeta stay valid.
-        return removeFormatting(inputValue.replace(SEPARATORS, decimalSeparator), changeMeta);
+  const message =
+    problem == null || (focused && invalid !== true)
+      ? null
+      : problem === 'negative'
+        ? t('validation.numberNegative')
+        : problem === 'decimals'
+          ? t('validation.numberDecimals', { count: decimalScale ?? 0 })
+          : t('validation.numberUnclear', { example: formatNumber(1234.5, decimalScale ?? 1) });
+  useEffect(() => {
+    if (setRowMessage == null) return;
+    setRowMessage(message);
+    return () => {
+      setRowMessage(null);
+    };
+  }, [setRowMessage, message]);
+
+  const input = (
+    <Input
+      {...rest}
+      ref={ref}
+      type="text"
+      inputMode="decimal"
+      value={text}
+      invalid={invalid === true || message != null}
+      placeholder={placeholder?.replace(/(\d)\.(\d)/g, `$1${separator}$2`)}
+      onChange={(e) => {
+        const next = e.target.value;
+        const read = readTypedDecimal(next, {
+          language: i18n.language,
+          allowNegative,
+          decimalScale,
+          grouping,
+        });
+        const reported = read.value ?? UNREADABLE_NUMBER;
+        setTyped({ text: next, reported, language: i18n.language });
+        onChange(reported);
+      }}
+      onFocus={(e) => {
+        setFocused(true);
+        onFocus?.(e);
+      }}
+      onBlur={(e) => {
+        setFocused(false);
+        onBlur?.(e);
       }}
     />
+  );
+  if (setRowMessage != null || message == null) return input;
+  return (
+    <>
+      {input}
+      <FieldError>{message}</FieldError>
+    </>
   );
 });

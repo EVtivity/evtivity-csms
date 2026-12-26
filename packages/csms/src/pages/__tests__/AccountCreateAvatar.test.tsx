@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -30,16 +30,19 @@ vi.mock('@/lib/api', () => ({
   getApiErrorFieldDetails: () => ({}),
   ApiError: class ApiError extends Error {},
 }));
-vi.mock('@/lib/auth', () => ({
-  useHasAllSiteAccess: () => true,
-  useAuth: (select: (s: Record<string, unknown>) => unknown) =>
-    select({
-      permissions: ['sites:read', 'fleets:read', 'drivers:write', 'users:write'],
-      hasAllSiteAccess: true,
-      accessScope: 'sites',
-      fleetIds: [],
-    }),
-}));
+vi.mock('@/lib/auth', async () => {
+  const { permissionCatalog } = await import('@evtivity/lib/permissions');
+  return {
+    useHasAllSiteAccess: () => true,
+    useAuth: (select: (s: Record<string, unknown>) => unknown) =>
+      select({
+        permissions: permissionCatalog.all(),
+        hasAllSiteAccess: true,
+        accessScope: 'sites',
+        fleetIds: [],
+      }),
+  };
+});
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: toastMock }) }));
 vi.mock('@/components/PermissionEditor', () => ({ PermissionEditor: () => null }));
 vi.mock('@/components/avatar/AvatarField', () => ({

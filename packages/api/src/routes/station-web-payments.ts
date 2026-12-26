@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance, FastifyRequest } from 'fastify';
@@ -58,6 +58,11 @@ const enableBody = z.object({
 const webPaymentConfig = z
   .object({
     enabled: z.boolean().describe('Whether the station shows dynamic QR codes the CSMS can check'),
+    unconfirmed: z
+      .boolean()
+      .describe(
+        'The station may hold another secret than the CSMS: the last Enable or Rotate ended without a clear answer. Enable again',
+      ),
     validitySeconds: z
       .number()
       .int()
@@ -172,7 +177,10 @@ function isLiveCheck(request: FastifyRequest): boolean {
 const changeErrors = {
   400: errorWith('Bad request', [ERROR_CODES.OCPP_VERSION_MISMATCH, ERROR_CODES.VALIDATION_ERROR]),
   404: errorWith('Station not found', [ERROR_CODES.STATION_NOT_FOUND]),
-  409: errorWith('Station offline', [ERROR_CODES.STATION_OFFLINE]),
+  409: errorWith('Station offline, or another change of the station runs', [
+    ERROR_CODES.STATION_OFFLINE,
+    ERROR_CODES.STATION_CHANGE_IN_PROGRESS,
+  ]),
   502: errorWith('The station did not accept the configuration', [
     ERROR_CODES.STATION_SECURITY_CHANGE_REJECTED,
     ERROR_CODES.OCPP_COMMAND_FAILED,
@@ -267,7 +275,7 @@ export function stationWebPaymentRoutes(app: FastifyInstance): void {
         tags: ['Stations'],
         summary: 'Enable dynamic QR code payments on a station',
         description:
-          'Sends SetVariables WebPaymentsCtrlr (URLTemplate to the portal QR page, TOTPVersion v1, ValidityTime, Length, a new random SharedSecret, Enabled true, and QRCodeQuality when one is set) to an online OCPP 2.1 station and stores the encrypted shared secret only when the station accepts every variable but the optional QRCodeQuality, whose answer is reported in qrCodeQualityStatus. Omitted values take the company defaults of Settings > Payment. Returns 409 WEB_PAYMENTS_NOT_SUPPORTED, and sends nothing, when the stored device model reports WebPaymentsCtrlr as not available, and also when the station answers UnknownComponent or UnknownVariable. A station not checked yet can be enabled: its SetVariables answer decides. The portal then checks the one-time password in each scanned QR code URL (OCPP 2.1 C25.FR.07-09). Calling it again rotates the secret.',
+          'Sends SetVariables WebPaymentsCtrlr (URLTemplate to the portal QR page, TOTPVersion v1, ValidityTime, Length, a new random SharedSecret, Enabled true, and QRCodeQuality when one is set) to an online OCPP 2.1 station and stores the encrypted shared secret only when the station accepts every variable but the optional QRCodeQuality, whose answer is reported in qrCodeQualityStatus. Omitted values take the company defaults of Settings > Payment. Returns 409 WEB_PAYMENTS_NOT_SUPPORTED, and sends nothing, when the stored device model reports WebPaymentsCtrlr as not available, and also when the station answers UnknownComponent or UnknownVariable. A station not checked yet can be enabled: its SetVariables answer decides. The portal then checks the one-time password in each scanned QR code URL (OCPP 2.1 C25.FR.07-09). Calling it again rotates the secret. One change per station runs at a time: 409 STATION_CHANGE_IN_PROGRESS while another one, such as a site batch, holds the station.',
         operationId: 'enableStationWebPayments',
         security: [{ bearerAuth: [] }],
         params: zodSchema(stationParams),
@@ -275,10 +283,14 @@ export function stationWebPaymentRoutes(app: FastifyInstance): void {
         response: {
           200: itemResponse(webPaymentConfig),
           ...changeErrors,
-          409: errorWith('Station offline or dynamic QR codes not supported', [
-            ERROR_CODES.STATION_OFFLINE,
-            ERROR_CODES.WEB_PAYMENTS_NOT_SUPPORTED,
-          ]),
+          409: errorWith(
+            'Station offline, dynamic QR codes not supported, or another change of the station runs',
+            [
+              ERROR_CODES.STATION_OFFLINE,
+              ERROR_CODES.STATION_CHANGE_IN_PROGRESS,
+              ERROR_CODES.WEB_PAYMENTS_NOT_SUPPORTED,
+            ],
+          ),
         },
       },
     },

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { parse } from 'tldts';
@@ -19,7 +19,7 @@ export function csmsServedHosts(): string[] {
     config.OCPP_STATION_TLS_URL,
     config.OCPP_SERVER_URL,
     config.OCPP_TLS_SERVER_URL,
-    // The OCPI service's public address (CSMS review I2); the API reads it from the shared env.
+    // The OCPI service's public address; the API reads it from the shared env.
     process.env['OCPI_BASE_URL'],
   ]);
 }
@@ -74,7 +74,7 @@ export function controllerDnsSuffixProblem(
 
 /**
  * Why a controller-reported station URL (OcppLcUrl) cannot be sent to a
- * joining member, or null when it can (CSMS review L1): `wss://` only, on the
+ * joining member, or null when it can: `wss://` only, on the
  * controller's registered DNS name (the name its LCCertificate covers), on its
  * reported TLS port when known, with no credentials in the URL.
  */

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
@@ -12,6 +12,8 @@ export interface FleetSelection {
 interface FleetComboboxProps {
   /** Ids of the help and error lines that describe the field (`FormField` passes them). */
   'aria-describedby'?: string | undefined;
+  /** Names a field that has an id but no visible `Label`. */
+  'aria-label'?: string | undefined;
   /** The input id, so a `Label htmlFor` names the field. */
   id?: string | undefined;
   value: FleetSelection | null;
@@ -22,6 +24,7 @@ interface FleetComboboxProps {
 
 /** Search the fleets by name and pick one: every fleet is reachable, not only a first page. */
 export function FleetCombobox({
+  'aria-label': ariaLabel,
   'aria-describedby': describedBy,
   id,
   value,
@@ -39,7 +42,7 @@ export function FleetCombobox({
         onSelect(fleet == null ? null : { id: fleet.id, name: fleet.name });
       }}
       placeholder={t('fleets.searchFleets')}
-      aria-label={t('fleets.searchFleets')}
+      aria-label={ariaLabel ?? (id == null ? t('fleets.searchFleets') : undefined)}
       pickedAriaLabel={id == null ? t('tokens.fleet') : null}
       excludeIds={excludeIds}
       queryKey="fleets"

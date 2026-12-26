@@ -1,8 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useMemo } from 'react';
-import ReactApexChart from 'react-apexcharts';
+import { ApexChart } from '@/components/ui/apex-chart';
 import type { ApexOptions } from 'apexcharts';
 import { useTranslation } from 'react-i18next';
 import { CHART_HEIGHT, ChartBody, type QueryState } from './ChartBody';
@@ -68,7 +68,13 @@ export function PaymentBreakdownChart({
         emptyText={t('charts.noPayments')}
         emptyChart={<EmptyDonut text={t('charts.noPayments')} />}
       >
-        <ReactApexChart options={options} series={values} type="donut" height={CHART_HEIGHT} />
+        <ApexChart
+          label={t('charts.paymentBreakdown')}
+          options={options}
+          series={values}
+          type="donut"
+          height={CHART_HEIGHT}
+        />
       </ChartBody>
     </ChartCard>
   );

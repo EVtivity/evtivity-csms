@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useMemo, useState } from 'react';
@@ -25,11 +25,11 @@ import { SaveButton } from '@/components/save-button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { api } from '@/lib/api';
 import { useHasCompanyWidePermission } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/error-message';
 import { SavedMessage } from '@/components/saved-message';
 import { useLoadedValues } from '@/hooks/use-loaded-values';
+import { useSettingsSave } from '@/hooks/use-settings-save';
 import { InvoiceComplianceNotice } from '@/components/invoices/InvoiceComplianceNotice';
 import { FieldError, SaveError } from '@/components/ui/field-error';
 
@@ -145,16 +145,13 @@ export function InvoiceSellerSettings({ settings }: Props): React.JSX.Element {
   const canWrite = useHasCompanyWidePermission('settings.system:write');
   const [submitted, setSubmitted] = useState(false);
   const loaded = useMemo(() => storedValues(settings), [settings]);
-  const [values, setValues, takeNextLoad] = useLoadedValues<SellerValues>(loaded, () => {
+  const [values, setValues, takeNextLoad, base] = useLoadedValues<SellerValues>(loaded, () => {
     setSubmitted(false);
   });
+  const saveSettings = useSettingsSave(base);
 
   const mutation = useMutation({
-    mutationFn: async (next: SellerValues) => {
-      for (const key of INVOICE_SELLER_SETTING_KEYS) {
-        await api.put(`/v1/settings/${key}`, { value: next[key] });
-      }
-    },
+    mutationFn: (next: SellerValues) => saveSettings(next, base),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['settings'] });
       void queryClient.invalidateQueries({ queryKey: ['branding'] });

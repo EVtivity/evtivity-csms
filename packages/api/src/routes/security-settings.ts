@@ -1,19 +1,22 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { isDeepStrictEqual } from 'node:util';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { asc, like, inArray } from 'drizzle-orm';
+import { asc, like, inArray, sql } from 'drizzle-orm';
 import {
   db,
   roles,
   settings,
   clearSecuritySettingsCache,
+  isRecaptchaComplete,
   writeAudit,
   settingAuditLog,
 } from '@evtivity/database';
 import {
   createLogger,
+  decryptSettingOrNull,
   encryptString,
   MFA_REQUIRED_MODES,
   normalizeMfaConfig,
@@ -25,12 +28,14 @@ import {
   SESSION_LIFETIME_LIMITS,
 } from '@evtivity/lib';
 import { readSettingsWithSecretFlags } from '../lib/settings-crypto.js';
+import { mfaSwitchImpact } from '../lib/mfa-switch-impact.js';
 import { zodSchema } from '../lib/zod-schema.js';
 import { successResponse, itemResponse, errorWith } from '../lib/response-schemas.js';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
 import { authorize } from '../middleware/rbac.js';
 import { getAuditActor } from '../lib/audit-actor.js';
 import { config as apiConfig } from '../lib/config.js';
+import { checkRecaptchaSettings, type RecaptchaCheckReason } from '../lib/recaptcha-check.js';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
 import { requireAllSiteAccess } from '../lib/site-access.js';
 
@@ -55,9 +60,12 @@ async function invalidateSecuritySettings(): Promise<void> {
 
 // Read prior values for the keys we're about to write so the audit row can
 // carry a faithful before/after. Returns a Map keyed by setting key.
-async function loadCurrentValues(keys: string[]): Promise<Map<string, unknown>> {
+async function loadCurrentValues(
+  keys: string[],
+  executor: Pick<typeof db, 'select'> = db,
+): Promise<Map<string, unknown>> {
   if (keys.length === 0) return new Map();
-  const rows = await db.select().from(settings).where(inArray(settings.key, keys));
+  const rows = await executor.select().from(settings).where(inArray(settings.key, keys));
   const map = new Map<string, unknown>();
   for (const row of rows) {
     map.set(row.key, row.value);
@@ -77,7 +85,7 @@ async function auditSettingChanges(
   const actor = getAuditActor(request);
   await Promise.allSettled(
     after
-      .filter(({ key, value }) => before.get(key) !== value)
+      .filter(({ key, value }) => !isDeepStrictEqual(before.get(key), value))
       .map(({ key, value }) =>
         writeAudit(
           { table: settingAuditLog, idColumn: 'setting_key' },
@@ -202,6 +210,12 @@ const mfaBody = z.object({
     .describe(
       'Every driver must have MFA at portal sign-in: a driver without one sets it up before a session is issued. Needs email or TOTP switched on. Omitted keeps the stored value',
     ),
+  acceptAffected: z
+    .boolean()
+    .optional()
+    .describe(
+      'Save although accounts have only the methods this switches off. Without it such a save answers 409 MFA_METHOD_IN_USE with the number of accounts',
+    ),
   required: z
     .enum(MFA_REQUIRED_MODES)
     .optional()
@@ -238,6 +252,11 @@ const securitySettingsResponse = z
     sessionLifetimes: sessionLifetimesBody.describe(
       'Access and refresh token lifetimes in effect, with defaults for unset keys',
     ),
+    recaptchaStatus: z
+      .enum(['on', 'off', 'incomplete', 'disabled_by_environment'])
+      .describe(
+        'What reCAPTCHA does now: on, off, incomplete (switched on without both keys, so not in effect) or disabled_by_environment (RECAPTCHA_DISABLED of the API)',
+      ),
     roleNames: z.array(z.string()).describe('Every role name, the choices of mfa.requiredRoles'),
     'security.recaptcha.secretKeyEnc': z
       .string()
@@ -295,9 +314,24 @@ async function writeSettings(written: Array<{ key: string; value: unknown }>): P
 }
 
 const recaptchaBody = z.object({
-  enabled: z.boolean().describe('Enable or disable reCAPTCHA v3'),
-  siteKey: z.string().describe('Google reCAPTCHA v3 site key'),
-  secretKey: z.string().optional().describe('Google reCAPTCHA v3 secret key (stored encrypted)'),
+  enabled: z
+    .boolean()
+    .describe(
+      'Enable or disable reCAPTCHA v3. Enabling needs both keys and a checkToken that Google accepts for them; disabling needs neither',
+    ),
+  siteKey: z.string().max(255).describe('Google reCAPTCHA v3 site key'),
+  secretKey: z
+    .string()
+    .max(255)
+    .optional()
+    .describe('Google reCAPTCHA v3 secret key (stored encrypted). Omitted keeps the stored one'),
+  checkToken: z
+    .string()
+    .max(10_000)
+    .optional()
+    .describe(
+      'A token of the action settings_check, made with siteKey in a browser on a page of the CSMS. Required with enabled: the API verifies it with the secret key and the threshold before anything is stored',
+    ),
   threshold: z
     .number()
     .min(0)
@@ -311,6 +345,120 @@ function getEncryptionKey(): string {
     throw new Error('SETTINGS_ENCRYPTION_KEY environment variable is required');
   }
   return key;
+}
+
+const RECAPTCHA_CHECK_ERRORS: Record<RecaptchaCheckReason, string> = {
+  unreachable: 'Google could not be reached to check the reCAPTCHA keys',
+  secret_key: 'Google does not accept the reCAPTCHA secret key',
+  web_address: 'The reCAPTCHA check ran on a web address that is not the one of the CSMS',
+  score: 'The reCAPTCHA check scored below the threshold',
+  keys: 'Google refused the reCAPTCHA check: the site key and the secret key do not belong together',
+};
+
+/**
+ * Refuses to switch reCAPTCHA on without both keys and one passed check. The Secret Key that
+ * passed, or null when refused.
+ */
+async function requireRecaptchaCheck(
+  reply: FastifyReply,
+  body: z.infer<typeof recaptchaBody>,
+): Promise<string | null> {
+  if (body.siteKey === '') {
+    await reply.status(400).send({
+      error: 'A reCAPTCHA site key is required to enable reCAPTCHA',
+      code: 'RECAPTCHA_SITE_KEY_REQUIRED',
+    });
+    return null;
+  }
+  const storedKey = 'security.recaptcha.secretKeyEnc';
+  const secretKey =
+    body.secretKey != null && body.secretKey !== ''
+      ? body.secretKey
+      : decryptSettingOrNull(
+          (await loadCurrentValues([storedKey])).get(storedKey),
+          getEncryptionKey(),
+        );
+  if (secretKey == null) {
+    await reply.status(400).send({
+      error: 'A reCAPTCHA secret key is required to enable reCAPTCHA',
+      code: 'RECAPTCHA_SECRET_REQUIRED',
+    });
+    return null;
+  }
+  if (body.checkToken == null || body.checkToken === '') {
+    await reply.status(400).send({
+      error:
+        'reCAPTCHA is switched on in Settings > Security > reCAPTCHA only: the keys are checked in the browser first',
+      code: 'RECAPTCHA_CHECK_REQUIRED',
+    });
+    return null;
+  }
+  const problem = await checkRecaptchaSettings(
+    body.checkToken,
+    secretKey,
+    body.threshold,
+    reply.log,
+  );
+  if (problem != null) {
+    await reply.status(400).send({
+      error: RECAPTCHA_CHECK_ERRORS[problem.reason],
+      code: 'RECAPTCHA_CHECK_FAILED',
+      details: problem,
+    });
+    return null;
+  }
+  return secretKey;
+}
+
+/**
+ * One save of the reCAPTCHA settings at a time, also against the deployment values
+ * (`scripts/lib/apply-config-settings.mjs` takes the same lock). Google answers between the
+ * check and the write, so the Secret Key that was checked must still be the stored one: a pair
+ * nobody checked refuses every sign-in. Null when it is another one, and nothing is stored.
+ */
+async function writeRecaptchaSettings(
+  written: Array<{ key: string; value: unknown }>,
+  checkedStoredSecret: string | null,
+): Promise<Map<string, unknown> | null> {
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('security.recaptcha'))`);
+    const secretRow = 'security.recaptcha.secretKeyEnc';
+    const before = await loadCurrentValues([secretRow, ...written.map((w) => w.key)], tx);
+    if (
+      checkedStoredSecret != null &&
+      decryptSettingOrNull(before.get(secretRow), getEncryptionKey()) !== checkedStoredSecret
+    ) {
+      return null;
+    }
+    for (const w of written) await upsertSetting(tx, w.key, w.value);
+    return before;
+  });
+}
+
+/**
+ * What reCAPTCHA does now: `incomplete` is switched on without both keys (stored by an
+ * older version), `disabled_by_environment` is RECAPTCHA_DISABLED of the API.
+ */
+function recaptchaStatus(
+  rows: Array<{ key: string; value: unknown }>,
+): 'on' | 'off' | 'incomplete' | 'disabled_by_environment' {
+  const values = withPrefix(rows, 'security.recaptcha.');
+  if (values['enabled'] !== true) return 'off';
+  if (apiConfig.RECAPTCHA_DISABLED) return 'disabled_by_environment';
+  const text = (value: unknown): string => (typeof value === 'string' ? value : '');
+  return isRecaptchaComplete({
+    enabled: true,
+    siteKey: text(values['siteKey']),
+    secretKeyEnc: text(values['secretKeyEnc']),
+    threshold: 0,
+  })
+    ? 'on'
+    : 'incomplete';
+}
+
+function pickMethodSwitches(body: z.infer<typeof mfaBody>) {
+  const { emailEnabled, totpEnabled, smsEnabled } = body;
+  return { emailEnabled, totpEnabled, smsEnabled };
 }
 
 /**
@@ -377,6 +525,7 @@ export function securitySettingsRoutes(app: FastifyInstance): void {
         mfa: normalizeMfaConfig(withPrefix(rows, 'security.mfa.')),
         passwordPolicy: normalizePasswordPolicy(withPrefix(rows, 'security.password.')),
         sessionLifetimes: normalizeSessionLifetimes(withPrefix(rows, 'security.session.')),
+        recaptchaStatus: recaptchaStatus(rows),
         roleNames: roleRows.map((r) => r.name),
       };
     },
@@ -460,33 +609,34 @@ export function securitySettingsRoutes(app: FastifyInstance): void {
         body: zodSchema(recaptchaBody),
         response: {
           200: successResponse,
-          400: errorWith('Enabling reCAPTCHA without a secret key', [
-            ERROR_CODES.RECAPTCHA_SECRET_REQUIRED,
-          ]),
+          400: errorWith(
+            'Enabling reCAPTCHA without a site key, a secret key or a passed check. RECAPTCHA_CHECK_FAILED names the reason in details: unreachable, secret_key, web_address (with hostname), score (with score) or keys',
+            [
+              ERROR_CODES.RECAPTCHA_SITE_KEY_REQUIRED,
+              ERROR_CODES.RECAPTCHA_SECRET_REQUIRED,
+              ERROR_CODES.RECAPTCHA_CHECK_REQUIRED,
+              ERROR_CODES.RECAPTCHA_CHECK_FAILED,
+            ],
+          ),
           404: errorWith('Setting not found', [ERROR_CODES.SETTING_NOT_FOUND]),
+          409: errorWith('The secret key changed while the check ran, nothing is saved', [
+            ERROR_CODES.RECAPTCHA_CHECK_OUTDATED,
+          ]),
           500: errorWith('Encryption key missing', [ERROR_CODES.ENCRYPTION_KEY_MISSING]),
         },
       },
     },
     async (request, reply) => {
       if (!(await requireAllSiteAccess(request, reply, ALL_SITES_SETTING_NOT_FOUND))) return;
-      const body = request.body as z.infer<typeof recaptchaBody>;
-      const secretKey = body.secretKey ?? '';
+      const sent = request.body as z.infer<typeof recaptchaBody>;
+      const secretKey = sent.secretKey?.trim() ?? '';
+      const body = { ...sent, siteKey: sent.siteKey.trim(), secretKey };
       const secretSent = secretKey !== '';
 
-      // Enabled with no secret fails closed at runtime (recaptcha-check.ts), so
-      // protected portal routes would return 500. Refuse the save instead.
-      if (body.enabled && !secretSent) {
-        const stored = await loadCurrentValues(['security.recaptcha.secretKeyEnc']);
-        const storedSecret = stored.get('security.recaptcha.secretKeyEnc');
-        if (typeof storedSecret !== 'string' || storedSecret === '') {
-          await reply.status(400).send({
-            error: 'A reCAPTCHA secret key is required to enable reCAPTCHA',
-            code: 'RECAPTCHA_SECRET_REQUIRED',
-          });
-          return;
-        }
-      }
+      // Wrong keys refuse every sign-in, the administrators' included. So on is stored
+      // only with both keys and one real check that passed with exactly these values.
+      const checkedSecret = body.enabled ? await requireRecaptchaCheck(reply, body) : null;
+      if (body.enabled && checkedSecret == null) return;
 
       const written: Array<{ key: string; value: unknown }> = [
         { key: 'security.recaptcha.enabled', value: body.enabled },
@@ -511,8 +661,14 @@ export function securitySettingsRoutes(app: FastifyInstance): void {
         }
       }
 
-      const before = await loadCurrentValues(written.map((w) => w.key));
-      await writeSettings(written);
+      const before = await writeRecaptchaSettings(written, secretSent ? null : checkedSecret);
+      if (before == null) {
+        await reply.status(409).send({
+          error: 'The reCAPTCHA secret key changed while the check ran, nothing is saved',
+          code: 'RECAPTCHA_CHECK_OUTDATED',
+        });
+        return;
+      }
       await invalidateSecuritySettings();
       await auditSettingChanges(request, before, written);
       return { success: true };
@@ -535,6 +691,22 @@ export function securitySettingsRoutes(app: FastifyInstance): void {
           200: successResponse,
           400: errorWith('Invalid required MFA settings', [ERROR_CODES.VALIDATION_ERROR]),
           404: errorWith('Setting not found', [ERROR_CODES.SETTING_NOT_FOUND]),
+          409: errorWith(
+            'Accounts have only the methods this switches off (send acceptAffected to save anyway), or the caller does (never saved: set up another method first)',
+            [ERROR_CODES.MFA_METHOD_IN_USE, ERROR_CODES.MFA_OWN_METHOD_REQUIRED],
+            {
+              operators: z
+                .number()
+                .int()
+                .optional()
+                .describe('MFA_METHOD_IN_USE: active operators with only these methods'),
+              drivers: z
+                .number()
+                .int()
+                .optional()
+                .describe('MFA_METHOD_IN_USE: active drivers with only these methods'),
+            },
+          ),
         },
       },
     },
@@ -572,6 +744,31 @@ export function securitySettingsRoutes(app: FastifyInstance): void {
       );
       if (invalid != null) {
         await reply.status(400).send({ error: invalid, code: 'VALIDATION_ERROR' });
+        return;
+      }
+      const { userId } = request.user as { userId: string };
+      const { includesCaller, ...affected } = await mfaSwitchImpact(
+        stored,
+        { ...stored, ...pickMethodSwitches(body), webauthnEnabled },
+        userId,
+      );
+      // Whoever switches a method off keeps a way in that works afterwards, so one
+      // administrator can always sign in and reset the MFA of the others.
+      if (includesCaller) {
+        await reply.status(409).send({
+          error:
+            'You would lose your own two-factor method. Set up another one that stays switched on, or a passkey, in your profile first',
+          code: 'MFA_OWN_METHOD_REQUIRED',
+        });
+        return;
+      }
+      if (body.acceptAffected !== true && affected.operators + affected.drivers > 0) {
+        await reply.status(409).send({
+          error:
+            'Accounts have only the methods this switches off. At their next sign-in they use a recovery code, or the old method once more when they have none, and then set up another one',
+          code: 'MFA_METHOD_IN_USE',
+          ...affected,
+        });
         return;
       }
 

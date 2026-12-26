@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -43,6 +43,7 @@ vi.mock('@/lib/auth', async () => {
 });
 
 import { LocalControllerCaSettings } from '../LocalControllerCaSettings';
+import { LocalControllerRootCaSettings } from '../LocalControllerRootCaSettings';
 
 const CONFIGURED = {
   configured: true,
@@ -167,5 +168,32 @@ describe('Local Controller CA card', () => {
       screen.queryByRole('button', { name: 'settings.localControllerCa.generate' }),
     ).toBeNull();
     expect(screen.queryByRole('button', { name: 'settings.localControllerCa.upload' })).toBeNull();
+  });
+});
+
+describe('CSMS Root CA card', () => {
+  it('saves the certificates with the fresh proof', async () => {
+    apiMock.get.mockResolvedValue({ certificates: '' });
+    apiMock.put.mockResolvedValue({ certificates: 'PEM' });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <LocalControllerRootCaSettings />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText('settings.localControllerCa.notConfigured')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'common.edit' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText(/settings.localControllerRootCa.certificates/), {
+      target: { value: 'PEM' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'common.save' }));
+    await waitFor(() => {
+      expect(apiMock.put).toHaveBeenCalledWith('/v1/settings/local-controller-ca/csms-root', {
+        certificates: 'PEM',
+        proof: { kind: 'password', password: 'pw' },
+      });
+    });
+    expect(await screen.findByText('settings.localControllerCa.configured')).toBeTruthy();
   });
 });

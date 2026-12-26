@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { EnergyAssetSupply, EnergyAssetTelemetry, EnergyAssetType } from './energy-supply.js';
@@ -10,6 +10,17 @@ export interface PhaseLoad {
   L1: number;
   L2: number;
   L3: number;
+}
+
+/** A load in kW, in all and on each phase. */
+export interface ZoneLoad extends PhaseLoad {
+  kw: number;
+}
+
+/** What the stations of a zone load at most, and the part of it that no budget lowers. */
+export interface ZoneCount {
+  most: ZoneLoad;
+  least: ZoneLoad;
 }
 
 export type LoadBalancingMode = 'station' | 'evse';
@@ -159,7 +170,8 @@ export interface StationPowerInfo {
   hasDcEvse?: boolean;
   /**
    * Charging rate unit of the station's limit: A whenever it reports A or
-   * accepted an A limit before (`withSendRateUnits`), else W.
+   * accepted an A limit before (`withSendRateUnits`), else W. A DC-only
+   * station gets W unless it takes A alone or refused W (`prefersWatts`).
    */
   rateUnit: ChargingRateUnit;
   /** The limit the station may still enforce may be a W limit (`mightEnforceInWatts`). */
@@ -172,6 +184,15 @@ export interface StationPowerInfo {
   profileIdReported?: boolean;
   /** The station speaks OCPP 2.0.1 or 2.1 (it may report MaxExternalConstraintsId). */
   ocpp2x?: boolean;
+  /**
+   * Set for a Local Controller that divides one budget among the stations of its zone
+   * (`isZone`); `sessions` are theirs. `status`: what it counts by its last
+   * trustworthy status, from `atMs`; null without one (Z4). `last`: the most its last status counted,
+   * trustworthy or not.
+   */
+  zone?: { status: (ZoneCount & { atMs: number }) | null; last?: ZoneLoad };
+  /** How one kW of the reservation of a zone loads the phases; set by the cycle. */
+  reservedPhaseShare?: PhaseLoad;
   /** The station's OCPP protocol (`ocpp1.6`, `ocpp2.0.1`, `ocpp2.1`); null while not known. */
   ocppProtocol?: string | null;
   /**
@@ -223,6 +244,8 @@ export interface StationPowerInfo {
   limitMethod?: LoadLimitMethod | null;
   /** Rate units the station accepted a load management limit in (stored per station). */
   provenRateUnits?: ChargingRateUnit[];
+  /** The station has an EVSE in service without a connector, which `stationEvses` leaves out. */
+  hasUntypedEvse?: true;
   /**
    * AC phases the charger is wired to (2.x SupplyPhases of the station, or of
    * every EVSE): 1 for a single-phase charger, 3 for three-phase; null when
@@ -300,8 +323,8 @@ export interface HierarchyNode {
   /** Transformers only. */
   transformerKind?: TransformerKind;
   /**
-   * Battery and solar supply this node carries on top of its capacity, kW
-   * (owner decision D8): the credit of every asset connected load-side on a
+   * Battery and solar supply this node carries on top of its capacity, kW:
+   * the credit of every asset connected load-side on a
    * strict descendant panel, and of a supply-side asset at this transformer.
    * Absent: 0.
    */
@@ -330,7 +353,7 @@ export interface HierarchyNode {
   /**
    * Circuits: the local generation its stations reported (OCPP 2.1 K27), kW.
    * A station may draw it on top of its limit, so it is a fixed load of the
-   * circuit and of every node above it (owner decision D11).
+   * circuit and of every node above it.
    */
   localGenerationKw?: number;
   id: string;

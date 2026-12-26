@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it, vi } from 'vitest';
@@ -70,6 +70,15 @@ describe('routeRefusal', () => {
     expect(routeRefusal('/drivers/drv_1', finance)).toBeNull();
     expect(routeRefusal('/invoices/inv_1', finance)).toBeNull();
     expect(routeRefusal('/payments/received/rpy_1', finance)).toBeNull();
+  });
+
+  it('refuses a create page without the write permission its form needs (E12)', () => {
+    expect(routeRefusal('/fleets', finance)).toBeNull();
+    expect(routeRefusal('/fleets/new', finance)).toBe('permission');
+    expect(routeRefusal('/drivers/new', finance)).toBe('permission');
+    const writer = { ...finance, permissions: ['fleets:write', 'pricing:read'] };
+    expect(routeRefusal('/fleets/new', writer)).toBeNull();
+    expect(routeRefusal('/pricing/pgr_1/tariffs/new', writer)).toBe('permission');
   });
 
   it('counts a write permission as read', () => {

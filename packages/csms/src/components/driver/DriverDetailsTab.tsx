@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -16,6 +16,7 @@ import { TabPanel } from '@/components/ui/tab-panel';
 import { TabsContent } from '@/components/ui/tabs';
 import { api } from '@/lib/api';
 import { formatDateTime } from '@/lib/timezone';
+import { MfaResetPanel } from '@/components/user/MfaResetPanel';
 import { DriverPortalAccessCard, type PortalAccess } from './DriverPortalAccessCard';
 import { DriverPncContractsCard } from './DriverPncContractsCard';
 import { DriverBillingCard, type DriverBilling } from './DriverBillingCard';
@@ -42,10 +43,20 @@ interface Driver {
   distanceUnit?: string;
   timezone?: string;
   isActive: boolean;
+  /** Tokens the deactivation of the driver turned off. */
+  tokensRevokedWithDriver?: Array<{
+    id: string;
+    idToken: string;
+    tokenType: string;
+    label: string | null;
+  }>;
   erasedAt?: string | null;
   createdAt: string;
   updatedAt: string;
   portalAccess?: PortalAccess;
+  mfaEnabled?: boolean;
+  mfaMethod?: string | null;
+  passkeyCount?: number;
   billing?: DriverBilling;
   avatar?: AvatarData | null;
   invoiceTemplateId?: string | null;
@@ -72,6 +83,8 @@ export function DriverDetailsTab({ driver, timezone }: DriverDetailsTabProps): R
   const [distanceUnit, setDistanceUnit] = useState('miles');
   const [driverTimezone, setDriverTimezone] = useState('America/New_York');
   const [isActive, setIsActive] = useState(true);
+  const [reactivateTokenIds, setReactivateTokenIds] = useState<ReadonlySet<string>>(new Set());
+  const canWriteTokens = useHasPermission('tokens:write');
   const [hasSubmittedEdit, setHasSubmittedEdit] = useState(false);
 
   const updateMutation = useMutation({
@@ -84,6 +97,7 @@ export function DriverDetailsTab({ driver, timezone }: DriverDetailsTabProps): R
       distanceUnit?: string;
       timezone?: string;
       isActive?: boolean;
+      reactivateTokenIds?: string[];
     }) => api.patch<Driver>(`/v1/drivers/${driver.id}`, body),
     onSuccess: () => {
       // The prefix also refreshes the tokens a deactivation turned off.
@@ -105,6 +119,10 @@ export function DriverDetailsTab({ driver, timezone }: DriverDetailsTabProps): R
     setDistanceUnit(driver.distanceUnit ?? 'miles');
     setDriverTimezone(driver.timezone ?? 'America/New_York');
     setIsActive(driver.isActive);
+    // Chosen for a reactivation, never by an edit of a driver who is active already.
+    setReactivateTokenIds(
+      new Set(driver.isActive ? [] : (driver.tokensRevokedWithDriver ?? []).map((r) => r.id)),
+    );
     updateMutation.reset();
     setEditing(true);
   }
@@ -122,6 +140,10 @@ export function DriverDetailsTab({ driver, timezone }: DriverDetailsTabProps): R
     }
     return errors;
   }
+
+  // A reactivation can bring back the tokens that were revoked with the driver.
+  const revokedTokens = driver.tokensRevokedWithDriver ?? [];
+  const offersTokens = isActive && revokedTokens.length > 0 && canWriteTokens;
 
   const editErrors = getEditValidationErrors();
 
@@ -161,6 +183,9 @@ export function DriverDetailsTab({ driver, timezone }: DriverDetailsTabProps): R
       distanceUnit,
       timezone: driverTimezone,
       isActive,
+      ...(offersTokens && reactivateTokenIds.size > 0
+        ? { reactivateTokenIds: [...reactivateTokenIds] }
+        : {}),
     });
   }
 
@@ -268,6 +293,34 @@ export function DriverDetailsTab({ driver, timezone }: DriverDetailsTabProps): R
               />
               <p className="text-sm text-muted-foreground">{t('drivers.activeHelp')}</p>
             </div>
+            {offersTokens && (
+              <FormField
+                id="edit-reactivate-tokens"
+                label={t('drivers.reactivateTokens')}
+                help={t('drivers.reactivateTokensHelp')}
+                as="group"
+              >
+                <div className="space-y-2">
+                  {revokedTokens.map((token) => (
+                    <CheckboxField
+                      key={token.id}
+                      id={`edit-reactivate-${token.id}`}
+                      labelClassName="font-normal wrap-anywhere"
+                      label={`${
+                        token.label != null && token.label !== '' ? `${token.label}, ` : ''
+                      }${token.idToken} (${token.tokenType})`}
+                      checked={reactivateTokenIds.has(token.id)}
+                      onChange={(e) => {
+                        const next = new Set(reactivateTokenIds);
+                        if (e.target.checked) next.add(token.id);
+                        else next.delete(token.id);
+                        setReactivateTokenIds(next);
+                      }}
+                    />
+                  ))}
+                </div>
+              </FormField>
+            )}
             {updateMutation.isError && <SaveError error={updateMutation.error} />}
             <div className="flex justify-end gap-2">
               <CancelButton
@@ -320,6 +373,15 @@ export function DriverDetailsTab({ driver, timezone }: DriverDetailsTabProps): R
       <DriverBillingAddressCard driver={driver} />
       <DriverInvoiceTemplateCard driver={driver} />
       <DriverPortalAccessCard driver={driver} timezone={timezone} />
+      <MfaResetPanel
+        subject="driver"
+        resetPath={`/v1/drivers/${driver.id}/mfa/reset`}
+        queryKey={['drivers', driver.id]}
+        mfaEnabled={driver.mfaEnabled === true}
+        mfaMethod={driver.mfaMethod ?? null}
+        passkeyCount={driver.passkeyCount ?? 0}
+        canWrite={canWrite}
+      />
       <DriverPncContractsCard driverId={driver.id} timezone={timezone} />
       <DriverEraseCard driver={driver} timezone={timezone} />
     </TabsContent>

@@ -1,7 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
@@ -205,10 +205,19 @@ describe('usePaginatedQuery page size', () => {
   beforeEach(() => {
     getMock.mockReset();
     getMock.mockResolvedValue({ data: [], total: 60 });
+    // No query matches: the viewport reads as mobile.
+    vi.stubGlobal('matchMedia', (media: string) => ({
+      media,
+      matches: false,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
   });
 
   it('sends the list page size of this viewport and counts pages with it', async () => {
-    // The test DOM has no matchMedia, so the viewport reads as mobile.
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     client.setQueryData(['settings', 'features'], {
       listPageSize: { desktop: 50, tablet: 20, mobile: 25 },

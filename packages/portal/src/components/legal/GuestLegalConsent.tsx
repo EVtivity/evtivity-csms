@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -13,7 +13,7 @@ import {
 import { Label } from '@/components/ui/label';
 import { FieldError } from '@/components/ui/field-error';
 
-/** What the guest checkout needs for its one legal checkbox (owner decision OD-3). */
+/** What the guest checkout needs for its one legal checkbox. */
 export interface GuestLegalState {
   owed: readonly NamedOwedLegalDocument[];
   accepted: boolean;
@@ -82,23 +82,30 @@ function DocumentLinks({ docs }: { docs: readonly NamedOwedLegalDocument[] }): R
   );
 }
 
+/** The names of the documents as one phrase in the language: "A, B and C". */
+function named(docs: readonly NamedOwedLegalDocument[], language: string): string {
+  return new Intl.ListFormat(language, { type: 'conjunction' }).format(docs.map((d) => d.name));
+}
+
 /**
- * One required, unchecked checkbox for every owed document, each linked,
- * before paying. When some documents are to accept and others to read, the
- * links are listed in two lines so the guest sees which is which.
+ * One required, unchecked checkbox for every owed document, each linked, before paying. Its
+ * text names what the guest accepts and what the guest has read, each from its own list: a
+ * document to read is never said to be accepted.
  */
 export function GuestLegalConsent({ legal }: { legal: GuestLegalState }): React.JSX.Element | null {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   if (legal.owed.length === 0) return null;
   const missing = legal.showError && !legal.accepted;
   const toAccept = legal.owed.filter((d) => d.requirement === 'accept');
   const toRead = legal.owed.filter((d) => d.requirement !== 'accept');
-  const mixed = toAccept.length > 0 && toRead.length > 0;
-  const label = mixed
-    ? t('legal.guestConsentBoth')
-    : toAccept.length > 0
-      ? t('legal.guestConsentAccept')
-      : t('legal.guestConsentAcknowledge');
+  const accept = named(toAccept, i18n.language);
+  const read = named(toRead, i18n.language);
+  const label =
+    toRead.length === 0
+      ? t('legal.guestConsentAccept', { accept })
+      : toAccept.length === 0
+        ? t('legal.guestConsentAcknowledge', { read })
+        : t('legal.guestConsentBoth', { accept, read });
   return (
     <div className="space-y-1" data-testid="guest-legal-consent">
       <div className="flex items-start gap-2">
@@ -119,20 +126,9 @@ export function GuestLegalConsent({ legal }: { legal: GuestLegalState }): React.
           {label}
         </Label>
       </div>
-      {mixed ? (
-        <>
-          <p className="pl-6 text-sm" data-testid="guest-legal-to-accept">
-            {t('legal.guestToAccept')} <DocumentLinks docs={toAccept} />
-          </p>
-          <p className="pl-6 text-sm" data-testid="guest-legal-to-read">
-            {t('legal.guestToRead')} <DocumentLinks docs={toRead} />
-          </p>
-        </>
-      ) : (
-        <p className="pl-6 text-sm">
-          <DocumentLinks docs={legal.owed} />
-        </p>
-      )}
+      <p className="pl-6 text-sm">
+        <DocumentLinks docs={legal.owed} />
+      </p>
       {missing && <FieldError className="pl-6">{t('legal.guestConsentRequired')}</FieldError>}
     </div>
   );

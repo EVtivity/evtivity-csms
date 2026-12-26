@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -68,7 +68,9 @@ export function LocalControllerMembersTab({
         title:
           result.endpoint === 'sent'
             ? t('localControllers.station.sent')
-            : t('localControllers.station.manual', { url: result.lcUrl ?? t('common.na') }),
+            : result.lcUrl != null
+              ? t('localControllers.station.manual', { url: result.lcUrl })
+              : t('localControllers.station.noAddressYet'),
         variant: 'success',
       });
     },
@@ -91,6 +93,7 @@ export function LocalControllerMembersTab({
           <FormField
             id="lc-add-member"
             label={t('localControllers.members.station')}
+            help={t('localControllers.members.listedHint')}
             className="min-w-0 sm:w-80"
           >
             <Select

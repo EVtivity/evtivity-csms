@@ -26,7 +26,7 @@ npm install
 npm run dev:infra
 ```
 
-Starts PostgreSQL, Redis, database migrations, seed data, Mailpit, Prometheus, Grafana, Loki, and Alloy in Docker containers. Wait for the migrate container to exit before starting services.
+Starts PostgreSQL, Redis, database migrations, seed data, Mailpit, Prometheus, Grafana, Loki, and Alloy in Docker containers. Wait for the migrate container to exit before starting services. `dev:infra` also writes the generated database password into `DATABASE_URL` of `.env`, which the services, `db:migrate`, `db:seed` and the integration and E2E tests on the host use.
 
 ### Start services
 
@@ -68,11 +68,18 @@ Remove or comment out these lines to disable auto-login.
 
 ### Database commands
 
-| Command               | Description                                    |
-| --------------------- | ---------------------------------------------- |
-| `npm run db:generate` | Generate Drizzle migration from schema changes |
-| `npm run db:migrate`  | Apply pending migrations                       |
-| `npm run db:seed`     | Run seed data script                           |
+| Command              | Description                                                          |
+| -------------------- | -------------------------------------------------------------------- |
+| `npm run db:migrate` | Apply pending migrations to the database of `DATABASE_URL` in `.env` |
+| `npm run db:seed`    | Run seed data script                                                 |
+
+Docker Compose makes a random database password for a new database. A database from an earlier version keeps `evtivity`.
+
+| Command                                                     | Description                                                                                           |
+| ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `./scripts/compose-secrets-env.sh`                          | Write the generated secrets of the stack into `.env` (once after a plain `docker compose up`)         |
+| `./scripts/compose-secrets-env.sh --show-database-password` | Print the database password, for psql and pgAdmin (host `localhost:5433`, in pgAdmin `postgres:5432`) |
+| `./scripts/compose-secrets-env.sh --new-database-password`  | Give the database a new random password and restart the services. The data stays                      |
 
 ### Code quality
 
@@ -98,28 +105,21 @@ Remove or comment out these lines to disable auto-login.
 
 ## 2. Minikube (Kubernetes)
 
-Deploy the full Helm chart to a local Kubernetes cluster. Tests the production deployment pipeline.
+Deploy the Helm chart with the published images to a local Kubernetes cluster.
 
 ### Prerequisites
 
 - minikube running (`minikube start`)
-- Helm 3 installed
+- Helm 3.14 or later
 - The `evtivity-csms-helm` repo cloned as a sibling directory
 
 ### Install
 
 ```bash
-./scripts/minikube-install.sh
+../evtivity-csms-helm/scripts/install.sh
 ```
 
-The script:
-
-1. Prompts for gateway implementation (Istio or Envoy Gateway)
-2. Builds all Docker images inside minikube's Docker daemon
-3. Installs the gateway, PostgreSQL, and Redis via Helm
-4. Generates OCPP mTLS certificates
-5. Installs the EVtivity CSMS Helm chart with monitoring enabled
-6. Creates an admin user and prints the credentials
+The script asks for the gateway (Istio or Envoy Gateway), installs it with PostgreSQL and Redis, creates the OCPP TLS certificates and the secrets, and installs the chart. See the [README of the chart](https://github.com/EVtivity/evtivity-csms-helm#readme) for its options.
 
 Access the dashboard at http://csms.evtivity.local (add to `/etc/hosts` pointing to the minikube IP).
 
@@ -132,7 +132,7 @@ kubectl get pods -n evtivity
 ### Uninstall
 
 ```bash
-./scripts/minikube-uninstall.sh
+../evtivity-csms-helm/scripts/uninstall.sh
 ```
 
-Removes all Helm releases, TLS secrets, PVCs, and optionally the namespace and dev images.
+Removes the Helm releases and TLS secrets. It asks before it deletes the stored data.

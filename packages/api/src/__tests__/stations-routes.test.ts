@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
@@ -140,8 +140,7 @@ function makeChain() {
   return chain;
 }
 
-const mockPlaceStationOnLayout = vi.hoisted(() => vi.fn(() => Promise.resolve({ x: 20, y: 20 })));
-const mockMoveStationLayout = vi.hoisted(() => vi.fn(() => Promise.resolve()));
+const mockMarkStationMoved = vi.hoisted(() => vi.fn(() => Promise.resolve()));
 const mockHandOffSim = vi.hoisted(() => vi.fn(() => Promise.resolve(null)));
 const mockMarkSitePlanStale = vi.hoisted(() => vi.fn(() => Promise.resolve(true)));
 
@@ -182,8 +181,7 @@ vi.mock('@evtivity/database', async () => {
     effectiveDataPlanSql: 'effective_data_plan',
     dataPlanSourceSql: 'data_plan_source',
     readStationDataPlans: vi.fn(() => Promise.resolve(new Map())),
-    placeStationOnLayout: mockPlaceStationOnLayout,
-    moveStationLayout: mockMoveStationLayout,
+    markStationMoved: mockMarkStationMoved,
     handOffStationSimAttachments: mockHandOffSim,
     stationUnitsFeatureOnInTx: mockStationUnitsFeatureOn,
     markSitePlanStale: mockMarkSitePlanStale,
@@ -271,6 +269,7 @@ vi.mock('drizzle-orm', () => {
     }),
     getTableName: vi.fn(() => 'charging_stations'),
     gte: vi.fn(),
+    lt: vi.fn(),
     lte: vi.fn(),
     desc: vi.fn(),
     asc: vi.fn(),
@@ -629,6 +628,7 @@ describe('Station routes - handler logic', () => {
         siteTimezone: null,
         siteFreeVendEnabled: false,
         underMaintenance: false,
+        deletable: false,
         unitCount: 0,
         aiInsightsSuppressed: true,
         aiInsightsSuppressedByMaintenance: false,
@@ -736,7 +736,6 @@ describe('Station routes - handler logic', () => {
       });
       expect(response.statusCode, response.body).toBe(409);
       expect(response.json().code).toBe('STATION_UNITS_FEATURE_OFF');
-      expect(mockPlaceStationOnLayout).not.toHaveBeenCalled();
     });
 
     it('creates a station that uses units while Enable Station Units is on', async () => {
@@ -930,7 +929,7 @@ describe('Station routes - handler logic', () => {
         payload: { siteId: 'sit_000000000002' },
       });
       expect(response.statusCode).toBe(200);
-      // The SIM history so far stays with the old site (release review AZ-M2).
+      // The SIM history so far stays with the old site.
       expect(mockHandOffSim).toHaveBeenCalledWith(
         VALID_STATION_ID,
         station.siteId,
@@ -948,12 +947,8 @@ describe('Station routes - handler logic', () => {
       expect(repush?.[1]).toEqual({ stationId: VALID_STATION_ID });
       // Fleet cards scoped to chosen sites are listed per site.
       expect(mockMarkStationLists).toHaveBeenCalledWith([VALID_STATION_ID]);
-      // The move places the station on a free slot of the new site's layout.
-      expect(mockMoveStationLayout).toHaveBeenCalledWith(
-        expect.anything(),
-        VALID_STATION_ID,
-        'sit_000000000002',
-      );
+      // Its history at the old site stays there.
+      expect(mockMarkStationMoved).toHaveBeenCalledWith(expect.anything(), VALID_STATION_ID);
 
       mockAddJob.mockClear();
       mockMarkStationLists.mockClear();
@@ -1088,8 +1083,12 @@ describe('Station routes - handler logic', () => {
         createdAt: '2024-01-01T00:00:00.000Z',
         updatedAt: '2024-01-01T00:00:00.000Z',
       };
-      // 1: before SELECT, 2: UPDATE returning
-      setupDbResults([station], [{ ...station, portalListed: false }]);
+      // 1: before SELECT, 2: UPDATE returning, 3: the stored row for the audit
+      setupDbResults(
+        [station],
+        [{ ...station, portalListed: false }],
+        [{ ...station, portalListed: false }],
+      );
       const { db, chargingStations, writeAudit } = await import('@evtivity/database');
       const updateMock = vi.mocked(db.update);
       updateMock.mockClear();
@@ -1156,11 +1155,12 @@ describe('Station routes - handler logic', () => {
         updatedAt: '2024-01-01T00:00:00.000Z',
       };
       // 1: the target site exists, 2: before SELECT, 3: the site under the
-      // row lock, 4: UPDATE returning, 5: the station's EVSEs
+      // row lock, 4: UPDATE returning, 5: the stored row for the audit, 6: the station's EVSEs
       setupDbResults(
         [{ id: 'sit_000000000002' }],
         [{ ...base, siteId: 'sit_000000000001' }],
         [{ siteId: 'sit_000000000001' }],
+        [{ ...base, siteId: 'sit_000000000002' }],
         [{ ...base, siteId: 'sit_000000000002' }],
         [{ id: 'evs_000000000001' }],
       );
@@ -1253,10 +1253,12 @@ describe('Station routes - handler logic', () => {
       mockPublish.mockClear();
       const { writeAudit } = await import('@evtivity/database');
       vi.mocked(writeAudit).mockClear();
-      // 1: before SELECT, 2: stored inputs after the disable, 3: UPDATE returning
+      // 1: before SELECT, 2: stored inputs after the disable, 3: UPDATE returning, 4: the stored
+      // row for the audit
       setupDbResults(
         [{ ...stationRow, ...enabledInputs }],
         [operatorDisabled],
+        [{ ...stationRow, ...operatorDisabled }],
         [{ ...stationRow, ...operatorDisabled }],
       );
 
@@ -2052,10 +2054,15 @@ describe('Station routes - handler logic', () => {
       expect(response.statusCode).toBe(409);
       expect(response.json().code).toBe('STATION_OFFLINE');
       // The station and session audits keep the queued outcome.
-      const audits = vi
-        .mocked(writeAudit)
-        .mock.calls.map((c) => c[1] as { action: string; after: { outcome: string } });
-      expect(audits.map((a) => [a.action, a.after.outcome])).toEqual([
+      const audits = vi.mocked(writeAudit).mock.calls.map(
+        (c) =>
+          c[1] as unknown as {
+            action: string;
+            after?: { outcome: string } | null;
+            facts?: { outcome: string };
+          },
+      );
+      expect(audits.map((a) => [a.action, (a.after ?? a.facts)?.outcome])).toEqual([
         ['command_dispatched', 'queued'],
         ['stopped_by_csms', 'queued'],
       ]);
@@ -2185,6 +2192,8 @@ describe('Station routes - handler logic', () => {
         unitName: null,
         connectorId: null,
         connectorType: null,
+        idleStartedAt: null,
+        co2AvoidedKg: '0.74',
         driverId: null,
         driverName: null,
         transactionId: null,
@@ -2534,17 +2543,23 @@ describe('Station routes - handler logic', () => {
         avgDurationMinutes: 30,
       };
       const utilizationStats = { sessionHours: 5, portCount: 2 };
-      const financialStats = { totalElectricityCostCents: 3000 };
       // Revenue: 8 sessions of 1190 at 19% and one of 480 at 0%.
       const { aggregateRevenueRows } = await import('@evtivity/services/session-revenue');
       mockQueryRevenue.mockResolvedValueOnce(
         aggregateRevenueRows([
-          { key: null, taxRate: '0.19', grossCents: 1190, source: 'session', count: 8 },
+          {
+            key: null,
+            taxRate: '0.19',
+            grossCents: 1190,
+            source: 'session',
+            electricityCostCents: 3000,
+            count: 8,
+          },
           { key: null, taxRate: '0', grossCents: 480, source: 'session', count: 1 },
         ]),
       );
 
-      setupDbResults([sessionStats], [utilizationStats], [financialStats]);
+      setupDbResults([sessionStats], [utilizationStats]);
 
       const response = await app.inject({
         method: 'GET',
@@ -2578,6 +2593,7 @@ describe('Station routes - handler logic', () => {
             grossCents: 1000,
             source: 'session',
             costMissing: false,
+            electricityCostCents: 900,
             count: 3,
           },
           {
@@ -2602,7 +2618,6 @@ describe('Station routes - handler logic', () => {
           },
         ],
         [{ sessionHours: 1, portCount: 1 }],
-        [{ totalElectricityCostCents: 900 }],
       );
 
       const response = await app.inject({

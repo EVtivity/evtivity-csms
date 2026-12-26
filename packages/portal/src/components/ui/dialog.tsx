@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import * as React from 'react';
@@ -18,11 +18,14 @@ interface DialogContextValue {
   /** Id of the DialogDescription, set while one is rendered (aria-describedby). */
   descriptionId?: string;
   registerDescription?: () => () => void;
+  /** Whether no other dialog is open above this one. */
+  isTopmost: () => boolean;
 }
 
 const DialogContext = React.createContext<DialogContextValue>({
   onClose: () => {},
   variant: 'center',
+  isTopmost: () => true,
 });
 
 interface DialogProps {
@@ -44,14 +47,14 @@ interface DialogProps {
 // Escape dismisses the topmost dialog (`useEscapeLayer`), and focus returns to
 // the element that had it when the dialog opened. Mounted only while the
 // dialog is open.
-function useDialogDismiss(onDismiss: () => void, dismissible: boolean): void {
+function useDialogDismiss(onDismiss: () => void, dismissible: boolean): () => boolean {
   // Read during the first render, before an autoFocus child takes focus.
   const [returnFocusTo] = React.useState<Element | null>(() =>
     typeof document === 'undefined' ? null : document.activeElement,
   );
   // The topmost dialog consumes Escape even while busy, so the dialog below it
   // does not close instead.
-  useEscapeLayer(() => {
+  const isTopmost = useEscapeLayer(() => {
     if (dismissible) onDismiss();
   });
 
@@ -63,6 +66,7 @@ function useDialogDismiss(onDismiss: () => void, dismissible: boolean): void {
     },
     [returnFocusTo],
   );
+  return isTopmost;
 }
 
 /**
@@ -110,7 +114,7 @@ function OpenDialog({
       setDescriptionCount((n) => n - 1);
     };
   }, []);
-  useDialogDismiss(() => {
+  const isTopmost = useDialogDismiss(() => {
     onOpenChange(false);
   }, dismissible);
 
@@ -125,6 +129,7 @@ function OpenDialog({
         registerTitle,
         ...(descriptionCount > 0 ? { descriptionId } : {}),
         registerDescription,
+        isTopmost,
       }}
     >
       <div className="fixed inset-0 z-50 whitespace-normal text-start text-base font-normal">
@@ -158,36 +163,58 @@ function focusables(root: HTMLElement): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE));
 }
 
-// Moves focus into the dialog when it opens (its first control, else the
-// dialog itself) and keeps Tab and Shift+Tab inside it.
-function useFocusTrap(ref: React.RefObject<HTMLDivElement | null>): {
-  onKeyDown: (e: React.KeyboardEvent<HTMLDivElement>) => void;
-} {
+/**
+ * Where focus goes when a dialog opens: its first field, so typing goes there
+ * at once. The dialog itself (the reading start for a screen reader) when it
+ * has no field, when the first field opens a list or calendar on focus, and on
+ * a touch screen, where a focused field raises the keyboard.
+ */
+function initialFocus(root: HTMLElement): HTMLElement {
+  if (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches) {
+    return root;
+  }
+  const field = focusables(root).find((el) => el.matches('input, select, textarea'));
+  return field == null || field.matches('[role="combobox"], [aria-haspopup]') ? root : field;
+}
+
+/**
+ * Moves focus into the dialog when it opens and keeps Tab and Shift+Tab
+ * inside it, also after a click beside a control left the page itself focused.
+ */
+function useFocusTrap(ref: React.RefObject<HTMLDivElement | null>, isTopmost: () => boolean): void {
   React.useEffect(() => {
     const root = ref.current;
     if (root == null || root.contains(document.activeElement)) return;
-    (focusables(root)[0] ?? root).focus();
+    const target = initialFocus(root);
+    target.focus();
+    // A hidden field (the file picker behind an upload button) takes no focus.
+    if (document.activeElement !== target) root.focus();
   }, [ref]);
-  return {
-    onKeyDown: (e) => {
+
+  React.useEffect(() => {
+    function onKeyDown(e: KeyboardEvent): void {
       const root = ref.current;
-      if (e.key !== 'Tab' || root == null) return;
+      if (e.key !== 'Tab' || e.defaultPrevented || root == null || !isTopmost()) return;
+      const active = document.activeElement;
+      // A list or calendar the dialog opened renders outside it and moves focus itself.
+      if (active !== document.body && !root.contains(active)) return;
       const items = focusables(root);
-      const first = items[0];
-      const last = items[items.length - 1];
-      if (first == null || last == null) {
+      const target = e.shiftKey ? items[items.length - 1] : items[0];
+      const edge = e.shiftKey ? items[0] : items[items.length - 1];
+      if (target == null) {
         e.preventDefault();
         return;
       }
-      if (e.shiftKey && (document.activeElement === first || document.activeElement === root)) {
+      if (active === document.body || active === edge || (e.shiftKey && active === root)) {
         e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && document.activeElement === last) {
-        e.preventDefault();
-        first.focus();
+        target.focus();
       }
-    },
-  };
+    }
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [ref, isTopmost]);
 }
 
 interface DialogContentProps extends React.HTMLAttributes<HTMLDivElement> {
@@ -199,20 +226,15 @@ function DialogContent({
   className,
   children,
   scrollable = false,
-  onKeyDown,
   ...props
 }: DialogContentProps): React.JSX.Element {
-  const { variant, titleId, descriptionId } = React.useContext(DialogContext);
+  const { variant, titleId, descriptionId, isTopmost } = React.useContext(DialogContext);
   const ref = React.useRef<HTMLDivElement>(null);
-  const trap = useFocusTrap(ref);
+  useFocusTrap(ref, isTopmost);
   return (
     <div
       ref={ref}
       tabIndex={-1}
-      onKeyDown={(e) => {
-        onKeyDown?.(e);
-        trap.onKeyDown(e);
-      }}
       role="dialog"
       aria-modal="true"
       aria-labelledby={titleId}

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vitest';
@@ -17,16 +17,19 @@ function makeChain(): Record<string, unknown> {
   return chain;
 }
 
-const { mockFindEvseByUid, mockDispatch, mockRegister, partnerFlags } = vi.hoisted(() => ({
-  mockFindEvseByUid: vi.fn(),
-  mockDispatch: vi.fn().mockResolvedValue(undefined),
-  mockRegister: vi.fn().mockResolvedValue(undefined),
-  partnerFlags: { allowPrivateNetwork: false },
-}));
+const { mockFindEvseByUid, mockDispatch, mockRegister, mockIsOwnTokenNumber, partnerFlags } =
+  vi.hoisted(() => ({
+    mockIsOwnTokenNumber: vi.fn().mockResolvedValue(false),
+    mockFindEvseByUid: vi.fn(),
+    mockDispatch: vi.fn().mockResolvedValue(undefined),
+    mockRegister: vi.fn().mockResolvedValue(undefined),
+    partnerFlags: { allowPrivateNetwork: false },
+  }));
 
 vi.mock('@evtivity/database', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@evtivity/database')>()),
   db: { select: vi.fn(() => makeChain()) },
+  isOwnTokenNumber: mockIsOwnTokenNumber,
 }));
 vi.mock('../middleware/ocpi-auth.js', () => ({
   ocpiAuthenticate: async (request: { ocpiPartner?: unknown }) => {
@@ -209,6 +212,18 @@ describe('OCPI START_SESSION', () => {
     expect(mockDispatch).not.toHaveBeenCalled();
   });
 
+  // Authorize finds our driver behind the number, so the partner's start would
+  // be charged to them.
+  it('rejects a token whose number is one of ours, pushed or embedded', async () => {
+    mockIsOwnTokenNumber.mockResolvedValueOnce(true);
+    dbResults = [PUSHED_RFID];
+    mockFindEvseByUid.mockResolvedValue(EVSE);
+    const res = await startSession('evs_aaaaaaaaaaaa');
+    expect(res.json()).toMatchObject({ data: { result: 'REJECTED' } });
+    expect(mockIsOwnTokenNumber).toHaveBeenCalledWith('TOKEN-1', expect.anything());
+    expect(mockDispatch).not.toHaveBeenCalled();
+  });
+
   it('rejects a token the partner pushed as invalid', async () => {
     dbResults = [[{ isValid: false, tokenType: 'RFID' }]];
 
@@ -344,6 +359,18 @@ describe('OCPI START_SESSION', () => {
     );
   });
 
+  it('without an EVSE uid, starts on a station with a free connector before a busy one', async () => {
+    dbResults = [
+      PUSHED_RFID,
+      [{ siteId: 'sit_000000000001' }],
+      [], // maintenance events
+      [stationRow(1), { ...stationRow(2), hasFreeConnector: true }],
+    ];
+    const res = await startSession();
+    expect(res.json().data.result).toBe('ACCEPTED');
+    expect(mockDispatch.mock.calls[0]?.[1]).toBe('CS-0002');
+  });
+
   it('without an EVSE uid, skips an offline station and starts on an online one', async () => {
     dbResults = [
       PUSHED_RFID,
@@ -421,7 +448,7 @@ describe('OCPI START_SESSION', () => {
 });
 
 describe('OCPI RESERVE_NOW', () => {
-  // Owner decision: partner reservations are not supported, like CANCEL_RESERVATION.
+  // Partner reservations are not supported, like CANCEL_RESERVATION.
   it('answers REJECTED without dispatching', async () => {
     mockFindEvseByUid.mockResolvedValue(EVSE);
     dbResults = [PUSHED_RFID, [{ siteId: 'sit_000000000001' }], []];

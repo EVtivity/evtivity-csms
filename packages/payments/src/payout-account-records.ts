@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { and, eq, isNotNull, isNull, lte, or, sql } from 'drizzle-orm';
@@ -168,8 +168,8 @@ export async function writePayoutAccountStatus(
         action: 'payout_status_changed',
         ...actor,
         before: { payoutAccountStatus: site.old },
-        after: {
-          payoutAccountStatus: status.state,
+        after: { payoutAccountStatus: status.state },
+        facts: {
           payoutAccountId: status.accountId,
           disabledReason: status.disabledReason,
         },

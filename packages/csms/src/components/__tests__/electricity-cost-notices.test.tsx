@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -31,8 +31,11 @@ vi.mock('@/lib/api', () => {
 });
 vi.mock('@/lib/auth', () => ({
   useHasPermission: () => permission.canWrite,
-  useAuth: (select: (s: { permissions: string[] }) => unknown) =>
-    select({ permissions: permission.canWrite ? ['sites:write'] : [] }),
+  useAuth: (select: (s: { permissions: string[]; timezone: string }) => unknown) =>
+    select({
+      timezone: 'UTC',
+      permissions: permission.canWrite ? ['sites:write'] : [],
+    }),
 }));
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: toastMock }) }));
 
@@ -63,9 +66,9 @@ afterEach(() => {
 describe('RecalculateElectricityCostAction', () => {
   it('confirms, repeats the request while costs remain, toasts the total and refreshes', async () => {
     postMock
-      .mockResolvedValueOnce({ updated: 5000, remaining: 3 })
-      .mockResolvedValueOnce({ updated: 2, remaining: 1 })
-      .mockResolvedValueOnce({ updated: 0, remaining: 1 });
+      .mockResolvedValueOnce({ updated: 900, remaining: 103, next: 'ses_1' })
+      .mockResolvedValueOnce({ updated: 0, remaining: 103, next: 'ses_2' })
+      .mockResolvedValueOnce({ updated: 102, remaining: 1, next: null });
     const queryClient = wrap(
       <RecalculateElectricityCostAction siteId="sit_rates" siteName="Residential Complex" />,
     );
@@ -82,20 +85,56 @@ describe('RecalculateElectricityCostAction', () => {
 
     await waitFor(() => {
       expect(toastMock).toHaveBeenCalledWith({
-        title: 'sites.electricityCostRecalculated(count=5002)',
+        title: 'sites.electricityCostRecalculated(count=1002)',
         description: 'sites.electricityCostRecalculateRemaining(count=1)',
         variant: 'success',
       });
     });
     expect(postMock).toHaveBeenCalledTimes(3);
     expect(postMock).toHaveBeenCalledWith('/v1/sites/sit_rates/electricity-cost/recalculate', {});
+    // Without the second choice no stored cost is even looked at.
+    expect(postMock.mock.calls.some(([url]) => String(url).includes('replace'))).toBe(false);
+    expect(getMock).not.toHaveBeenCalled();
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['dashboard'] });
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['sessions'] });
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['sites', 'sit_rates'] });
   });
 
+  it('replaces stored costs only after the second choice, with its days and the number', async () => {
+    getMock.mockResolvedValue({ sessions: 12 });
+    postMock.mockImplementation((url: string, body: { after?: string }) =>
+      Promise.resolve(
+        !url.endsWith('/replace')
+          ? { updated: 0, remaining: 0, next: null }
+          : body.after == null
+            ? { replaced: 7, kept: 0, next: 'ses_7' }
+            : { replaced: 2, kept: 1, next: null },
+      ),
+    );
+    wrap(<RecalculateElectricityCostAction siteId="sit_1" siteName="Depot" />);
+    fireEvent.click(screen.getByRole('button', { name: 'sites.electricityCostRecalculate' }));
+    const box = screen.getByRole<HTMLInputElement>('checkbox');
+    expect(box.checked).toBe(false);
+    fireEvent.click(box);
+    await screen.findByText('sites.electricityCostReplaceQuestion(count=12)');
+    fireEvent.click(screen.getByRole('button', { name: 'sites.electricityCostReplaceConfirm' }));
+    await waitFor(() => {
+      expect(toastMock).toHaveBeenCalledWith({
+        title: 'sites.electricityCostReplacedTitle',
+        description: 'sites.electricityCostReplaced(replaced=9,kept=1)',
+        variant: 'success',
+      });
+    });
+    const day = expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) as string;
+    expect(postMock).toHaveBeenLastCalledWith('/v1/sites/sit_1/electricity-cost/replace', {
+      from: day,
+      to: day,
+      after: 'ses_7',
+    });
+  });
+
   it('sends nothing until confirmed and says when no session got a cost', async () => {
-    postMock.mockResolvedValueOnce({ updated: 0, remaining: 0 });
+    postMock.mockResolvedValueOnce({ updated: 0, remaining: 0, next: null });
     wrap(<RecalculateElectricityCostAction siteId="sit_rates" siteName="Residential Complex" />);
     fireEvent.click(screen.getByRole('button', { name: 'sites.electricityCostRecalculate' }));
     expect(postMock).not.toHaveBeenCalled();
@@ -113,9 +152,12 @@ describe('RecalculateElectricityCostAction', () => {
     expect(postMock).toHaveBeenCalledTimes(1);
   });
 
-  it('stops after 20 requests and asks to run it again while costs are still being filled', async () => {
-    postMock.mockResolvedValue({ updated: 5000, remaining: 7 });
-    wrap(<RecalculateElectricityCostAction siteId="sit_rates" siteName="Residential Complex" />);
+  it('refreshes the page after an error too, earlier requests stored their part', async () => {
+    postMock
+      .mockResolvedValueOnce({ updated: 900, remaining: 3, next: 'ses_1' })
+      .mockRejectedValueOnce(new Error('timeout'));
+    const queryClient = wrap(<RecalculateElectricityCostAction siteId="sit_1" siteName="Depot" />);
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
     fireEvent.click(screen.getByRole('button', { name: 'sites.electricityCostRecalculate' }));
     fireEvent.click(
       within(screen.getByRole('dialog')).getByRole('button', {
@@ -123,13 +165,9 @@ describe('RecalculateElectricityCostAction', () => {
       }),
     );
     await waitFor(() => {
-      expect(toastMock).toHaveBeenCalledWith({
-        title: 'sites.electricityCostRecalculated(count=100000)',
-        description: 'sites.electricityCostRecalculateMore(count=7)',
-        variant: 'success',
-      });
+      expect(toastMock).toHaveBeenCalledWith({ title: 'common.error', variant: 'destructive' });
     });
-    expect(postMock).toHaveBeenCalledTimes(20);
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['sites', 'sit_1'] });
   });
 
   it('is hidden without sites:write', () => {

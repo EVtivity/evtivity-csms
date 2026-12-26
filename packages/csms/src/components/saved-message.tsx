@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
@@ -50,7 +50,11 @@ export function SavedMessage({
 }): React.JSX.Element {
   const { t } = useTranslation();
   return (
-    <StatusMessage tone="success" className={className} data-testid="saved-message">
+    <StatusMessage
+      tone="success"
+      className={cn('saved-message', className)}
+      data-testid="saved-message"
+    >
       {children ?? t('common.saved')}
     </StatusMessage>
   );

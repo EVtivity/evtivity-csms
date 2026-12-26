@@ -1,13 +1,33 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect } from 'vitest';
 import {
   pgErrorCode,
   pgConstraintName,
+  isPgUnreachable,
   pgConnectionErrorKind,
   PG_UNIQUE_VIOLATION,
 } from '../lib/pg-errors.js';
+
+describe('isPgUnreachable', () => {
+  it.each([
+    ['ECONNREFUSED', true],
+    ['57P01', true],
+    ['CONNECTION_ENDED', true],
+    ['22021', false],
+    ['22P05', false],
+    ['57014', true],
+    ['08P01', true],
+    ['42P01', false],
+  ])('%s: %s', (code, unreachable) => {
+    expect(isPgUnreachable(Object.assign(new Error('x'), { code }))).toBe(unreachable);
+  });
+
+  it('is false for an error without a code', () => {
+    expect(isPgUnreachable(new TypeError('x'))).toBe(false);
+  });
+});
 
 describe('pgErrorCode', () => {
   it('reads the SQLSTATE of a drizzle-wrapped error from its cause', () => {

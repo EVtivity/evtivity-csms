@@ -1,6 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { focusFirstInvalid } from '@/lib/focus-invalid';
 import { useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
@@ -86,8 +87,9 @@ export function Register(): React.JSX.Element {
   const { query: legalVersions, owed: owedLegal } = useCurrentLegalVersions();
   const [legalChecked, setLegalChecked] = useState<ReadonlySet<string>>(new Set());
 
-  function getValidationErrors(): Record<string, string> {
-    const errors: Record<string, string> = { ...serverFieldErrors };
+  /** The form's own checks: only these stop a submit, never an earlier refusal of the API. */
+  function getValidationErrors(refused: PasswordRule[] | null): Record<string, string> {
+    const errors: Record<string, string> = {};
     if (firstName.trim() === '') errors['firstName'] = t('validation.required');
     else if (firstName.length > NAME_MAX_LENGTH) {
       errors['firstName'] = t('validation.maxLength', { max: NAME_MAX_LENGTH });
@@ -105,13 +107,7 @@ export function Register(): React.JSX.Element {
     if (phone.invalid) errors['phone'] = t('validation.phone');
     if (password === '') errors['password'] = t('validation.required');
     else {
-      const rulesError = passwordRulesMessage(
-        password,
-        passwordPolicy,
-        t,
-        i18n.language,
-        serverMissing,
-      );
+      const rulesError = passwordRulesMessage(password, passwordPolicy, t, i18n.language, refused);
       if (rulesError != null) errors['password'] = rulesError;
     }
     for (const doc of owedLegal) {
@@ -120,15 +116,21 @@ export function Register(): React.JSX.Element {
     return errors;
   }
 
-  const validationErrors = getValidationErrors();
-  const hasErrors = Object.keys(validationErrors).length > 0;
+  const validationErrors = { ...serverFieldErrors, ...getValidationErrors(serverMissing) };
+  const hasErrors = Object.keys(getValidationErrors(null)).length > 0;
 
   // eslint-disable-next-line @typescript-eslint/no-deprecated
   async function handleSubmit(e: React.FormEvent): Promise<void> {
     e.preventDefault();
+    const form = e.currentTarget as HTMLElement;
     setHasSubmitted(true);
-    if (hasErrors) return;
+    if (hasErrors) {
+      focusFirstInvalid(form);
+      return;
+    }
     setError('');
+    setServerFieldErrors({});
+    setServerMissing(null);
     setLoading(true);
     try {
       const recaptchaToken = await getRecaptchaToken('register');
@@ -148,8 +150,10 @@ export function Register(): React.JSX.Element {
     } catch (err: unknown) {
       const code = getApiErrorCode(err);
       const fieldErrors = code === 'VALIDATION_ERROR' ? registerFieldErrors(err, t) : {};
-      if (Object.keys(fieldErrors).length > 0) setServerFieldErrors(fieldErrors);
-      else if (code === 'WEAK_PASSWORD') setServerMissing(weakPasswordReply(err) ?? []);
+      if (Object.keys(fieldErrors).length > 0) {
+        setServerFieldErrors(fieldErrors);
+        focusFirstInvalid(form);
+      } else if (code === 'WEAK_PASSWORD') setServerMissing(weakPasswordReply(err) ?? []);
       else if (code === 'LEGAL_ACCEPTANCE_REQUIRED' || code === 'LEGAL_DOCUMENT_VERSION_STALE') {
         // A version was published while the form was open (400 before the insert, 409 when
         // the publish won the race, LA-L6): show the new documents unchecked.

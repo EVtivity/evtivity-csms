@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it } from 'vitest';
@@ -47,6 +47,12 @@ const FORBIDDEN: Array<{ name: string; pattern: RegExp }> = [
  * full list, an option or search loader, a fixed result set, a poll window.
  */
 const ALLOWED: Record<string, string> = {
+  '../../pages/RoamingPartnerDetail.tsx: &limit=20':
+    'the poll window for the result of a registration, not a list',
+  "../session-label.ts: limit: '5":
+    'search as you type picker: the first five sessions of the driver of a support case',
+  '../../components/layout/designer/use-site-controllers.ts: ?limit=100':
+    'option loader: the local controllers of one site for the layout designer (a site has a few)',
   '../../components/local-controllers/StationLocalController.tsx: ?limit=100':
     'option loader: the local controllers of one site (a site has a few)',
   '../../components/SiteMaintenanceTab.tsx: &limit=100':
@@ -55,8 +61,6 @@ const ALLOWED: Record<string, string> = {
     'the profile template picker loads its options',
   '../../components/StationConfigurationsTab.tsx: ?limit=100':
     'the configuration template picker loads its options',
-  '../../components/smart-charging/TimeSlotEditor.tsx: limit: 0':
-    'a charging profile period limit, not a page size',
   '../../components/ai/insights/ActiveInsightsWidget.tsx: const WIDGET_ROWS = 12':
     'the Dashboard Active Insights preview with View All to the paged Insights page',
   "../../components/ai/insights/insight-api.ts: limit', '10":
@@ -75,6 +79,8 @@ const ALLOWED: Record<string, string> = {
     'the vehicle picker of a departure loads its options',
   '../../components/invoice-template/PreviewSourcePicker.tsx: &limit=10':
     'the search matches of the preview invoice picker',
+  '../../components/layout/designer/history.ts: const HISTORY_LIMIT = 50':
+    'the undo steps the layout designer keeps, not a list',
   '../../components/layout/layout-terminals.ts: &limit=100':
     'the payment terminals of one site drawn in the site layout, not a list',
   '../../components/layout/live-ocpp-buffer.ts: const LIVE_OCPP_POLL_LIMIT = 200':
@@ -91,8 +97,6 @@ const ALLOWED: Record<string, string> = {
     'counts the option pages to load, not a list page',
   '../../hooks/use-simulate-action.ts: &limit=10':
     'looks up the RFID card the simulator presents by its value',
-  '../../pages/SupportCaseCreate.tsx: &limit=5': 'the search matches of the session picker',
-  '../../pages/SupportCaseDetail.tsx: &limit=5': 'the search matches of the session picker',
   '../../../../portal/src/components/StationSearchList.tsx: &limit=10':
     'the nearest chargers to a location, a fixed result set',
   '../../../../portal/src/pages/Home.tsx: ?limit=3':

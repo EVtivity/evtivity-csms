@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
@@ -6,7 +6,7 @@ import { connectorNeedsMaxPower } from '@evtivity/lib/connector-power';
 
 /**
  * Under Max Power of a NACS, GB/T or Tesla connector: its power decides AC or
- * DC, and so which tariffs price it (owner decision 2026-11-13).
+ * DC, and so which tariffs price it.
  */
 export function MaxPowerKindHint({
   connectorType,

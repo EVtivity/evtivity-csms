@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Fleet departures and weekly departure schedules (route-aware charging). Every
@@ -286,7 +286,7 @@ const importResultItem = z
               ])
               .describe('The column the row was refused for'),
             reason: z
-              .enum(['missing', 'not_found', 'ambiguous', 'invalid'])
+              .enum(['missing', 'not_found', 'ambiguous', 'invalid', 'duplicate'])
               .describe('Why the row was refused'),
           })
           .loose(),
@@ -634,6 +634,9 @@ export function departureRoutes(app: FastifyInstance): void {
             ERROR_CODES.FLEET_NOT_FOUND,
             ERROR_CODES.SITE_NOT_FOUND,
           ]),
+          409: errorWith('The vehicle already has a departure at this time', [
+            ERROR_CODES.DEPARTURE_SAME_TIME,
+          ]),
         },
       },
     },
@@ -684,6 +687,7 @@ export function departureRoutes(app: FastifyInstance): void {
           404: errorWith('Departure not found', [ERROR_CODES.DEPARTURE_NOT_FOUND]),
           409: errorWith('Departure not scheduled, or managed by a bus depot system', [
             ERROR_CODES.DEPARTURE_NOT_SCHEDULED,
+            ERROR_CODES.DEPARTURE_SAME_TIME,
             ERROR_CODES.DEPARTURE_MANAGED_BY_DEPOT_SYSTEM,
           ]),
         },

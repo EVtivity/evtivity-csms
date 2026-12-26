@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { Textarea } from '@/components/ui/textarea';
@@ -12,7 +12,8 @@ import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import { useListSort } from '@/hooks/use-list-sort';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
 import { api } from '@/lib/api';
-import { formatDateTime, useUserTimezone } from '@/lib/timezone';
+import { toZonedInput, zonedInputToIso } from '@evtivity/lib/timezone';
+import { formatDate, formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { CancelButton } from '@/components/cancel-button';
 import { SaveButton } from '@/components/save-button';
@@ -52,10 +53,12 @@ import { EmptyState, TableStateRow } from '@/components/ui/content-state';
 import { SectionHeading } from '@/components/ui/section-heading';
 import { FieldError, SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
+import { InfoNote } from '@/components/ui/info-note';
 import { useCanPickStations } from '@/components/picker-lookups';
 import { useHasPermission } from '@/lib/auth';
 import { useRoleCeilingAllows } from '@/lib/permission-ceiling';
 import { useListPage } from '@/hooks/use-list-page';
+import { quarterProblem } from '@/lib/report-quarter';
 
 /**
  * The NEVI station data and excluded downtime writes: `reports:write` within a
@@ -157,14 +160,31 @@ async function downloadReport(id: string, fileName: string): Promise<void> {
   URL.revokeObjectURL(url);
 }
 
+/** The quarter before the one a date is in. */
+export function lastFullQuarter(now: Date): { quarter: number; year: number } {
+  const current = Math.floor(now.getMonth() / 3) + 1;
+  return current === 1
+    ? { quarter: 4, year: now.getFullYear() - 1 }
+    : { quarter: current - 1, year: now.getFullYear() };
+}
+
 // -- Sub-components --
 
 function EvChartExportSection(): React.JSX.Element {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const [quarter, setQuarter] = useState('1');
-  const [year, setYear] = useState(String(new Date().getFullYear()));
+  const timezone = useUserTimezone();
+  // A report is due for the last full quarter.
+  const [last] = useState(() => lastFullQuarter(new Date()));
+  const [quarter, setQuarter] = useState(String(last.quarter));
+  const [year, setYear] = useState(String(last.year));
   const [neviReportId, setNeviReportId] = useState<string | null>(null);
+
+  const { data: stationData } = useQuery({
+    queryKey: ['nevi-station-data'],
+    queryFn: () =>
+      api.get<{ data: StationData[]; outagesRecordedFrom: string | null }>('/v1/nevi/station-data'),
+  });
 
   const generateMutation = useMutation({
     mutationFn: () =>
@@ -191,8 +211,11 @@ function EvChartExportSection(): React.JSX.Element {
     },
   });
 
+  const problem = quarterProblem(quarter, year, new Date());
+
   function handleGenerate(): void {
     setNeviReportId(null);
+    if (problem != null) return;
     generateMutation.mutate();
   }
 
@@ -203,7 +226,7 @@ function EvChartExportSection(): React.JSX.Element {
       </CardHeader>
       <CardContent className="space-y-4">
         {/* Phones: quarter and year side by side, Generate full width below. */}
-        <div className="grid grid-cols-2 items-end gap-4 sm:flex sm:flex-wrap">
+        <div className="grid grid-cols-2 items-start gap-4 sm:flex sm:flex-wrap">
           <FormField id="nevi-quarter-select" label={t('nevi.quarter')} className="min-w-0">
             <Select
               id="nevi-quarter-select"
@@ -219,7 +242,12 @@ function EvChartExportSection(): React.JSX.Element {
               <option value="4">Q4</option>
             </Select>
           </FormField>
-          <FormField id="nevi-year" label={t('nevi.year')} className="min-w-0">
+          <FormField
+            id="nevi-year"
+            label={t('nevi.year')}
+            className="min-w-0"
+            error={problem != null ? t(problem) : undefined}
+          >
             <Input
               id="nevi-year"
               type="number"
@@ -236,10 +264,22 @@ function EvChartExportSection(): React.JSX.Element {
             label={t('nevi.generateChart')}
             pending={generateMutation.isPending}
             onClick={handleGenerate}
-            disabled={generateMutation.isPending}
-            className="col-span-2 w-full sm:w-auto"
+            disabled={generateMutation.isPending || problem != null}
+            className="col-span-2 w-full sm:mt-8 sm:w-auto"
           />
         </div>
+
+        {stationData?.data.length === 0 && (
+          <InfoNote tone="warning">{t('nevi.emptySheets')}</InfoNote>
+        )}
+
+        {stationData?.outagesRecordedFrom != null && (
+          <InfoNote>
+            {t('nevi.outagesKnownFrom', {
+              date: formatDate(stationData.outagesRecordedFrom, timezone),
+            })}
+          </InfoNote>
+        )}
 
         {generateMutation.isError && <SaveError error={generateMutation.error} />}
 
@@ -636,7 +676,7 @@ function ExcludedDowntimeSection(): React.JSX.Element {
   const [toFilter, setToFilter] = useState('');
 
   const [dialogOpen, setDialogOpen] = useState(false);
-  const [editId, setEditId] = useState<number | null>(null);
+  const [edited, setEdited] = useState<Downtime | null>(null);
   const [deleteId, setDeleteId] = useState<number | null>(null);
   const [form, setForm] = useState<DowntimeForm>(EMPTY_DOWNTIME_FORM);
   const [hasSubmitted, setHasSubmitted] = useState(false);
@@ -672,12 +712,13 @@ function ExcludedDowntimeSection(): React.JSX.Element {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['excluded-downtime'] });
       setDialogOpen(false);
-      setEditId(null);
+      setEdited(null);
       setForm(EMPTY_DOWNTIME_FORM);
     },
   });
 
   const deleteMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: (id: number) => api.delete(`/v1/nevi/excluded-downtime/${String(id)}`),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['excluded-downtime'] });
@@ -685,7 +726,7 @@ function ExcludedDowntimeSection(): React.JSX.Element {
   });
 
   function openCreate(): void {
-    setEditId(null);
+    setEdited(null);
     setForm(EMPTY_DOWNTIME_FORM);
     setHasSubmitted(false);
     createMutation.reset();
@@ -694,13 +735,13 @@ function ExcludedDowntimeSection(): React.JSX.Element {
   }
 
   function openEdit(record: Downtime): void {
-    setEditId(record.id);
+    setEdited(record);
     setForm({
       stationId: record.stationId,
       evseId: String(record.evseId),
       reason: record.reason,
-      startedAt: record.startedAt.slice(0, 16),
-      endedAt: record.endedAt != null ? record.endedAt.slice(0, 16) : '',
+      startedAt: toZonedInput(record.startedAt, timezone),
+      endedAt: toZonedInput(record.endedAt, timezone),
       notes: record.notes ?? '',
     });
     setHasSubmitted(false);
@@ -720,7 +761,7 @@ function ExcludedDowntimeSection(): React.JSX.Element {
     if (form.startedAt.trim() === '') {
       errors.startedAt = t('validation.required');
     }
-    if (endNotAfterStart(form.startedAt, form.endedAt)) {
+    if (endNotAfterStart(form.startedAt, form.endedAt, timezone)) {
       errors.endedAt = t('validation.endAfterStart');
     }
     return errors;
@@ -736,19 +777,20 @@ function ExcludedDowntimeSection(): React.JSX.Element {
       stationId: form.stationId,
       evseId: Number(form.evseId),
       reason: form.reason,
-      startedAt: new Date(form.startedAt).toISOString(),
-      endedAt: form.endedAt !== '' ? new Date(form.endedAt).toISOString() : null,
+      startedAt: zonedInputToIso(form.startedAt, timezone, edited?.startedAt),
+      endedAt:
+        form.endedAt !== '' ? zonedInputToIso(form.endedAt, timezone, edited?.endedAt) : null,
       notes: form.notes || null,
     };
 
-    if (editId != null) {
-      updateMutation.mutate({ id: editId, body });
+    if (edited != null) {
+      updateMutation.mutate({ id: edited.id, body });
     } else {
       createMutation.mutate(body);
     }
   }
 
-  const activeMutation = editId != null ? updateMutation : createMutation;
+  const activeMutation = edited != null ? updateMutation : createMutation;
 
   function updateForm(field: keyof DowntimeForm, value: string): void {
     setForm((prev) => ({ ...prev, [field]: value }));
@@ -879,7 +921,7 @@ function ExcludedDowntimeSection(): React.JSX.Element {
           onOpenChange={(open) => {
             if (!open) {
               setDialogOpen(false);
-              setEditId(null);
+              setEdited(null);
               setForm(EMPTY_DOWNTIME_FORM);
               setHasSubmitted(false);
             }
@@ -888,7 +930,7 @@ function ExcludedDowntimeSection(): React.JSX.Element {
           <DialogContent className="max-w-[95vw] md:max-w-lg">
             <DialogHeader>
               <DialogTitle>
-                {editId != null ? t('nevi.editDowntime') : t('nevi.addDowntime')}
+                {edited != null ? t('nevi.editDowntime') : t('nevi.addDowntime')}
               </DialogTitle>
             </DialogHeader>
             <form onSubmit={handleSubmit} noValidate className="space-y-4">
@@ -970,7 +1012,7 @@ function ExcludedDowntimeSection(): React.JSX.Element {
                 <CancelButton
                   onClick={() => {
                     setDialogOpen(false);
-                    setEditId(null);
+                    setEdited(null);
                     setForm(EMPTY_DOWNTIME_FORM);
                   }}
                 />

@@ -1,11 +1,11 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect } from 'vitest';
 
 /**
- * Turning a Settings switch off asks for confirmation (owner decision
- * 2026-10-27, `frontend/ui.md`, "Clean, user-friendly settings and forms").
+ * Turning a Settings switch off asks for confirmation (`frontend/ui.md`, "Clean, user-friendly
+ * settings and forms").
  * Every switch on the Settings page, its tabs and the cards they render is the
  * shared `ConfirmToggle`, never the raw `Toggle`. This scans those sources and
  * fails on a raw `Toggle` import or element.

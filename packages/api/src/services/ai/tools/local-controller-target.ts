@@ -1,8 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
- * Write tools never act on a Local Controller (security review AF-L1). Every
+ * Write tools never act on a Local Controller. Every
  * Local Controller route is `never` for the assistant, but the generic OCPP
  * command tools and the station routes would still reach the controller's
  * own row: one confirmed Reset drops every member connection. Operators keep

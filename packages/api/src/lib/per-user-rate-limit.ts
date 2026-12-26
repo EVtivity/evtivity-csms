@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyRequest } from 'fastify';
@@ -26,5 +26,5 @@ export function perUserRateLimit(scope: string, max: number, timeWindow = '1 min
   };
 }
 
-/** The per-user limit of the invoice PDF and e-invoice downloads (security review OO-L1, PP-I2). */
+/** The per-user limit of the invoice PDF and e-invoice downloads. */
 export const INVOICE_DOWNLOADS_PER_MINUTE = 30;

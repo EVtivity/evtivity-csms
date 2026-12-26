@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it } from 'vitest';
@@ -95,6 +95,13 @@ function send(stationDbId: string, kw: number, commandId: string): LimitSendComm
 }
 
 describe('parseAppliedAllocations', () => {
+  it('keeps the sessions that wait for a budget, and drops what is no session id', () => {
+    const entry = { stationId: 'CS1', stationDbId: 's1', allocatedKw: 0, limit: UNKNOWN_LIMIT };
+    const parsed = (waiting: unknown) => parseAppliedAllocations([{ ...entry, waiting }])?.[0];
+    expect(parsed(['a', 7, 'b'])?.waiting).toEqual(['a', 'b']);
+    for (const none of [undefined, [], 'a', [null]]) expect(parsed(none)?.waiting).toBeUndefined();
+  });
+
   it('reads an entry without a record as unknown and keeps the refusals', () => {
     expect(
       parseAppliedAllocations([
@@ -927,8 +934,8 @@ describe('expireWaits', () => {
 describe('unknown credit profile (A2, I4)', () => {
   it('carries the credit profile an entry records, and none for an entry without one', () => {
     expect(stationCredit(entry('a', accepted(4)))).toBeUndefined();
-    // An entry records the credit itself: none after a boot means none may hold
-    // (review M2), and an unknown one is carried in the entry.
+    // An entry records the credit itself: none after a boot means none may hold,
+    // and an unknown one is carried in the entry.
     expect(stationCredit(entry('a', { state: 'unknown', mightKw: null }))).toBeUndefined();
     const carried = { ...entry('a', { state: 'unknown', mightKw: null }), credit: UNKNOWN_CREDIT };
     expect(stationCredit(carried)).toBe(UNKNOWN_CREDIT);
@@ -1395,7 +1402,7 @@ describe('EVSE readings (I13 counting rule)', () => {
     const [busy, idle] = read[0]?.evseDefaults ?? [];
     expect(busy?.limit?.reading).toEqual({ kw: 6.9, atMs: NOW });
     // The car draws 6.9 kW above its 4.14 kW cut: it does not follow it, so it counts at the
-    // 11 kW it held before (owner decision 2026-12-02), not at its reading.
+    // 11 kW it held before, not at its reading.
     expect(evseDefaultMightKw(busy!)).toBeCloseTo(11, 6);
     expect(idle?.limit?.priorLimitKw).toBeUndefined();
     expect(evseDefaultMightKw(idle!)).toBeCloseTo(4.14, 6);
@@ -1428,7 +1435,7 @@ describe('stationLimitClearDue (the station limit of the earlier method)', () =>
     );
   });
 
-  // Owner decision 2026-11-30: the clear is a raise, due once every EVSE counts at its new default.
+  // The clear is a raise, due once every EVSE counts at its new default.
   it('clears while a session runs once what an EVSE held before fits its new default (review M1)', () => {
     const held: LimitRecord = {
       ...accepted(1.38),

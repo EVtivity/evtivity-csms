@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import crypto from 'node:crypto';
@@ -199,15 +199,21 @@ export async function startAdHocPayment(
       : []),
     ...(input.cardBin != null ? [{ additionalIdToken: input.cardBin, type: 'CardBin' }] : []),
   ];
-  const cmdResult = await sendOcppCommandAndWait(input.stationId, 'RequestStartTransaction', {
-    ...(stationWide ? {} : { evseId: input.evseId }),
-    remoteStartId: crypto.randomInt(1, 2_147_483_647),
-    idToken: {
-      idToken: token,
-      type: paidStartTokenType(station.ocppProtocol),
-      ...(directPayment && additionalInfo.length > 0 ? { additionalInfo } : {}),
+  const cmdResult = await sendOcppCommandAndWait(
+    input.stationId,
+    'RequestStartTransaction',
+    {
+      ...(stationWide ? {} : { evseId: input.evseId }),
+      remoteStartId: crypto.randomInt(1, 2_147_483_647),
+      idToken: {
+        idToken: token,
+        type: paidStartTokenType(station.ocppProtocol),
+        ...(directPayment && additionalInfo.length > 0 ? { additionalInfo } : {}),
+      },
     },
-  });
+    undefined,
+    { noQueue: true },
+  );
 
   const cmdStatus = cmdResult.response?.['status'] as string | undefined;
   // The start sent for the payment, as the operator command routes audit it.

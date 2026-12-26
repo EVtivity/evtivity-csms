@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -88,11 +88,25 @@ function payment(overrides: Partial<Payment> = {}): Payment {
     payerFleetId: 'flt_1',
     payerName: 'Northwind',
     refundedCents: 400,
-    refundedAt: '2026-06-02T10:00:00.000Z',
-    refundReference: 'RF-1',
     reversedAt: null,
     reversedReason: null,
     createdAt: '2026-06-01T10:05:00.000Z',
+    refunds: [
+      {
+        id: 21,
+        amountCents: 300,
+        refundedAt: '2026-06-02T10:00:00.000Z',
+        reference: 'RF-1',
+        recordedByName: 'Ana Finance',
+      },
+      {
+        id: 22,
+        amountCents: 100,
+        refundedAt: '2026-07-05T10:00:00.000Z',
+        reference: 'RF-2',
+        recordedByName: null,
+      },
+    ],
     allocations: [
       {
         id: 11,
@@ -171,6 +185,19 @@ describe('Received payment page', () => {
     );
     expect(screen.getByText('finance.payments.ledgerStatuses.partially_allocated')).toBeTruthy();
     expect(h.get).toHaveBeenCalledWith('/v1/received-payments/rpy_1');
+  });
+
+  it('lists every refund with its own day, reference, amount and recorder (M1)', async () => {
+    renderPage();
+    fireEvent.mouseDown(await screen.findByRole('tab', { name: 'finance.payments.refundsTab' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'finance.payments.refundsTab' }));
+    const first = (await screen.findByTestId('refund-row-21')).textContent;
+    expect(first).toContain('RF-1');
+    expect(first).toContain('3.00');
+    expect(first).toContain('Ana Finance');
+    const second = screen.getByTestId('refund-row-22').textContent;
+    expect(second).toContain('RF-2');
+    expect(second).toContain('1.00');
   });
 
   it('says when the payment is not found', async () => {
@@ -261,6 +288,7 @@ describe('Received payment page', () => {
     fireEvent.change(amount, { target: { value: '6.01' } });
     confirm('finance.payments.refund');
     expect(screen.getByText('finance.payments.refundOver')).toBeTruthy();
+    expect(h.post).not.toHaveBeenCalled();
     fireEvent.change(amount, { target: { value: '2.50' } });
     fireEvent.change(screen.getByLabelText('finance.payments.refundReference'), {
       target: { value: 'RF-2' },

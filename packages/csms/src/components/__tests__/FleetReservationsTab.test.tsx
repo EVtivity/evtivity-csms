@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
@@ -16,7 +16,11 @@ const { getMock, postMock, deleteMock, toastMock, permission } = vi.hoisted(() =
 
 vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: () => undefined },
-  useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
+  useTranslation: () => ({
+    t: (key: string, params?: { timezone?: string }) =>
+      params?.timezone != null ? `${key} ${params.timezone}` : key,
+    i18n: { language: 'en' },
+  }),
 }));
 
 vi.mock('@/lib/api', () => {
@@ -37,10 +41,14 @@ vi.mock('@/lib/auth', async () => {
   return { ...mocked, useAuth: mockUseAuth(mocked) };
 });
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: toastMock }) }));
-vi.mock('@/lib/timezone', () => ({
-  useUserTimezone: () => 'UTC',
-  formatDateTime: (value: string) => value,
-}));
+vi.mock('@/lib/timezone', async () => {
+  const { useContext } = await import('react');
+  const { SiteTimeZoneContext } = await import('@/lib/site-timezone');
+  return {
+    useUserTimezone: () => useContext(SiteTimeZoneContext) ?? 'UTC',
+    formatDateTime: (value: string) => value,
+  };
+});
 
 // The slot row's station and driver pickers query the API; a button that
 // picks a fixed station stands in for them.
@@ -65,6 +73,17 @@ vi.mock('@/components/fleet/BulkReservationSlotRow', () => ({
       >
         pick-station
       </button>
+      {['Asia/Tokyo', 'Europe/Berlin'].map((siteTimezone) => (
+        <button
+          key={siteTimezone}
+          type="button"
+          onClick={() => {
+            onChange({ ...slot, station: { id: siteTimezone, stationId: 'CS-Z', siteTimezone } });
+          }}
+        >
+          {siteTimezone}
+        </button>
+      ))}
       <button
         type="button"
         onClick={() => {
@@ -125,6 +144,44 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   permission.canWrite = true;
+});
+
+describe('FleetReservationsTab times', () => {
+  it('takes the zone of the site while the chosen stations share one, and always names it', async () => {
+    mockList([]);
+    renderTab();
+    fireEvent.click(await screen.findByRole('button', { name: /fleets\.newBulkReservation/ }));
+    const zone = () => screen.getByText(/^common\.timesInZone/).textContent;
+    expect(zone()).toBe('common.timesInZone UTC');
+    fireEvent.click(screen.getByText('Asia/Tokyo'));
+    expect(zone()).toBe('common.timesInZone Asia/Tokyo');
+    fireEvent.click(screen.getByRole('button', { name: /fleets\.addStation/ }));
+    fireEvent.click(screen.getAllByText('Europe/Berlin')[1] as HTMLElement);
+    expect(zone()).toBe('common.timesInZone UTC');
+  });
+
+  it('shows the own times of a slot that was moved by itself', async () => {
+    mockList([
+      {
+        ...BOOKING,
+        movedSlots: [
+          {
+            id: 'rsv_2',
+            stationOcppId: 'CS-002',
+            evseId: 2,
+            siteTimezone: null,
+            startsAt: '2030-01-01T01:00:00Z',
+            expiresAt: '2030-01-01T02:00:00Z',
+          },
+        ],
+      },
+    ]);
+    renderTab();
+    const link = await screen.findByRole('link', { name: 'CS-002, reservations.evse 2' });
+    expect(link.closest('li')?.textContent).toContain(
+      '2030-01-01T01:00:00Z - 2030-01-01T02:00:00Z',
+    );
+  });
 });
 
 describe('FleetReservationsTab', () => {

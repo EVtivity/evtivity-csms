@@ -1,25 +1,57 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
+import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { SaveButton } from '@/components/save-button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
+import { DecimalInput } from '@/components/ui/decimal-input';
 import { useLoadedValues } from '@/hooks/use-loaded-values';
-import { api } from '@/lib/api';
+import { useSettingsSave, type SettingEntries } from '@/hooks/use-settings-save';
 import { useCompanyCurrency } from '@/hooks/use-company-currency';
 import { useCompanyTaxBasis } from '@/hooks/use-company-tax-basis';
 import { DEFAULT_TAX_BASIS } from '@evtivity/lib/price-display';
+import { requireNumberSettingRule } from '@evtivity/lib/number-settings';
 import { SavedMessage } from '@/components/saved-message';
 import { centsToMajorInput, parseMajorInputToCents } from '@evtivity/lib/currency';
 import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
 import { useHasCompanyWidePermission } from '@/lib/auth';
+import {
+  NumberSettingField,
+  numberSettingText,
+  numberSettingTextError,
+} from './NumberSettingField';
+import { preAuthAmountError } from './payment-amount-validation';
 
 interface Props {
   settings: Record<string, unknown> | undefined;
+}
+
+interface ReservationValues {
+  bufferMinutes: string;
+  cancellationWindowMinutes: string;
+  cancellationFee: string;
+  maxHours: string;
+}
+
+const FEE_KEY = 'reservation.cancellationFeeCents';
+
+/** The settings of the form, once every field is valid. */
+function entriesOf(values: ReservationValues): SettingEntries {
+  return {
+    'reservation.bufferMinutes': Number(values.bufferMinutes),
+    'reservation.cancellationWindowMinutes': Number(values.cancellationWindowMinutes),
+    [FEE_KEY]: parseMajorInputToCents(values.cancellationFee),
+    'reservation.maxHours': Number(values.maxHours),
+  };
+}
+
+function feeError(text: string, t: TFunction): string | undefined {
+  const { min, max } = requireNumberSettingRule(FEE_KEY);
+  return preAuthAmountError(text, t, { minCents: min, maxCents: max });
 }
 
 export function ReservationSettings({ settings }: Props): React.JSX.Element {
@@ -33,19 +65,22 @@ export function ReservationSettings({ settings }: Props): React.JSX.Element {
   // Typed in the currency (major units), stored in cents. The fee is net: the
   // station tariff's tax rate is added when it is charged.
   const loaded = useMemo(() => {
-    const buf = settings?.['reservation.bufferMinutes'];
-    const win = settings?.['reservation.cancellationWindowMinutes'];
-    const fee = settings?.['reservation.cancellationFeeCents'];
-    const max = settings?.['reservation.maxHours'];
     return {
-      bufferMinutes: buf != null ? Number(buf).toString() : '15',
-      cancellationWindowMinutes: win != null ? Number(win).toString() : '5',
-      cancellationFee: centsToMajorInput(fee != null ? Number(fee) : 0),
-      maxHours: max != null ? Number(max).toString() : '3',
+      bufferMinutes: numberSettingText(settings, 'reservation.bufferMinutes'),
+      cancellationWindowMinutes: numberSettingText(
+        settings,
+        'reservation.cancellationWindowMinutes',
+      ),
+      cancellationFee: centsToMajorInput(Number(numberSettingText(settings, FEE_KEY))),
+      maxHours: numberSettingText(settings, 'reservation.maxHours'),
     };
   }, [settings]);
   // A settings reload replaces the values only while they are unedited.
-  const [values, setValues, takeNextLoad] = useLoadedValues(loaded);
+  const [submitted, setSubmitted] = useState(false);
+  const [values, setValues, takeNextLoad, base] = useLoadedValues<ReservationValues>(loaded, () => {
+    setSubmitted(false);
+  });
+  const saveSettings = useSettingsSave(base);
   const { bufferMinutes, cancellationWindowMinutes, cancellationFee, maxHours } = values;
   const setBufferMinutes = (bufferMinutes: string): void => {
     setValues((v) => ({ ...v, bufferMinutes }));
@@ -60,72 +95,36 @@ export function ReservationSettings({ settings }: Props): React.JSX.Element {
     setValues((v) => ({ ...v, maxHours }));
   };
 
-  const bufferMutation = useMutation({
-    mutationFn: (value: number) => api.put('/v1/settings/reservation.bufferMinutes', { value }),
-    onSuccess: () => {
+  const mutation = useMutation({
+    mutationFn: (vals: ReservationValues) => saveSettings(entriesOf(vals), entriesOf(base)),
+    // Settled: keys written before a failed one are saved.
+    onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: ['settings'] });
     },
   });
-
-  const windowMutation = useMutation({
-    mutationFn: (value: number) =>
-      api.put('/v1/settings/reservation.cancellationWindowMinutes', { value }),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['settings'] });
-    },
-  });
-
-  const feeMutation = useMutation({
-    mutationFn: (value: number) =>
-      api.put('/v1/settings/reservation.cancellationFeeCents', { value }),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['settings'] });
-    },
-  });
-
-  const maxHoursMutation = useMutation({
-    mutationFn: (value: number) => api.put('/v1/settings/reservation.maxHours', { value }),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['settings'] });
-    },
-  });
-
-  const isPending =
-    bufferMutation.isPending ||
-    windowMutation.isPending ||
-    feeMutation.isPending ||
-    maxHoursMutation.isPending;
-  const isSuccess =
-    bufferMutation.isSuccess ||
-    windowMutation.isSuccess ||
-    feeMutation.isSuccess ||
-    maxHoursMutation.isSuccess;
-  const isError =
-    bufferMutation.isError ||
-    windowMutation.isError ||
-    feeMutation.isError ||
-    maxHoursMutation.isError;
+  const { isPending, isSuccess, isError } = mutation;
 
   function handleSave(): void {
-    const buf = parseInt(bufferMinutes, 10);
-    const win = parseInt(cancellationWindowMinutes, 10);
-    const fee = parseMajorInputToCents(cancellationFee);
-    const max = parseInt(maxHours, 10);
-
+    setSubmitted(true);
+    const wrong =
+      feeError(cancellationFee, t) != null ||
+      numberSettingTextError('reservation.bufferMinutes', bufferMinutes, t) != null ||
+      numberSettingTextError(
+        'reservation.cancellationWindowMinutes',
+        cancellationWindowMinutes,
+        t,
+      ) != null ||
+      numberSettingTextError('reservation.maxHours', maxHours, t) != null;
+    if (wrong) {
+      mutation.reset();
+      return;
+    }
     const sent = values;
-    void Promise.all([
-      bufferMutation.mutateAsync(Number.isNaN(buf) ? 15 : Math.max(0, buf)),
-      windowMutation.mutateAsync(Number.isNaN(win) ? 5 : Math.max(0, win)),
-      feeMutation.mutateAsync(fee ?? 0),
-      maxHoursMutation.mutateAsync(Number.isNaN(max) ? 3 : Math.max(0, max)),
-    ]).then(
-      () => {
+    mutation.mutate(sent, {
+      onSuccess: () => {
         takeNextLoad(sent);
       },
-      () => {
-        // The failed save shows its error note; the edits stay.
-      },
-    );
+    });
   }
 
   return (
@@ -143,37 +142,27 @@ export function ReservationSettings({ settings }: Props): React.JSX.Element {
           className="space-y-4"
         >
           <div className="grid gap-6 sm:grid-cols-2 items-start">
-            <FormField
+            <NumberSettingField
+              settingKey="reservation.bufferMinutes"
               id="reservation-buffer-minutes"
               label={t('settings.reservationBufferMinutes')}
               help={t('settings.reservationBufferMinutesHelp')}
-            >
-              <Input
-                id="reservation-buffer-minutes"
-                type="number"
-                min={0}
-                value={bufferMinutes}
-                onChange={(e) => {
-                  setBufferMinutes(e.target.value);
-                }}
-              />
-            </FormField>
+              value={bufferMinutes}
+              onChange={setBufferMinutes}
+              submitted={submitted}
+              disabled={!canWriteSystem}
+            />
 
-            <FormField
+            <NumberSettingField
+              settingKey="reservation.cancellationWindowMinutes"
               id="reservation-cancellation-window"
               label={t('settings.reservationCancellationWindowMinutes')}
               help={t('settings.reservationCancellationWindowMinutesHelp')}
-            >
-              <Input
-                id="reservation-cancellation-window"
-                type="number"
-                min={0}
-                value={cancellationWindowMinutes}
-                onChange={(e) => {
-                  setCancellationWindowMinutes(e.target.value);
-                }}
-              />
-            </FormField>
+              value={cancellationWindowMinutes}
+              onChange={setCancellationWindowMinutes}
+              submitted={submitted}
+              disabled={!canWriteSystem}
+            />
 
             <FormField
               id="reservation-cancellation-fee"
@@ -182,40 +171,33 @@ export function ReservationSettings({ settings }: Props): React.JSX.Element {
                 context: taxBasis,
               })}
               help={t('settings.reservationCancellationFeeHelp', { context: taxBasis })}
+              error={submitted ? feeError(cancellationFee, t) : undefined}
             >
-              <Input
+              <DecimalInput
                 id="reservation-cancellation-fee"
-                type="number"
-                min={0}
-                step="0.01"
+                decimalScale={2}
                 value={cancellationFee}
-                onChange={(e) => {
-                  setCancellationFee(e.target.value);
-                }}
+                disabled={!canWriteSystem}
+                onChange={setCancellationFee}
               />
             </FormField>
 
-            <FormField
+            <NumberSettingField
+              settingKey="reservation.maxHours"
               id="reservation-max-hours"
               label={t('settings.reservationMaxHours')}
               help={t('settings.reservationMaxHoursHelp')}
-            >
-              <Input
-                id="reservation-max-hours"
-                type="number"
-                min={0}
-                value={maxHours}
-                onChange={(e) => {
-                  setMaxHours(e.target.value);
-                }}
-              />
-            </FormField>
+              value={maxHours}
+              onChange={setMaxHours}
+              submitted={submitted}
+              disabled={!canWriteSystem}
+            />
           </div>
 
           <SaveButton access={canWriteSystem} isPending={isPending} />
 
           {isSuccess && <SavedMessage>{t('settings.reservationSettingsSaved')}</SavedMessage>}
-          {isError && <SaveError>{t('settings.reservationSettingsSaveFailed')}</SaveError>}
+          {isError && <SaveError error={mutation.error} />}
         </form>
       </CardContent>
     </Card>

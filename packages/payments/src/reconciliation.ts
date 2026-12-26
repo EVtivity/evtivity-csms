@@ -1,6 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { sql } from 'drizzle-orm';
 import { db, paymentReconciliationRuns } from '@evtivity/database';
 import type { PaymentContext } from './context.js';
 import { errorMessage } from './context.js';
@@ -8,15 +9,18 @@ import { PaymentProviderNotConfiguredError } from './errors.js';
 import {
   REBILL_RESUME_MAX_HOURS,
   recordsAwaitingConfirmation,
+  recordsRefundedSince,
   recordsWithPayments,
   rebillRequestedAt,
   staleRebillCharges,
 } from './payment-records.js';
 import type { PaymentRecord } from './payment-records.js';
-import { resumeStaleReservationFees } from './reservation-fees.js';
 import { resumeStaleAdjustments } from './session-payments.js';
 import { paymentCharges } from './top-ups.js';
 import type { PaymentCharge } from './top-ups.js';
+import { readRefunds } from './refunds.js';
+import { findEndedSessions } from './session-settler.js';
+import type { SessionSettler } from './session-settler.js';
 import type {
   PaymentProvider,
   PaymentProviderId,
@@ -39,10 +43,12 @@ export interface ReconciliationDiscrepancy {
    * misconfigured; check the provider's webhook log). `rebill_pending`: an
    * operator re-bill charge whose outcome is unknown for longer than
    * REBILL_RESUME_MAX_HOURS (the re-bill no longer retries it; check the
-   * provider for a payment with the key `rebill_<sessionId>`). Absent: the
-   * provider's state differs from the record.
+   * provider for a payment with the key `rebill_<sessionId>`).
+   * `unsettled_session`: a session that ended more than a day ago with a cost
+   * nobody collected and nobody was told about; `providerPaymentId` names its
+   * hold, if any. Absent: the provider's state differs from the record.
    */
-  kind?: 'pending_confirmation' | 'rebill_pending';
+  kind?: 'pending_confirmation' | 'rebill_pending' | 'unsettled_session';
 }
 
 export interface ReconciliationResult {
@@ -53,6 +59,8 @@ export interface ReconciliationResult {
 }
 
 const BATCH_SIZE = 200;
+/** Provider reads at the same time: a batch of 200 at once ran into the rate limit. */
+const PARALLEL_LOOKUPS = 10;
 
 /** Statuses of a record whose payments were captured. */
 const CAPTURED_STATUSES: ReadonlySet<PaymentStatus> = new Set([
@@ -99,8 +107,8 @@ type RecordLookup =
  * that no webhook confirmed for 24 hours are reported as
  * `pending_confirmation` discrepancies instead. A provider that is not
  * configured in this process adds one error and its records are skipped.
- * Lookups run in parallel per batch of 200 records; a failed lookup is an
- * error, not a discrepancy.
+ * Records are read in batches of 200, ten provider lookups at a time; a failed
+ * lookup is an error, not a discrepancy.
  */
 export async function reconcilePayments(
   ctx: PaymentContext,
@@ -161,7 +169,10 @@ export async function reconcilePayments(
     if (last == null) break;
     lastId = last.id;
 
-    const lookups = await Promise.all(batch.map(lookup));
+    const lookups: RecordLookup[] = [];
+    for (let i = 0; i < batch.length; i += PARALLEL_LOOKUPS) {
+      lookups.push(...(await Promise.all(batch.slice(i, i + PARALLEL_LOOKUPS).map(lookup))));
+    }
 
     for (const read of lookups) {
       if (read.kind === 'skipped') continue;
@@ -214,10 +225,11 @@ export async function reconcilePayments(
     if (batch.length < BATCH_SIZE) break;
   }
 
+  await readRecentRefunds(result, ctx, providerFor);
   await resumeAdjustments(result, ctx);
-  await resumeReservationFees(result, ctx);
   await addPendingConfirmations(result, ctx);
   await addStaleRebillCharges(result, ctx);
+  await addUnsettledSessions(result, ctx);
 
   ctx.logger.info(
     {
@@ -296,6 +308,35 @@ async function addPendingConfirmations(
   }
 }
 
+/** A bank can return a refund for 30 days after it was done. */
+const REFUND_REREAD_DAYS = 35;
+
+/**
+ * Reads the refunds of the last weeks again at a provider that can be asked: a
+ * refund that failed after it was done, or whose events were lost, corrects
+ * the record. The settlement job tells operators about one that failed
+ * (`claimReturnedRefunds`), so it is no difference here.
+ */
+async function readRecentRefunds(
+  result: ReconciliationResult,
+  ctx: PaymentContext,
+  providerFor: (id: PaymentProviderId) => Promise<PaymentProvider | null>,
+): Promise<void> {
+  const since = new Date(Date.now() - REFUND_REREAD_DAYS * 86_400_000);
+  for (const record of await recordsRefundedSince('stripe', since)) {
+    const provider = await providerFor('stripe');
+    if (provider == null) return;
+    try {
+      const charges = [...new Set(record.providerRefunds.map((r) => r.paymentId))];
+      await readRefunds(record.id, charges, provider, ctx);
+    } catch (err) {
+      const error = errorMessage(err, 'Unknown error', 2000);
+      result.errors.push(`Failed to read the refunds of payment ${String(record.id)}: ${error}`);
+      ctx.logger.warn({ paymentRecordId: record.id, error }, 'Refunds not read again');
+    }
+  }
+}
+
 const STALE_REBILL_LIMIT = 500;
 
 /**
@@ -332,6 +373,54 @@ async function addStaleRebillCharges(
   }
 }
 
+const UNSETTLED_SESSION_LOOKBACK_DAYS = 30;
+const UNSETTLED_SESSION_LIMIT = 1000;
+const UNSETTLED_WHY: Record<SessionSettler | 'card_moved', string> = {
+  nobody: 'not collected',
+  open_call: 'not collected: the payment provider has not answered',
+  provider: 'not collected',
+  invoice: 'the session is on an invoice, and the hold is still open',
+  operator: 'left to the operator: the hold is still open',
+  waiting: 'not collected: no final cost',
+  card_moved: 'not collected: the RFID card has another driver now',
+};
+
+/**
+ * Sessions that ended more than a day ago whose hold is still open, and
+ * prepaid sessions without their debit: the settlement job settles newer ones
+ * within minutes, so these need an operator (they ended before the update that
+ * brought the job, have no final cost, or cannot be settled).
+ */
+async function addUnsettledSessions(
+  result: ReconciliationResult,
+  ctx: PaymentContext,
+): Promise<void> {
+  const ended = await findEndedSessions({
+    endedAfter: sql`now() - make_interval(days => ${UNSETTLED_SESSION_LOOKBACK_DAYS})`,
+    endedBefore: sql`now() - interval '1 day'`,
+    limit: UNSETTLED_SESSION_LIMIT,
+  });
+  // A pending operation is reported as such, and an invoice collects a prepaid session.
+  const sessions = ended.filter(
+    (s) => s.settler !== 'provider' && !(s.settler === 'invoice' && s.paymentRecordId == null),
+  );
+  for (const session of sessions) {
+    const cost = session.finalCostCents;
+    result.discrepancies.push({
+      paymentRecordId: session.paymentRecordId ?? 0,
+      provider: session.provider ?? 'prepaid',
+      providerPaymentId: session.providerPaymentId ?? '',
+      field: 'session',
+      localValue: `session ${session.sessionId}, final cost ${cost == null ? 'not known' : String(cost)}`,
+      providerValue: UNSETTLED_WHY[session.cardMoved ? 'card_moved' : session.settler],
+      kind: 'unsettled_session',
+    });
+  }
+  if (sessions.length > 0) {
+    ctx.logger.warn({ count: sessions.length }, 'Ended sessions whose payment nobody collected');
+  }
+}
+
 /**
  * Re-drives adjustment claims without a provider reference older than an hour
  * (`resumeStaleAdjustments`, same key). A claim that cannot be re-driven is
@@ -349,33 +438,6 @@ async function resumeAdjustments(result: ReconciliationResult, ctx: PaymentConte
   } catch (err) {
     ctx.logger.warn({ err }, 'Stale adjustment lookup failed');
     result.errors.push(`Stale adjustment lookup failed: ${errorMessage(err, 'Unknown error')}`);
-  }
-}
-
-/**
- * Resumes reservation fee records a crash left `pending` without a provider
- * payment (G11, `resumeStaleReservationFees`: the same key inside 23 hours,
- * else failed with a reason). A record that cannot be resumed is an error of
- * the run. Fail-open: a failed lookup is one error.
- */
-async function resumeReservationFees(
-  result: ReconciliationResult,
-  ctx: PaymentContext,
-): Promise<void> {
-  try {
-    const resumed = await resumeStaleReservationFees(ctx);
-    result.errors.push(...resumed.errors);
-    if (resumed.resumed > 0 || resumed.expired > 0) {
-      ctx.logger.info(
-        { resumed: resumed.resumed, expired: resumed.expired },
-        'Stale reservation fee records resumed',
-      );
-    }
-  } catch (err) {
-    ctx.logger.warn({ err }, 'Stale reservation fee lookup failed');
-    result.errors.push(
-      `Stale reservation fee lookup failed: ${errorMessage(err, 'Unknown error')}`,
-    );
   }
 }
 

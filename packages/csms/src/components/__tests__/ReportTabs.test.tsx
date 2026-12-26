@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -267,7 +267,7 @@ describe('Site, Station and Driver filters', () => {
       expect((document.getElementById('schedule-site') as HTMLInputElement).value).toBe('Harbor');
       expect((document.getElementById('schedule-station') as HTMLInputElement).value).toBe('CS-1');
     });
-    fireEvent.focus(screen.getByLabelText('tokens.searchDrivers'));
+    fireEvent.focus(screen.getByLabelText('reports.driver'));
     fireEvent.click(await screen.findByRole('option', { name: /Ana Lee/ }));
     // Clearing the station keeps the site.
     fireEvent.click(screen.getAllByLabelText('common.clear')[1] as HTMLElement);
@@ -375,14 +375,45 @@ describe('Report period', () => {
     });
   });
 
-  it('Schedules tab defaults to Custom and sends no dates for Previous Month', async () => {
+  it('refuses an end date before the start date and says so', async () => {
+    renderTab(<GenerateTab onGenerated={vi.fn()} />);
+    await selectWithOptions('report-type', 2);
+    const name = document.getElementById('report-name') as HTMLInputElement;
+    fireEvent.change(name, { target: { value: 'November' } });
+    const [from, to] = dateInputs();
+    fireEvent.change(from as HTMLElement, { target: { value: '2026-11-30' } });
+    fireEvent.change(to as HTMLElement, { target: { value: '2026-11-01' } });
+    submitForm(name);
+    expect(await screen.findByText('reports.dateRangeReversed')).toBeTruthy();
+    expect(postMock).not.toHaveBeenCalled();
+  });
+
+  it('a new schedule covers the last whole day, week or month, and a picked period stays', async () => {
+    renderTab(<SchedulesTab />);
+    fireEvent.click(screen.getByText('reports.createSchedule'));
+    await selectWithOptions('schedule-type', 2);
+    const period = document.getElementById('schedule-period') as HTMLSelectElement;
+    const frequency = document.getElementById('schedule-frequency') as HTMLSelectElement;
+    expect(period.value).toBe('previousDay');
+    fireEvent.change(frequency, { target: { value: 'weekly' } });
+    expect(period.value).toBe('previousWeek');
+    fireEvent.change(frequency, { target: { value: 'monthly' } });
+    expect(period.value).toBe('previousMonth');
+    fireEvent.change(period, { target: { value: 'last7Days' } });
+    fireEvent.change(frequency, { target: { value: 'daily' } });
+    expect(period.value).toBe('last7Days');
+  });
+
+  it('Schedules tab offers Custom with its dates and sends none for Previous Month', async () => {
     postMock.mockResolvedValue({ id: 1 });
     renderTab(<SchedulesTab />);
     fireEvent.click(screen.getByText('reports.createSchedule'));
     await selectWithOptions('schedule-type', 2);
     const period = document.getElementById('schedule-period') as HTMLSelectElement;
     expect(period.options).toHaveLength(11);
-    expect(period.value).toBe('custom');
+    fireEvent.change(period, { target: { value: 'custom' } });
+    // Fixed dates cover the same days on every run, and the form says so.
+    expect(screen.getByText('reports.fixedDatesNote')).toBeTruthy();
     expect(dateInputs().length).toBeGreaterThan(0);
     fireEvent.change(period, { target: { value: 'previousMonth' } });
     expect(dateInputs()).toHaveLength(0);

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -164,7 +164,6 @@ import {
   listDrivers,
   getDriver,
   createDriver,
-  updateDriver,
   getDriverTokens,
   createDriverToken,
   deactivateDriverToken,
@@ -259,25 +258,6 @@ describe('Driver Service', () => {
       expect(chain.values).toHaveBeenCalledWith(
         expect.objectContaining({ timezone: 'Europe/Berlin', distanceUnit: 'km', language: 'de' }),
       );
-    });
-  });
-
-  describe('updateDriver', () => {
-    it('returns updated driver when found', async () => {
-      const driver = { id: 'd1', firstName: 'Alice Updated' };
-      setupDbResults([driver]);
-
-      const result = await updateDriver('d1', { firstName: 'Alice Updated' });
-
-      expect(result).toEqual(driver);
-    });
-
-    it('returns null when not found', async () => {
-      setupDbResults([]);
-
-      const result = await updateDriver('nonexistent', { firstName: 'X' });
-
-      expect(result).toBeNull();
     });
   });
 

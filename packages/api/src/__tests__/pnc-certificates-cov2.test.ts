@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
@@ -28,7 +28,17 @@ let dbResults: unknown[][] = [];
 const chains: Record<string, ReturnType<typeof vi.fn>>[] = [];
 function makeChain(): Record<string, unknown> {
   const chain: Record<string, unknown> = {};
-  for (const m of ['values', 'returning', 'where', 'from', 'set', 'orderBy', 'limit', 'offset']) {
+  for (const m of [
+    'values',
+    'returning',
+    'where',
+    'from',
+    'set',
+    'orderBy',
+    'limit',
+    'offset',
+    'leftJoin',
+  ]) {
     chain[m] = vi.fn(() => chain);
   }
   chain['then'] = (resolve?: (v: unknown) => unknown, reject?: (r: unknown) => unknown) =>
@@ -62,6 +72,7 @@ vi.mock('@evtivity/database', async () => ({
     update: vi.fn(() => makeChain()),
     execute: vi.fn(() => Promise.resolve([])),
   },
+  client: {},
   pkiCaCertificates: { id: 'ca.id', certificateType: 'ca.type', status: 'ca.status' },
   pkiCsrRequests: { id: 'csr.id', status: 'csr.status', stationId: 'csr.stationId' },
   stationCertificates: { stationId: 'sc.stationId', status: 'sc.status' },
@@ -71,7 +82,15 @@ vi.mock('@evtivity/database', async () => ({
   isPncEnabled: isPncEnabledMock,
 }));
 
+// Runs against a real database in 50-pnc and OCPP v21/106.
+const sendSignedCertificateMock = vi.hoisted(() => vi.fn(async () => 'not_a_certificate'));
+vi.mock('@evtivity/ocpp', () => ({
+  csrSubject: () => 'CN=CS-1',
+  sendSignedCertificate: sendSignedCertificateMock,
+}));
+
 vi.mock('drizzle-orm', () => ({
+  getTableColumns: () => ({}),
   eq: eqMock,
   and: vi.fn((...args: unknown[]) => ({ and: args })),
   inArray: inArrayMock,
@@ -133,6 +152,9 @@ const caRow = {
 const csrRow = {
   id: 4,
   stationId: STATION_ID,
+  stationOcppId: 'CS-1',
+  stationStatus: null,
+  stationStatusReason: null,
   csr: 'CSR',
   certificateType: 'ChargingStationCertificate',
   requestId: 1,
@@ -149,6 +171,9 @@ const csrRow = {
 const stationCertRow = {
   id: 5,
   stationId: STATION_ID,
+  stationOcppId: 'CS-1',
+  confirmedAt: null,
+  refusedByStation: false,
   certificateType: 'ChargingStationCertificate',
   certificate: 'PEM',
   serialNumber: null,
@@ -301,7 +326,7 @@ describe('PnC certificate routes under /v1', () => {
       dbResults = [[csrRow], [{ count: 1 }]];
       const res = await call('GET', `/v1/pnc/csr-requests?status=pending&stationId=${STATION_ID}`);
       expect(res.statusCode).toBe(200);
-      expect(res.json()).toEqual({ data: [csrRow], total: 1 });
+      expect(res.json()).toEqual({ data: [{ ...csrRow, subject: 'CN=CS-1' }], total: 1 });
       expect(eqMock).toHaveBeenCalledWith('csr.status', 'pending');
       expect(eqMock).toHaveBeenCalledWith('csr.stationId', STATION_ID);
       // A list for one station (the conformance runner's lookup) keeps it.
@@ -318,25 +343,23 @@ describe('PnC certificate routes under /v1', () => {
   });
 
   describe('POST /pnc/csr-requests/:id/sign', () => {
-    it('rejects a chain without a PEM certificate block', async () => {
+    it.each([
+      ['not_a_certificate', 400, 'VALIDATION_ERROR'],
+      ['other_key', 400, 'CERTIFICATE_NOT_FOR_REQUEST'],
+      ['expired', 400, 'CERTIFICATE_EXPIRED'],
+      ['revoked', 409, 'CERTIFICATE_REVOKED'],
+      ['wrong_order', 400, 'CERTIFICATE_CHAIN_ORDER'],
+      ['not_yet_valid', 400, 'CERTIFICATE_NOT_YET_VALID'],
+      ['not_open', 404, 'CSR_NOT_FOUND'],
+    ])('answers %s with %i %s and audits nothing', async (result, status, code) => {
+      sendSignedCertificateMock.mockResolvedValueOnce(result);
+      dbResults = [[csrRow]];
       const res = await call('POST', '/v1/pnc/csr-requests/4/sign', {
-        signedCertificateChain: 'garbage text',
+        signedCertificateChain: 'text',
       });
-      expect(res.statusCode).toBe(400);
-      expect(res.json()).toEqual({
-        error: 'signedCertificateChain is not a valid PEM-encoded certificate',
-        code: 'VALIDATION_ERROR',
-      });
-      expect(db.select).not.toHaveBeenCalled();
-    });
-
-    it('rejects a PEM block whose body does not parse', async () => {
-      const res = await call('POST', '/v1/pnc/csr-requests/4/sign', {
-        signedCertificateChain: '-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----',
-      });
-      expect(res.statusCode).toBe(400);
-      expect(res.json().code).toBe('VALIDATION_ERROR');
-      expect(db.update).not.toHaveBeenCalled();
+      expect(res.statusCode).toBe(status);
+      expect(res.json().code).toBe(code);
+      expect(writeAuditMock).not.toHaveBeenCalled();
     });
   });
 

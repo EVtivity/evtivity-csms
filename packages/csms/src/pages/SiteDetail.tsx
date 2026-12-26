@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -18,14 +18,16 @@ import { SiteLayout } from '@/components/layout/SiteLayout';
 import { LoadManagement } from '@/components/load-management/LoadManagement';
 import { SiteFleetReadinessTab } from '@/components/site/SiteFleetReadinessTab';
 import {
-  usesDepotSpots,
   type LayoutPowerEquipment,
   type SiteLayoutSettings,
+  type ChargerPlacement,
+  type SiteType,
 } from '@evtivity/lib/site-layout';
 import { StationsTable, STATION_SORT_KEYS, type StationSortKey } from '@/components/StationsTable';
 import { useListSort, type ListSort } from '@/hooks/use-list-sort';
 import { Select } from '@/components/ui/select';
 import { ListFilterBar } from '@/components/FilterBar';
+import { SiteTimeZone } from '@/lib/site-timezone';
 import { api } from '@/lib/api';
 import { useFeatureFlags } from '@/hooks/use-feature-flags';
 import { useGoogleMapsSettings } from '@/hooks/use-google-maps-settings';
@@ -93,6 +95,8 @@ interface Site {
   aiInsightsSuppressedUntil?: string | null;
   aiInsightsSuppressedByName?: string | null;
   aiInsightsSuppressedReason?: string | null;
+  siteType?: SiteType;
+  chargerPlacement?: ChargerPlacement;
   layoutSettings?: SiteLayoutSettings | null;
   /** The site's transformers and energy assets as the layout labels them. */
   powerEquipment?: LayoutPowerEquipment;
@@ -269,258 +273,260 @@ export function SiteDetail(): React.JSX.Element {
   }
 
   // Depot sites only, with the planning setting on or off (the tab says what turns planning on).
-  const showFleetReadiness = canReadLoadManagement && usesDepotSpots(site.layoutSettings ?? {});
+  const showFleetReadiness = canReadLoadManagement && site.siteType === 'depot';
 
   return (
-    <DetailPage
-      backTo="/sites"
-      title={site.name}
-      subtitle={<CopyableId id={site.id} />}
-      badges={underMaintenance && <Badge variant="warning">{t('nav.maintenance')}</Badge>}
-      nav={<EntityNavButtons resource="sites" basePath="/sites" currentId={id} />}
-    >
-      {activeTab !== 'electricity-rates' && (
-        <SiteElectricityRatesNotice
-          siteId={id ?? ''}
-          onOpenRates={() => {
-            setActiveTab('electricity-rates');
-          }}
-        />
-      )}
-
-      {showSiteInsights && id != null && (
-        <RecordInsight
-          filter={{ siteId: id }}
-          onOpen={() => {
-            setActiveTab('ai-insights');
-          }}
-        />
-      )}
-      <Tabs value={shownTab} onValueChange={setActiveTab}>
-        <TabsList>
-          <TabsTrigger value="details">{t('common.details')}</TabsTrigger>
-          <TabsTrigger value="metrics">{t('sites.metrics')}</TabsTrigger>
-          {canReadSessions && <TabsTrigger value="sessions">{t('sessions.title')}</TabsTrigger>}
-          <TabsTrigger value="stations">{t('nav.stations')}</TabsTrigger>
-          <TabsTrigger value="layout">{t('sites.layout')}</TabsTrigger>
-          <TabsTrigger value="load-management">{t('sites.loadManagement')}</TabsTrigger>
-          {showFleetReadiness && (
-            <TabsTrigger value="fleet-readiness">{t('sites.fleetReadiness.title')}</TabsTrigger>
-          )}
-          <TabsTrigger value="qr-codes">{t('stations.qrCodes')}</TabsTrigger>
-          <TabsTrigger value="pricing">{t('sites.pricing')}</TabsTrigger>
-          <TabsTrigger value="electricity-rates">{t('sites.electricityRates')}</TabsTrigger>
-          {reservationEnabled && (
-            <TabsTrigger value="reservations">{t('reservations.title')}</TabsTrigger>
-          )}
-          {showAiTab && <TabsTrigger value="ai">{t('sites.tabs.ai')}</TabsTrigger>}
-          {showSiteInsights && (
-            <TabsTrigger value="ai-insights">{t('aiInsights.list.title')}</TabsTrigger>
-          )}
-          <TabsTrigger value="free-vend">{t('sites.freeVend')}</TabsTrigger>
-          <TabsTrigger value="autocharge">{t('sites.autocharge')}</TabsTrigger>
-          <TabsTrigger value="data-plan">{t('dataPlan.title')}</TabsTrigger>
-          <TabsTrigger value="carbon-region">{t('sites.carbonRegion')}</TabsTrigger>
-          {canReadMaintenance && (
-            <TabsTrigger value="maintenance">{t('nav.maintenance')}</TabsTrigger>
-          )}
-          {canReadAudit && <TabsTrigger value="history">{t('audit.history')}</TabsTrigger>}
-        </TabsList>
-
-        <SiteDetailsTab
-          site={site}
-          siteId={id ?? ''}
-          googleMapsApiKey={googleMapsApiKey}
-          onDelete={() => {
-            deleteMutation.mutate();
-          }}
-          deleteIsPending={deleteMutation.isPending}
-          deleteError={deleteMutation.error ?? undefined}
-        />
-
-        <TabsContent value="stations">
-          <TabPanel
-            title={t('nav.stations')}
-            bodyClassName="space-y-4"
-            actions={
-              canWriteStations ? (
-                <CreateButton
-                  access="stations:write"
-                  label={t('stations.addStation')}
-                  onClick={() => {
-                    void navigate(`/stations/new?siteId=${id ?? ''}`);
-                  }}
-                />
-              ) : undefined
-            }
-          >
-            <div className="overflow-x-auto">
-              <StationsTable
-                stations={stations}
-                timezone={site.timezone}
-                emptyMessage={t('sites.noStationsAtSite')}
-                sort={stationsSort}
-                isLoading={stationsLoading}
-                isError={stationsError}
-                onRetry={() => {
-                  void refetchStations();
-                }}
-              />
-            </div>
-            <Pagination
-              page={stationsPage}
-              totalPages={stationsTotalPages}
-              onPageChange={setStationsPage}
-            />
-          </TabPanel>
-        </TabsContent>
-
-        <TabsContent value="metrics">
-          <EntityMetricsTab kind="site" id={id ?? ''} />
-        </TabsContent>
-
-        {canReadSessions && (
-          <TabsContent value="sessions">
-            <TabPanel
-              title={t('sessions.title')}
-              filterBar={
-                <ListFilterBar
-                  layout="inline"
-                  filters={
-                    <>
-                      <StationIdCombobox
-                        aria-label={t('common.filterByStation')}
-                        value={sessionsStationId}
-                        siteId={id}
-                        placeholder={t('sessions.allStations')}
-                        onChange={(stationId) => {
-                          setSessionsStationId(stationId);
-                          setSessionsPage(1);
-                        }}
-                        className="sm:w-56"
-                      />
-                      <Select
-                        aria-label={t('common.filterByStatus')}
-                        value={sessionsStatus}
-                        onChange={(e) => {
-                          setSessionsStatus(e.target.value);
-                          setSessionsPage(1);
-                        }}
-                        className="sm:w-44"
-                      >
-                        <option value="">{t('sessions.allStatuses')}</option>
-                        <option value="active">{t('status.active')}</option>
-                        <option value="idling">{t('status.idle')}</option>
-                        <option value="completed">{t('status.completed')}</option>
-                        <option value="faulted">{t('status.faulted')}</option>
-                      </Select>
-                    </>
-                  }
-                  activeCount={[sessionsStationId, sessionsStatus].filter(Boolean).length}
-                />
-              }
-            >
-              <SessionsTable
-                sessions={sessionsData}
-                page={sessionsPage}
-                totalPages={sessionsTotalPages}
-                onPageChange={setSessionsPage}
-                timezone={site.timezone}
-                hideSiteName
-                isLoading={sessionsLoading}
-                isError={sessionsError}
-                onRetry={() => {
-                  void refetchSessions();
-                }}
-                sort={sessionsSort}
-              />
-              <Pagination
-                page={sessionsPage}
-                totalPages={sessionsTotalPages}
-                onPageChange={setSessionsPage}
-              />
-            </TabPanel>
-          </TabsContent>
-        )}
-
-        <TabsContent value="layout">
-          <SiteLayout siteId={id ?? ''} />
-        </TabsContent>
-
-        <TabsContent value="load-management">
-          <LoadManagement siteId={id ?? ''} />
-        </TabsContent>
-
-        {showFleetReadiness && (
-          <TabsContent value="fleet-readiness">
-            <SiteFleetReadinessTab siteId={id ?? ''} timezone={site.timezone} />
-          </TabsContent>
-        )}
-
-        <SiteQrCodesTab siteId={id ?? ''} guestChargingEnabled={guestChargingEnabled} />
-
-        <SitePricingTab siteId={id ?? ''} timezone={site.timezone} />
-
-        {reservationEnabled && (
-          <TabsContent value="reservations">
-            <TabPanel title={t('reservations.title')}>
-              <SettingToggleRow
-                id="sites-reservations-enabled"
-                confirm={false}
-                label={t('sites.reservationsEnabled')}
-                description={t('sites.reservationsEnabledHelp')}
-                checked={site.reservationsEnabled}
-                onCheckedChange={
-                  canWriteSites
-                    ? () => {
-                        reservationToggleMutation.mutate(!site.reservationsEnabled);
-                      }
-                    : undefined
-                }
-                disabled={!canWriteSites || reservationToggleMutation.isPending}
-              />
-              {reservationToggleMutation.isError && (
-                <SaveError error={reservationToggleMutation.error} className="mt-3" />
-              )}
-            </TabPanel>
-            <ReservationsTable siteId={id} timezone={site.timezone} />
-          </TabsContent>
-        )}
-
-        {showAiTab && (
-          <TabsContent value="ai">
-            <SiteAiCard siteId={id ?? ''} site={site} />
-          </TabsContent>
+    <SiteTimeZone timezone={site.timezone}>
+      <DetailPage
+        backTo="/sites"
+        title={site.name}
+        subtitle={<CopyableId id={site.id} />}
+        badges={underMaintenance && <Badge variant="warning">{t('nav.maintenance')}</Badge>}
+        nav={<EntityNavButtons resource="sites" basePath="/sites" currentId={id} />}
+      >
+        {activeTab !== 'electricity-rates' && (
+          <SiteElectricityRatesNotice
+            siteId={id ?? ''}
+            onOpenRates={() => {
+              setActiveTab('electricity-rates');
+            }}
+          />
         )}
 
         {showSiteInsights && id != null && (
-          <TabsContent value="ai-insights">
-            <RecordInsightsTab filter={{ siteId: id }} />
-          </TabsContent>
+          <RecordInsight
+            filter={{ siteId: id }}
+            onOpen={() => {
+              setActiveTab('ai-insights');
+            }}
+          />
         )}
+        <Tabs value={shownTab} onValueChange={setActiveTab}>
+          <TabsList>
+            <TabsTrigger value="details">{t('common.details')}</TabsTrigger>
+            <TabsTrigger value="metrics">{t('sites.metrics')}</TabsTrigger>
+            {canReadSessions && <TabsTrigger value="sessions">{t('sessions.title')}</TabsTrigger>}
+            <TabsTrigger value="stations">{t('nav.stations')}</TabsTrigger>
+            <TabsTrigger value="layout">{t('sites.layout')}</TabsTrigger>
+            <TabsTrigger value="load-management">{t('sites.loadManagement')}</TabsTrigger>
+            {showFleetReadiness && (
+              <TabsTrigger value="fleet-readiness">{t('sites.fleetReadiness.title')}</TabsTrigger>
+            )}
+            <TabsTrigger value="qr-codes">{t('stations.qrCodes')}</TabsTrigger>
+            <TabsTrigger value="pricing">{t('sites.pricing')}</TabsTrigger>
+            <TabsTrigger value="electricity-rates">{t('sites.electricityRates')}</TabsTrigger>
+            {reservationEnabled && (
+              <TabsTrigger value="reservations">{t('reservations.title')}</TabsTrigger>
+            )}
+            {showAiTab && <TabsTrigger value="ai">{t('sites.tabs.ai')}</TabsTrigger>}
+            {showSiteInsights && (
+              <TabsTrigger value="ai-insights">{t('aiInsights.list.title')}</TabsTrigger>
+            )}
+            <TabsTrigger value="free-vend">{t('sites.freeVend')}</TabsTrigger>
+            <TabsTrigger value="autocharge">{t('sites.autocharge')}</TabsTrigger>
+            <TabsTrigger value="data-plan">{t('dataPlan.title')}</TabsTrigger>
+            <TabsTrigger value="carbon-region">{t('sites.carbonRegion')}</TabsTrigger>
+            {canReadMaintenance && (
+              <TabsTrigger value="maintenance">{t('nav.maintenance')}</TabsTrigger>
+            )}
+            {canReadAudit && <TabsTrigger value="history">{t('audit.history')}</TabsTrigger>}
+          </TabsList>
 
-        <SiteFreeVendTab site={site} siteId={id ?? ''} />
+          <SiteDetailsTab
+            site={site}
+            siteId={id ?? ''}
+            googleMapsApiKey={googleMapsApiKey}
+            onDelete={() => {
+              deleteMutation.mutate();
+            }}
+            deleteIsPending={deleteMutation.isPending}
+            deleteError={deleteMutation.error ?? undefined}
+          />
 
-        <SiteAutochargeTab site={site} siteId={id ?? ''} />
-
-        <SiteDataPlanTab siteId={id ?? ''} dataPlan={site.dataPlan ?? null} />
-
-        <SiteCarbonRegionTab site={site} siteId={id ?? ''} />
-
-        <TabsContent value="electricity-rates">
-          <SiteElectricityRatesTab siteId={id ?? ''} siteName={site.name} />
-        </TabsContent>
-
-        {canReadMaintenance && (
-          <TabsContent value="maintenance">
-            <SiteMaintenanceTab siteId={id ?? ''} timezone={site.timezone} />
+          <TabsContent value="stations">
+            <TabPanel
+              title={t('nav.stations')}
+              bodyClassName="space-y-4"
+              actions={
+                canWriteStations ? (
+                  <CreateButton
+                    access="stations:write"
+                    label={t('stations.addStation')}
+                    onClick={() => {
+                      void navigate(`/stations/new?siteId=${id ?? ''}`);
+                    }}
+                  />
+                ) : undefined
+              }
+            >
+              <div className="overflow-x-auto">
+                <StationsTable
+                  stations={stations}
+                  timezone={site.timezone}
+                  emptyMessage={t('sites.noStationsAtSite')}
+                  sort={stationsSort}
+                  isLoading={stationsLoading}
+                  isError={stationsError}
+                  onRetry={() => {
+                    void refetchStations();
+                  }}
+                />
+              </div>
+              <Pagination
+                page={stationsPage}
+                totalPages={stationsTotalPages}
+                onPageChange={setStationsPage}
+              />
+            </TabPanel>
           </TabsContent>
-        )}
 
-        <TabsContent value="history">
-          <EntityHistoryTab entityType="site" entityId={id ?? ''} />
-        </TabsContent>
-      </Tabs>
-    </DetailPage>
+          <TabsContent value="metrics">
+            <EntityMetricsTab kind="site" id={id ?? ''} />
+          </TabsContent>
+
+          {canReadSessions && (
+            <TabsContent value="sessions">
+              <TabPanel
+                title={t('sessions.title')}
+                filterBar={
+                  <ListFilterBar
+                    layout="inline"
+                    filters={
+                      <>
+                        <StationIdCombobox
+                          aria-label={t('common.filterByStation')}
+                          value={sessionsStationId}
+                          siteId={id}
+                          placeholder={t('sessions.allStations')}
+                          onChange={(stationId) => {
+                            setSessionsStationId(stationId);
+                            setSessionsPage(1);
+                          }}
+                          className="sm:w-56"
+                        />
+                        <Select
+                          aria-label={t('common.filterByStatus')}
+                          value={sessionsStatus}
+                          onChange={(e) => {
+                            setSessionsStatus(e.target.value);
+                            setSessionsPage(1);
+                          }}
+                          className="sm:w-44"
+                        >
+                          <option value="">{t('sessions.allStatuses')}</option>
+                          <option value="active">{t('status.active')}</option>
+                          <option value="idling">{t('status.idle')}</option>
+                          <option value="completed">{t('status.completed')}</option>
+                          <option value="faulted">{t('status.faulted')}</option>
+                        </Select>
+                      </>
+                    }
+                    activeCount={[sessionsStationId, sessionsStatus].filter(Boolean).length}
+                  />
+                }
+              >
+                <SessionsTable
+                  sessions={sessionsData}
+                  page={sessionsPage}
+                  totalPages={sessionsTotalPages}
+                  onPageChange={setSessionsPage}
+                  timezone={site.timezone}
+                  hideSiteName
+                  isLoading={sessionsLoading}
+                  isError={sessionsError}
+                  onRetry={() => {
+                    void refetchSessions();
+                  }}
+                  sort={sessionsSort}
+                />
+                <Pagination
+                  page={sessionsPage}
+                  totalPages={sessionsTotalPages}
+                  onPageChange={setSessionsPage}
+                />
+              </TabPanel>
+            </TabsContent>
+          )}
+
+          <TabsContent value="layout">
+            <SiteLayout siteId={id ?? ''} />
+          </TabsContent>
+
+          <TabsContent value="load-management">
+            <LoadManagement siteId={id ?? ''} hasFleetReadiness={site.siteType === 'depot'} />
+          </TabsContent>
+
+          {showFleetReadiness && (
+            <TabsContent value="fleet-readiness">
+              <SiteFleetReadinessTab siteId={id ?? ''} timezone={site.timezone} />
+            </TabsContent>
+          )}
+
+          <SiteQrCodesTab siteId={id ?? ''} guestChargingEnabled={guestChargingEnabled} />
+
+          <SitePricingTab siteId={id ?? ''} timezone={site.timezone} />
+
+          {reservationEnabled && (
+            <TabsContent value="reservations">
+              <TabPanel title={t('reservations.title')}>
+                <SettingToggleRow
+                  id="sites-reservations-enabled"
+                  confirm={false}
+                  label={t('sites.reservationsEnabled')}
+                  description={t('sites.reservationsEnabledHelp')}
+                  checked={site.reservationsEnabled}
+                  onCheckedChange={
+                    canWriteSites
+                      ? () => {
+                          reservationToggleMutation.mutate(!site.reservationsEnabled);
+                        }
+                      : undefined
+                  }
+                  disabled={!canWriteSites || reservationToggleMutation.isPending}
+                />
+                {reservationToggleMutation.isError && (
+                  <SaveError error={reservationToggleMutation.error} className="mt-3" />
+                )}
+              </TabPanel>
+              <ReservationsTable siteId={id} timezone={site.timezone} />
+            </TabsContent>
+          )}
+
+          {showAiTab && (
+            <TabsContent value="ai">
+              <SiteAiCard siteId={id ?? ''} site={site} />
+            </TabsContent>
+          )}
+
+          {showSiteInsights && id != null && (
+            <TabsContent value="ai-insights">
+              <RecordInsightsTab filter={{ siteId: id }} />
+            </TabsContent>
+          )}
+
+          <SiteFreeVendTab site={site} siteId={id ?? ''} />
+
+          <SiteAutochargeTab site={site} siteId={id ?? ''} />
+
+          <SiteDataPlanTab siteId={id ?? ''} dataPlan={site.dataPlan ?? null} />
+
+          <SiteCarbonRegionTab site={site} siteId={id ?? ''} />
+
+          <TabsContent value="electricity-rates">
+            <SiteElectricityRatesTab siteId={id ?? ''} siteName={site.name} />
+          </TabsContent>
+
+          {canReadMaintenance && (
+            <TabsContent value="maintenance">
+              <SiteMaintenanceTab siteId={id ?? ''} timezone={site.timezone} />
+            </TabsContent>
+          )}
+
+          <TabsContent value="history">
+            <EntityHistoryTab entityType="site" entityId={id ?? ''} />
+          </TabsContent>
+        </Tabs>
+      </DetailPage>
+    </SiteTimeZone>
   );
 }

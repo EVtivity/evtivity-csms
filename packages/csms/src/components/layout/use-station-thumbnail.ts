@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The 2D card's station picture for a model: the AC or DC charger plate color
@@ -9,6 +9,7 @@ import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { useDarkTheme } from '@/hooks/use-dark-theme';
 import { DEFAULT_THEME_COLOR } from '@evtivity/lib/charger-plate-colors';
+import type { SiteRegion } from '@evtivity/lib/site-region';
 import {
   stationThumbnails,
   type StationThumbnailCache,
@@ -33,24 +34,25 @@ export function useChargerPlateColors(): { ac: string; dc: string } {
 
 /**
  * The picture of `model` in `plateColor`: a data URL once rendered, null
- * when none can be made (no WebGL: the card keeps its plain drawing),
+ * when none can be made (no WebGL: the style tile shows a box icon),
  * undefined while it renders.
  */
 export function useStationThumbnail(
   model: ThumbnailModel,
   plateColor: string,
   cache: StationThumbnailCache = stationThumbnails,
+  region: SiteRegion = 'us',
 ): string | null | undefined {
   const dark = useDarkTheme();
-  const request = { model, plateColor, dark };
+  const request = { model, plateColor, dark, region };
   const image = useSyncExternalStore(
     (listener) => cache.subscribe(listener),
     () => cache.peek(request),
   );
   useEffect(() => {
-    if (cache.peek({ model, plateColor, dark }) === undefined) {
-      void cache.get({ model, plateColor, dark });
+    if (cache.peek({ model, plateColor, dark, region }) === undefined) {
+      void cache.get({ model, plateColor, dark, region });
     }
-  }, [cache, model, plateColor, dark]);
+  }, [cache, model, plateColor, dark, region]);
   return image;
 }

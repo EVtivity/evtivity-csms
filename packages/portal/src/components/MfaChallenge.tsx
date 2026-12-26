@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -198,6 +198,7 @@ export function MfaChallenge(): React.JSX.Element {
 
   async function handleResend(): Promise<void> {
     if (mfaPending == null) return;
+    setNotice(null);
     setResending(true);
     try {
       const data = await api.post<{ challengeId: string }>('/v1/portal/auth/mfa/resend', {
@@ -205,6 +206,11 @@ export function MfaChallenge(): React.JSX.Element {
       });
       setChallengeId(data.challengeId);
       setError(null);
+      setNotice(
+        mfaPending.sentTo != null
+          ? t('auth.mfaCodeResentTo', { sentTo: mfaPending.sentTo })
+          : t('auth.mfaCodeResent'),
+      );
     } catch (err) {
       setError(rateLimitedMessage(err, t) ?? t('auth.mfaResendFailed'));
     } finally {
@@ -239,7 +245,9 @@ export function MfaChallenge(): React.JSX.Element {
               ? t('auth.passkeySubtitle')
               : recovery
                 ? t('auth.recoveryCodeSubtitle')
-                : t('auth.mfaSubtitle', { method: methodLabel })
+                : mfaPending?.sentTo != null
+                  ? t('auth.mfaCodeSent', { sentTo: mfaPending.sentTo })
+                  : t('auth.mfaSubtitle', { method: methodLabel })
         }
       >
         {recovery && mfaPending?.mfaMethodDisabled === true && (

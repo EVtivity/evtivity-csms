@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -76,6 +76,7 @@ export function RoamingTariffMappingDetail(): React.JSX.Element {
   });
 
   const deleteMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: () => api.delete<undefined>(`/v1/ocpi/tariff-mappings/${id ?? ''}`),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['ocpi-tariff-mappings'] });

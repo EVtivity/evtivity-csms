@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type postgres from 'postgres';
@@ -8,6 +8,7 @@ import {
   resolveOcpiTokenOwner,
   getIdlingGracePeriodMinutes,
   getCompanyPriceDisplay,
+  pgConnectionErrorKind,
   writeReservationAudit,
 } from '@evtivity/database';
 import {
@@ -53,13 +54,14 @@ export interface ProjectionNotifier {
   linkCpoRoamingSession(
     sessionId: string,
     idToken: string,
-    remoteStartId?: number | null,
+    remoteStartId: number | null,
+    lastAttempt: boolean,
   ): Promise<void>;
 }
 
 /**
- * How long an idle period lasts before session.IdlingStarted goes out (owner
- * rule 2026-10-08): an EV that reports full and ends the transaction a moment
+ * How long an idle period lasts before session.IdlingStarted goes out:
+ * an EV that reports full and ends the transaction a moment
  * later gets no idling notice. The idle fee still follows the grace period.
  */
 export const IDLE_NOTICE_MIN_SECONDS = 60;
@@ -104,8 +106,8 @@ export function createProjectionNotifier(deps: ProjectionNotifierDeps): Projecti
   }
 
   // Dispatch session.IdlingStarted for both driver and guest sessions, once
-  // an idle period has lasted IDLE_NOTICE_MIN_SECONDS (owner rule
-  // 2026-10-08, finding JB-2). Every projection that sees an event or a
+  // an idle period has lasted IDLE_NOTICE_MIN_SECONDS (finding JB-2). Every projection that sees
+  // an event or a
   // meter reading of an active session calls it with that event's timestamp
   // before it applies its own idle open or close: the first one at or after
   // the minimum, while the period is still open, sends the notice, also when
@@ -308,7 +310,8 @@ export function createProjectionNotifier(deps: ProjectionNotifierDeps): Projecti
   async function linkCpoRoamingSession(
     sessionId: string,
     idToken: string,
-    remoteStartId?: number | null,
+    remoteStartId: number | null,
+    lastAttempt: boolean,
   ): Promise<void> {
     try {
       const [station] = await sql<{ station_id: string; currency: string }[]>`
@@ -322,7 +325,7 @@ export function createProjectionNotifier(deps: ProjectionNotifierDeps): Projecti
         {
           stationOcppId: station.station_id,
           tokenUid: idToken,
-          remoteStartId: remoteStartId ?? null,
+          remoteStartId,
         },
         sql,
       );
@@ -351,6 +354,10 @@ export function createProjectionNotifier(deps: ProjectionNotifierDeps): Projecti
         `;
       }
     } catch (err) {
+      // A lost connection goes to the projection retry (every write here
+      // repeats safely): a roaming session without its link gets no CDR, so
+      // nobody would pay for it.
+      if (pgConnectionErrorKind(err) != null && !lastAttempt) throw err;
       logger.warn({ err, sessionId }, 'OCPI roaming session link failed; continuing');
     }
   }

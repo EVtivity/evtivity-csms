@@ -1,11 +1,17 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import argon2 from 'argon2';
-import { and, desc, eq, gt, isNotNull, isNull } from 'drizzle-orm';
+import { and, desc, eq, gt, isNull } from 'drizzle-orm';
 import { AppError, dispatchSystemNotification } from '@evtivity/lib';
 import { db, client, drivers, userTokens, driverAuditLog, writeAudit } from '@evtivity/database';
-import { generateUserToken, hashUserToken } from '../lib/user-token.js';
+import {
+  endDriverEmailLinksOfType,
+  lockDriverEmail,
+  storeDriverEmailLink,
+  useDriverEmailLink,
+  writeDriverEmail,
+} from './driver-email.service.js';
 import { assertPassword } from '../lib/password-validation.js';
 import { ALL_TEMPLATES_DIRS } from '@evtivity/services/template-dirs';
 import { config } from '../lib/config.js';
@@ -63,27 +69,23 @@ export async function inviteDriverToPortal(
     throw new AppError('Driver already has portal access', 409, 'PORTAL_ALREADY_ACTIVE');
   }
 
-  const { raw, hash } = generateUserToken();
-  const expiresAt = new Date(Date.now() + INVITE_TTL_DAYS * 24 * 60 * 60 * 1000);
+  const ttlMs = INVITE_TTL_DAYS * 24 * 60 * 60 * 1000;
+  const expiresAt = new Date(Date.now() + ttlMs);
 
-  // A resend replaces the earlier link, so only the newest invite works.
-  await db.transaction(async (tx) => {
-    await tx
-      .update(userTokens)
-      .set({ revokedAt: new Date() })
-      .where(
-        and(
-          eq(userTokens.driverId, driver.id),
-          eq(userTokens.type, PORTAL_INVITE),
-          isNull(userTokens.revokedAt),
-        ),
-      );
-    await tx.insert(userTokens).values({
+  // A resend replaces the earlier link, so only the newest invite works. It goes to the
+  // address the driver has now, also when that changed since the read above.
+  const { raw, email } = await db.transaction(async (tx) => {
+    const current = await lockDriverEmail(tx, driver.id);
+    if (current?.email == null || current.email === '') {
+      throw new AppError('Driver has no email address', 400, 'EMAIL_REQUIRED');
+    }
+    const token = await storeDriverEmailLink(tx, {
       driverId: driver.id,
-      tokenHash: hash,
       type: PORTAL_INVITE,
-      expiresAt,
+      email: current.email,
+      ttlMs,
     });
+    return { raw: token, email: current.email };
   });
 
   try {
@@ -91,17 +93,18 @@ export async function inviteDriverToPortal(
       client,
       'driver.PortalInvite',
       {
-        email: driver.email,
+        email,
         phone: driver.phone ?? undefined,
         firstName: driver.firstName,
         lastName: driver.lastName,
         language: driver.language,
+        driverId: driver.id,
       },
       {
         firstName: driver.firstName,
         lastName: driver.lastName,
-        email: driver.email,
-        // Links that carry a one-time token stay on PORTAL_URL (owner decision 2026-12-17).
+        email,
+        // Links that carry a one-time token stay on PORTAL_URL.
         activateUrl: `${config.PORTAL_URL}/activate?token=${raw}`,
         expiresInDays: INVITE_TTL_DAYS,
       },
@@ -140,46 +143,28 @@ export async function activateDriverPortal(
   const now = new Date();
 
   const driverId = await db.transaction(async (tx) => {
-    // Consuming the token in the WHERE makes it single-use under concurrency.
-    const [token] = await tx
-      .update(userTokens)
-      .set({ revokedAt: now })
-      .where(
-        and(
-          eq(userTokens.tokenHash, hashUserToken(rawToken)),
-          eq(userTokens.type, PORTAL_INVITE),
-          isNull(userTokens.revokedAt),
-          gt(userTokens.expiresAt, now),
-          isNotNull(userTokens.driverId),
-        ),
-      )
-      .returning({ driverId: userTokens.driverId });
-    if (token?.driverId == null) throw invalidToken();
+    const link = await useDriverEmailLink(tx, rawToken, PORTAL_INVITE);
+    if (link == null) throw invalidToken();
 
     // Same error as a bad token, so the response does not reveal account state.
     const [driver] = await tx
       .update(drivers)
-      .set({ passwordHash, emailVerified: true, emailSetByOperator: false, updatedAt: now })
+      .set({ passwordHash, updatedAt: now })
       .where(
         and(
-          eq(drivers.id, token.driverId),
+          eq(drivers.id, link.driver.id),
           isNull(drivers.passwordHash),
           eq(drivers.isActive, true),
         ),
       )
       .returning({ id: drivers.id });
     if (driver == null) throw invalidToken();
-
-    await tx
-      .update(userTokens)
-      .set({ revokedAt: now })
-      .where(
-        and(
-          eq(userTokens.driverId, driver.id),
-          eq(userTokens.type, PORTAL_INVITE),
-          isNull(userTokens.revokedAt),
-        ),
-      );
+    // The invitation proved the mailbox.
+    await writeDriverEmail(tx, driver.id, {
+      email: link.email,
+      verified: true,
+      setByOperator: false,
+    });
     return driver.id;
   });
 
@@ -207,27 +192,23 @@ export async function activateDriverPortal(
  * invites. Call `finishInvitationActivation` after the commit.
  */
 export async function setFirstPasswordFromInvitation(
-  tx: Pick<typeof db, 'update'>,
+  tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
   driverId: string,
   passwordHash: string,
   now: Date,
 ): Promise<boolean> {
   const [driver] = await tx
     .update(drivers)
-    .set({ passwordHash, emailVerified: true, emailSetByOperator: false, updatedAt: now })
+    .set({ passwordHash, updatedAt: now })
     .where(and(eq(drivers.id, driverId), isNull(drivers.passwordHash), eq(drivers.isActive, true)))
-    .returning({ id: drivers.id });
+    .returning({ id: drivers.id, email: drivers.email });
   if (driver == null) return false;
-  await tx
-    .update(userTokens)
-    .set({ revokedAt: now })
-    .where(
-      and(
-        eq(userTokens.driverId, driverId),
-        eq(userTokens.type, PORTAL_INVITE),
-        isNull(userTokens.revokedAt),
-      ),
-    );
+  await writeDriverEmail(tx, driverId, {
+    email: driver.email,
+    verified: true,
+    setByOperator: false,
+  });
+  await endDriverEmailLinksOfType(tx, driverId, PORTAL_INVITE);
   return true;
 }
 

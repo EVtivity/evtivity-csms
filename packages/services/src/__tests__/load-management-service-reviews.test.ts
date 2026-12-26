@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -116,7 +116,7 @@ describe('load management review (v0.1.53)', () => {
     expect(a2).toBeGreaterThan(0);
   });
 
-  // Owner decision 2026-12-01: no start allowance. Every online idle station that is not
+  // No start allowance. Every online idle station that is not
   // reserved is sent 0, a DC minimum or a mixed station's 6 A included.
   it('sends idle stations 0 and keeps an offline one at its held limit (H0)', () => {
     const idle = makeStation({
@@ -310,8 +310,8 @@ describe('second load management review (v0.1.53)', () => {
       circuitVoltageV: 230,
     });
 
-  // Owner decision 2026-12-01: idle stations hold nothing, so the charging station gets the
-  // whole circuit and every idle station is sent 0 (was: start allowances, review H1).
+  // Idle stations hold nothing, so the charging station gets the
+  // whole circuit and every idle station is sent 0 (was: start allowances).
   it('sends every idle station 0 and leaves the circuit to the charging station', async () => {
     const idle = Array.from({ length: 8 }, (_, i) => idleStation(i + 1));
     const active = makeStation({

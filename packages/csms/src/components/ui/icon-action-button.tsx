@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { LucideIcon } from 'lucide-react';
@@ -6,8 +6,13 @@ import { Button } from '@/components/ui/button';
 import { Tooltip } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 
-const SIZE = { default: 'icon', sm: 'icon-sm', xs: 'icon-xs' } as const;
-const ICON_SIZE = { default: 'h-4 w-4', sm: 'h-4 w-4', xs: 'h-3.5 w-3.5' } as const;
+const SIZE = { default: 'icon', sm: 'icon-sm', xs: 'icon-xs', touch: 'icon-touch' } as const;
+const ICON_SIZE = {
+  default: 'h-4 w-4',
+  sm: 'h-4 w-4',
+  xs: 'h-3.5 w-3.5',
+  touch: 'h-4 w-4',
+} as const;
 
 /** The props every named icon button (`RemoveIconButton`, ...) takes. */
 export interface NamedIconButtonProps {
@@ -19,9 +24,10 @@ export interface NamedIconButtonProps {
   disabled?: boolean | undefined;
   /**
    * `default` (40 px) beside other controls; `sm` (32 px) and `xs` (24 px) only in
-   * dense chrome such as a popup or panel header and a list row of small text.
+   * dense chrome such as a popup or panel header and a list row of small text;
+   * `touch` (40 px, 44 px on a coarse pointer) on the layout designer's canvas bars.
    */
-  size?: 'default' | 'sm' | 'xs';
+  size?: 'default' | 'sm' | 'xs' | 'touch';
   /** Set for a button that toggles a view on and off (`aria-pressed`). */
   pressed?: boolean | undefined;
   /** Layout classes only (margin, position), never colors or size. */
@@ -42,7 +48,7 @@ export interface IconActionButtonProps extends Omit<NamedIconButtonProps, 'onCli
 }
 
 /**
- * The one icon-only action button (owner decision 2026-12-12): a ghost `Button`
+ * The one icon-only action button: a ghost `Button`
  * with a Lucide icon, named by `title`, which also shows in the shared `Tooltip`
  * on hover and keyboard focus. The named icon buttons (`RemoveIconButton`,
  * `EditIconButton`, ...) wrap it with their icon.

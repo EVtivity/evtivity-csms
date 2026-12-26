@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // One station's model in the 3D site scene: its card readers, props, virtual
@@ -11,10 +11,20 @@ import { freeSpotRects } from '@evtivity/lib/site-layout';
 import { STATUS_COLORS } from '@/lib/chart-theme';
 import { sceneCar } from '../site-layout-car';
 import { SCENE_COLORS } from '../site-layout-colors';
-import { CURB_POST_BACK_M, readerMount, wallBoxOffset } from '../site-layout-grid';
-import { READER_SCENE_SCALE } from '../site-layout-model-reader-parts';
+import {
+  US_LOT_DIMENSIONS,
+  CURB_POST_BACK_M,
+  readerMount,
+  wallBoxOffset,
+} from '../site-layout-grid';
+import { READER_SCENE_SCALE } from '../regions/generic/site-layout-model-reader-parts';
+import { US_PROFILE } from '../regions/us/profile';
+import { DE_PROFILE } from '../regions/de/profile';
+import { dcEichrechtAt } from '../regions/de/site-layout-model-eichrecht-display';
+import { dcPriceDisplayAt, showsPriceDisplay } from '../regions/eu/site-layout-model-price-display';
 import { installCables } from '../site-layout-scene-cables';
 import { installChargerModel } from '../site-layout-scene-charger-model';
+import { installStyledChargers } from '../site-layout-scene-styled-chargers';
 import { installConnectors } from '../site-layout-scene-connectors';
 import type { SceneCtx } from '../site-layout-scene-context';
 import { installDressing } from '../site-layout-scene-dressing';
@@ -24,17 +34,20 @@ import { installKit } from '../site-layout-scene-kit';
 import { installLargeChargers } from '../site-layout-scene-large-chargers';
 import { installMerge } from '../site-layout-scene-merge';
 import { installRfidPads } from '../site-layout-scene-rfid';
+import { installConnectorLabels } from '../site-layout-scene-connector-labels';
+import { installBillingDisplays } from '../site-layout-scene-billing-displays';
 import { installStationModel } from '../site-layout-scene-station-model';
 import { installTemplates } from '../site-layout-scene-templates';
 import { installUnitPlates } from '../site-layout-scene-unit-plates';
 import { VIRTUAL_SIGN_Y_M, type SceneLayout, type SceneStation } from '../site-layout-scene-types';
-import { ENGLISH_SIGN_TEXTS } from '../site-layout-signs';
+import { ENGLISH_SIGN_TEXTS } from '../regions/us/site-layout-sign-faces';
 
 type Lot = SceneLayout['lot'];
 
 function lotOf(overrides: Partial<Lot> = {}): Lot {
   return {
     siteType: 'parking_lot',
+    dims: US_LOT_DIMENSIONS,
     rowLengths: [4],
     cols: 4,
     rows: 1,
@@ -53,7 +66,7 @@ function lotOf(overrides: Partial<Lot> = {}): Lot {
 
 const POSE = { point: { x: 3, z: 4 }, turn: Math.PI / 2 };
 
-function sceneCtx(lot: Lot): SceneCtx {
+function sceneCtx(lot: Lot, region: SceneLayout['region'] = 'us'): SceneCtx {
   const color = STATUS_COLORS['charging'] ?? '#22c55e';
   const scn = {} as SceneCtx;
   scn.theme = {
@@ -72,12 +85,12 @@ function sceneCtx(lot: Lot): SceneCtx {
     solar: [],
     panels: [],
     links: { segments: [], labels: [] },
+    region,
   };
   scn.logo = null;
   scn.chargeFlowTextures = [];
   scn.objects = new Map();
   scn.site = new THREE.Group();
-  scn.editing = false;
   scn.poseOf = () => POSE;
   scn.lotPoint = (p, y = 0) => new THREE.Vector3(p.x, y, p.z);
   installKit(scn);
@@ -88,13 +101,17 @@ function sceneCtx(lot: Lot): SceneCtx {
   installDressing(scn);
   installLargeChargers(scn);
   installRfidPads(scn);
+  installConnectorLabels(scn);
+  installBillingDisplays(scn);
   installEvsePlates(scn);
   installUnitPlates(scn);
+  installStyledChargers(scn);
   installChargerModel(scn);
   installStationModel(scn);
   installMerge(scn);
   scn.addScreenMessage = () => undefined;
   scn.evSignTexture = () => new THREE.CanvasTexture(document.createElement('canvas'));
+  scn.parkingSignTexture = () => new THREE.CanvasTexture(document.createElement('canvas'));
   scn.warningTexture = () => new THREE.CanvasTexture(document.createElement('canvas'));
   scn.virtualSignSprite = (kind, id) => {
     const sprite = new THREE.Sprite();
@@ -125,8 +142,8 @@ function station(over: Partial<SceneStation>): SceneStation {
   };
 }
 
-function build(s: SceneStation, lot: Partial<Lot> = {}) {
-  const scn = sceneCtx(lotOf(lot));
+function build(s: SceneStation, lot: Partial<Lot> = {}, region: SceneLayout['region'] = 'us') {
+  const scn = sceneCtx(lotOf(lot), region);
   const palette = SCENE_COLORS.light;
   return { obj: scn.buildModel(s, palette, scn.templates(palette)), scn };
 }
@@ -141,7 +158,6 @@ describe('station model', () => {
     });
     expect(obj.ring.userData['ring']).toBe(true);
     expect(obj.ring.material.opacity).toBe(0);
-    expect(obj.handle).toBeNull();
     expect(obj.virtualSign).toBeNull();
   });
 
@@ -157,7 +173,16 @@ describe('station model', () => {
     });
     expect(readers.map((r) => r.userData['terminalId'])).toEqual(['trm_left', 'trm_whole']);
     terminals.forEach((t, i) => {
-      const at = readerMount('ac', false, t.side, i, wallBoxOffset(), 1, 1);
+      const at = readerMount(
+        'ac',
+        false,
+        t.side,
+        i,
+        wallBoxOffset(),
+        1,
+        1,
+        US_PROFILE.readerReachM,
+      );
       const r = readers[i];
       expect(r?.position.x).toBeCloseTo(at.x);
       expect(r?.position.y).toBeCloseTo(at.y);
@@ -221,18 +246,6 @@ describe('station model', () => {
     expect(bay.obj.virtualSign?.position.z).toBeCloseTo((rect.minZ + rect.maxZ) / 2);
   });
 
-  it('gives a station on a custom site its rotation handle, hidden until selected', () => {
-    const { obj } = build(
-      station({ free: { x: 0, z: 0, rotationDeg: 0, spotType: 'car' }, spots: 2 }),
-      { siteType: 'custom' },
-    );
-    expect(obj.handle).not.toBeNull();
-    expect(obj.handle?.visible).toBe(false);
-    obj.handle?.traverse((o) => {
-      expect(o.userData['rotateHandle']).toBe('sta_m');
-    });
-  });
-
   it('puts a bus in each bay of a dual-outlet bus charger with a plug in', () => {
     const bus = sceneCar({ color: null, bodyType: 'bus' });
     const { obj } = build(
@@ -292,5 +305,132 @@ describe('station model', () => {
     expect(obj.stallAvatarAnchors).toHaveLength(2);
     expect(obj.stallAvatarAnchors[0]?.x ?? 0).toBeLessThan(0);
     expect(obj.stallAvatarAnchors[1]?.x ?? 0).toBeGreaterThan(0);
+  });
+});
+
+function tagged(obj: THREE.Object3D, key: string): THREE.Object3D[] {
+  const out: THREE.Object3D[] = [];
+  obj.traverse((o) => {
+    if (o.userData[key] != null) out.push(o);
+  });
+  return out;
+}
+
+describe('station model billing displays (AFIR Art. 5(4), PTB-A 50.7)', () => {
+  const dc = (over: Partial<SceneStation> = {}): SceneStation =>
+    station({
+      kind: 'dc',
+      cables: [2],
+      evseConnectors: [1, 1],
+      connectorKinds: [['ccs2'], ['ccs2']],
+      ...over,
+    });
+
+  it('shows the price display on a DC charger of 50 kW or more in Germany and the EU only', () => {
+    const at = dcPriceDisplayAt();
+    for (const region of ['de', 'eu'] as const) {
+      const plates = tagged(build(dc({ maxPowerKw: 150 }), {}, region).obj.group, 'priceDisplay');
+      expect(plates, region).toHaveLength(1);
+      expect(plates[0]?.position.toArray()).toEqual([...at]);
+      // A station that reports no power draws the 150 to 400 kW class dispenser.
+      expect(tagged(build(dc(), {}, region).obj.group, 'priceDisplay')).toHaveLength(1);
+      expect(
+        tagged(build(dc({ maxPowerKw: 50 }), {}, region).obj.group, 'priceDisplay'),
+      ).toHaveLength(1);
+      expect(
+        tagged(build(dc({ maxPowerKw: 49.9 }), {}, region).obj.group, 'priceDisplay'),
+      ).toHaveLength(0);
+    }
+    expect(tagged(build(dc({ maxPowerKw: 150 })).obj.group, 'priceDisplay')).toHaveLength(0);
+    expect(showsPriceDisplay(50, 'ac', 150)).toBe(false);
+  });
+
+  it("hands each price display the station's tariff, a split satellite's too", () => {
+    const texts = { perKwh: '0,59 €', perMinute: null };
+    const shown = (s: SceneStation): unknown[] => {
+      const scn = sceneCtx(lotOf(), 'de');
+      const calls: unknown[] = [];
+      const add = scn.addPriceDisplay;
+      scn.addPriceDisplay = (g, at, t) => {
+        calls.push(t);
+        return add(g, at, t);
+      };
+      scn.buildModel(s, SCENE_COLORS.light, scn.templates(SCENE_COLORS.light));
+      return calls;
+    };
+    expect(shown(dc({ maxPowerKw: 150, priceTexts: texts }))).toEqual([texts]);
+    expect(shown(dc({ maxPowerKw: 150 }))).toEqual([undefined]);
+    // A split system of 150 kW: a display on each satellite.
+    const split = dc({
+      maxPowerKw: 150,
+      priceTexts: texts,
+      dispensers: [-1.3, 1.3],
+      cables: [1, 1],
+      evseConnectors: undefined,
+    });
+    expect(shown(split)).toEqual([texts, texts]);
+    expect(shown({ ...split, maxPowerKw: 49 })).toEqual([]);
+  });
+
+  it('shows an Eichrecht display and public key label per EVSE in Germany only', () => {
+    const two = tagged(build(dc(), {}, 'de').obj.group, 'eichrecht');
+    expect(two.map((o) => o.userData['eichrecht'])).toEqual([0, 1]);
+    const mounts = dcEichrechtAt(2);
+    two.forEach((g, i) => {
+      const [display, label] = g.children;
+      expect(display?.position.toArray()).toEqual([...(mounts[i]?.display ?? [])]);
+      expect(label?.position.toArray()).toEqual([...(mounts[i]?.label ?? [])]);
+    });
+    const one = dc({ evseConnectors: [2], connectorKinds: [['ccs2', 'chademo']] });
+    expect(tagged(build(one, {}, 'de').obj.group, 'eichrecht')).toHaveLength(1);
+    expect(tagged(build(dc(), {}, 'eu').obj.group, 'eichrecht')).toHaveLength(0);
+    expect(tagged(build(dc()).obj.group, 'eichrecht')).toHaveLength(0);
+    // A German socket pedestal: one per port on its side wall.
+    const socket = station({
+      evseConnectors: [1, 1],
+      cables: [2],
+      connectorKinds: [['type2'], ['type2']],
+    });
+    const sides = tagged(build(socket, {}, 'de').obj.group, 'eichrecht');
+    expect(sides).toHaveLength(2);
+    expect(sides[0]?.children[0]?.rotation.y).toBeCloseTo(-Math.PI / 2);
+    expect(sides[1]?.children[0]?.rotation.y).toBeCloseTo(Math.PI / 2);
+  });
+
+  it('turns a socket pedestal reader onto its side wall', () => {
+    const socket = station({
+      evseConnectors: [1, 1],
+      cables: [2],
+      connectorKinds: [['type2'], ['type2']],
+      terminals: [{ id: 'trm_r', side: 1, hasDisplay: true, online: true }],
+    });
+    const readers = tagged(build(socket, {}, 'de').obj.group, 'terminalId');
+    const at = readerMount(
+      'ac-socket',
+      false,
+      1,
+      0,
+      wallBoxOffset(),
+      1,
+      0,
+      DE_PROFILE.readerReachM,
+    );
+    expect(readers[0]?.position.x).toBeCloseTo(at.x);
+    expect(readers[0]?.position.y).toBeCloseTo(at.y);
+    expect(readers[0]?.rotation.y).toBeCloseTo(Math.PI / 2);
+  });
+});
+
+describe('supply equipment by region', () => {
+  it('draws the walk-in compact substation in Germany and the EU, the pad-mounted transformer in the US', () => {
+    for (const [region, model] of [
+      ['us', 'transformer'],
+      ['de', 'compact-substation'],
+      ['eu', 'compact-substation'],
+    ] as const) {
+      const scn = sceneCtx(lotOf(), region);
+      const t = scn.templates(SCENE_COLORS.light);
+      expect(t.transformer().userData['model'], region).toBe(model);
+    }
   });
 });

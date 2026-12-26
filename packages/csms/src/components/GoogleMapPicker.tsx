@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useEffect, useRef, useState } from 'react';
@@ -75,6 +75,8 @@ export function GoogleMapPicker({
           title: 'Site location',
         });
 
+        // The replacement, addEventListener('gmp-dragend'), needs a check with a real Google map first.
+        // eslint-disable-next-line @typescript-eslint/no-deprecated
         marker.addListener('dragend', () => {
           const pos = marker.position;
           if (pos != null) {

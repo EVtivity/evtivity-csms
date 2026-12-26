@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -63,6 +63,8 @@ describe('dispatchFeeRefundNotification', () => {
         feeType: 'cancellation',
         isNoShowFee: false,
         reservationId: '1042',
+        // The bell of the portal opens the reservation by it.
+        reservationDbId: 'rsv_1',
         refundedAt: expect.any(String) as unknown,
       },
       ['/t'],

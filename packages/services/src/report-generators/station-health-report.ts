@@ -1,8 +1,9 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { sql, type SQL } from 'drizzle-orm';
 import { db, getSystemTimezone, operatorStationSql } from '@evtivity/database';
+import { portOutageCtes, roundedUptime } from '../port-outages.js';
 import { buildCsv } from './csv-builder.js';
 import { buildXlsx } from './xlsx-builder.js';
 import { PdfReportBuilder } from './pdf-builder.js';
@@ -39,6 +40,9 @@ function stationCondition(filters: Filters): SQL {
   return sql`AND ${sql.join(conditions, sql` AND `)}`;
 }
 
+/** Shown for the uptime of a station without a recorded status. */
+const NOT_AVAILABLE = 'n/a';
+
 export interface HealthPeriod {
   since: Date;
   end: Date;
@@ -66,7 +70,8 @@ interface StationUptime {
   stationName: string;
   siteName: string;
   portCount: number;
-  uptimePercent: number;
+  /** Null for a station without a recorded status. */
+  uptimePercent: number | null;
   downtimeMinutes: number;
 }
 
@@ -87,71 +92,27 @@ async function queryStationUptime(
   filters: Filters,
   period: HealthPeriod,
 ): Promise<StationUptime[]> {
-  const { since, end, sinceIso, endIso } = period;
-  const periodMinutes = Math.floor((end.getTime() - since.getTime()) / 60000);
-  const periodMinutesStr = String(periodMinutes);
+  const { sinceIso, endIso } = period;
 
   const stationFilter = stationCondition(filters);
 
   const rows = await db.execute(sql`
-    WITH all_ports AS (
+    WITH ports AS (
       SELECT DISTINCT e.station_id, e.evse_id
       FROM evses e
       INNER JOIN charging_stations cs ON cs.id = e.station_id
       WHERE e.retired_at IS NULL ${stationFilter}
     ),
-    pre_period_status AS (
-      SELECT DISTINCT ON (psl.station_id, psl.evse_id)
-        psl.station_id,
-        psl.evse_id,
-        psl.new_status,
-        ${sinceIso}::timestamptz AS timestamp
-      FROM port_status_log psl
-      INNER JOIN all_ports ap ON ap.station_id = psl.station_id AND ap.evse_id = psl.evse_id
-      WHERE psl.timestamp < ${sinceIso}::timestamptz
-      ORDER BY psl.station_id, psl.evse_id, psl.timestamp DESC
-    ),
-    seeded_log AS (
-      SELECT station_id, evse_id, new_status, timestamp FROM pre_period_status
-      UNION ALL
-      SELECT psl.station_id, psl.evse_id, psl.new_status, psl.timestamp
-      FROM port_status_log psl
-      INNER JOIN all_ports ap ON ap.station_id = psl.station_id AND ap.evse_id = psl.evse_id
-      WHERE psl.timestamp >= ${sinceIso}::timestamptz
-        AND psl.timestamp < ${endIso}::timestamptz
-    ),
-    port_transitions AS (
-      SELECT
-        station_id,
-        evse_id,
-        new_status,
-        timestamp,
-        LEAD(timestamp) OVER (PARTITION BY station_id, evse_id ORDER BY timestamp) AS next_timestamp
-      FROM seeded_log
-    ),
-    outage_minutes AS (
-      SELECT
-        station_id,
-        evse_id,
-        SUM(EXTRACT(EPOCH FROM (LEAST(COALESCE(next_timestamp, ${endIso}::timestamptz), ${endIso}::timestamptz) - timestamp)) / 60) AS down_minutes
-      FROM port_transitions
-      WHERE new_status IN ('faulted', 'unavailable')
-      GROUP BY station_id, evse_id
-    ),
+    ${portOutageCtes({ from: sql`${sinceIso}::timestamptz`, to: sql`${endIso}::timestamptz` })},
     station_data AS (
       SELECT
-        ap.station_id,
-        COUNT(DISTINCT ap.evse_id) AS port_count,
-        AVG(
-          CASE WHEN ${sql.raw(periodMinutesStr)} > 0
-            THEN GREATEST(0, ((${sql.raw(periodMinutesStr)} - COALESCE(om.down_minutes, 0)) / ${sql.raw(periodMinutesStr)}) * 100)
-            ELSE 100
-          END
-        ) AS uptime_pct,
-        SUM(COALESCE(om.down_minutes, 0)) AS total_down_minutes
-      FROM all_ports ap
-      LEFT JOIN outage_minutes om ON om.station_id = ap.station_id AND om.evse_id = ap.evse_id
-      GROUP BY ap.station_id
+        p.station_id,
+        COUNT(*) AS port_count,
+        AVG(u.uptime_pct) AS uptime_pct,
+        COALESCE(SUM(u.down_minutes), 0) AS total_down_minutes
+      FROM ports p
+      LEFT JOIN port_uptime u ON u.station_id = p.station_id AND u.evse_id = p.evse_id
+      GROUP BY p.station_id
     )
     SELECT
       cs.station_id AS station_name,
@@ -162,7 +123,7 @@ async function queryStationUptime(
     FROM station_data sd
     INNER JOIN charging_stations cs ON cs.id = sd.station_id
     LEFT JOIN sites s ON s.id = cs.site_id
-    ORDER BY sd.uptime_pct ASC
+    ORDER BY sd.uptime_pct ASC NULLS LAST
   `);
 
   return (
@@ -170,14 +131,14 @@ async function queryStationUptime(
       station_name: string;
       site_name: string;
       port_count: string;
-      uptime_pct: string;
+      uptime_pct: string | null;
       total_down_minutes: string;
     }>
   ).map((r) => ({
     stationName: r.station_name,
     siteName: r.site_name,
     portCount: Number(r.port_count),
-    uptimePercent: Math.round(Number(r.uptime_pct) * 100) / 100,
+    uptimePercent: roundedUptime(r.uptime_pct),
     downtimeMinutes: Math.round(Number(r.total_down_minutes)),
   }));
 }
@@ -218,29 +179,25 @@ async function queryDowntimeIncidents(
   const { sinceIso, endIso } = period;
   const stationFilter = stationCondition(filters);
   const tz = filters.timeZone;
-  // An incident lasts until the port's next status of any kind, cut at the period end.
+  // The outages that began in the period, until the port could charge again or the period end.
   const rows = await db.execute(sql`
+    WITH ports AS (
+      SELECT DISTINCT e.station_id, e.evse_id
+      FROM evses e
+      INNER JOIN charging_stations cs ON cs.id = e.station_id
+      WHERE true ${stationFilter}
+    ),
+    ${portOutageCtes({ from: sql`'-infinity'::timestamptz`, to: sql`${endIso}::timestamptz` })}
     SELECT
-      t.station_name,
-      t.evse_id,
-      t.status,
-      (t.timestamp AT TIME ZONE ${tz})::text AS started_at,
-      EXTRACT(EPOCH FROM (LEAST(COALESCE(t.next_timestamp, ${endIso}::timestamptz), ${endIso}::timestamptz) - t.timestamp)) / 60 AS duration_minutes
-    FROM (
-      SELECT
-        cs.station_id AS station_name,
-        psl.evse_id,
-        psl.new_status AS status,
-        psl.timestamp,
-        LEAD(psl.timestamp) OVER (PARTITION BY psl.station_id, psl.evse_id ORDER BY psl.timestamp) AS next_timestamp
-      FROM port_status_log psl
-      INNER JOIN charging_stations cs ON cs.id = psl.station_id
-      WHERE psl.timestamp >= ${sinceIso}::timestamptz
-        ${stationFilter}
-    ) t
-    WHERE t.status IN ('faulted', 'unavailable')
-      AND t.timestamp < ${endIso}::timestamptz
-    ORDER BY t.timestamp DESC
+      cs.station_id AS station_name,
+      o.evse_id,
+      o.status,
+      (o.started_at AT TIME ZONE ${tz})::text AS started_at,
+      EXTRACT(EPOCH FROM (o.ended_at - o.started_at)) / 60 AS duration_minutes
+    FROM port_outages o
+    INNER JOIN charging_stations cs ON cs.id = o.station_id
+    WHERE o.started_at >= ${sinceIso}::timestamptz
+    ORDER BY o.started_at DESC
     LIMIT 500
   `);
 
@@ -280,10 +237,10 @@ export async function generateStationHealthReport(
     queryDowntimeIncidents(filters, period),
   ]);
 
-  const avgUptime =
-    uptime.length > 0
-      ? Math.round((uptime.reduce((s, r) => s + r.uptimePercent, 0) / uptime.length) * 100) / 100
-      : 100;
+  const known = uptime.flatMap((r) => r.uptimePercent ?? []);
+  const avgUptime = roundedUptime(
+    known.length === 0 ? null : known.reduce((s, v) => s + v, 0) / known.length,
+  );
 
   const uptimeHeaders = [
     columns.station,
@@ -296,7 +253,7 @@ export async function generateStationHealthReport(
     r.stationName,
     r.siteName,
     r.portCount,
-    percentCell(r.uptimePercent),
+    r.uptimePercent == null ? NOT_AVAILABLE : percentCell(r.uptimePercent),
     r.downtimeMinutes,
   ]);
   const faultHeaders = [columns.station, l.columns.faultCount];
@@ -358,7 +315,10 @@ export async function generateStationHealthReport(
   const pdf = new PdfReportBuilder(rl.language, await loadPdfBranding());
   pdf.addTitle(l.title);
   pdf.addSubtitle(rl.period(filters.dateFrom, filters.dateTo, common.last30Days));
-  pdf.addSummaryRow(rl.summary(l.summary.averageUptime), rl.percent(avgUptime));
+  pdf.addSummaryRow(
+    rl.summary(l.summary.averageUptime),
+    avgUptime == null ? NOT_AVAILABLE : rl.percent(avgUptime),
+  );
   pdf.addSummaryRow(rl.summary(l.summary.stationsReported), rl.number(uptime.length));
 
   pdf.addTable(uptimeHeaders, pdfRows(uptimeRows, rl));

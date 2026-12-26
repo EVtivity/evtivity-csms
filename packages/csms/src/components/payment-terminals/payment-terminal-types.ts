@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useQuery } from '@tanstack/react-query';
@@ -179,6 +179,34 @@ export function txnStateVariant(
     default:
       return 'outline';
   }
+}
+
+/** Why a terminal payment ended without money, as the CSMS stores it (`failure_reason`). */
+const TXN_REASONS = [
+  'authorized_amount_out_of_range',
+  'charging_not_started',
+  'currency_mismatch',
+  'no_cost',
+  'operator_void',
+  'provider_failed',
+  'start_expired',
+  'terminal_unpaired',
+] as const;
+
+/**
+ * The stored reason in words. A `start_` reason with an error code is a charging start the
+ * station refused; a reason of the terminal provider itself shows as sent.
+ */
+export function txnReasonLabel(t: TFunction, reason: string): string {
+  const known = TXN_REASONS.find((r) => r === reason);
+  if (known != null) return t(`paymentTerminals.txnReasons.${known}`);
+  const code = /^start_(\w+)$/.exec(reason)?.[1]?.toUpperCase();
+  if (code == null) return reason;
+  const key = `errors.${code}` as 'errors.unknown';
+  const text: string = t(key);
+  return text === key
+    ? reason
+    : t('paymentTerminals.testPayment.chargingNotStarted', { reason: text });
 }
 
 export function txnStateLabel(t: TFunction, state: string): string {

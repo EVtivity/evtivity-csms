@@ -1,8 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
- * The AI insights scope (owner decision v0.1.48). The only writer of the
+ * The AI insights scope. The only writer of the
  * `aiInsights.scope` setting, `sites.ai_insights_enabled` (site create sets
  * the initial value) and `charging_stations.ai_insights_enabled` (P3).
  *

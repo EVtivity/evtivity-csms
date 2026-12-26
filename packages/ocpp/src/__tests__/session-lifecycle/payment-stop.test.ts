@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -7,6 +7,7 @@ import type postgres from 'postgres';
 import type { ProjectionDeps } from '../../server/projection-support/context.js';
 
 const {
+  mockRaiseUnderLimits,
   calls,
   mockFaultUnbilledSession,
   mockPublishOcppCommand,
@@ -16,6 +17,7 @@ const {
   mockEnqueueRefusedStartStop,
   mockCardNotice,
 } = vi.hoisted(() => ({
+  mockRaiseUnderLimits: vi.fn(),
   calls: [] as string[],
   mockCardNotice: vi.fn(),
   mockEnqueueRefusedStartStop: vi.fn(),
@@ -36,7 +38,7 @@ vi.mock('../../server/card-limit-notice.js', () => ({
 }));
 
 vi.mock('@evtivity/database', () => ({
-  cardLimitBindsSession: vi.fn().mockResolvedValue(false),
+  raiseUnderLimits: mockRaiseUnderLimits,
   faultUnbilledSession: mockFaultUnbilledSession,
   writeCsmsSessionAudit: mockSessionAudit,
 }));
@@ -149,7 +151,7 @@ describe('stopSessionForPayment', () => {
     });
     await stopSessionForPayment(h.deps, target, 'GuestHoldExhausted');
     expect(calls).toEqual(['claim', 'publish']);
-    expect(h.sql.mock.calls[0]?.slice(1)).toEqual(['GuestHoldExhausted', 'sess-1', 'any', 'any']);
+    expect(h.sql.mock.calls[0]?.slice(1)).toEqual(['GuestHoldExhausted', 'any', 'sess-1', 'any']);
     expect(mockPublishOcppCommand).toHaveBeenCalledWith(h.pubsub, {
       stationId: 'CS-1',
       action: 'RequestStopTransaction',
@@ -171,8 +173,8 @@ describe('stopSessionForPayment', () => {
     expect(calls).toEqual(['claim', 'publish', 'settings', 'message', 'notice']);
     expect(h.sql.mock.calls[0]?.slice(1)).toEqual([
       'PrepaidCreditExhausted',
-      'sess-1',
       'any',
+      'sess-1',
       'any',
     ]);
     expect(mockDispatchOneShot).toHaveBeenCalledWith(
@@ -442,8 +444,8 @@ describe('stopSessionForPayment', () => {
         expect(calls).toEqual(['claim', 'publish', 'settings', 'message', 'notice-read', 'notice']);
         expect(h.sql.mock.calls[0]?.slice(1)).toEqual([
           'AccountCreditLimit',
-          'sess-1',
           'any',
+          'sess-1',
           'any',
         ]);
         expect(mockFaultUnbilledSession).not.toHaveBeenCalled();
@@ -659,12 +661,12 @@ describe('stopSessionForPayment', () => {
         expect(text).toContain("billing_mode IS DISTINCT FROM 'account'");
         return Promise.resolve([claimRow]);
       });
-      await expect(noteCostLimitReached(h.deps, target)).resolves.toBe(true);
+      await noteCostLimitReached(h.deps, target);
       expect(calls).toEqual(['claim', 'settings', 'message', 'notice']);
       expect(h.sql.mock.calls[0]?.slice(1)).toEqual([
         'PrepaidCreditExhausted',
-        'sess-1',
         'prepaid',
+        'sess-1',
         'prepaid',
       ]);
       expect(mockPublishOcppCommand).not.toHaveBeenCalled();
@@ -691,75 +693,82 @@ describe('stopSessionForPayment', () => {
       expect(mockDispatchOneShot).toHaveBeenCalledTimes(1);
     });
 
-    it('claims an account session once with the account reason (plan S8)', async () => {
+    /** A session no prepaid claim takes, billed as given, with the money limit it stops for. */
+    function limited(billingMode: string | null, limit: string | null): Harness {
       const h = makeHarness();
-      h.sql.mockImplementationOnce(() => {
-        calls.push('claim');
+      mockRaiseUnderLimits.mockResolvedValue({ raised: limit == null, stopFor: limit });
+      h.sql.mockImplementation((strings: TemplateStringsArray, ...values: unknown[]) => {
+        const text = strings.join('?');
+        if (text.includes('SELECT billing_mode FROM')) {
+          return Promise.resolve([{ billing_mode: billingMode }]);
+        }
+        if (text.includes('UPDATE charging_sessions') && text.includes('stopped_reason')) {
+          calls.push(`claim ${String(values[0])}`);
+          return Promise.resolve(values[0] === 'PrepaidCreditExhausted' ? [] : [claimRow]);
+        }
         return Promise.resolve([]);
       });
-      h.sql.mockImplementationOnce(() => {
-        calls.push('claim');
-        return Promise.resolve([{ ...claimRow, id_token: null }]);
-      });
-      h.sql.mockImplementationOnce(() => {
-        calls.push('settings');
-        return Promise.resolve([]);
-      });
-      h.sql.mockImplementationOnce(() => {
-        calls.push('notice-read');
-        return Promise.resolve([{ driver_id: 'drv-1', fleet_name: 'Acme', site_name: null }]);
-      });
-      await expect(noteCostLimitReached(h.deps, target)).resolves.toBe(true);
-      expect(calls).toEqual(['claim', 'claim', 'settings', 'message', 'notice-read', 'notice']);
-      expect(h.sql.mock.calls[1]?.slice(1)).toEqual([
-        'AccountCreditLimit',
-        'sess-1',
-        'account',
-        'account',
-      ]);
-      expect(sqlText(h.sql.mock.calls[1] ?? [])).toContain(
-        "billing_mode = 'account' AND cost_ceiling_cents IS NOT NULL",
-      );
+      return h;
+    }
+
+    it.each([
+      ['account', 'fleet_credit', 'AccountCreditLimit'],
+      ['account', 'fleet_spend', 'UsageLimit'],
+      ['account', 'member_spend', 'UsageLimit'],
+      ['account', 'card_spend', 'CardMonthlyLimit'],
+      ['card', 'card_spend', 'CardMonthlyLimit'],
+    ])(
+      'stops a session paid by %s whose %s limit leaves nothing, as %s',
+      async (mode, limit, reason) => {
+        const h = limited(mode, limit);
+        await noteCostLimitReached(h.deps, target);
+        expect(calls.filter((c) => c.startsWith('claim'))).toEqual([
+          'claim PrepaidCreditExhausted',
+          `claim ${reason}`,
+        ]);
+        // The claim records the request, so a stop that is lost on its way is repeated.
+        const claim = h.sql.mock.calls.find((c) => c[1] === reason) ?? [];
+        expect(sqlText(claim)).toMatch(/stop_requested_at = CASE WHEN \? = 'any' THEN now\(\)/);
+        expect(claim[2]).toBe('any');
+        expect(mockPublishOcppCommand).toHaveBeenCalledTimes(1);
+        expect(mockPublishOcppCommand).toHaveBeenCalledWith(
+          h.pubsub,
+          expect.objectContaining({ action: 'RequestStopTransaction' }),
+        );
+      },
+    );
+
+    it('sends no stop for a transaction the station ended at the limit', async () => {
+      const h = limited('account', 'fleet_credit');
+      await noteCostLimitReached(h.deps, target, { transactionEnded: true });
+      expect(calls).toContain('claim AccountCreditLimit');
       expect(mockPublishOcppCommand).not.toHaveBeenCalled();
-      expect(mockDispatchOneShot).toHaveBeenCalledWith(
-        h.pubsub,
-        h.sql,
-        expect.objectContaining({ state: 'account_credit_limit' }),
-        expect.any(Object),
-      );
-      expect(mockDispatchDriver).toHaveBeenCalledWith(
-        h.sql,
-        'payment.AccountCreditLimit',
-        'drv-1',
-        expect.objectContaining({ fleetName: 'Acme' }),
-        ['templates'],
-        h.pubsub,
-      );
     });
 
-    it('leaves an account session unclaimed when its ceiling was raised at the report', async () => {
-      const h = makeHarness();
-      await expect(
-        noteCostLimitReached(h.deps, target, { accountCeilingRaised: true }),
-      ).resolves.toBe(false);
-      // Only the prepaid claim ran (a prepaid session is unchanged); no account claim.
-      expect(calls).toEqual(['claim']);
-      expect(h.sql.mock.calls[0]?.slice(1)).toEqual([
-        'PrepaidCreditExhausted',
-        'sess-1',
-        'prepaid',
-        'prepaid',
-      ]);
-      expect(mockDispatchOneShot).not.toHaveBeenCalled();
-      expect(mockDispatchDriver).not.toHaveBeenCalled();
+    it('leaves a session alone whose ceiling was raised at the report', async () => {
+      const h = limited('account', 'fleet_credit');
+      await noteCostLimitReached(h.deps, target, { accountCeilingRaised: true });
+      // Only the prepaid claim ran (a prepaid session is unchanged).
+      expect(calls).toEqual(['claim PrepaidCreditExhausted']);
+      expect(mockPublishOcppCommand).not.toHaveBeenCalled();
     });
 
-    it('sends nothing when the session is already claimed or has no prepaid or account ceiling', async () => {
-      const h = makeHarness();
-      await expect(noteCostLimitReached(h.deps, target)).resolves.toBe(false);
-      expect(calls).toEqual(['claim', 'claim']);
-      expect(mockDispatchOneShot).not.toHaveBeenCalled();
-      expect(mockDispatchDriver).not.toHaveBeenCalled();
+    it.each([
+      ['a session of a guest', null, 'fleet_credit'],
+      ['a session whose limit leaves room', 'account', null],
+      ['a session its driver pays without an RFID card limit', 'card', null],
+    ])('never stops %s', async (_case, mode, limit) => {
+      const h = limited(mode, limit);
+      await noteCostLimitReached(h.deps, target);
+      expect(calls).toEqual(['claim PrepaidCreditExhausted']);
+      expect(mockPublishOcppCommand).not.toHaveBeenCalled();
+    });
+
+    it('stops nothing when the limit cannot be read: the next reading decides', async () => {
+      const h = limited('account', 'fleet_credit');
+      mockRaiseUnderLimits.mockRejectedValue(new Error('db down'));
+      await expect(noteCostLimitReached(h.deps, target)).rejects.toThrow('db down');
+      expect(mockPublishOcppCommand).not.toHaveBeenCalled();
     });
 
     it('throws a failed claim to the caller', async () => {
@@ -784,13 +793,15 @@ describe('ceilingStopReason', () => {
     expect(ceilingStopReason({ billingMode: 'card', tokenId: null })).toBe('GuestHoldExhausted');
   });
 
-  it('names the card limit when the ceiling is the fleet card monthly limit', () => {
-    expect(
-      ceilingStopReason({ billingMode: 'account', tokenId: 'tok-1', cardLimitBound: true }),
-    ).toBe('CardMonthlyLimit');
-    expect(ceilingStopReason({ billingMode: 'card', tokenId: 'tok-1', cardLimitBound: true })).toBe(
+  it('names the limit the session stops for', () => {
+    const account = { billingMode: 'account', tokenId: 'tok-1' };
+    expect(ceilingStopReason({ ...account, limit: 'card_spend' })).toBe('CardMonthlyLimit');
+    expect(ceilingStopReason({ ...account, billingMode: 'card', limit: 'card_spend' })).toBe(
       'CardMonthlyLimit',
     );
+    expect(ceilingStopReason({ ...account, limit: 'fleet_spend' })).toBe('UsageLimit');
+    expect(ceilingStopReason({ ...account, limit: 'member_spend' })).toBe('UsageLimit');
+    expect(ceilingStopReason({ ...account, limit: 'fleet_credit' })).toBe('AccountCreditLimit');
   });
 });
 
@@ -962,7 +973,7 @@ describe('usage limit and charge scope stops', () => {
       const h = claimHarness(true);
       await stopSessionForPayment(h.deps, target, 'UsageLimit', { atCeiling: true });
       expect(calls).toEqual(['claim', 'publish', 'settings', 'message']);
-      expect(h.sql.mock.calls[0]?.slice(1)).toEqual(['UsageLimit', 'sess-1', 'any', 'any']);
+      expect(h.sql.mock.calls[0]?.slice(1)).toEqual(['UsageLimit', 'any', 'sess-1', 'any']);
       expect(mockFaultUnbilledSession).not.toHaveBeenCalled();
       expect(mockDispatchOneShot).toHaveBeenCalledWith(
         h.pubsub,
@@ -980,19 +991,5 @@ describe('usage limit and charge scope stops', () => {
       expect(mockPublishOcppCommand).not.toHaveBeenCalled();
       expect(mockDispatchOneShot).not.toHaveBeenCalled();
     });
-  });
-
-  it('ceilingStopReason names UsageLimit when a spending limit binds the ceiling', () => {
-    expect(
-      ceilingStopReason({ billingMode: 'account', tokenId: 'tok-1', usageLimitBound: true }),
-    ).toBe('UsageLimit');
-    expect(
-      ceilingStopReason({
-        billingMode: 'account',
-        tokenId: 'tok-1',
-        cardLimitBound: true,
-        usageLimitBound: true,
-      }),
-    ).toBe('CardMonthlyLimit');
   });
 });

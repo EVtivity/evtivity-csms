@@ -1,11 +1,12 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import {
   INVOICE_PAYMENT_STATES,
   RECEIVED_PAYMENT_METHODS,
 } from '@evtivity/lib/invoice-payment-state';
-import { validDay } from '@/hooks/use-url-date-range';
+import { zonedDayEnd, zonedDayStart } from '@evtivity/lib/timezone';
+import { validDay } from '@/lib/date-range';
 
 export const INVOICE_STATUSES = ['draft', 'issued', 'paid', 'void', 'credited'] as const;
 export const INVOICE_KINDS = ['invoice', 'credit_note'] as const;
@@ -60,29 +61,27 @@ export function readInvoiceFilters(params: URLSearchParams): InvoiceFilters {
   return filters;
 }
 
-export function startOfDay(day: string): string {
-  return new Date(`${day}T00:00:00`).toISOString();
-}
-
-export function endOfDay(day: string): string {
-  return new Date(`${day}T23:59:59.999`).toISOString();
-}
-
 /**
  * The query parameters of `GET /v1/invoices` for the filters: the issue and due
- * days as instants of the user's browser time (whole days, both ends included),
+ * days as instants of the user's time zone (whole days, both ends included),
  * the billing period days as days.
  */
-export function invoiceListApiParams(filters: InvoiceFilters): Record<string, string> {
+export function invoiceListApiParams(
+  filters: InvoiceFilters,
+  timezone: string,
+): Record<string, string> {
   const params: Record<string, string> = {};
   for (const key of Object.keys(INVOICE_CHOICE_FILTERS) as InvoiceChoiceFilter[]) {
     const value = filters[key];
     if (value != null) params[key] = value;
   }
-  if (filters.issuedFrom != null) params['issuedFrom'] = startOfDay(filters.issuedFrom);
-  if (filters.issuedTo != null) params['issuedTo'] = endOfDay(filters.issuedTo);
-  if (filters.dueFrom != null) params['dueFrom'] = startOfDay(filters.dueFrom);
-  if (filters.dueTo != null) params['dueTo'] = endOfDay(filters.dueTo);
+  if (filters.issuedFrom != null)
+    params['issuedFrom'] = zonedDayStart(filters.issuedFrom, timezone).toISOString();
+  if (filters.issuedTo != null)
+    params['issuedTo'] = zonedDayEnd(filters.issuedTo, timezone).toISOString();
+  if (filters.dueFrom != null)
+    params['dueFrom'] = zonedDayStart(filters.dueFrom, timezone).toISOString();
+  if (filters.dueTo != null) params['dueTo'] = zonedDayEnd(filters.dueTo, timezone).toISOString();
   if (filters.periodFrom != null) params['periodFrom'] = filters.periodFrom;
   if (filters.periodTo != null) params['periodTo'] = filters.periodTo;
   return params;

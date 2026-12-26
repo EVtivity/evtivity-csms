@@ -1,7 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { and, eq, inArray, isNull, lte, sql } from 'drizzle-orm';
+import { driverTokenStatus, type DriverTokenStatus } from '@evtivity/lib/id-token-types';
+import { and, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { SQL } from 'drizzle-orm';
 import {
   chargingSessions,
@@ -16,15 +17,23 @@ import {
   writeAudit,
 } from '@evtivity/database';
 import type {
+  OpenPaymentCall,
   paymentAuditActionEnum,
   PaymentChargeType,
   PendingPaymentOperation,
-  ProviderRefundEntry,
 } from '@evtivity/database';
+import { centsToMajorInput } from '@evtivity/lib/currency';
 import { auditActorOf } from './context.js';
 import type { PaymentAuditContext } from './context.js';
-import { topUpCharges } from './top-ups.js';
-import type { TopUpCharge } from './top-ups.js';
+import {
+  mergeRefunds,
+  openAfterRefunds,
+  refundMetadata,
+  refundTotals,
+  toldRefunds,
+} from './refund-list.js';
+import type { RefundChange, RefundReport } from './refund-list.js';
+import { chargesWithout } from './top-ups.js';
 import type { PaymentProviderId, PaymentStatus, ProviderState } from './types.js';
 
 /**
@@ -34,9 +43,13 @@ import type { PaymentProviderId, PaymentStatus, ProviderState } from './types.js
  *
  * - `pending` -> `pre_authorized` | `captured` | `failed`
  * - `pre_authorized` -> `captured` | `cancelled` | `failed`
- * - `captured` | `partially_refunded` -> `partially_refunded` | `refunded`
+ * - `captured`, `partially_refunded` and `refunded` follow from the refunds, in
+ *   both directions (`recordRefunds`)
  * - `captured` -> `failed` only by a capture failure webhook of the pending
  *   (or last confirmed) capture, before anything was refunded
+ * - `failed` -> `captured` | `pre_authorized` only when the provider says that
+ *   the payment recorded as failed was captured, or is still held
+ *   (`correctFailedPayment`, `reopenFailedHold`)
  * - `cancelled` | `failed` -> `pending` only by the operator re-bill of a
  *   session the CSMS gave up ending (`claimRebillRecord`), for a hold that
  *   took no money, marked `metadata.rebill`
@@ -45,11 +58,15 @@ import type { PaymentProviderId, PaymentStatus, ProviderState } from './types.js
  * captures, cancels and refunds by webhook. A capture or cancel is written
  * optimistically (`captured`/`cancelled`) with `pending_operation` and the
  * provider's reference of the operation; the webhook clears it. Refunds go
- * into the `provider_refunds` ledger as `pending` and raise the refunded
- * total only when the provider confirms them. An authorisation adjustment
+ * into the `provider_refunds` list, from which the refunded amounts and the
+ * status follow (`recordRefunds`). An authorisation adjustment
  * (P10 Part D) keeps the record `pre_authorized` with `pending_operation =
  * 'adjust'` until its webhook settles the session; every move out of the
  * hold clears it.
+ *
+ * `open_call` holds the money call whose outcome is not known yet
+ * (`open-calls.ts`). The write of an outcome clears it in the same statement;
+ * a recorded capture leaves its top-up (`next`) as the open call.
  *
  * Each update returns whether it applied; a false means the record had
  * already moved on (or does not exist), and the caller logs it.
@@ -64,8 +81,9 @@ type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type Executor = typeof db | Tx;
 
 const FROM_PENDING: PaymentStatus[] = ['pending'];
+/** The payment counts as collected. */
+export const COLLECTED: PaymentStatus[] = ['captured', 'partially_refunded'];
 const FROM_HOLD: PaymentStatus[] = ['pre_authorized'];
-const REFUNDABLE: PaymentStatus[] = ['captured', 'partially_refunded'];
 /** A webhook failure moves only an open payment (F8). */
 const FAILABLE: PaymentStatus[] = ['pending', 'pre_authorized'];
 /** A hold given up on that the session re-bill may take over (`claimRebillRecord`). */
@@ -154,6 +172,11 @@ export async function recordHold(
         preAuthAmountCents: input.preAuthAmountCents,
         ...(input.providerState != null ? { providerState: input.providerState } : {}),
         status: 'pre_authorized',
+        // Known here and nowhere later: the CSMS had the end of the session already. The
+        // times do not tell it, because a station's clock may be minutes behind.
+        metadata: sql`CASE WHEN EXISTS (
+          SELECT 1 FROM charging_sessions cs WHERE cs.id = ${input.sessionId} AND cs.status <> 'active')
+          THEN '{"placedAfterEnd": true}'::jsonb END`,
       })
       .onConflictDoNothing({ target: paymentRecords.sessionId })
       .returning({ id: paymentRecords.id });
@@ -291,7 +314,7 @@ async function auditPayment(
 
 /** The audit action of a refunded record's status. */
 function refundAction(status: PaymentStatus): PaymentAuditAction {
-  return status === 'refunded' ? 'refunded' : 'partially_refunded';
+  return status === 'refunded' || status === 'captured' ? status : 'partially_refunded';
 }
 
 /**
@@ -310,64 +333,113 @@ function appendTopUp(topUp: { paymentId: string; amountCents: number }): SQL {
 }
 
 /**
- * pre_authorized -> captured. `failureReason` carries an uncollected
- * shortfall (a declined top-up or a guest cost above the hold). `topUp` is
- * the settlement top-up, recorded in `metadata.topUps`. `authorizedCents` is
- * the hold raised by an authorisation adjustment: it becomes
+ * What a recorded capture leaves of the open call: its top-up, when the
+ * provider captured the amount that was asked, else nothing. The top-up is
+ * first asked from now on, so its key counts from now.
+ */
+function openCallAfterCapture(capturedCents: number): SQL {
+  const now = new Date().toISOString();
+  return sql`CASE WHEN ${paymentRecords.openCall} -> 'next' <> 'null'::jsonb
+      AND (${paymentRecords.openCall} -> 'request' ->> 'amountCents')::int = ${capturedCents}
+    THEN (${paymentRecords.openCall} -> 'next') || ${JSON.stringify({ requestedAt: now, triedAt: now })}::jsonb END`;
+}
+
+/**
+ * The reason of a recorded capture: the caller's, else the one the open
+ * capture was asked with. A capture of another amount than asked (made in the
+ * provider's dashboard) leaves the rest to the daily retry.
+ */
+function reasonAfterCapture(capturedCents: number, reason: string | null): SQL | string {
+  if (reason != null) return reason;
+  const other = `Top-up declined: the provider captured ${String(capturedCents)}c, not the amount asked`;
+  return sql`CASE WHEN ${paymentRecords.openCall} ->> 'operation' = 'capture' THEN
+      CASE WHEN ${paymentRecords.openCall} -> 'next' <> 'null'::jsonb
+        AND (${paymentRecords.openCall} -> 'request' ->> 'amountCents')::int <> ${capturedCents}
+      THEN ${other} ELSE ${paymentRecords.openCall} ->> 'failureReason' END
+    END`;
+}
+
+/**
+ * pre_authorized -> captured, whoever learns it first: the call that asked,
+ * the settlement job or the provider's webhook. The open capture decides what
+ * follows: its `failureReason` (a cost no top-up can collect), its
+ * `authorizedCents` (the hold an authorisation adjustment raised: it becomes
  * `pre_auth_amount_cents`, so the capture above the original hold is not
- * taken for an unlisted top-up (`unlistedTopUpCents`).
+ * taken for an unlisted top-up, `unlistedTopUpCents`) and its top-up, which
+ * becomes the open call in this statement. So a capture is always recorded
+ * before its top-up is asked.
  */
 export async function markCaptured(
   id: number,
   input: {
     capturedCents: number;
     failureReason: string | null;
-    topUp?: { paymentId: string; amountCents: number } | null;
     /** The provider's reference of a capture it confirms later by webhook. */
     pendingRef?: string | null;
-    /** The authorized amount of an adjusted hold. */
-    authorizedCents?: number | null;
+    /** The reference of a capture the webhook already confirmed. */
+    confirmedRef?: string | null;
+    /** What the history says about it (an operator's answer). */
+    notes?: string;
+    actorUserId?: string | null;
   },
   audit: PaymentAuditContext,
+  /** The transaction that holds the record lock; it counts earlier refunds after its commit (`countRefunds`). */
+  executor: Executor = db,
 ): Promise<boolean> {
-  const topUp = input.topUp ?? null;
-  const authorizedCents = input.authorizedCents ?? null;
-  const moved = updated(
-    await db
-      .update(paymentRecords)
-      .set({
-        status: 'captured',
-        capturedAmountCents: input.capturedCents,
-        failureReason: input.failureReason,
-        ...(topUp != null ? { metadata: appendTopUp(topUp) } : {}),
-        ...(authorizedCents != null ? { preAuthAmountCents: authorizedCents } : {}),
-        ...pendingFields('capture', input.pendingRef ?? null),
-        updatedAt: new Date(),
-      })
-      .where(and(eq(paymentRecords.id, id), inArray(paymentRecords.status, FROM_HOLD)))
-      .returning({ id: paymentRecords.id }),
-  );
-  if (moved) {
-    await auditPayment(audit, id, 'captured', {
-      before: { status: 'pre_authorized' },
-      after: {
-        status: 'captured',
-        capturedAmountCents: input.capturedCents,
-        ...(input.failureReason != null ? { failureReason: input.failureReason } : {}),
-        ...(topUp != null ? { topUpCents: topUp.amountCents } : {}),
-        ...(authorizedCents != null ? { preAuthAmountCents: authorizedCents } : {}),
-        ...(input.pendingRef != null ? { pendingOperation: 'capture' } : {}),
-      },
+  const { capturedCents } = input;
+  const confirmedRef = input.confirmedRef ?? null;
+  const [row] = await executor
+    .update(paymentRecords)
+    .set({
+      status: 'captured',
+      capturedAmountCents: capturedCents,
+      failureReason: reasonAfterCapture(capturedCents, input.failureReason),
+      preAuthAmountCents: sql`COALESCE((${paymentRecords.openCall} ->> 'authorizedCents')::int, ${paymentRecords.preAuthAmountCents})`,
+      ...pendingFields('capture', input.pendingRef ?? null),
+      // Kept, so a capture failure reported after this success still matches.
+      ...(confirmedRef != null ? { pendingOperationRef: confirmedRef } : {}),
+      openCall: openCallAfterCapture(capturedCents),
+      ...actionOf(input),
+      updatedAt: new Date(),
+    })
+    .where(and(eq(paymentRecords.id, id), inArray(paymentRecords.status, FROM_HOLD)))
+    .returning({
+      failureReason: paymentRecords.failureReason,
+      openCall: paymentRecords.openCall,
+      refunds: paymentRecords.providerRefunds,
     });
-  }
-  return moved;
+  if (row == null) return false;
+  await auditPayment(audit, id, 'captured', {
+    before: { status: 'pre_authorized' },
+    after: {
+      status: 'captured',
+      capturedAmountCents: capturedCents,
+      ...(row.failureReason != null ? { failureReason: row.failureReason } : {}),
+      ...(input.pendingRef != null ? { pendingOperation: 'capture' } : {}),
+    },
+    notes: input.notes ?? null,
+  });
+  if (row.refunds.length > 0 && executor === db) await countRefunds(id, audit);
+  return true;
 }
 
-/** No pending operation: a record leaving the hold ends a pending adjustment. */
+/** The last action of an operator's answer. */
+function actionOf(input: {
+  notes?: string;
+  actorUserId?: string | null;
+}): Partial<typeof paymentRecords.$inferInsert> {
+  return {
+    ...(input.actorUserId != null ? { lastActorUserId: input.actorUserId } : {}),
+    ...(input.notes != null ? { lastActionReason: input.notes.slice(0, 500) } : {}),
+  };
+}
+
+/** No pending operation and no open call: a record leaving the hold ends both. */
 const NO_PENDING_OPERATION = {
   pendingOperation: null,
   pendingOperationRef: null,
   pendingOperationAt: null,
+  openCall: null,
 } as const;
 
 /**
@@ -380,7 +452,12 @@ function pendingFields(
   ref: string | null,
 ): Partial<typeof paymentRecords.$inferInsert> {
   if (ref == null) return NO_PENDING_OPERATION;
-  return { pendingOperation: operation, pendingOperationRef: ref, pendingOperationAt: new Date() };
+  return {
+    pendingOperation: operation,
+    pendingOperationRef: ref,
+    pendingOperationAt: new Date(),
+    openCall: null,
+  };
 }
 
 /**
@@ -426,6 +503,8 @@ export async function markHoldFailed(
   id: number,
   reason: string,
   audit: PaymentAuditContext,
+  /** The reference of a capture the provider reported failed, so its late success is not taken for another capture. */
+  failedRef: string | null = null,
 ): Promise<boolean> {
   const moved = updated(
     await db
@@ -434,6 +513,7 @@ export async function markHoldFailed(
         status: 'failed',
         failureReason: reason.slice(0, 500),
         ...NO_PENDING_OPERATION,
+        ...(failedRef != null ? { pendingOperationRef: failedRef } : {}),
         updatedAt: new Date(),
       })
       .where(and(eq(paymentRecords.id, id), inArray(paymentRecords.status, FROM_HOLD)))
@@ -555,65 +635,179 @@ export async function lockSessionRecord(tx: Tx, sessionId: string): Promise<Paym
   return row ?? null;
 }
 
+/** What a report about a payment's refunds changed. */
+export interface RecordedRefunds {
+  record: PaymentRecord;
+  changes: RefundChange[];
+}
+
 /**
- * captured | partially_refunded -> partially_refunded | refunded. Never lowers
- * the refunded total (a delayed event or a replay). `topUps` replaces
- * `metadata.topUps` with the per-charge refunded totals (a record with
- * top-ups).
+ * The only writer of a payment's refunds: merges a report of the provider into
+ * the list and writes, in one statement, the list and everything that follows
+ * from it (`refund-list.ts`): the refunded amount of the record and of each
+ * top-up, the status, and what stays of an open refund. The caller holds the
+ * record lock. `openCall` is the refund that was just asked.
  */
-export async function markRefunded(
-  id: number,
-  input: {
-    refundedTotalCents: number;
-    full: boolean;
+export async function recordRefunds(
+  tx: Tx,
+  locked: PaymentRecord,
+  report: RefundReport & {
+    openCall?: OpenPaymentCall | null;
+    /** The provider refused the refund that was just asked, without making one. */
+    refused?: boolean;
+    /** Operators are told now about the refunds marked for them. */
+    told?: boolean;
     actorUserId?: string | null;
     actionReason?: string | null;
-    topUps?: TopUpCharge[];
-    /** Refunds the provider made now, appended to `provider_refunds` (synchronous providers). */
-    ledger?: ProviderRefundEntry[];
-    /** The record as the caller read (or locked) it: the audit row's `before`. */
-    previous: Pick<PaymentRecord, 'status' | 'refundedAmountCents'>;
   },
   audit: PaymentAuditContext,
-  executor: Executor = db,
-): Promise<PaymentRecord | null> {
-  const [row] = await executor
+): Promise<RecordedRefunds> {
+  const merged = mergeRefunds(locked, report);
+  const { changes } = merged;
+  const list = report.told === true ? toldRefunds(merged.list) : merged.list;
+  const { topUps, ...totals } = refundTotals(locked, list);
+  const metadata = refundMetadata(locked, topUps, report.refused === true);
+  const openCall = openAfterRefunds(
+    report.openCall !== undefined ? report.openCall : locked.openCall,
+    list,
+    totals.status,
+  );
+  if (
+    changes.length === 0 &&
+    report.refused !== true &&
+    openCall === locked.openCall &&
+    totals.status === locked.status &&
+    totals.refundedAmountCents === locked.refundedAmountCents &&
+    JSON.stringify(list) === JSON.stringify(locked.providerRefunds)
+  ) {
+    return { record: locked, changes };
+  }
+  const [row] = await tx
     .update(paymentRecords)
     .set({
-      status: input.full ? 'refunded' : 'partially_refunded',
-      refundedAmountCents: input.refundedTotalCents,
-      ...(input.ledger != null && input.ledger.length > 0
+      ...totals,
+      providerRefunds: list,
+      openCall,
+      ...(Object.keys(metadata).length > 0
         ? {
-            providerRefunds: sql`${paymentRecords.providerRefunds} || ${JSON.stringify(input.ledger)}::jsonb`,
+            metadata: sql`COALESCE(${paymentRecords.metadata}, '{}'::jsonb) || ${JSON.stringify(metadata)}::jsonb`,
           }
         : {}),
-      ...(input.topUps != null
-        ? {
-            metadata: sql`jsonb_set(COALESCE(${paymentRecords.metadata}, '{}'::jsonb), '{topUps}', ${JSON.stringify(input.topUps)}::jsonb)`,
-          }
-        : {}),
-      ...(input.actorUserId != null ? { lastActorUserId: input.actorUserId } : {}),
-      ...(input.actionReason != null ? { lastActionReason: input.actionReason } : {}),
+      ...(report.actorUserId != null ? { lastActorUserId: report.actorUserId } : {}),
+      ...(report.actionReason != null ? { lastActionReason: report.actionReason } : {}),
       updatedAt: new Date(),
     })
-    .where(
-      and(
-        eq(paymentRecords.id, id),
-        inArray(paymentRecords.status, REFUNDABLE),
-        lte(paymentRecords.refundedAmountCents, input.refundedTotalCents),
-      ),
-    )
+    .where(eq(paymentRecords.id, locked.id))
     .returning();
-  if (row == null) return null;
-  await auditPayment(audit, id, refundAction(row.status), {
-    before: {
-      status: input.previous.status,
-      refundedAmountCents: input.previous.refundedAmountCents,
+  if (row == null) throw new Error(`Payment record ${String(locked.id)} is gone`);
+  const raisedCents = row.refundedAmountCents - locked.refundedAmountCents;
+  if (raisedCents !== 0 || row.status !== locked.status) {
+    await auditPayment(audit, locked.id, refundAction(row.status), {
+      before: { status: locked.status, refundedAmountCents: locked.refundedAmountCents },
+      after: {
+        status: row.status,
+        refundedAmountCents: row.refundedAmountCents,
+        // The operator who asked for the refund the provider confirms now.
+        ...(report.actorUserId === undefined && row.lastActorUserId != null
+          ? { lastActorUserId: row.lastActorUserId }
+          : {}),
+      },
+      notes: refundNote(raisedCents, row.currency, report.actionReason, changes),
+    });
+  }
+  return { record: row, changes };
+}
+
+export type PrepaidRefundResult =
+  | { status: 'credited'; tokenId: string; balanceCents: number }
+  | { status: 'prepaid_balance_gone' | 'prepaid_card_moved' }
+  | {
+      status: 'prepaid_card_unusable';
+      card: { idToken: string; state: Exclude<DriverTokenStatus, 'active'> };
+    };
+
+/**
+ * Pays a refund of a prepaid session back to the RFID card it was debited
+ * from, inside the refund's transaction (the payment record is locked, so a
+ * repeated refund sees the first). Only to the driver who paid: an RFID card
+ * that moved to somebody else gets nothing. An RFID card that cannot be used
+ * now gets it only when the operator confirmed that.
+ */
+export async function creditPrepaidRefund(
+  tx: Tx,
+  record: PaymentRecord,
+  refund: { amountCents: number; acceptUnusableCard: boolean },
+  audit: PaymentAuditContext,
+): Promise<PrepaidRefundResult> {
+  const { amountCents } = refund;
+  const tokenId = (record.metadata as { tokenId?: unknown } | null)?.tokenId;
+  // A balance is held in the company currency, as the debit checked.
+  if (typeof tokenId !== 'string' || record.currency !== (await getCompanyCurrency())) {
+    return { status: 'prepaid_balance_gone' };
+  }
+  const [card] = await tx
+    .select({
+      idToken: driverTokens.idToken,
+      driverId: driverTokens.driverId,
+      balanceCents: driverTokens.prepaidBalanceCents,
+      isActive: driverTokens.isActive,
+      revokedAt: driverTokens.revokedAt,
+      expiresAt: driverTokens.expiresAt,
+    })
+    .from(driverTokens)
+    .where(eq(driverTokens.id, tokenId))
+    .for('update');
+  if (card?.balanceCents == null) return { status: 'prepaid_balance_gone' };
+  if (card.driverId !== record.driverId) return { status: 'prepaid_card_moved' };
+  const state = driverTokenStatus(card);
+  if (state !== 'active' && !refund.acceptUnusableCard) {
+    return { status: 'prepaid_card_unusable', card: { idToken: card.idToken, state } };
+  }
+  const [token] = await tx
+    .update(driverTokens)
+    .set({
+      prepaidBalanceCents: sql`${driverTokens.prepaidBalanceCents} + ${amountCents}`,
+      updatedAt: new Date(),
+    })
+    .where(eq(driverTokens.id, tokenId))
+    .returning({ balanceCents: driverTokens.prepaidBalanceCents });
+  if (token?.balanceCents == null) return { status: 'prepaid_balance_gone' };
+  const { actor, logger } = auditActorOf(audit);
+  await writeAudit(
+    { table: tokenAuditLog, idColumn: 'token_id' },
+    {
+      entityId: tokenId,
+      entityIdSnapshot: tokenId,
+      action: 'updated',
+      ...actor,
+      before: { prepaidBalanceCents: token.balanceCents - amountCents },
+      after: { prepaidBalanceCents: token.balanceCents },
+      notes: `Prepaid refund of ${centsToMajorInput(amountCents)} ${record.currency} for session ${record.sessionId ?? ''}`,
     },
-    after: { status: row.status, refundedAmountCents: row.refundedAmountCents },
-    notes: input.actionReason ?? null,
-  });
-  return row;
+    tx,
+    logger,
+  );
+  return { status: 'credited', tokenId, balanceCents: token.balanceCents };
+}
+
+/** The history note of a change of the refunded amount: what happened, and why. */
+function refundNote(
+  raisedCents: number,
+  currency: string,
+  reason: string | null | undefined,
+  changes: readonly RefundChange[],
+): string {
+  const { entry, from } = changes[0] ?? {};
+  if (changes.length === 1 && entry != null && from != null) {
+    return entry.state === 'failed'
+      ? `Refund ${entry.refundId} failed at the provider after it was done`
+      : `Refund ${entry.refundId} confirmed by the provider`;
+  }
+  const amount =
+    raisedCents < 0
+      ? `Refunded amount lowered by ${centsToMajorInput(-raisedCents)} ${currency}`
+      : `${centsToMajorInput(raisedCents)} ${currency} refunded`;
+  return reason == null || reason === '' ? amount : `${amount}, reason: ${reason}`;
 }
 
 /**
@@ -642,6 +836,13 @@ export async function confirmOperation(
   );
 }
 
+/** `metadata.leftToOperator.reason` of a hold whose capture was not carried out, says an operator. */
+export const NOT_TAKEN = 'not taken';
+/** The failure reason of a payment an operator found not taken; the daily retry does not read it. */
+export const NOT_TAKEN_REASON = 'Not taken at the payment provider, as an operator found there';
+/** The reason of a record whose hold was not collected, but its top-up was. */
+export const ONLY_TOP_UP_REASON = 'Only the top-up was collected.';
+
 /**
  * captured -> failed: the provider reports that a capture it accepted failed.
  * Applies only to the capture with this reference (pending, or confirmed and
@@ -654,29 +855,105 @@ export async function failPendingCapture(
   reason: string,
   audit: PaymentAuditContext,
 ): Promise<PaymentRecord | null> {
-  const [row] = await db
+  return db.transaction(async (tx) => {
+    const record = await lockRecord(tx, id);
+    const { pendingOperation: pending } = record ?? {};
+    if (
+      record?.pendingOperationRef !== ref ||
+      (pending != null && pending !== 'capture') ||
+      // A refund of the hold itself says that it was captured.
+      (record.refundedAmountCents > 0 && isRefunded(record, record.providerPaymentId))
+    ) {
+      return null;
+    }
+    // Adyen can report one failure twice (CAPTURE and CAPTURE_FAILED): the second finds no part.
+    return removeCharge(tx, record, { paymentId: record.providerPaymentId, reason, ref }, audit);
+  });
+}
+
+/** Whether a refund of this charge was made or is on its way. */
+function isRefunded(record: PaymentRecord, paymentId: string | null): boolean {
+  const refunds = record.providerRefunds;
+  return refunds.length === 0
+    ? record.refundedAmountCents > 0
+    : refunds.some((r) => r.state !== 'failed' && r.paymentId === paymentId);
+}
+
+/**
+ * Takes one charge off a captured payment (the hold, or a top-up): it was not collected. The
+ * captured amount is the sum of the charges that remain, `failed` when none does. The only place
+ * that lowers a captured amount; the caller holds the record lock. Null when the charge took
+ * nothing or is off already. Nothing charges the amount by itself.
+ */
+async function removeCharge(
+  tx: Tx,
+  record: PaymentRecord,
+  input: {
+    paymentId: string | null;
+    reason: string;
+    /** The capture that failed, so its late success is not taken for another one. */
+    ref: string | null;
+    /** An operator says so: the key of the request, for a charge the provider reports later. */
+    by?: Pick<TakenAnswer, 'key' | 'kind'> & { notes: string; actorUserId: string };
+  },
+  audit: PaymentAuditContext,
+): Promise<PaymentRecord | null> {
+  if (!COLLECTED.includes(record.status)) return null;
+  const { paymentId, by } = input;
+  const left = chargesWithout(record, paymentId);
+  if (left == null) return null;
+  const isHold = paymentId === record.providerPaymentId;
+  const { capturedCents, topUps } = left;
+  const status: PaymentStatus =
+    capturedCents === 0
+      ? 'failed'
+      : record.refundedAmountCents >= capturedCents
+        ? 'refunded'
+        : record.status;
+  const failureReason = (
+    isHold && capturedCents > 0 ? `${ONLY_TOP_UP_REASON} ${input.reason}` : input.reason
+  ).slice(0, 500);
+  const metadata: Record<string, unknown> = {
+    ...(record.metadata as Record<string, unknown> | null),
+    ...(topUps.length > 0 || !isHold ? { topUps } : {}),
+  };
+  const taken = takenAnswers(record.metadata);
+  if (taken.length > 0) {
+    metadata['taken'] = taken.map((a) =>
+      chargeOf(a, record) === paymentId ? { ...a, closed: true } : a,
+    );
+  }
+  if (by != null) {
+    metadata['notTaken'] = [...((metadata['notTaken'] as string[] | undefined) ?? []), by.key];
+    // The next try gets a new key.
+    metadata['topUpTries'] = topUpTries(record) + 1;
+  }
+  const [row] = await tx
     .update(paymentRecords)
     .set({
-      status: 'failed',
-      failureReason: reason.slice(0, 500),
-      pendingOperation: null,
-      pendingOperationAt: null,
+      status,
+      // A failed payment keeps the amount that failed.
+      ...(capturedCents > 0 ? { capturedAmountCents: capturedCents } : {}),
+      failureReason,
+      ...(isHold
+        ? { pendingOperation: null, pendingOperationAt: null, pendingOperationRef: input.ref }
+        : {}),
+      // A late success names a charge by its key while no payment is recorded for it.
+      ...(by?.kind === 'charge' ? { providerPaymentId: null } : {}),
+      metadata,
+      // The operator who says so is not told about it.
+      ...(by == null
+        ? {}
+        : { ...actionOf(by), operatorTold: `failed:${failureReason.slice(0, 200)}` }),
       updatedAt: new Date(),
     })
-    .where(
-      and(
-        eq(paymentRecords.id, id),
-        eq(paymentRecords.status, 'captured'),
-        eq(paymentRecords.pendingOperationRef, ref),
-        sql`(${paymentRecords.pendingOperation} IS NULL OR ${paymentRecords.pendingOperation} = 'capture')`,
-        eq(paymentRecords.refundedAmountCents, 0),
-      ),
-    )
+    .where(eq(paymentRecords.id, record.id))
     .returning();
   if (row == null) return null;
-  await auditPayment(audit, id, 'failed', {
-    before: { status: 'captured', capturedAmountCents: row.capturedAmountCents },
-    after: { status: 'failed', failureReason: row.failureReason },
+  await auditPayment(audit, record.id, 'failed', {
+    before: { status: record.status, capturedAmountCents: record.capturedAmountCents },
+    after: { status, capturedAmountCents: capturedCents, failureReason },
+    ...(by == null ? {} : { notes: by.notes }),
   });
   return row;
 }
@@ -721,155 +998,6 @@ export async function markAuthorisationEnded(
 }
 
 /**
- * Appends refunds the provider accepted but confirms later (`pending`), inside
- * the refund's transaction, with the operator and reason of the request. The
- * refunded total does not change. A refund id already listed is skipped (a
- * retried request reuses the provider's refund).
- */
-export async function addPendingRefunds(
-  id: number,
-  entries: Array<{ refundId: string; paymentId: string; amountCents: number }>,
-  input: { actorUserId?: string | null; actionReason?: string | null },
-  executor: Executor = db,
-): Promise<PaymentRecord | null> {
-  const [current] = await executor
-    .select({ refunds: paymentRecords.providerRefunds })
-    .from(paymentRecords)
-    .where(eq(paymentRecords.id, id));
-  if (current == null) return null;
-  const listed = new Set(current.refunds.map((r) => r.refundId));
-  const requestedAt = new Date().toISOString();
-  const added: ProviderRefundEntry[] = entries
-    .filter((e) => !listed.has(e.refundId))
-    .map((e) => ({ ...e, state: 'pending', requestedAt }));
-  const [row] = await executor
-    .update(paymentRecords)
-    .set({
-      providerRefunds: [...current.refunds, ...added],
-      ...(input.actorUserId != null ? { lastActorUserId: input.actorUserId } : {}),
-      ...(input.actionReason != null ? { lastActionReason: input.actionReason } : {}),
-      updatedAt: new Date(),
-    })
-    .where(eq(paymentRecords.id, id))
-    .returning();
-  return row ?? null;
-}
-
-export type RefundSettlement =
-  /** The entry moved from pending, or was added for a refund made outside EVtivity. */
-  | { status: 'applied'; record: PaymentRecord; entry: ProviderRefundEntry }
-  /** The entry was settled before (a replayed or duplicate event). */
-  | { status: 'already_settled' }
-  /** A succeeded refund the record cannot take (not captured, or above the captured total). */
-  | { status: 'not_refundable'; recordStatus: PaymentStatus }
-  | { status: 'not_found' };
-
-/**
- * A provider's confirmation of one refund (an increment, not a cumulative
- * total). Under the record lock the ledger entry moves from `pending` to
- * `succeeded` or `failed` once. A success raises the refunded total, the
- * refunded total of the charge it refunds (`metadata.topUps`) and the status
- * (`partially_refunded`, or `refunded` at the captured total) with the
- * from-state guard of `markRefunded` (P5). A refund the ledger does not list
- * (made in the provider's dashboard) is appended in its final state.
- */
-export async function settleRefund(
-  id: number,
-  input: {
-    refundId: string;
-    /** The charge refunded: the hold or a top-up. */
-    paymentId: string;
-    amountCents: number;
-    outcome: 'succeeded' | 'failed';
-  },
-  audit: PaymentAuditContext,
-): Promise<RefundSettlement> {
-  // The raised totals, audited after the commit.
-  const raised: { change: PaymentChange | null } = { change: null };
-  const result = await db.transaction(async (tx): Promise<RefundSettlement> => {
-    const locked = await lockRecord(tx, id);
-    if (locked == null) return { status: 'not_found' };
-    const existing = locked.providerRefunds.find((r) => r.refundId === input.refundId);
-    if (existing != null && existing.state !== 'pending') return { status: 'already_settled' };
-    const settledAt = new Date().toISOString();
-    const amountCents = existing?.amountCents ?? input.amountCents;
-    const entry: ProviderRefundEntry = {
-      refundId: input.refundId,
-      paymentId: existing?.paymentId ?? input.paymentId,
-      amountCents,
-      state: input.outcome,
-      requestedAt: existing?.requestedAt ?? settledAt,
-      settledAt,
-    };
-    const ledger =
-      existing != null
-        ? locked.providerRefunds.map((r) => (r.refundId === input.refundId ? entry : r))
-        : [...locked.providerRefunds, entry];
-
-    const captured = locked.capturedAmountCents ?? 0;
-    const total = locked.refundedAmountCents + amountCents;
-    const raises =
-      input.outcome === 'succeeded' && REFUNDABLE.includes(locked.status) && total <= captured;
-    if (!raises) {
-      // The provider's answer goes into the ledger; the totals stay.
-      const [row] = await tx
-        .update(paymentRecords)
-        .set({ providerRefunds: ledger, updatedAt: new Date() })
-        .where(eq(paymentRecords.id, id))
-        .returning();
-      if (row == null) return { status: 'not_found' };
-      if (input.outcome === 'succeeded') {
-        return { status: 'not_refundable', recordStatus: locked.status };
-      }
-      return { status: 'applied', record: row, entry };
-    }
-    const topUps = topUpCharges(locked);
-    const refundedTopUps = topUps.map((t) =>
-      t.paymentId === entry.paymentId
-        ? { ...t, refundedCents: Math.min(t.amountCents, t.refundedCents + amountCents) }
-        : t,
-    );
-    const [row] = await tx
-      .update(paymentRecords)
-      .set({
-        status: total >= captured ? 'refunded' : 'partially_refunded',
-        refundedAmountCents: total,
-        providerRefunds: ledger,
-        ...(topUps.some((t) => t.paymentId === entry.paymentId)
-          ? {
-              metadata: sql`jsonb_set(COALESCE(${paymentRecords.metadata}, '{}'::jsonb), '{topUps}', ${JSON.stringify(refundedTopUps)}::jsonb)`,
-            }
-          : {}),
-        updatedAt: new Date(),
-      })
-      .where(
-        and(
-          eq(paymentRecords.id, id),
-          inArray(paymentRecords.status, REFUNDABLE),
-          lte(paymentRecords.refundedAmountCents, total),
-        ),
-      )
-      .returning();
-    if (row == null) return { status: 'not_refundable', recordStatus: locked.status };
-    raised.change = {
-      before: { status: locked.status, refundedAmountCents: locked.refundedAmountCents },
-      after: {
-        status: row.status,
-        refundedAmountCents: row.refundedAmountCents,
-        // The operator who requested the refund; the provider confirms it.
-        lastActorUserId: row.lastActorUserId,
-      },
-      notes: `Refund ${entry.refundId} confirmed by the provider`,
-    };
-    return { status: 'applied', record: row, entry };
-  });
-  if (raised.change != null && result.status === 'applied') {
-    await auditPayment(audit, id, refundAction(result.record.status), raised.change);
-  }
-  return result;
-}
-
-/**
  * Records whose async operation or refund the provider has not confirmed
  * since `olderThan`, for reconciliation of providers without a status lookup.
  * Pending operations use the partial index `idx_payment_records_pending_operation`;
@@ -892,6 +1020,24 @@ export async function recordsAwaitingConfirmation(
     )
     .orderBy(paymentRecords.id)
     .limit(limit);
+}
+
+/** Payments of a provider with a refund done since `since`. */
+export async function recordsRefundedSince(
+  provider: PaymentProviderId,
+  since: Date,
+): Promise<PaymentRecord[]> {
+  return db
+    .select()
+    .from(paymentRecords)
+    .where(
+      sql`${paymentRecords.provider} = ${provider} AND ${paymentRecords.refundedAmountCents} > 0
+        AND EXISTS (
+          SELECT 1 FROM jsonb_array_elements(${paymentRecords.providerRefunds}) AS r
+          WHERE r ->> 'state' = 'succeeded' AND (r ->> 'settledAt')::timestamptz >= ${since}
+        )`,
+    )
+    .orderBy(paymentRecords.id);
 }
 
 /**
@@ -948,39 +1094,56 @@ export async function reclaimStaleAdjustment(
 }
 
 /**
- * A recovered shortfall: the captured total reaches the final cost, and the
- * retry top-up is appended to `metadata.topUps`.
+ * A top-up the provider charged: the captured total reaches what the top-up
+ * was asked for, and the payment goes into `metadata.topUps`. Applies only to
+ * the open top-up with this key, and clears it. The money is recorded whatever
+ * happened to the record meanwhile: a refund of the hold (made in the
+ * provider's dashboard) leaves it `partially_refunded`, never lost.
  */
-export async function markShortfallRecovered(
+export async function markTopUpCharged(
   id: number,
   input: {
+    key: string;
     capturedCents: number;
     actorUserId: string | null;
-    actionReason: string;
+    actionReason: string | null;
     topUp: { paymentId: string; amountCents: number };
-    /** The captured total before the retry: the audit row's `before`. */
+    /** The captured total before the top-up: the audit row's `before`. */
     previousCapturedCents: number | null;
   },
   audit: PaymentAuditContext,
+  executor: Executor = db,
 ): Promise<PaymentRecord | null> {
-  const [row] = await db
+  const [row] = await executor
     .update(paymentRecords)
     .set({
-      capturedAmountCents: input.capturedCents,
+      // A hold whose capture failed later took nothing: the top-up is all there is.
+      status: sql`CASE ${paymentRecords.status} WHEN 'refunded' THEN 'partially_refunded'
+        WHEN 'failed' THEN 'captured' ELSE ${paymentRecords.status} END`,
+      capturedAmountCents: sql`CASE WHEN ${paymentRecords.status} = 'failed'
+        THEN ${input.topUp.amountCents}::int ELSE ${input.capturedCents}::int END`,
       metadata: appendTopUp(input.topUp),
-      failureReason: null,
+      failureReason: sql`CASE WHEN ${paymentRecords.status} = 'failed'
+        THEN left(${`${ONLY_TOP_UP_REASON} `}::text || coalesce(${paymentRecords.failureReason}, ''), 500) END`,
+      openCall: null,
       ...(input.actorUserId != null ? { lastActorUserId: input.actorUserId } : {}),
-      lastActionReason: input.actionReason,
+      ...(input.actionReason != null ? { lastActionReason: input.actionReason } : {}),
       updatedAt: new Date(),
     })
-    .where(and(eq(paymentRecords.id, id), eq(paymentRecords.status, 'captured')))
+    .where(
+      and(
+        eq(paymentRecords.id, id),
+        inArray(paymentRecords.status, ['captured', 'partially_refunded', 'refunded', 'failed']),
+        openCallKeyIs(input.key),
+      ),
+    )
     .returning();
   if (row == null) return null;
   await auditPayment(audit, id, 'captured', {
     before: { status: 'captured', capturedAmountCents: input.previousCapturedCents },
     after: {
-      status: 'captured',
-      capturedAmountCents: input.capturedCents,
+      status: row.status,
+      capturedAmountCents: row.capturedAmountCents,
       topUpCents: input.topUp.amountCents,
     },
     notes: input.actionReason,
@@ -988,15 +1151,840 @@ export async function markShortfallRecovered(
   return row;
 }
 
-/** A shortfall retry that failed again: the reason the next retry reads. */
-export async function markShortfallRetryFailed(id: number, reason: string): Promise<boolean> {
+/**
+ * A top-up the provider reports after nothing waited for it any more: an operator had said that
+ * it was not taken. The money was taken, so it counts, also above the cost of the session.
+ */
+export async function recordLateTopUp(
+  id: number,
+  key: string,
+  topUp: { paymentId: string; amountCents: number },
+  audit: PaymentAuditContext,
+): Promise<PaymentRecord | null> {
+  const listed = JSON.stringify([{ paymentId: topUp.paymentId }]);
+  const notes = 'The payment provider reported this charge after an operator said it was not made';
+  const [row] = await db
+    .update(paymentRecords)
+    .set({
+      status: sql`CASE ${paymentRecords.status} WHEN 'refunded' THEN 'partially_refunded' WHEN 'failed' THEN 'captured' ELSE ${paymentRecords.status} END`,
+      // A hold whose capture failed took nothing: the top-up is all there is.
+      capturedAmountCents: sql`CASE WHEN ${paymentRecords.status} = 'failed' THEN 0
+        ELSE coalesce(${paymentRecords.capturedAmountCents}, 0) END + ${topUp.amountCents}::int`,
+      metadata: appendTopUp(topUp),
+      failureReason: sql`CASE WHEN ${paymentRecords.status} = 'failed'
+        THEN left(${`${ONLY_TOP_UP_REASON} `}::text || coalesce(${paymentRecords.failureReason}, ''), 500) END`,
+      lastActionReason: notes,
+      updatedAt: new Date(),
+    })
+    .where(
+      and(
+        eq(paymentRecords.id, id),
+        inArray(paymentRecords.status, ['captured', 'partially_refunded', 'refunded', 'failed']),
+        sql`${paymentRecords.metadata} -> 'notTaken' ? ${key}`,
+        sql`NOT coalesce(${paymentRecords.metadata} -> 'topUps', '[]'::jsonb) @> ${listed}::jsonb`,
+      ),
+    )
+    .returning();
+  if (row == null) return null;
+  await auditPayment(audit, id, 'captured', {
+    before: {
+      status: 'captured',
+      capturedAmountCents: (row.capturedAmountCents ?? 0) - topUp.amountCents,
+    },
+    after: {
+      status: row.status,
+      capturedAmountCents: row.capturedAmountCents,
+      topUpCents: topUp.amountCents,
+    },
+    notes,
+  });
+  return row;
+}
+
+/**
+ * An operator found at the provider that a request was not carried out. Marks the record, so a
+ * charge the provider reports later is recorded, and writes the audit row.
+ */
+export async function noteNotTaken(
+  record: PaymentRecord,
+  input: { key: string; notes: string; actorUserId: string | null },
+  audit: PaymentAuditContext,
+  executor: Executor,
+): Promise<void> {
+  await executor
+    .update(paymentRecords)
+    .set({
+      metadata: sql`jsonb_set(COALESCE(${paymentRecords.metadata}, '{}'::jsonb), '{notTaken}',
+        COALESCE(${paymentRecords.metadata} -> 'notTaken', '[]'::jsonb) || jsonb_build_array(${input.key}::text))`,
+      ...actionOf(input),
+    })
+    .where(eq(paymentRecords.id, record.id));
+  // The amounts stay: the row says who closed the request, and why.
+  const action = record.status === 'pending' ? 'created' : record.status;
+  await auditPayment(audit, record.id, action, {
+    before: { status: record.status, openRequest: record.openCall?.operation ?? null },
+    after: { status: record.status, openRequest: null },
+    notes: input.notes,
+  });
+}
+
+/**
+ * A top-up the provider refused: the reason the daily retry reads, and one
+ * more try counted, so the next one gets a new key (`topUpRetryKey`). Applies
+ * only to the open top-up with this key, and clears it.
+ */
+export async function markTopUpDeclined(
+  id: number,
+  key: string,
+  reason: string,
+  executor: Executor = db,
+): Promise<PaymentRecord | null> {
+  const [row] = await executor
+    .update(paymentRecords)
+    .set({
+      failureReason: reason.slice(0, 500),
+      metadata: sql`jsonb_set(COALESCE(${paymentRecords.metadata}, '{}'::jsonb), '{topUpTries}', to_jsonb(COALESCE((${paymentRecords.metadata} ->> 'topUpTries')::int, 0) + 1))`,
+      openCall: null,
+      updatedAt: new Date(),
+    })
+    .where(and(eq(paymentRecords.id, id), openCallKeyIs(key)))
+    .returning();
+  return row ?? null;
+}
+
+/** How many top-ups of this record the provider refused (`metadata.topUpTries`). */
+export function topUpTries(record: { metadata: unknown }): number {
+  const tries = (record.metadata as { topUpTries?: unknown } | null)?.topUpTries;
+  return typeof tries === 'number' ? tries : 0;
+}
+
+/** Why the rest of a captured payment is not collected (a shortfall too small to charge). */
+export async function markShortfallReason(id: number, reason: string): Promise<boolean> {
   return updated(
     await db
       .update(paymentRecords)
       .set({ failureReason: reason.slice(0, 500), updatedAt: new Date() })
-      .where(and(eq(paymentRecords.id, id), eq(paymentRecords.status, 'captured')))
+      .where(
+        and(
+          eq(paymentRecords.id, id),
+          eq(paymentRecords.status, 'captured'),
+          isNull(paymentRecords.openCall),
+        ),
+      )
       .returning({ id: paymentRecords.id }),
   );
+}
+
+// ---------------------------------------------------------------------------
+// Open calls (`open-calls.ts` decides, this file writes)
+// ---------------------------------------------------------------------------
+
+function openCallKeyIs(key: string): SQL {
+  return sql`${paymentRecords.openCall} ->> 'key' = ${key}`;
+}
+
+/**
+ * Stores a money call before the provider is asked (P4), only while none is
+ * open and the record still is what the call was built from: a hold for a
+ * capture or a cancel, a captured amount for a top-up, a refunded total for a
+ * refund. A charge is stored only while its session is on no invoice. Null when
+ * somebody else was first (P11), the invoice included.
+ */
+export async function openPaymentCall(
+  record: Pick<
+    PaymentRecord,
+    'id' | 'sessionId' | 'status' | 'capturedAmountCents' | 'refundedAmountCents'
+  >,
+  call: OpenPaymentCall,
+): Promise<PaymentRecord | null> {
+  const { sessionId } = record;
+  if (sessionId == null || (call.operation !== 'capture' && call.operation !== 'top_up')) {
+    return storeOpenCall(record, call, db);
+  }
+  return db.transaction(async (tx) => {
+    // The invoice locks the session too before it looks for an open charge, so one of the
+    // two always sees the other (I10).
+    const [session] = await tx
+      .select({ invoiceId: chargingSessions.invoiceId })
+      .from(chargingSessions)
+      .where(eq(chargingSessions.id, sessionId))
+      .for('share');
+    return session?.invoiceId != null ? null : storeOpenCall(record, call, tx);
+  });
+}
+
+async function storeOpenCall(
+  record: Pick<PaymentRecord, 'id' | 'status' | 'capturedAmountCents' | 'refundedAmountCents'>,
+  call: OpenPaymentCall,
+  executor: Executor,
+): Promise<PaymentRecord | null> {
+  const [row] = await executor
+    .update(paymentRecords)
+    .set({
+      openCall: call,
+      metadata: sql`${paymentRecords.metadata} - 'leftToOperator'`,
+      updatedAt: new Date(),
+    })
+    .where(
+      and(
+        eq(paymentRecords.id, record.id),
+        eq(paymentRecords.status, record.status),
+        isNull(paymentRecords.openCall),
+        sql`${paymentRecords.capturedAmountCents} IS NOT DISTINCT FROM ${record.capturedAmountCents}`,
+        eq(paymentRecords.refundedAmountCents, record.refundedAmountCents),
+      ),
+    )
+    .returning();
+  return row ?? null;
+}
+
+/**
+ * Takes an open call over for another try, only when nobody tried it since
+ * `triedBefore`. Null when it was answered or somebody tries it now.
+ */
+export async function claimOpenCall(
+  id: number,
+  key: string,
+  triedBefore: Date,
+): Promise<PaymentRecord | null> {
+  const [row] = await db
+    .update(paymentRecords)
+    .set({
+      openCall: sql`jsonb_set(${paymentRecords.openCall}, '{triedAt}', to_jsonb(${new Date().toISOString()}::text))`,
+      updatedAt: new Date(),
+    })
+    .where(
+      and(
+        eq(paymentRecords.id, id),
+        openCallKeyIs(key),
+        sql`(${paymentRecords.openCall} ->> 'triedAt')::timestamptz < ${triedBefore.toISOString()}::timestamptz`,
+      ),
+    )
+    .returning();
+  return row ?? null;
+}
+
+/** Drops an open call the provider refused or never made; the record stays as it is. */
+export async function dropOpenCall(
+  id: number,
+  key: string,
+  executor: Executor = db,
+): Promise<PaymentRecord | null> {
+  const [row] = await executor
+    .update(paymentRecords)
+    .set({ openCall: null, updatedAt: new Date() })
+    .where(and(eq(paymentRecords.id, id), openCallKeyIs(key)))
+    .returning();
+  return row ?? null;
+}
+
+/**
+ * Leaves a hold on an invoice to the operator for good: a voided invoice or a
+ * credit note takes the session off it, and nothing charges the hold then.
+ * Does not count as a change of the payment.
+ */
+export async function keepHoldForOperator(id: number): Promise<void> {
+  const left = { leftToOperator: { reason: 'on an invoice', at: new Date().toISOString() } };
+  await db
+    .update(paymentRecords)
+    .set({
+      metadata: sql`COALESCE(${paymentRecords.metadata}, '{}'::jsonb) || ${JSON.stringify(left)}::jsonb`,
+    })
+    .where(
+      and(
+        eq(paymentRecords.id, id),
+        eq(paymentRecords.status, 'pre_authorized'),
+        sql`NOT COALESCE(${paymentRecords.metadata}, '{}'::jsonb) ? 'leftToOperator'`,
+      ),
+    );
+}
+
+/** A reference as the provider writes it: Adyen's PSP references are 16 capital letters and digits. */
+export function providerReference(provider: string | null, typed: string): string {
+  const reference = typed.trim();
+  return provider === 'adyen' && /^[A-Za-z0-9]{16}$/.test(reference)
+    ? reference.toUpperCase()
+    : reference;
+}
+
+/**
+ * Whether a payment already has this reference of the provider: as a hold or a charge, a
+ * capture, a top-up or a refund. For the capture of its own hold (`ownHold`) the record's own
+ * payment and capture reference do not count; a top-up is a charge of its own, so there they do.
+ * Holds a lock on the reference until the transaction ends, so two operators never record the
+ * same one on two payments at once.
+ */
+export async function isReferenceTaken(
+  tx: Tx,
+  record: Pick<PaymentRecord, 'id' | 'provider'>,
+  reference: string,
+  { ownHold }: { ownHold: boolean },
+): Promise<boolean> {
+  const lock = `payment-reference:${record.provider ?? ''}:${reference}`;
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${lock}, 0))`);
+  const topUp = JSON.stringify([{ paymentId: reference }]);
+  const refund = JSON.stringify([{ refundId: reference }]);
+  const [row] = await tx
+    .select({ id: paymentRecords.id })
+    .from(paymentRecords)
+    .where(
+      sql`${paymentRecords.provider} = ${record.provider} AND (
+        ((${paymentRecords.providerPaymentId} = ${reference}
+            OR ${paymentRecords.pendingOperationRef} = ${reference})
+          AND (${paymentRecords.id} <> ${record.id} OR NOT ${ownHold}::boolean))
+        OR ${paymentRecords.metadata} -> 'topUps' @> ${topUp}::jsonb
+        OR ${paymentRecords.providerRefunds} @> ${refund}::jsonb)`,
+    )
+    .limit(1);
+  return row != null;
+}
+
+/** Leaves the top-up out that a stored capture would ask for next: a person decides about the rest. */
+export async function dropNextTopUp(executor: Executor, id: number): Promise<void> {
+  await executor
+    .update(paymentRecords)
+    .set({ openCall: sql`jsonb_set(${paymentRecords.openCall}, '{next}', 'null'::jsonb)` })
+    .where(
+      and(eq(paymentRecords.id, id), sql`${paymentRecords.openCall} ->> 'operation' = 'capture'`),
+    );
+}
+
+/** Asks a stopped call again: only for an operator, at a provider that can be looked up. */
+export async function restartOpenCall(id: number, key: string): Promise<PaymentRecord | null> {
+  const [row] = await db
+    .update(paymentRecords)
+    .set({
+      openCall: sql`(${paymentRecords.openCall} - 'stoppedAt' - 'missing') || jsonb_build_object('triedAt', ${new Date().toISOString()}::text)`,
+      updatedAt: new Date(),
+    })
+    .where(
+      and(
+        eq(paymentRecords.id, id),
+        openCallKeyIs(key),
+        sql`${paymentRecords.openCall} ? 'stoppedAt'`,
+      ),
+    )
+    .returning();
+  return row ?? null;
+}
+
+/**
+ * The provider refused what was asked for a hold that stays open. From here the
+ * hold is the operator's (`sessionSettler`): nothing else is asked for it until
+ * somebody asks again.
+ */
+export async function leaveHoldToOperator(
+  id: number,
+  key: string,
+  reason: string,
+  executor: Executor = db,
+): Promise<PaymentRecord | null> {
+  const left = { leftToOperator: { reason: reason.slice(0, 500), at: new Date().toISOString() } };
+  const [row] = await executor
+    .update(paymentRecords)
+    .set({
+      openCall: null,
+      metadata: sql`COALESCE(${paymentRecords.metadata}, '{}'::jsonb) || ${JSON.stringify(left)}::jsonb`,
+      updatedAt: new Date(),
+    })
+    .where(and(eq(paymentRecords.id, id), openCallKeyIs(key)))
+    .returning();
+  return row ?? null;
+}
+
+/** Puts a payment behind the others that wait: it could not be finished now. */
+export async function touchRecord(id: number): Promise<void> {
+  await db.update(paymentRecords).set({ updatedAt: new Date() }).where(eq(paymentRecords.id, id));
+}
+
+/** Nobody can answer the call any more: it stays open and is not asked again. */
+export async function stopOpenCall(
+  id: number,
+  key: string,
+  { missing = false }: { missing?: boolean } = {},
+): Promise<PaymentRecord | null> {
+  const stopped = { stoppedAt: new Date().toISOString(), ...(missing ? { missing } : {}) };
+  const [row] = await db
+    .update(paymentRecords)
+    .set({
+      openCall: sql`${paymentRecords.openCall} || ${JSON.stringify(stopped)}::jsonb`,
+      updatedAt: new Date(),
+    })
+    .where(and(eq(paymentRecords.id, id), openCallKeyIs(key)))
+    .returning();
+  return row ?? null;
+}
+
+/** The open calls a run asks again: those of money, or the lookups of earlier releases. */
+/** How often a call the provider did not know is asked again, and for how long. */
+const MISSING_EVERY = '24 hours';
+const MISSING_FOR = '30 days';
+
+function openCallsOf(operations: 'money' | 'check', { missing }: { missing: boolean }): SQL {
+  const call = paymentRecords.openCall;
+  const again = sql`(${call} ? 'missing'
+    AND (${call} ->> 'triedAt')::timestamptz < now() - ${MISSING_EVERY}::interval
+    AND (${call} ->> 'requestedAt')::timestamptz > now() - ${MISSING_FOR}::interval)`;
+  return sql`${paymentRecords.openCall} IS NOT NULL
+    AND (${call} ->> 'stoppedAt' IS NULL ${missing ? sql`OR ${again}` : sql``})
+    AND (${paymentRecords.openCall} ->> 'operation' = 'check') = ${operations === 'check'}`;
+}
+
+/**
+ * Open calls nobody tried since `triedBefore`, without those of the providers
+ * that do not answer now. The least recently tried first; a `check` (tried
+ * since it was made only once it was looked up) newest first.
+ */
+export async function openCallsToAsk(input: {
+  triedBefore: Date;
+  operations: 'money' | 'check';
+  without: readonly string[];
+  limit: number;
+}): Promise<PaymentRecord[]> {
+  const triedAt = sql`(${paymentRecords.openCall} ->> 'triedAt')::timestamptz`;
+  const down = input.without.map((provider) => sql`${provider}`);
+  const without =
+    down.length === 0
+      ? sql``
+      : sql`AND coalesce(${paymentRecords.provider}, '') NOT IN (${sql.join(down, sql`, `)})`;
+  const order =
+    input.operations === 'check'
+      ? [
+          sql`${paymentRecords.openCall} ->> 'triedAt' <> ${paymentRecords.openCall} ->> 'requestedAt'`,
+          sql`CASE WHEN ${paymentRecords.openCall} ->> 'triedAt' = ${paymentRecords.openCall} ->> 'requestedAt' THEN ${paymentRecords.id} END DESC`,
+          triedAt,
+        ]
+      : [triedAt, paymentRecords.id];
+  return db
+    .select()
+    .from(paymentRecords)
+    .where(
+      sql`${openCallsOf(input.operations, { missing: true })}
+        AND ${triedAt} < ${input.triedBefore.toISOString()}::timestamptz ${without}`,
+    )
+    .orderBy(...order)
+    .limit(input.limit);
+}
+
+/** How many money calls have no answer yet. */
+export async function countOpenCalls(): Promise<number> {
+  const [row] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(paymentRecords)
+    .where(openCallsOf('money', { missing: false }));
+  return row?.n ?? 0;
+}
+
+/** The record whose open call was sent with this key (a webhook that names the key). */
+export async function findByOpenCallKey(
+  provider: PaymentProviderId,
+  key: string,
+): Promise<PaymentRecord | null> {
+  const [row] = await db
+    .select()
+    .from(paymentRecords)
+    .where(
+      and(
+        sql`${paymentRecords.openCall} IS NOT NULL`,
+        openCallKeyIs(key),
+        eq(paymentRecords.provider, provider),
+      ),
+    )
+    .limit(1);
+  return row ?? null;
+}
+
+/** Whether the session of a payment is on an invoice, which collects it too. */
+export async function isSessionOnInvoice(sessionId: string | null): Promise<boolean> {
+  if (sessionId == null) return false;
+  const [row] = await db
+    .select({ onInvoice: sql<boolean>`${chargingSessions.invoiceId} IS NOT NULL` })
+    .from(chargingSessions)
+    .where(eq(chargingSessions.id, sessionId));
+  return row?.onInvoice === true;
+}
+
+/** The record a top-up key was made for (`topUpKey`, `topUpRetryKey`), whatever became of the call. */
+export async function findByTopUpKey(
+  provider: PaymentProviderId,
+  key: string,
+): Promise<PaymentRecord | null> {
+  const paymentId = /^topup_(?:retry_(.+)_\d+_\d+|(.+))$/.exec(key)?.slice(1).find(Boolean);
+  return paymentId == null ? null : findByPaymentId(provider, paymentId);
+}
+
+const CHARGE_KEYS: ReadonlyArray<readonly [prefix: string, chargeType: PaymentChargeType]> = [
+  ['cancellation-fee-', 'reservation_cancellation'],
+  ['no-show-fee-', 'reservation_no_show'],
+  ['rebill_', 'session'],
+];
+
+/**
+ * The reservation fee or session re-bill charge that was asked with this key
+ * (`reservationFeeKey`, `rebillKey`) and has no payment yet: `pending`, or a
+ * fee an unanswered call left `failed`.
+ */
+export async function findChargeByKey(
+  provider: PaymentProviderId,
+  key: string,
+): Promise<PaymentRecord | null> {
+  const known = CHARGE_KEYS.find(([prefix]) => key.startsWith(prefix));
+  if (known == null) return null;
+  const [prefix, chargeType] = known;
+  const id = key.slice(prefix.length);
+  const [row] = await db
+    .select()
+    .from(paymentRecords)
+    .where(
+      and(
+        eq(paymentRecords.provider, provider),
+        eq(paymentRecords.chargeType, chargeType),
+        isNull(paymentRecords.providerPaymentId),
+        chargeType === 'session'
+          ? and(
+              eq(paymentRecords.sessionId, id),
+              eq(paymentRecords.status, 'pending'),
+              sql`${paymentRecords.metadata} ? 'rebill'`,
+            )
+          : and(
+              eq(paymentRecords.reservationId, id),
+              inArray(paymentRecords.status, ['pending', 'failed']),
+            ),
+      ),
+    )
+    .limit(1);
+  return row ?? null;
+}
+
+/** What an operator said about a stopped request that was taken (`metadata.taken`). */
+export interface TakenAnswer {
+  /** `charge`: a payment without a hold (a reservation fee, a re-billed session). */
+  kind: 'hold' | 'charge' | 'top_up';
+  /** The request, and when it was made. */
+  key: string;
+  requestedAt: string;
+  reference: string;
+  amountCents: number;
+  /** The provider refused it afterwards, stored once. */
+  refused?: { at: string; reason: string };
+  /** Nothing is to ask: the provider confirmed it, or an operator answered again. */
+  closed?: true;
+}
+
+export function takenAnswers(metadata: unknown): TakenAnswer[] {
+  const taken = (metadata as { taken?: unknown } | null)?.taken;
+  return Array.isArray(taken) ? [...(taken as TakenAnswer[])] : [];
+}
+
+/** The charge of the payment that an answer recorded. */
+function chargeOf(answer: TakenAnswer, record: PaymentRecord): string | null {
+  return answer.kind === 'top_up' ? answer.reference : record.providerPaymentId;
+}
+
+/** Remembers that an operator said "taken", so a later refusal of the provider is recognized. */
+export async function noteTaken(
+  id: number,
+  answer: TakenAnswer,
+  executor: Executor,
+): Promise<void> {
+  await executor
+    .update(paymentRecords)
+    .set({
+      metadata: sql`jsonb_set(COALESCE(${paymentRecords.metadata}, '{}'::jsonb), '{taken}',
+        COALESCE(${paymentRecords.metadata} -> 'taken', '[]'::jsonb) || ${JSON.stringify([answer])}::jsonb)`,
+    })
+    .where(eq(paymentRecords.id, id));
+}
+
+/** The payment an operator answered for whose request had this key. */
+export async function findByTakenKey(
+  provider: PaymentProviderId,
+  key: string,
+): Promise<PaymentRecord | null> {
+  const topUp = await findByTopUpKey(provider, key);
+  if (topUp != null) return topUp;
+  const known = CHARGE_KEYS.find(([prefix]) => key.startsWith(prefix));
+  if (known == null) return null;
+  const [prefix, chargeType] = known;
+  const id = key.slice(prefix.length);
+  const column = chargeType === 'session' ? paymentRecords.sessionId : paymentRecords.reservationId;
+  const [row] = await db
+    .select()
+    .from(paymentRecords)
+    .where(
+      and(
+        eq(column, id),
+        eq(paymentRecords.provider, provider),
+        eq(paymentRecords.chargeType, chargeType),
+        sql`${paymentRecords.metadata} -> 'taken' IS NOT NULL`,
+      ),
+    )
+    .limit(1);
+  return row ?? null;
+}
+
+/** What the provider says about a charge (by its payment or key) or about a capture. */
+export type ProviderReport =
+  | { of: 'charge'; paymentId: string; key: string | null }
+  | { of: 'capture'; paymentId: string; ref: string | null };
+
+/** The open answer a report is about, the newest first. */
+function openAnswerAbout(record: PaymentRecord, report: ProviderReport): TakenAnswer | undefined {
+  return takenAnswers(record.metadata)
+    .reverse()
+    .find((answer) => answer.closed !== true && isAbout(answer, record, report));
+}
+
+function isAbout(answer: TakenAnswer, record: PaymentRecord, report: ProviderReport): boolean {
+  // An authorization is never about the capture of a hold.
+  if (answer.kind === 'hold') {
+    return report.of === 'capture' && report.paymentId === record.providerPaymentId;
+  }
+  return (
+    answer.reference === report.paymentId ||
+    (report.of === 'charge' && report.key != null && answer.key === report.key)
+  );
+}
+
+/** Changes one answer; the caller holds the record lock. */
+async function changeTaken(
+  tx: Tx,
+  record: PaymentRecord,
+  answer: TakenAnswer,
+  change: Partial<TakenAnswer>,
+  by?: { notes: string; actorUserId: string },
+): Promise<PaymentRecord | null> {
+  const taken = takenAnswers(record.metadata).map((a) =>
+    a.key === answer.key && a.requestedAt === answer.requestedAt ? { ...a, ...change } : a,
+  );
+  const [row] = await tx
+    .update(paymentRecords)
+    .set({
+      metadata: { ...(record.metadata as Record<string, unknown>), taken },
+      ...(by == null ? {} : actionOf(by)),
+      updatedAt: new Date(),
+    })
+    .where(eq(paymentRecords.id, record.id))
+    .returning();
+  return row ?? null;
+}
+
+/**
+ * The provider refused what an operator recorded as taken: stored once, for the operator to look
+ * at. No amount changes, whatever other request is open. Null when it is about nothing recorded.
+ */
+export function noteTakenRefused(
+  id: number,
+  report: ProviderReport,
+  reason: string,
+): Promise<PaymentRecord | null> {
+  return db.transaction(async (tx) => {
+    const record = await lockRecord(tx, id);
+    if (record == null || !COLLECTED.includes(record.status)) return null;
+    const answer = openAnswerAbout(record, report);
+    if (answer == null || answer.refused != null) return null;
+    const refused = { at: new Date().toISOString(), reason: reason.slice(0, 300) };
+    return changeTaken(tx, record, answer, { refused });
+  });
+}
+
+/** The provider confirms what an operator recorded as taken: it was right, nothing is to ask. */
+export function noteTakenConfirmed(
+  id: number,
+  report: ProviderReport,
+): Promise<PaymentRecord | null> {
+  return db.transaction(async (tx) => {
+    const record = await lockRecord(tx, id);
+    const answer = record == null ? undefined : openAnswerAbout(record, report);
+    if (record == null || answer == null) return null;
+    // Of the captures of a hold only the recorded one: another one can still fail.
+    if (report.of === 'capture' && report.ref !== answer.reference) return null;
+    return changeTaken(tx, record, answer, { closed: true });
+  });
+}
+
+/** An operator looked again and leaves it as it is recorded. */
+export async function closeTaken(
+  tx: Tx,
+  record: PaymentRecord,
+  answer: TakenAnswer,
+  by: { notes: string; actorUserId: string },
+  audit: PaymentAuditContext,
+): Promise<void> {
+  await changeTaken(tx, record, answer, { closed: true }, by);
+  const { status } = record;
+  await auditPayment(audit, record.id, status === 'pending' ? 'created' : status, {
+    before: { status },
+    after: { status },
+    notes: by.notes,
+  });
+}
+
+/**
+ * An operator says that what was recorded as taken was not: exactly that charge comes off.
+ * `refunded` when a refund of it was made or is on its way; null when it is off already.
+ */
+export async function removeTaken(
+  tx: Tx,
+  record: PaymentRecord,
+  answer: TakenAnswer,
+  by: { notes: string; actorUserId: string },
+  audit: PaymentAuditContext,
+): Promise<PaymentRecord | 'refunded' | null> {
+  const paymentId = chargeOf(answer, record);
+  if (isRefunded(record, paymentId)) return 'refunded';
+  const { key, kind } = answer;
+  const input = { paymentId, reason: NOT_TAKEN_REASON, ref: null, by: { ...by, key, kind } };
+  return removeCharge(tx, record, input, audit);
+}
+
+/**
+ * failed -> captured: the provider captured (or charged) a payment that is
+ * recorded as failed. Never for the capture the provider itself reported
+ * failed (`operationRef`), and never after a refund or a re-bill took the
+ * record over.
+ */
+export async function correctFailedPayment(
+  id: number,
+  input: {
+    capturedCents: number;
+    /** `cancelled`: a hold released after an operator said that it was not captured. */
+    fromStatus?: 'failed' | 'cancelled';
+    /** The payment, for a charge that was recorded without one. */
+    paymentId?: string;
+    operationRef?: string | null;
+    /** What the history says; default that the provider confirmed it. */
+    notes?: string;
+    actorUserId?: string | null;
+  },
+  audit: PaymentAuditContext,
+  /** The transaction that holds the record lock; it counts earlier refunds after its commit (`countRefunds`). */
+  executor: Executor = db,
+): Promise<PaymentRecord | null> {
+  const ref = input.operationRef ?? null;
+  const notes =
+    input.notes ?? 'The payment provider confirmed the payment after it was recorded as failed';
+  const [row] = await executor
+    .update(paymentRecords)
+    .set({
+      status: 'captured',
+      capturedAmountCents: input.capturedCents,
+      failureReason: null,
+      ...NO_PENDING_OPERATION,
+      ...(input.paymentId != null ? { providerPaymentId: input.paymentId } : {}),
+      ...(ref != null ? { pendingOperationRef: ref } : {}),
+      ...actionOf({ notes, actorUserId: input.actorUserId ?? null }),
+      updatedAt: new Date(),
+    })
+    .where(
+      and(
+        eq(paymentRecords.id, id),
+        eq(paymentRecords.status, input.fromStatus ?? 'failed'),
+        eq(paymentRecords.refundedAmountCents, 0),
+        ref != null
+          ? sql`${paymentRecords.pendingOperationRef} IS DISTINCT FROM ${ref}`
+          : undefined,
+        input.paymentId != null ? isNull(paymentRecords.providerPaymentId) : undefined,
+      ),
+    )
+    .returning();
+  if (row == null) return null;
+  await auditPayment(audit, id, 'captured', {
+    before: { status: input.fromStatus ?? 'failed' },
+    after: { status: 'captured', capturedAmountCents: input.capturedCents },
+    notes,
+  });
+  return row.providerRefunds.length > 0 && executor === db ? countRefunds(id, audit) : row;
+}
+
+/** Counts refunds that were reported before the capture they refund was recorded. */
+export async function countRefunds(
+  id: number,
+  audit: PaymentAuditContext,
+): Promise<PaymentRecord | null> {
+  return db.transaction(async (tx) => {
+    const locked = await lockRecord(tx, id);
+    if (locked == null) return null;
+    return (await recordRefunds(tx, locked, { refunds: [] }, audit)).record;
+  });
+}
+
+/**
+ * failed -> pre_authorized: the provider still holds the money of a payment
+ * recorded as failed, so an operator can capture or release it.
+ */
+export async function reopenFailedHold(
+  id: number,
+  audit: PaymentAuditContext,
+): Promise<PaymentRecord | null> {
+  const [row] = await db
+    .update(paymentRecords)
+    .set({ status: 'pre_authorized', ...NO_PENDING_OPERATION, updatedAt: new Date() })
+    .where(and(eq(paymentRecords.id, id), eq(paymentRecords.status, 'failed')))
+    .returning();
+  if (row == null) return null;
+  await auditPayment(audit, id, 'pre_authorized', {
+    before: { status: 'failed' },
+    after: { status: 'pre_authorized', failureReason: row.failureReason },
+    notes: 'The payment provider still holds the amount',
+  });
+  return row;
+}
+
+/** A refund that failed after it was done. */
+export interface ReturnedRefund {
+  paymentRecordId: number;
+  amountCents: number;
+}
+
+/**
+ * Refunds that failed after they were done, whoever saw it (a webhook, a read
+ * at the provider). Each is returned once: its mark is taken under the record
+ * lock.
+ */
+export async function claimReturnedRefunds(
+  limit: number,
+  audit: PaymentAuditContext,
+): Promise<ReturnedRefund[]> {
+  const rows = await db.execute<{ id: number }>(sql`
+    SELECT id FROM payment_records
+    WHERE provider_refunds @> '[{"cameBack": "to_tell"}]'::jsonb ORDER BY id LIMIT ${limit}`);
+  const returned: ReturnedRefund[] = [];
+  for (const { id } of rows) {
+    const marked = await db.transaction(async (tx) => {
+      const locked = await lockRecord(tx, id);
+      if (locked == null) return [];
+      await recordRefunds(tx, locked, { refunds: [], told: true }, audit);
+      return locked.providerRefunds.filter((r) => r.cameBack === 'to_tell');
+    });
+    returned.push(...marked.map(({ amountCents }) => ({ paymentRecordId: id, amountCents })));
+  }
+  return returned;
+}
+
+/** A payment operators are told about, and the state it is in: each state is told once. */
+export interface ToldState {
+  paymentRecordId: number;
+  state: string;
+}
+
+/** Marks what operators are told about now; returns the payments no earlier call told in that state. */
+export async function claimTold(items: readonly ToldState[]): Promise<number[]> {
+  const told: number[] = [];
+  for (const { paymentRecordId, state } of items) {
+    const rows = await db
+      .update(paymentRecords)
+      .set({ operatorTold: state })
+      .where(
+        and(
+          eq(paymentRecords.id, paymentRecordId),
+          sql`${paymentRecords.operatorTold} IS DISTINCT FROM ${state}`,
+        ),
+      )
+      .returning({ id: paymentRecords.id });
+    if (rows.length > 0) told.push(paymentRecordId);
+  }
+  return told;
 }
 
 export interface PendingChargeInput {
@@ -1128,11 +2116,29 @@ export async function markChargeFailed(
   id: number,
   reason: string,
   audit: PaymentAuditContext,
+  /** The key of a charge nobody can answer for: it stays open, stopped, until somebody does. */
+  unansweredKey: string | null = null,
 ): Promise<boolean> {
+  const now = new Date().toISOString();
+  const openCall: OpenPaymentCall | null =
+    unansweredKey == null
+      ? null
+      : {
+          operation: 'check',
+          key: unansweredKey,
+          requestedAt: now,
+          triedAt: now,
+          stoppedAt: now,
+        };
   const moved = updated(
     await db
       .update(paymentRecords)
-      .set({ status: 'failed', failureReason: reason.slice(0, 500), updatedAt: new Date() })
+      .set({
+        status: 'failed',
+        failureReason: reason.slice(0, 500),
+        openCall,
+        updatedAt: new Date(),
+      })
       .where(and(eq(paymentRecords.id, id), inArray(paymentRecords.status, FROM_PENDING)))
       .returning({ id: paymentRecords.id }),
   );
@@ -1421,6 +2427,8 @@ export async function claimRebillRecord(
       (record.capturedAmountCents ?? 0) === 0 &&
       record.refundedAmountCents === 0 &&
       record.pendingOperation == null &&
+      // The hold may have been captured after all: not known yet.
+      record.openCall == null &&
       record.providerRefunds.length === 0;
     if (!untouched) return { state: 'refused', status: record.status };
     const rebill = {
@@ -1624,13 +2632,17 @@ export function terminalSettlementOutcome(
   return 'captured';
 }
 
+export type TerminalSettlementRecord = 'recorded' | 'repeated' | 'duplicate';
+
 /**
  * A payment the station's terminal or the payment provider of an ad hoc
  * payment settled (OCPP 2.1 NotifySettlement): `ocpp_terminal`, no provider
  * call. `Settled` is captured at the settled amount; `Rejected` and `Failed`
  * are failed with nothing captured, the attempted amount in the audit row and
  * the statusInfo as the reason (C22); `Canceled` is cancelled with nothing
- * captured. False when the session already has a record (a replay).
+ * captured. The session holds one record: `repeated` when it is this very
+ * settlement (same reference, outcome and amount), `duplicate` when it is any
+ * other payment, such as an online card hold.
  */
 export async function recordTerminalSettlement(
   input: {
@@ -1640,9 +2652,11 @@ export async function recordTerminalSettlement(
     capturedCents: number;
     status?: OcppSettlementStatus | undefined;
     statusInfo?: string | null | undefined;
+    /** The payment provider's reference the station sent. */
+    pspRef?: string | null | undefined;
   },
   audit: PaymentAuditContext,
-): Promise<boolean> {
+): Promise<TerminalSettlementRecord> {
   const outcome = terminalSettlementOutcome(input.status);
   const capturedAmountCents = outcome === 'captured' ? input.capturedCents : 0;
   const failureReason =
@@ -1659,11 +2673,30 @@ export async function recordTerminalSettlement(
       capturedAmountCents,
       status: outcome,
       ...(failureReason != null ? { failureReason } : {}),
+      ...(input.pspRef != null ? { metadata: { pspRef: input.pspRef } } : {}),
     })
     .onConflictDoNothing({ target: paymentRecords.sessionId })
     .returning({ id: paymentRecords.id });
   const [row] = rows;
-  if (row == null) return false;
+  if (row == null) {
+    const [stored] = await db
+      .select({
+        paymentSource: paymentRecords.paymentSource,
+        status: paymentRecords.status,
+        capturedAmountCents: paymentRecords.capturedAmountCents,
+        metadata: paymentRecords.metadata,
+      })
+      .from(paymentRecords)
+      .where(eq(paymentRecords.sessionId, input.sessionId))
+      .limit(1);
+    const storedRef = (stored?.metadata as { pspRef?: string } | null | undefined)?.pspRef;
+    return stored?.paymentSource === 'ocpp_terminal' &&
+      stored.status === outcome &&
+      stored.capturedAmountCents === capturedAmountCents &&
+      (storedRef ?? null) === (input.pspRef ?? null)
+      ? 'repeated'
+      : 'duplicate';
+  }
   await auditPayment(audit, row.id, outcome, {
     before: null,
     after: {
@@ -1676,7 +2709,7 @@ export async function recordTerminalSettlement(
       ...(failureReason != null ? { failureReason } : {}),
     },
   });
-  return true;
+  return 'recorded';
 }
 
 /**
@@ -1693,7 +2726,8 @@ export async function recordTerminalCapture(
     sessionId: string | null;
     driverId: string | null;
     provider: string;
-    providerTxnRef: string;
+    /** Null: the hold ended before the terminal provider gave its reference. */
+    providerTxnRef: string | null;
     currency: string;
     authorizedCents: number;
     capturedCents: number;
@@ -1725,10 +2759,12 @@ export async function recordTerminalCapture(
       .select({ id: paymentRecords.id })
       .from(paymentRecords)
       .where(
-        and(
-          eq(paymentRecords.provider, input.provider),
-          eq(paymentRecords.providerPaymentId, input.providerTxnRef),
-        ),
+        input.providerTxnRef == null
+          ? eq(paymentRecords.sessionId, input.sessionId ?? '')
+          : and(
+              eq(paymentRecords.provider, input.provider),
+              eq(paymentRecords.providerPaymentId, input.providerTxnRef),
+            ),
       );
     if (existing == null) {
       throw new Error('Terminal capture record conflicts with another record of the session');
@@ -1770,6 +2806,14 @@ export interface PrepaidSettlement {
   repeated?: true;
 }
 
+/** The RFID card a session was charged with belongs to another driver, or holds no balance any more. */
+class PrepaidCardMovedError extends Error {
+  constructor(sessionId: string) {
+    super(`The RFID card of session ${sessionId} has another driver or no balance now`);
+    this.name = 'PrepaidCardMovedError';
+  }
+}
+
 /**
  * Debits the final cost of an ended session from the prepaid balance of the
  * token that started it (OCPP 2.1 C17). The `payment_records` row (unique per
@@ -1783,8 +2827,9 @@ export interface PrepaidSettlement {
  * balance without debiting again, so the caller still reports it.
  *
  * Returns null when the session has no prepaid token, no cost, a currency other
- * than the company currency (the balance is held in the company currency), or
- * was already settled another way.
+ * than the company currency (the balance is held in the company currency), an
+ * RFID card that moved to another driver since (never debited; the daily
+ * reconciliation reports it), is on an invoice, or was already settled another way.
  */
 export async function settlePrepaidSession(
   sessionId: string,
@@ -1795,7 +2840,6 @@ export async function settlePrepaidSession(
   const [row] = await db
     .select({
       tokenId: driverTokens.id,
-      tokenDriverId: driverTokens.driverId,
       balanceCents: driverTokens.prepaidBalanceCents,
       driverId: chargingSessions.driverId,
       finalCostCents: chargingSessions.finalCostCents,
@@ -1818,25 +2862,36 @@ export async function settlePrepaidSession(
     return null;
   }
 
-  const result = await db.transaction(async (tx) => {
-    const inserted = await tx
-      .insert(paymentRecords)
-      .values({
-        sessionId,
-        driverId: row.driverId ?? row.tokenDriverId,
-        paymentSource: 'prepaid',
-        currency: row.currency,
-        capturedAmountCents: costCents,
-        status: 'captured',
-        metadata: {
-          tokenId: row.tokenId,
-          ...(options.rebill === true ? { rebill: { requestedAt: new Date().toISOString() } } : {}),
-        },
-      })
-      .onConflictDoNothing({ target: paymentRecords.sessionId })
-      .returning({ id: paymentRecords.id });
+  const debit = db.transaction(async (tx) => {
+    // As `openPaymentCall`: the invoice locks the session too, so one of the two sees the other (I10).
+    const [session] = await tx
+      .select({ invoiceId: chargingSessions.invoiceId })
+      .from(chargingSessions)
+      .where(eq(chargingSessions.id, sessionId))
+      .for('share');
+    const inserted =
+      session?.invoiceId != null
+        ? []
+        : await tx
+            .insert(paymentRecords)
+            .values({
+              sessionId,
+              driverId: row.driverId,
+              paymentSource: 'prepaid',
+              currency: row.currency,
+              capturedAmountCents: costCents,
+              status: 'captured',
+              metadata: {
+                tokenId: row.tokenId,
+                ...(options.rebill === true
+                  ? { rebill: { requestedAt: new Date().toISOString() } }
+                  : {}),
+              },
+            })
+            .onConflictDoNothing({ target: paymentRecords.sessionId })
+            .returning({ id: paymentRecords.id });
     if (inserted.length === 0) {
-      // Already settled: report the prepaid debit already recorded.
+      // Settled before, or on an invoice: only a prepaid debit already recorded is reported.
       const [existing] = await tx
         .select({
           capturedCents: paymentRecords.capturedAmountCents,
@@ -1872,15 +2927,32 @@ export async function settlePrepaidSession(
         prepaidBalanceCents: sql`${driverTokens.prepaidBalanceCents} - ${costCents}`,
         updatedAt: new Date(),
       })
-      .where(eq(driverTokens.id, row.tokenId))
+      .where(
+        and(
+          eq(driverTokens.id, row.tokenId),
+          isNotNull(driverTokens.prepaidBalanceCents),
+          // The balance is the money of the driver who holds the RFID card now:
+          // it pays a session only while that is still the session's driver.
+          sql`${driverTokens.driverId} IS NOT DISTINCT FROM ${row.driverId}::text`,
+        ),
+      )
       .returning({ balanceCents: driverTokens.prepaidBalanceCents });
-    if (updated?.balanceCents == null) return null;
+    // Rolls the record back: nothing was debited.
+    if (updated?.balanceCents == null) throw new PrepaidCardMovedError(sessionId);
     return {
       kind: 'debited' as const,
       recordId: inserted[0]?.id ?? null,
       before: updated.balanceCents + costCents,
       after: updated.balanceCents,
     };
+  });
+  const result = await debit.catch((err: unknown) => {
+    if (!(err instanceof PrepaidCardMovedError)) throw err;
+    logger.error(
+      { sessionId, tokenId: row.tokenId },
+      'Prepaid session not debited: the RFID card has another driver now; the reconciliation reports it',
+    );
+    return null;
   });
   if (result == null) return null;
   if (result.kind === 'existing') {

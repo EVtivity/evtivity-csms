@@ -130,6 +130,11 @@ try {
   console.log(
     `Applied ${String(result.appliedKeys.length)} deployment settings (${String(result.changed)} changed).`,
   );
+  if (result.recaptchaSwitchedOff) {
+    console.warn(
+      'reCAPTCHA is switched off: the deployment values brought another Secret Key, which nobody has checked. Switch it on again in the CSMS under Settings > Security > reCAPTCHA.',
+    );
+  }
   if (result.ignoredKeys.length > 0) console.warn(ignoredSettingsMessage(result.ignoredKeys));
 } catch (err) {
   if (err instanceof ApplyConfigSettingsError) {

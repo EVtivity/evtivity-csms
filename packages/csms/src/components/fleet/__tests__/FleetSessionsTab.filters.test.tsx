@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -10,7 +10,7 @@ const h = vi.hoisted(() => ({
   get: vi.fn(),
   cards: true,
   sessions: true,
-  download: vi.fn(() => Promise.resolve()),
+  download: vi.fn(() => Promise.resolve(new Headers())),
 }));
 
 vi.mock('@/lib/auth', async () => {
@@ -89,8 +89,8 @@ describe('FleetSessionsTab filters', () => {
       expect(sessionUrls().length).toBeGreaterThan(0);
     });
     const params = new URL(`http://x${sessionUrls()[0] ?? ''}`).searchParams;
-    expect(params.get('from')).toBe(new Date('2026-11-01T00:00:00').toISOString());
-    expect(params.get('to')).toBe(new Date('2026-11-10T23:59:59.999').toISOString());
+    expect(params.get('from')).toBe('2026-11-01T00:00:00.000Z');
+    expect(params.get('to')).toBe('2026-11-10T23:59:59.999Z');
   });
 
   it('lists the sessions of a picked member, searching members who left too', async () => {
@@ -119,6 +119,16 @@ describe('FleetSessionsTab filters', () => {
     });
   });
 
+  it('keeps the picked member and RFID card through a reload (fleet test 17)', async () => {
+    renderTab('/fleets/flt_1?member=drv_000000000001&card=dtk_000000000001');
+    await waitFor(() => {
+      expect(sessionUrls().length).toBeGreaterThan(0);
+    });
+    const params = new URL(`http://x${sessionUrls()[0] ?? ''}`).searchParams;
+    expect(params.get('driverId')).toBe('drv_000000000001');
+    expect(params.get('tokenId')).toBe('dtk_000000000001');
+  });
+
   it('says how sessions appear while the fleet has none, and that filters match none', async () => {
     renderTab();
     expect(await screen.findByText('fleets.sessionsEmpty.none')).toBeTruthy();
@@ -140,9 +150,7 @@ describe('FleetSessionsTab filters', () => {
     const [url, name] = h.download.mock.calls[0] as unknown as [string, string];
     expect(name).toBe('fleet-sessions.csv');
     expect(url.startsWith('http://api/v1/fleets/flt_1/sessions/export?')).toBe(true);
-    expect(new URL(url).searchParams.get('from')).toBe(
-      new Date('2026-11-01T00:00:00').toISOString(),
-    );
+    expect(new URL(url).searchParams.get('from')).toBe('2026-11-01T00:00:00.000Z');
   });
 
   it('offers no export without sessions:read', () => {

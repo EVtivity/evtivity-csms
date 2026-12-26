@@ -1,8 +1,9 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { sql } from 'drizzle-orm';
-import { pgTable, serial, varchar, jsonb, timestamp, smallint, check } from 'drizzle-orm/pg-core';
+import { pgTable, serial, varchar, timestamp, smallint, check } from 'drizzle-orm/pg-core';
+import { jsonb } from './jsonb.js';
 
 export const settings = pgTable('settings', {
   id: serial('id').primaryKey(),

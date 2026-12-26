@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi } from 'vitest';
@@ -55,6 +55,21 @@ describe('writeAudit', () => {
       before: { name: 'Old' },
       after: { name: 'New' },
     });
+  });
+
+  it('refuses at compile time two sides with different fields', async () => {
+    const { db } = captureDb();
+    const row = { id: 'sit_1', name: 'Old', city: 'Berlin' };
+    const change = {
+      entityId: 'sit_1',
+      entityIdSnapshot: 'sit_1',
+      action: 'updated',
+      actor: 'operator',
+    } as const;
+    const site = { table: siteAuditLog, idColumn: 'site_id' };
+    await writeAudit(site, { ...change, before: { name: 'Old' }, after: { name: 'New' } }, db);
+    // @ts-expect-error a full row beside the changed field: every other field would read as erased
+    await writeAudit(site, { ...change, before: row, after: { name: 'New' } }, db);
   });
 
   it('handles entityId=null for hard-deleted entities', async () => {

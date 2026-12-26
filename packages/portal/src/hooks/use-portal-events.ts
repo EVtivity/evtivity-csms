@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useEffect, useRef } from 'react';
@@ -12,7 +12,7 @@ const INITIAL_BACKOFF_MS = 1_000;
 const MAX_BACKOFF_MS = 30_000;
 const HEARTBEAT_TIMEOUT_MS = 60_000;
 
-export function usePortalEvents(): void {
+export function usePortalEvents(enabled = true): void {
   const queryClient = useQueryClient();
   const eventSourceRef = useRef<EventSource | null>(null);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -21,6 +21,8 @@ export function usePortalEvents(): void {
   const lastMessageAtRef = useRef(Date.now());
 
   useEffect(() => {
+    if (!enabled) return;
+
     function clearReconnectTimer(): void {
       if (reconnectTimerRef.current != null) {
         clearTimeout(reconnectTimerRef.current);
@@ -110,5 +112,5 @@ export function usePortalEvents(): void {
         eventSourceRef.current = null;
       }
     };
-  }, [queryClient]);
+  }, [queryClient, enabled]);
 }

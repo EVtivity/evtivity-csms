@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // EVSE defaults (plan 2026-11-26, Task B4, safety spec I8) and the rate
@@ -115,7 +115,7 @@ describe('evseDefaultLimits (I8)', () => {
     expect(sum(values)).toBeLessThanOrEqual(55.2);
   });
 
-  // Owner decision 2026-12-01 (property seed 5): a session load management is ending gets
+  // A session load management is ending gets
   // 0 A whatever its EVSE held, so no floor default outlives the session.
   it('gives an EVSE whose session D6 is ending 0 A, room or not, and the others their floors', () => {
     const two = master({ sessions: master().sessions?.slice(0, 2) ?? [] });
@@ -657,7 +657,9 @@ describe('the rate unit a station proved (B4a)', () => {
         },
       ],
     };
-    expect(provenRateUnit(dc)).toBe('W');
+    // The stored W of a DC-only station may be a TxProfile's: W by its kind, not by proof.
+    expect(provenRateUnit(dc)).toBeNull();
+    expect(sendRateUnit(dc, [])).toBe('W');
     expect(chargingRateUnitFor([], hasKnownAcEvse(dc))).toBe('W');
   });
 
@@ -804,7 +806,7 @@ describe('an EVSE default the station accepted as it would go out now (issue 76)
     expect(
       entries.evseDefaultUnchanged({ ...value, limit: inFlight }, value, 1000000103, NOW),
     ).toBe(true);
-    // Until the reply bound (10 minutes, review L1): a limit queued 70 s still waits.
+    // Until the reply bound (10 minutes): a limit queued 70 s still waits.
     expect(
       entries.evseDefaultUnchanged({ ...value, limit: inFlight }, value, 1000000103, NOW + 50_000),
     ).toBe(true);
@@ -898,7 +900,7 @@ describe('an EVSE default the station accepted as it would go out now (issue 76)
     } as unknown as AppliedAllocation;
     // The 5 s confirmation wait passed: still awaiting while the answer may come, then lost.
     expect(entries.expireWaits([entry], NOW)[0]?.evses?.[0]?.limit?.state).toBe('awaiting');
-    // Queued 70 s (no queue age limit for a keyed limit, review L1): still awaiting.
+    // Queued 70 s (no queue age limit for a keyed limit): still awaiting.
     expect(entries.expireWaits([entry], NOW + 50_000)[0]?.evses?.[0]?.limit?.state).toBe(
       'awaiting',
     );

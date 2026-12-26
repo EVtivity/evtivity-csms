@@ -1,0 +1,3 @@
+<p style='color:#4b5563;line-height:1.6;margin:0 0 16px 0;'>{{#if firstName}}{{firstName}}，您好：{{else}}您好：{{/if}}</p>
+<p style='color:#4b5563;line-height:1.6;margin:0 0 16px 0;'>一輛車無法開始充電：您的車隊 <strong>{{fleetName}}</strong>{{#if isCardLimit}} 的 RFID 卡{{#if cardLabel}} {{cardLabel}}{{/if}}{{else}}{{#if isMemberLimit}} 的成員 {{memberName}}{{/if}}{{/if}}的{{limitLabel}} {{limitFormatted}} 還剩 {{leftFormatted}}。正在充電的車輛也在使用這部分額度，因此不夠再充一輛車。</p>
+<p style='color:#6b7280;line-height:1.6;margin:0;font-size:14px;'>請提高限額，或等到再次有餘額。每個限額每月只發送一次此訊息。</p>

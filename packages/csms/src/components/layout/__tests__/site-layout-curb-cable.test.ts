@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it } from 'vitest';
@@ -16,6 +16,7 @@ import {
 import {
   CURB_FACE_Z,
   CURB_POST_CABLE_M,
+  PARALLEL_CAR,
   TRAVEL_LANE_Z,
   curbChargingRoute,
   curbPairPortOf,
@@ -51,6 +52,24 @@ describe('curbside car and cable', () => {
         expect(rect.maxX).toBeLessThanOrEqual(
           -CURB_POST_IN_M + STANDARD_DIMENSIONS.parallelSpotLengthM,
         );
+      }
+    }
+  });
+
+  it('parks every car that fits a German 5.80 m parallel stall inside it', () => {
+    const lengthM = 5.8;
+    for (const body of Object.keys(CAR_PROFILES) as CarBodyType[]) {
+      const profile = CAR_PROFILES[body];
+      for (const port of CAR_PORTS) {
+        const place = parallelPlace(profile, port, undefined, lengthM);
+        const rect = bodyRect(profile, place.toStation);
+        expect(rect.minX, `${body} ${port}`).toBeGreaterThanOrEqual(-CURB_POST_IN_M);
+        if (profile.length <= lengthM - 2 * PARALLEL_CAR.endInsetM) {
+          // 0.2 m in from the far end of the shorter stall, as in the US 6 m one.
+          expect(rect.maxX, `${body} ${port}`).toBeLessThanOrEqual(
+            -CURB_POST_IN_M + lengthM - PARALLEL_CAR.endInsetM + 1e-9,
+          );
+        }
       }
     }
   });

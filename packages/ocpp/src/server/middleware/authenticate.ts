@@ -1,6 +1,9 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { STATION_IDENTITY } from '@evtivity/lib/station-identity';
+import { openStationQueue } from '../station-queue.js';
+import type { StationQueue } from '../station-queue.js';
 import { X509Certificate } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import type postgres from 'postgres';
@@ -16,6 +19,7 @@ import { hasSimulatorMarker, reconcileSimulatorIdentity } from './simulator-iden
 import { offeredSubprotocols, selectOcppSubprotocol } from '../subprotocol.js';
 import type { OcppSubprotocol } from '../subprotocol.js';
 import { StationPasswordVerifier } from './station-password-verifier.js';
+import { confirmUsedCertificate } from '../../services/pki/station-certificate-signing.js';
 
 // Callers without their own verifier (tests, tools) check every password with
 // argon2, cache nothing and keep no failed-attempt backoff. OcppServer passes
@@ -58,6 +62,8 @@ export interface AuthResult {
    * connection and for a profile 2 member (its password is relayed as is).
    */
   viaLocalControllerId?: string | undefined;
+  /** The station's message queue as this connection starts (station-queue.ts). */
+  queue?: StationQueue | undefined;
 }
 
 export interface AuthRejection {
@@ -144,7 +150,6 @@ export function parseBasicCredentials(
 
 // OCPP identifierString characters (2.1 Part 2 and 1.6 CiString identities):
 // a-z, A-Z, 0-9 and * - _ = : + | @ .
-const STATION_ID = /^[A-Za-z0-9*\-_=:+|@.]{1,128}$/;
 
 /**
  * The station identity from the OCPP WebSocket URL, `/<stationId>`. The one
@@ -163,7 +168,7 @@ export function extractStationId(url: string | undefined): string | null {
     if (err instanceof URIError) return null;
     throw err;
   }
-  return STATION_ID.test(stationId) ? stationId : null;
+  return STATION_IDENTITY.test(stationId) ? stationId : null;
 }
 
 export async function authenticateConnection(
@@ -255,8 +260,8 @@ export async function authenticateConnection(
     };
   }
 
-  // While Local Controllers are off, a controller's own connection is refused
-  // (security review AUTH-I3): the CSMS does no controller work, so nothing on
+  // While Local Controllers are off, a controller's own connection is refused:
+  // the CSMS does no controller work, so nothing on
   // its connection is wanted. A failed switch read counts as off.
   if (station.kind === 'local_controller' && !(await isLocalControllerEnabled())) {
     logger.warn({ stationId }, 'Connection rejected: Local Controllers are off');
@@ -364,6 +369,8 @@ export async function authenticateConnection(
     if (protocol != null && protocol !== station.ocpp_protocol) {
       await storeNegotiatedProtocol(sql, station.id, protocol, logger);
     }
+    // Before the station can send: what it has queued is older than now.
+    result = { ...result, queue: (await openStationQueue(sql, station.id, logger)) ?? undefined };
   }
   return result;
 }
@@ -592,7 +599,7 @@ async function authenticateForProfile(
     // side too in case it was stored from a different source.
     const normalizedSerial = certSerial.toUpperCase().replace(/[^0-9A-F]/g, '');
     const certRows = await sql`
-      SELECT id, certificate FROM station_certificates
+      SELECT id, certificate, confirmed_at FROM station_certificates
       WHERE station_id = ${station.id}
         AND UPPER(REGEXP_REPLACE(serial_number, '[^0-9A-Fa-f]', '', 'g')) = ${normalizedSerial}
         AND status = 'active'
@@ -602,21 +609,22 @@ async function authenticateForProfile(
     // A serial is unique per issuer only: the presented certificate must be the
     // registered one, compared by its SHA-256 fingerprint.
     const presentedFingerprint = (cert as { fingerprint256?: string }).fingerprint256;
-    const registered = certRows.some(
+    const registered = certRows.find(
       (row) => certificateFingerprint(row['certificate']) === presentedFingerprint,
     );
     // LC.083: a member of a Local Controller is relayed with the controller's
     // own client certificate. It is accepted only for the controller whose id
     // the station row carries, never for any other station.
-    const viaLocalControllerId = registered
-      ? null
-      : await localControllerCertificateMatch(
-          sql,
-          station.id,
-          station.local_controller_id ?? null,
-          normalizedSerial,
-          presentedFingerprint,
-        );
+    const viaLocalControllerId =
+      registered != null
+        ? null
+        : await localControllerCertificateMatch(
+            sql,
+            station.id,
+            station.local_controller_id ?? null,
+            normalizedSerial,
+            presentedFingerprint,
+          );
     if (viaLocalControllerId != null) {
       logger.debug(
         { stationId, localControllerId: viaLocalControllerId, certSerial: normalizedSerial },
@@ -624,7 +632,7 @@ async function authenticateForProfile(
       );
       return { authenticated: true, stationId, stationDbId: station.id, viaLocalControllerId };
     }
-    if (!registered) {
+    if (registered == null) {
       await logEvent(
         sql,
         station.id,
@@ -649,6 +657,10 @@ async function authenticateForProfile(
       { stationId, cn: cert.subject.CN, certSerial: normalizedSerial },
       'SP3: authenticated via client certificate',
     );
+    // Its answer to CertificateSigned was lost: the certificate works.
+    if (registered['confirmed_at'] == null) {
+      void confirmUsedCertificate(sql, registered['id'] as number);
+    }
     return { authenticated: true, stationId, stationDbId: station.id };
   }
 
@@ -906,11 +918,8 @@ async function promotePendingSecurityProfile(
         actor: 'ocpp',
         actorLabel: 'security_profile_upgraded',
         before: { securityProfile: fromProfile, pendingSecurityProfile: toProfile },
-        after: {
-          securityProfile: toProfile,
-          pendingSecurityProfile: null,
-          ...(toProfile === 3 ? { basicAuthPasswordCleared: true } : {}),
-        },
+        after: { securityProfile: toProfile, pendingSecurityProfile: null },
+        facts: toProfile === 3 ? { basicAuthPasswordCleared: true } : undefined,
         notes: 'The station connected with the pending security profile',
       },
       undefined,

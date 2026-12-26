@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { CsTestCase, StepResult } from '../../../../cs-types.js';
@@ -52,11 +52,8 @@ export const TC_C_08_CS: CsTestCase = {
     await ctx.station.authorize(1, 'OCTT-CACHED-VALID-001');
 
     // Step 2: Wait for EnergyTransferStarted (transaction auto-started on authorize)
-    await waitForChargingState(ctx.server, 'Charging', 10_000);
-
-    // Validate TransactionEvent was sent
-    const tx = await ctx.server.waitForMessage('TransactionEvent', 10000);
-    const trigger = tx['triggerReason'] as string | undefined;
+    const tx = await waitForChargingState(ctx.server, 'Charging', 10_000);
+    const trigger = tx?.['triggerReason'] as string | undefined;
     steps.push({
       step: 1,
       description: 'Station authorizes from cache and starts energy transfer',
@@ -284,9 +281,7 @@ export const TC_C_12_CS: CsTestCase = {
     // Step 3: EnergyTransferStarted
     await ctx.station.startCharging(1, 'OCTT-CACHED-INVALID-002');
     // Wait for charging state (drains StatusNotification, Authorize, and intermediate TransactionEvents)
-    await waitForChargingState(ctx.server, 'Charging', 10_000);
-
-    const tx = await ctx.server.waitForMessage('TransactionEvent', 10000);
+    const tx = await waitForChargingState(ctx.server, 'Charging', 10_000);
     steps.push({
       step: 1,
       description: 'Station authorizes (outdated cache, CSMS returns Accepted) and starts charging',
@@ -335,10 +330,8 @@ export const TC_C_13_CS: CsTestCase = {
     // Step 3: EnergyTransferStarted
     await ctx.station.startCharging(1, 'OCTT-CACHED-VALID-002');
     // Wait for charging state (drains StatusNotification, Authorize, and intermediate TransactionEvents)
-    await waitForChargingState(ctx.server, 'Charging', 10_000);
-
-    const tx = await ctx.server.waitForMessage('TransactionEvent', 10000);
-    const trigger = tx['triggerReason'] as string | undefined;
+    const tx = await waitForChargingState(ctx.server, 'Charging', 10_000);
+    const trigger = tx?.['triggerReason'] as string | undefined;
     steps.push({
       step: 1,
       description: 'Station authorizes from cache (cable not connected) and starts charging',
@@ -379,10 +372,9 @@ export const TC_C_14_CS: CsTestCase = {
       if (action === 'StatusNotification') return {};
       if (action === 'Heartbeat') return { currentTime: new Date().toISOString() };
       if (action === 'NotifyEvent') return {};
-      if (action === 'Authorize')
-        return { idTokenInfo: { status: 'Accepted', groupIdToken: masterPassGroup } };
-      if (action === 'TransactionEvent')
-        return { idTokenInfo: { status: 'Accepted', groupIdToken: masterPassGroup } };
+      // The token that starts the transaction is not in the master pass group, which may not start one.
+      if (action === 'Authorize' || action === 'TransactionEvent')
+        return { idTokenInfo: { status: 'Accepted' } };
       return {};
     });
 

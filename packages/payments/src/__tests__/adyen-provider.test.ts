@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi } from 'vitest';
@@ -15,10 +15,13 @@ import {
   PaymentDeclinedError,
   PaymentMethodOwnershipError,
   PaymentOperationNotSupportedError,
+  PaymentOutcomePendingError,
+  PaymentResultMismatchError,
   PaymentProviderNotConfiguredError,
   PaymentProviderUnavailableError,
   PaymentValidationError,
 } from '../errors.js';
+import { callErrorOutcome } from '../provider-failure.js';
 import type { AuthorizeHoldInput, PaymentProvider } from '../types.js';
 import {
   adyenOptions,
@@ -360,6 +363,7 @@ describe('customers and saved methods', () => {
       body: {
         resultCode: 'Authorised',
         pspReference: 'V4HZ4RBFJGXXGN82',
+        merchantReference: 'method_d1',
         additionalData: {
           'tokenization.storedPaymentMethodId': TOKEN_ID,
           'tokenization.shopperReference': SHOPPER,
@@ -369,6 +373,7 @@ describe('customers and saved methods', () => {
     });
     const saved = await provider.continueMethodSetup({
       customerId: SHOPPER,
+      merchantReference: 'method_d1',
       details,
       idempotencyKey: 'method_d1_details',
     });
@@ -623,11 +628,14 @@ describe('holds', () => {
       body: {
         pspReference: PAYMENT_PSP,
         resultCode: 'Authorised',
+        merchantReference: 'sess_s1',
         amount: { value: 5000, currency: 'EUR' },
       },
     });
     const done = await provider.continueHold({
       paymentId: null,
+      merchantReference: 'sess_s1',
+      currency: 'EUR',
       details: { details: { redirectResult: 'X6XtfGC3!Y...' } },
       idempotencyKey: 'preauth_s1_details',
     });
@@ -636,6 +644,97 @@ describe('holds', () => {
     expect(done).toEqual({ status: 'authorized', paymentId: PAYMENT_PSP, authorizedCents: 5000 });
   });
 
+  /** What Adyen answers to a 3D Secure result of the payment `guest_B`. */
+  const RESULT = {
+    pspReference: 'V4HZ4RBFJGXXGN82',
+    resultCode: 'Authorised',
+    merchantReference: 'guest_B',
+    amount: { value: 5000, currency: 'EUR' },
+  };
+  it.each<[string, Record<string, unknown>]>([
+    ['another reference', { merchantReference: 'guest_A' }],
+    ['no reference', { merchantReference: undefined }],
+    ['another currency', { amount: { value: 5000, currency: 'USD' } }],
+    ['an amount of 0 (a saved credit card)', { amount: { value: 0, currency: 'EUR' } }],
+    ['another merchant account', { additionalData: { merchantAccountCode: 'OtherMerchant' } }],
+    [
+      'another reference, and one more step',
+      { merchantReference: 'guest_A', resultCode: 'ChallengeShopper', action: { type: 'x' } },
+    ],
+    ['another reference, refused', { merchantReference: 'guest_A', resultCode: 'Refused' }],
+  ])('refuses the 3D Secure result of another payment: %s', async (_name, change) => {
+    const { provider, adyen } = fakeAdyenProvider();
+    adyen.next({ body: { ...RESULT, ...change } });
+    const err = await rejection(
+      provider.continueHold({
+        paymentId: null,
+        merchantReference: 'guest_B',
+        currency: 'EUR',
+        details: { details: { redirectResult: 'result of A' } },
+        idempotencyKey: 'guest_details_B',
+      }),
+    );
+    expect(err).toBeInstanceOf(PaymentResultMismatchError);
+    // The payment of the other start is not touched.
+    expect(adyen.calls).toHaveLength(1);
+  });
+
+  it('takes a refusal without a reference for a refusal of the card', async () => {
+    const { provider, adyen } = fakeAdyenProvider();
+    adyen.next({ body: { resultCode: 'Refused', refusalReason: '3D Not Authenticated' } });
+    const err = await rejection(
+      provider.continueHold({
+        paymentId: null,
+        merchantReference: 'guest_B',
+        currency: 'EUR',
+        details: { details: { redirectResult: 'x' } },
+        idempotencyKey: 'guest_details_B',
+      }),
+    );
+    expect(err).not.toBeInstanceOf(PaymentResultMismatchError);
+    expect(err).toBeInstanceOf(PaymentDeclinedError);
+  });
+
+  it('takes the next step of its own payment, which may not name it', async () => {
+    const { provider, adyen } = fakeAdyenProvider();
+    adyen.next({ body: { resultCode: 'ChallengeShopper', action: { type: 'threeDS2' } } });
+    expect(
+      await provider.continueHold({
+        paymentId: null,
+        merchantReference: 'guest_B',
+        currency: 'EUR',
+        details: { details: { threeDSResult: 'x' } },
+        idempotencyKey: 'guest_details_B',
+      }),
+    ).toMatchObject({ status: 'action_required', paymentId: null });
+  });
+
+  it.each([['another'], [undefined]])(
+    'never saves the credit card of a result with the reference %s',
+    async (merchantReference) => {
+      const { provider, adyen } = fakeAdyenProvider();
+      adyen.next({
+        body: {
+          ...RESULT,
+          merchantReference,
+          additionalData: {
+            'tokenization.storedPaymentMethodId': TOKEN_ID,
+            cardSummary: '1111',
+          },
+        },
+      });
+      const err = await rejection(
+        provider.continueMethodSetup({
+          customerId: SHOPPER,
+          merchantReference: 'method_setup_1',
+          details: { details: { redirectResult: 'x' } },
+          idempotencyKey: 'method_setup_details_1',
+        }),
+      );
+      expect(err).toBeInstanceOf(PaymentResultMismatchError);
+    },
+  );
+
   it('declines an action on a merchant-initiated hold', async () => {
     const { provider, adyen } = fakeAdyenProvider();
     adyen.next({ body: { resultCode: 'ChallengeShopper', action: { type: 'threeDS2' } } });
@@ -643,6 +742,30 @@ describe('holds', () => {
     expect(err).toBeInstanceOf(PaymentDeclinedError);
     expect((err as PaymentDeclinedError).code).toBe('authentication_required');
   });
+
+  it.each(['Pending', 'Received'])(
+    'takes %s for no result yet, not for a refusal',
+    async (code) => {
+      const { provider, adyen } = fakeAdyenProvider();
+      adyen.next({ body: { pspReference: 'FD4SM6KD8HSLMS82', resultCode: code } });
+      const err = await rejection(
+        provider.chargeSavedMethod({
+          customerId: SHOPPER,
+          methodId: TOKEN_ID,
+          grossCents: 500,
+          currency: 'EUR',
+          feeTaxRate: 0,
+          platformFeePercent: 0,
+          payoutAccountId: null,
+          description: 'fee',
+          metadata: {},
+          idempotencyKey: 'no-show-fee-r1',
+        }),
+      );
+      expect(err).toBeInstanceOf(PaymentOutcomePendingError);
+      expect(callErrorOutcome(err)).toBe('unknown');
+    },
+  );
 
   it('maps a refusal to PaymentDeclinedError with the refusal reason', async () => {
     const { provider, adyen } = fakeAdyenProvider();
@@ -717,6 +840,35 @@ describe('holds', () => {
 });
 
 describe('modifications (async)', () => {
+  // `received` on a modification is Adyen's normal answer: accepted, and its webhook confirms
+  // it. The result code `Received` of a payment is something else: no result yet (`holds`).
+  it.each(['capture', 'cancel', 'cancel by reference', 'refund', 'adjustment'])(
+    'takes received on a %s for accepted, never for an unknown outcome',
+    async (operation) => {
+      const { provider, adyen } = fakeAdyenProvider({ authorisationAdjustment: true });
+      const answer = { pspReference: MODIFICATION_PSP, status: 'received' };
+      adyen.next({ status: 201, body: answer });
+      const input = {
+        paymentId: PAYMENT_PSP,
+        amountCents: 700,
+        currency: 'EUR',
+        merchantReference: 'sess_s1',
+        idempotencyKey: `key_${operation}`,
+      };
+      const ask = (): Promise<unknown> => {
+        if (operation === 'capture') {
+          const fees = { payoutAccountId: null, feeTax: 0, platformFeePercent: 0 };
+          return provider.capture({ ...input, ...fees });
+        }
+        if (operation === 'refund') return provider.refund(input);
+        if (operation === 'adjustment')
+          return provider.adjustHold({ ...input, newTotalCents: 900 });
+        return provider.cancelHold(operation === 'cancel' ? input : { ...input, paymentId: null });
+      };
+      expect(await ask()).toEqual({ state: 'pending', operationRef: MODIFICATION_PSP });
+    },
+  );
+
   it('captures and returns pending with the modification pspReference', async () => {
     const { provider, adyen } = fakeAdyenProvider();
     const result = await provider.capture({

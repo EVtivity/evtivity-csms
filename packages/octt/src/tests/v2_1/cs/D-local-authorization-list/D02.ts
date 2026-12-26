@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { CsTestCase, StepResult } from '../../../../cs-types.js';
@@ -77,10 +77,24 @@ export const TC_D_10_CS: CsTestCase = {
     'To verify if the Charging Station is able to respond the Local Authorization List version number according to the mechanism when the function is disabled.',
   execute: async (ctx) => {
     const steps: StepResult[] = [];
+    const setEnabled = (attributeValue: string): Promise<unknown> =>
+      ctx.server.sendCommand('SetVariables', {
+        setVariableData: [
+          {
+            component: { name: 'LocalAuthListCtrlr' },
+            variable: { name: 'Enabled' },
+            attributeValue,
+          },
+        ],
+      });
+
+    // Configuration State: LocalAuthListEnabled is false (if implemented)
+    await setEnabled('false');
 
     // Step 1-2: Send GetLocalListVersionRequest, expect version 0 when disabled
     const getRes = await ctx.server.sendCommand('GetLocalListVersion', {});
     const returnedVersion = getRes['versionNumber'] as number;
+    await setEnabled('true');
     steps.push({
       step: 2,
       description: 'GetLocalListVersionResponse - versionNumber must be 0',

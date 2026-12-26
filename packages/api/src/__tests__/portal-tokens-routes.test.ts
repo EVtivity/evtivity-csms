@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi, beforeEach } from 'vitest';
@@ -99,6 +99,9 @@ vi.mock('drizzle-orm', () => ({
 vi.mock('@evtivity/lib', async () => ({
   // The real OCPI token type rule (the token service decides tombstones with it).
   ...(await vi.importActual<Record<string, unknown>>('../../../lib/src/ocpi-token-types.js')),
+  ActorValue: vi.fn(function () {
+    return {};
+  }),
   dispatchDriverNotification: vi.fn().mockResolvedValue(undefined),
   createLogger: vi.fn(() => ({
     info: vi.fn(),
@@ -231,7 +234,7 @@ describe('Portal token routes', () => {
           payload: { idToken },
         });
         expect(response.statusCode, idToken).toBe(400);
-        expect(response.json().code).toBe('VALIDATION_ERROR');
+        expect(response.json().code).toBe('TOKEN_IS_VEHICLE_ID');
       }
     });
 

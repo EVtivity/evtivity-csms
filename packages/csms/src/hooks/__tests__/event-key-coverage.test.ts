@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Every list the SSE stream refreshes: the event that announces its change
@@ -17,6 +17,7 @@ import {
   fleetInvoicesKey,
   fleetReservationsKey,
   fleetSessionsKey,
+  siteWebPaymentsKey,
   tokenSessionsKey,
 } from '../../lib/list-query-keys';
 
@@ -42,6 +43,16 @@ function isPrefix(prefix: readonly unknown[], key: readonly unknown[]): boolean 
 const PAGE = [1, 25, {}];
 
 const ROWS: { list: string; event: CsmsEvent; queryKey: readonly unknown[] }[] = [
+  ...['station.webPayments', 'station.status', 'station.configurations'].map((type) => ({
+    list: `site QR Codes tab, dynamic QR status (${type})`,
+    event: event(type),
+    queryKey: [...siteWebPaymentsKey('site-1'), '/v1/sites/site-1/web-payments?page=1'],
+  })),
+  {
+    list: 'station Dynamic QR Codes card',
+    event: event('station.webPayments'),
+    queryKey: ['stations', 'st-1', 'web-payments'],
+  },
   {
     list: 'station Authorize Log tab',
     event: event('authorize.attempt'),

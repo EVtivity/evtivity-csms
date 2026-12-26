@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi } from 'vitest';
@@ -68,7 +68,7 @@ function makeBus(): EventBus & { publish: ReturnType<typeof vi.fn> } {
 
 const claimedRow = {
   transaction_id: 'tx-1',
-  updated_at: new Date('2026-06-01T01:00:00Z'),
+  last_report_at: new Date('2026-06-01T01:00:00Z'),
   station_ocpp_id: 'CS-001',
   next_seq_no: '3',
 };

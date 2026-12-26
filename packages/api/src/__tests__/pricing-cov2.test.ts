@@ -1,8 +1,12 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
 
+vi.mock('../lib/ocpi-location-push.js', () => ({
+  publishedSitesOfPricingGroup: vi.fn(async () => ['sit_000000000001']),
+  publishOcpiLocationPush: vi.fn(async () => undefined),
+}));
 vi.mock('../lib/site-access.js', async () =>
   (await import('./helpers/site-access-mock.js')).siteAccessMock(),
 );
@@ -169,6 +173,7 @@ import {
   getSystemTimezone,
 } from '@evtivity/database';
 import { publishPricingChanged } from '../lib/pricing-events.js';
+import { publishOcpiLocationPush } from '../lib/ocpi-location-push.js';
 
 const GROUP_ID = 'pgr_000000000001';
 const TARIFF_ID = 'trf_000000000001';
@@ -297,6 +302,12 @@ describe('pricing routes, uncovered paths', () => {
         pricingGroupId: GROUP_ID,
         action: 'group.deleted',
       });
+      // The connectors of its sites name another tariff at the partners now.
+      expect(publishOcpiLocationPush).toHaveBeenCalledWith(
+        'sit_000000000001',
+        null,
+        expect.anything(),
+      );
     });
   });
 
@@ -729,6 +740,7 @@ describe('pricing routes, uncovered paths', () => {
         tariffs: [base, night],
         current: night,
       });
+      vi.mocked(pickTariff).mockReturnValue(night);
       const res = await app.inject({
         method: 'GET',
         url: `/pricing-groups/${GROUP_ID}/schedule`,
@@ -744,6 +756,8 @@ describe('pricing routes, uncovered paths', () => {
       expect(vi.mocked(resolveGroupTariffs).mock.calls[0]?.[1]).toMatchObject({
         timezone: 'Europe/Berlin',
       });
+      vi.mocked(pickTariff).mockReset();
+      vi.mocked(pickTariff).mockReturnValue(null);
     });
   });
 

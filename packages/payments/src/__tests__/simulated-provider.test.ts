@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi } from 'vitest';
@@ -363,16 +363,30 @@ describe('SimulatedPaymentProvider (sync)', () => {
     const paymentId = action.paymentId ?? '';
     expect(
       await provider.continueHold({
+        merchantReference: 'guest_1',
+        currency: 'EUR',
         paymentId,
         details: { outcome: 'approve' },
         idempotencyKey: 'k',
       }),
     ).toEqual({ status: 'authorized', paymentId, authorizedCents: 5000 });
     await expect(
-      provider.continueHold({ paymentId, details: { outcome: 'fail' }, idempotencyKey: 'k' }),
+      provider.continueHold({
+        merchantReference: 'guest_1',
+        currency: 'EUR',
+        paymentId,
+        details: { outcome: 'fail' },
+        idempotencyKey: 'k',
+      }),
     ).rejects.toBeInstanceOf(PaymentDeclinedError);
     await expect(
-      provider.continueHold({ paymentId: null, details: {}, idempotencyKey: 'k' }),
+      provider.continueHold({
+        merchantReference: 'guest_1',
+        currency: 'EUR',
+        paymentId: null,
+        details: {},
+        idempotencyKey: 'k',
+      }),
     ).rejects.toBeInstanceOf(PaymentValidationError);
 
     const err = await provider
@@ -582,7 +596,7 @@ describe('SimulatedPaymentProvider (async)', () => {
       operationRef: capture.state === 'pending' ? capture.operationRef : '',
     });
     expect(events[0]?.occurredAt).toBeInstanceOf(Date);
-    expect(events[2]).toMatchObject({ amountCents: 700, cumulativeRefundedCents: null });
+    expect(events[2]).toMatchObject({ type: 'payment.refunded', amountCents: 700 });
     expect(events[3]).toMatchObject({ authorizedCents: 8000, success: true });
   });
 

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
@@ -732,7 +732,7 @@ async function wrongVoteNote(
 const REGENERATION_KEY = /^regenerate:([^:]+):/;
 
 /**
- * The note a regeneration reads (owner decision 2026-10-14): the wrong-vote
+ * The note a regeneration reads: the wrong-vote
  * note the user who asked for the regeneration left on the insight it
  * replaced. Only that user's own note, never another user's; null for an
  * insight the scan raised, a regeneration without a requester, or when the

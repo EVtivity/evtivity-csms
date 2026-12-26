@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -117,12 +117,12 @@ const CASES: CardCase[] = [
   {
     name: 'OCPP defaults',
     sub: 'ocppDefaults',
-    id: 'ocpp-connection-timeout',
-    key: 'ocpp.connectionTimeout',
-    stored: 120,
-    edited: '0150',
-    reloaded: 90,
-    other: { 'ocpp.resetRetries': 5 },
+    id: 'ocpp-offline-command-ttl',
+    key: 'ocpp.offlineCommandTtlHours',
+    stored: 24,
+    edited: '048',
+    reloaded: 12,
+    other: { 'ocpp.registrationPolicy': 'open' },
     saveIndex: -1,
   },
   {
@@ -255,7 +255,7 @@ describe('IntegrationsSettings storage provider tabs on a settings reload', () =
   it('keeps the edits of another provider tab when another setting reloads', () => {
     const { reload } = setup('storage', S3_BASE);
     type('storage-compatible-endpoint', 'https://storage.example.com');
-    reload({ ...S3_BASE, 'ocpp.connectionTimeout': 60 });
+    reload({ ...S3_BASE, 'ocpp.offlineCommandTtlHours': 60 });
     expect(input('storage-compatible-endpoint').value).toBe('https://storage.example.com');
   });
 });

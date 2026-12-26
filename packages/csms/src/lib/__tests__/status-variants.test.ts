@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect } from 'vitest';
@@ -154,7 +154,7 @@ table('stationStatusVariant', stationStatusVariant, [
   ['idle', 'warning'],
   ['reserved', 'outline'],
   ['faulted', 'destructive'],
-  ['unavailable', 'destructive'],
+  ['unavailable', 'secondary'],
   ['other', 'outline'],
 ]);
 
@@ -306,7 +306,8 @@ describe('connector status badges', () => {
     for (const s of ['suspended_ev', 'suspended_evse', 'idle'])
       expect(color(s)).toBe('bg-yellow-500');
     expect(color('faulted')).toBe('bg-red-500');
-    expect(color('unavailable')).toBe('bg-red-500');
+    // Turned off is not a fault (usability report number 16).
+    expect(color('unavailable')).toBe('bg-slate-500');
     expect(color('something_new')).toBe('bg-red-500');
   });
 });

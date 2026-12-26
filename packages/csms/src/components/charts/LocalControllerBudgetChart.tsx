@@ -1,8 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useMemo } from 'react';
-import ReactApexChart from 'react-apexcharts';
+import { ApexChart } from '@/components/ui/apex-chart';
 import type { ApexOptions } from 'apexcharts';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '@/lib/auth';
@@ -92,7 +92,13 @@ export function LocalControllerBudgetChart({
         isEmpty={zones.length === 0}
         emptyText={t('dashboard.localControllers.noZones')}
       >
-        <ReactApexChart options={options} series={series} type="bar" height={CHART_HEIGHT} />
+        <ApexChart
+          label={t('dashboard.localControllers.budgetTitle')}
+          options={options}
+          series={series}
+          type="bar"
+          height={CHART_HEIGHT}
+        />
       </ChartBody>
     </ChartCard>
   );

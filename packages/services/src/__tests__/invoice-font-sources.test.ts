@@ -1,8 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Every bundled invoice font file matches the SHA-256 that SOURCES.md records
-// for it (security review PL-I3, OO-I4): a replaced or added file fails here
+// for it: a replaced or added file fails here
 // before fontkit parses it in the API and the worker.
 
 import { createHash } from 'node:crypto';

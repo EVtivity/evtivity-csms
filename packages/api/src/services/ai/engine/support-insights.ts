@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
@@ -58,7 +58,7 @@ export async function supportInsightContext(
   siteIds: readonly string[] | null,
 ): Promise<string | null> {
   if (scope.stationId == null && scope.sessionIds.length === 0) return null;
-  // Reservation insights only while reservations are on (owner rule v0.1.45).
+  // Reservation insights only while reservations are on.
   const filter: InsightListFilter = { statuses: INSIGHT_LIVE_STATUSES, supportCase: scope };
   if (!(await isReservationEnabled())) filter.excludeReservations = true;
   const { rows } = await listInsightRows(filter, siteIds, {

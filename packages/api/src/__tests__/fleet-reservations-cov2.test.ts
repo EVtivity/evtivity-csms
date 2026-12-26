@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
@@ -62,6 +62,7 @@ vi.mock('@evtivity/database', () => ({
   reservations: {},
   chargingStations: {},
   evses: {},
+  sites: {},
   fleetReservations: {},
   fleets: {},
   writeReservationAudit: vi.fn().mockResolvedValue(undefined),
@@ -86,6 +87,8 @@ vi.mock('drizzle-orm', () => ({
   desc: vi.fn(),
   count: vi.fn(),
   asc: vi.fn(),
+  ne: vi.fn(),
+  or: vi.fn(),
   inArray: vi.fn((_col: unknown, values: unknown) => ({ inArray: values })),
 }));
 

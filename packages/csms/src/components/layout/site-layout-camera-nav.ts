@@ -1,8 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-// Map-app navigation of the 3D site layout camera, without three.js (owner
-// decision 2026-11-09: natural and simple, nothing extra). The wheel and a
+// Map-app navigation of the 3D site layout camera, without three.js (natural and simple, nothing
+// extra). The wheel and a
 // pinch zoom toward the point under the pointer, and the orbit center follows
 // it; a double click or double tap on a charger or equipment eases the camera
 // in and makes it the orbit center. The conventions of common map apps:
@@ -18,7 +18,7 @@ export const MAX_TARGET_Y = 6;
 
 /**
  * How long the camera eases to a double clicked object, in milliseconds
- * (owner decision 2026-11-09: about 300 ms; MapLibre GL JS 5.24 `easeTo`
+ * (about 300 ms; MapLibre GL JS 5.24 `easeTo`
  * defaults to 500 ms, src/ui/camera.ts). None with `prefers-reduced-motion`
  * (WCAG 2.2, 2.3.3 Animation from Interactions).
  */

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -32,10 +32,12 @@ import { useFeatureFlags } from '@/hooks/use-feature-flags';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent } from '@/components/ui/card';
 import { DetailPage } from '@/components/ui/detail-page';
-import { api, getApiErrorFieldDetails } from '@/lib/api';
+import { useFormErrors } from '@/hooks/use-form-errors';
+import { api } from '@/lib/api';
 import { useCreatedToast } from '@/components/saved-message';
 import { useHasAllSiteAccess } from '@/lib/auth';
-import { FieldError } from '@/components/ui/field-error';
+import { useUserTimezone } from '@/lib/timezone';
+import { FieldError, SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
 
 interface Campaign {
@@ -63,6 +65,7 @@ interface CreateCampaignBody {
 
 export function FirmwareCampaignCreate(): React.JSX.Element {
   const { t } = useTranslation();
+  const timezone = useUserTimezone();
   const createdToast = useCreatedToast();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -107,25 +110,33 @@ export function FirmwareCampaignCreate(): React.JSX.Element {
   }
 
   const signingErrors = getFirmwareSignatureErrors(signing, t);
-  const deliveryErrors = getFirmwareDeliveryErrors(delivery, t);
+  const deliveryErrors = getFirmwareDeliveryErrors(delivery, t, timezone);
   const serveErrors = localControllerEnabled ? getLocalControllerServeErrors(serve, t) : {};
-  const errors: Record<string, string> = {
+  const clientErrors: Record<string, string> = {
     ...getValidationErrors(),
     ...signingErrors,
     ...deliveryErrors,
     ...serveErrors,
-    ...getApiErrorFieldDetails(createMutation.error),
   };
+  const { errors, saveError } = useFormErrors(createMutation, clientErrors, {
+    name,
+    firmwareUrl,
+    version,
+    targetFilter: filter,
+    ...signing,
+    ...delivery,
+    ...serve,
+  });
 
   function handleSubmit(e: React.SyntheticEvent): void {
     e.preventDefault();
     setHasSubmitted(true);
-    if (Object.keys(errors).length > 0) return;
+    if (Object.keys(clientErrors).length > 0) return;
     const body: CreateCampaignBody = {
       name,
       firmwareUrl,
       ...firmwareSignaturePayload(signing),
-      ...firmwareDeliveryPayload(delivery, false),
+      ...firmwareDeliveryPayload(delivery, false, timezone),
       ...(localControllerEnabled && serve.serve ? localControllerServePayload(serve) : {}),
     };
     if (version.trim() !== '') body.version = version;
@@ -172,6 +183,7 @@ export function FirmwareCampaignCreate(): React.JSX.Element {
                 id="campaign-version"
                 label={t('firmwareCampaigns.version')}
                 className="md:col-span-3"
+                error={hasSubmitted && errors.version}
               >
                 <Input
                   id="campaign-version"
@@ -187,7 +199,7 @@ export function FirmwareCampaignCreate(): React.JSX.Element {
               value={delivery}
               onChange={setDelivery}
               idPrefix="campaign"
-              errors={hasSubmitted ? deliveryErrors : {}}
+              errors={hasSubmitted ? errors : {}}
             />
 
             {localControllerEnabled && (
@@ -195,7 +207,7 @@ export function FirmwareCampaignCreate(): React.JSX.Element {
                 value={serve}
                 onChange={setServe}
                 idPrefix="campaign"
-                errors={hasSubmitted ? serveErrors : {}}
+                errors={hasSubmitted ? errors : {}}
               />
             )}
 
@@ -203,7 +215,7 @@ export function FirmwareCampaignCreate(): React.JSX.Element {
               value={signing}
               onChange={setSigning}
               idPrefix="campaign"
-              errors={hasSubmitted ? signingErrors : {}}
+              errors={hasSubmitted ? errors : {}}
             />
 
             <TargetFilterFields
@@ -216,6 +228,7 @@ export function FirmwareCampaignCreate(): React.JSX.Element {
             />
             {hasSubmitted && errors.targetFilter && <FieldError>{errors.targetFilter}</FieldError>}
 
+            {createMutation.isError && <SaveError error={saveError} />}
             <div className="flex justify-end gap-2">
               <CancelButton
                 onClick={() => {

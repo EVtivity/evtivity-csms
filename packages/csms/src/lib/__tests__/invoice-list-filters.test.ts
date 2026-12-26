@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it } from 'vitest';
@@ -43,25 +43,28 @@ describe('readInvoiceFilters', () => {
 });
 
 describe('invoiceListApiParams', () => {
-  it('sends issue and due days as whole local days and billing days as days', () => {
-    const params = invoiceListApiParams({
-      paymentState: 'unpaid',
-      issuedFrom: '2026-03-01',
-      issuedTo: '2026-03-31',
-      dueTo: '2026-04-15',
-      periodFrom: '2026-02-01',
-    });
+  it('sends issue and due days as whole days in the user zone and billing days as days', () => {
+    const params = invoiceListApiParams(
+      {
+        paymentState: 'unpaid',
+        issuedFrom: '2026-03-01',
+        issuedTo: '2026-03-31',
+        dueTo: '2026-04-15',
+        periodFrom: '2026-02-01',
+      },
+      'Europe/Berlin',
+    );
     expect(params).toEqual({
       paymentState: 'unpaid',
-      issuedFrom: new Date('2026-03-01T00:00:00').toISOString(),
-      issuedTo: new Date('2026-03-31T23:59:59.999').toISOString(),
-      dueTo: new Date('2026-04-15T23:59:59.999').toISOString(),
+      issuedFrom: '2026-02-28T23:00:00.000Z',
+      issuedTo: '2026-03-31T21:59:59.999Z',
+      dueTo: '2026-04-15T21:59:59.999Z',
       periodFrom: '2026-02-01',
     });
   });
 
   it('sends nothing without filters', () => {
-    expect(invoiceListApiParams({})).toEqual({});
+    expect(invoiceListApiParams({}, 'UTC')).toEqual({});
   });
 });
 

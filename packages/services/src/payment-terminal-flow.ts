@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The payment terminal flow (features/payment-terminals.md), shared by the API
@@ -38,6 +38,8 @@ import {
   ingestTerminalWebhook,
   reconcileTerminalTransactions,
   linkTerminalGuestSession,
+  NOTHING_TO_TELL,
+  notifyPaymentAttention,
   settleTerminalSession,
   startTerminalPayment,
   terminalRegistry,
@@ -58,6 +60,7 @@ import {
   type TerminalDisplayMessage,
 } from '@evtivity/payment-terminals';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
+import { ALL_TEMPLATES_DIRS } from './template-dirs.js';
 import { startAdHocPayment } from './ad-hoc-payment.service.js';
 import { terminalStartEvse } from './payment-terminal-evse.js';
 import { syncPaymentTerminalDevice } from './payment-terminal.service.js';
@@ -67,10 +70,12 @@ export interface TerminalFlowDeps {
   logger: ServiceLogger;
   /**
    * PORTAL_URL, never the Company Portal URL: the receipt link is the portal's
-   * guest session page and carries the guest session token (owner decision
-   * 2026-12-17: links that carry a token stay on the deployment address).
+   * guest session page and carries the guest session token (links that carry a token stay on the
+   * deployment address).
    */
   deploymentPortalUrl: () => Promise<string>;
+  /** The address of the CSMS dashboard (`CSMS_URL`), for the links in operator notices. */
+  csmsUrl: string;
 }
 
 const FLOW_ACTOR = { actor: 'system' as const, actorLabel: 'payment-terminal' };
@@ -118,7 +123,7 @@ async function placeOf(terminalId: string): Promise<TerminalPlace | null> {
 /**
  * Shows a prompt: on the terminal's own screen when the model has one and the
  * provider can show it (VP6825), else on the station display through the
- * station message templates (VP7200, owner decision 11). Fail-open (P9).
+ * station message templates (VP7200). Fail-open (P9).
  */
 export async function showTerminalPrompt(
   place: Pick<TerminalPlace, 'terminal' | 'stationOcppId' | 'stationDbId'>,
@@ -302,6 +307,12 @@ export async function handleTerminalResults(
   for (const event of applied) {
     try {
       if (event.applied != null) await handleTerminalResult(event.applied, deps);
+      if (event.unknownRefund != null) {
+        await notifyPaymentAttention(
+          { ...NOTHING_TO_TELL, terminals: [event.unknownRefund], differences: 0 },
+          { templatesDirs: ALL_TEMPLATES_DIRS, csmsUrl: deps.csmsUrl, logger: deps.logger },
+        );
+      }
       if (event.device != null) {
         const [terminal] = await db
           .select({ id: paymentTerminals.id })
@@ -338,6 +349,15 @@ export async function handleTerminalResult(
     await startChargingForTerminal(txn, deps);
     return;
   }
+  if (applied.transition === 'captured' && txn.sessionId != null) {
+    // A capture the provider confirmed after the session ended: the guest
+    // finalization left the guest session charging until now.
+    await finishSettledTerminalSession(txn.sessionId, {
+      ...deps,
+      templatesDirs: ALL_TEMPLATES_DIRS,
+    });
+    return;
+  }
   if (applied.transition === 'declined' || applied.transition === 'expired') {
     const place = await placeOf(txn.paymentTerminalId);
     if (place != null)
@@ -349,7 +369,7 @@ export async function handleTerminalResult(
 // Device status and the offline alert (worker cron)
 // ---------------------------------------------------------------------------
 
-/** System event sent to operators when a terminal stays offline (owner decision 8). */
+/** System event sent to operators when a terminal stays offline. */
 export const PAYMENT_TERMINAL_OFFLINE_EVENT = 'paymentTerminal.Offline';
 
 export interface TerminalStatusPollResult {
@@ -482,6 +502,18 @@ export async function alertOfflineTerminals(
   return claimed.length;
 }
 
+/** Finishes the guest session of a settled terminal payment (completion, receipt); repeats safely. */
+async function finishSettledTerminalSession(
+  sessionId: string,
+  deps: TerminalFlowDeps & { templatesDirs: string[] },
+): Promise<void> {
+  await handleGuestSessionEvent(
+    { type: 'TransactionEnded', sessionId },
+    { ...deps.payments, templatesDirs: deps.templatesDirs },
+  );
+  await finishTerminalSession(sessionId, deps);
+}
+
 /**
  * The reconciliation cron: resolves stale terminal transactions and finishes
  * the guest sessions it settled (completion and receipt) through the guest
@@ -494,11 +526,7 @@ export async function reconcileTerminals(
   const result = await reconcileTerminalTransactions(deps.payments, now);
   for (const sessionId of result.settledSessionIds) {
     try {
-      await handleGuestSessionEvent(
-        { type: 'TransactionEnded', sessionId },
-        { ...deps.payments, templatesDirs: deps.templatesDirs },
-      );
-      await finishTerminalSession(sessionId, deps);
+      await finishSettledTerminalSession(sessionId, deps);
     } catch (err: unknown) {
       deps.logger.warn({ err, sessionId }, 'Terminal session finish after reconciliation failed');
     }

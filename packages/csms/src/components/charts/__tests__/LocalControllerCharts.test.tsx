@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The Dashboard Local Controller charts: loading, load error with Retry,
@@ -13,8 +13,8 @@ const captured = vi.hoisted((): { options: ApexOptions | null; series: unknown }
   series: null,
 }));
 
-vi.mock('react-apexcharts', () => ({
-  default: (props: { options: ApexOptions; series: unknown }) => {
+vi.mock('@/components/ui/apex-chart', () => ({
+  ApexChart: (props: { options: ApexOptions; series: unknown }) => {
     captured.options = props.options;
     captured.series = props.series;
     return <div data-testid="apex" />;

@@ -1,7 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import { isVisitStart, useBackToParent } from '@/hooks/use-back-to-parent';
 import { useTranslation } from 'react-i18next';
@@ -70,6 +70,7 @@ export function NewSupportCase(): React.JSX.Element {
 
   const queryClient = useQueryClient();
 
+  const sending = useRef(false);
   const createMutation = useMutation({
     mutationFn: (data: Record<string, unknown>) =>
       api.post<{ id: string }>('/v1/portal/support-cases', data),
@@ -82,6 +83,7 @@ export function NewSupportCase(): React.JSX.Element {
       });
     },
     onError: (err: unknown) => {
+      sending.current = false;
       // A newer notice: reload the features and ask again with its text.
       const code =
         err instanceof ApiError ? (err.body as { code?: unknown } | null)?.code : undefined;
@@ -105,6 +107,9 @@ export function NewSupportCase(): React.JSX.Element {
     e.preventDefault();
     setHasSubmitted(true);
     if (Object.keys(errors).length > 0) return;
+    // Two clicks before the first render of the pending state would open two cases.
+    if (sending.current) return;
+    sending.current = true;
     const body: Record<string, unknown> = { category, subject, description };
     if (sessionId != null) body.sessionId = sessionId;
     else if (stationId != null) body.stationId = stationId;

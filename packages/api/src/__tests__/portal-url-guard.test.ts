@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Portal links are built from the resolved portal URL (Settings > Company >
@@ -6,7 +6,7 @@
 // places that must stay on the deployment address, each named with its reason.
 // Links that carry a token (one-time tokens, the guest session token of the
 // payment terminal receipt) never take their base from a Company Portal URL
-// resolver (release review AF-L1, PP-L2, AUTH-I1).
+// resolver.
 
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';

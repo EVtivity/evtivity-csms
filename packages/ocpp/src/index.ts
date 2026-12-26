@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 export { OcppServer } from './server/ocpp-server.js';
@@ -48,6 +48,11 @@ export {
   type LcOperatorCa,
   type LcOperatorCaInfo,
 } from './services/pki/lc-operator-ca.js';
+export {
+  csrSubject,
+  sendSignedCertificate,
+  type SendSignedCertificateResult,
+} from './services/pki/station-certificate-signing.js';
 export { autoSignLcCertificate, type LcAutoSignOutcome } from './services/pki/lc-auto-sign.js';
 export {
   applyFirmwarePublicationStatus,

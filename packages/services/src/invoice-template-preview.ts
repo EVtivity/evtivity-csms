@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { getCompanyCurrency } from '@evtivity/database';
@@ -57,6 +57,7 @@ async function previewSources(override: Record<string, unknown>): Promise<Snapsh
     'invoice.epcQrEnabled': current.payment.epcQrEnabled,
     'invoice.paymentQrFallback': current.payment.qrFallback,
     'pdf.footer': current.footer,
+    'system.timezone': current.timeZone,
     'pdf.logo':
       current.logo != null
         ? `data:${current.logo.contentType};base64,${current.logo.bytes.toString('base64')}`

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -384,7 +384,7 @@ describe('sendAccountInvoiceEmail for a member invoice', () => {
     });
   });
 
-  // Security review PP-I1: a member who opted in gets the e-invoice by email.
+  // A member who opted in gets the e-invoice by email.
   it('sends the member the e-invoice the opt-in decided in place of the plain PDF', async () => {
     const file = {
       filename: 'INV-202610-0007-zugferd.pdf',
@@ -472,7 +472,7 @@ describe('notifyFleetManagersOfInvoice', () => {
       log,
     );
     expect(told).toBe(1);
-    // Invoice notices go to fleet users who may read invoices (review AZ-L3).
+    // Invoice notices go to fleet users who may read invoices.
     expect(vi.mocked(loadFleetManagerRecipients).mock.calls[0]?.[2]).toBe('invoices:read');
     const call = vi.mocked(dispatchSystemNotification).mock.calls[0];
     expect(call?.[1]).toBe(FLEET_MANAGER_INVOICE_EVENT);

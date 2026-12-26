@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance } from 'fastify';
@@ -14,7 +14,7 @@ import {
   writeAudit,
   settingAuditLog,
 } from '@evtivity/database';
-import { encryptString, permissionCatalog } from '@evtivity/lib';
+import { encryptString, permissionCatalog, tryParseJson } from '@evtivity/lib';
 import { FINANCE_ROLE_NAME, FLEET_MANAGER_ROLE_NAME } from '@evtivity/lib/user-access-scope';
 import { decryptForRead, readSettingsWithSecretFlags } from '../lib/settings-crypto.js';
 import { zodSchema } from '../lib/zod-schema.js';
@@ -32,6 +32,8 @@ import {
   requireSessionProof,
   sessionProofErrorFields,
 } from '../lib/session-proof.js';
+import { isEmailDomain, isSsoEntryPoint, ssoValueIsChecked } from '@evtivity/lib/sso-settings';
+import { readSsoCertificate } from '../lib/sso-certificate.js';
 import { sendSecurityNotice } from '../lib/security-notice.js';
 
 // SSO decides who signs in as which operator: company-wide, so a
@@ -82,6 +84,49 @@ const ssoSettingsBody = z.object({
     ),
 });
 
+/**
+ * What is wrong with the settings, by field. A switched-on single sign-on must be complete,
+ * otherwise its button leads nowhere; `ssoValueIsChecked` says which values a save checks.
+ */
+function ssoFieldErrors(
+  body: z.infer<typeof ssoSettingsBody>,
+  cert: string,
+  wasEnabled: boolean,
+  changed: ReadonlySet<string>,
+): Record<string, string> {
+  const { enabled } = body;
+  const checks = (...keys: string[]): boolean =>
+    ssoValueIsChecked(
+      { enabled, wasEnabled },
+      keys.some((key) => changed.has(key)),
+    );
+  const fields: Record<string, string> = {};
+  const entryPoint = body.entryPoint.trim();
+  if (checks('sso.entryPoint') && (enabled || entryPoint !== '') && !isSsoEntryPoint(entryPoint)) {
+    fields['entryPoint'] = 'The web address of the identity provider must be an https URL';
+  }
+  if (checks('sso.issuer') && enabled && body.issuer.trim() === '') {
+    fields['issuer'] = 'The service provider entity ID is required';
+  }
+  if (checks('sso.certEnc') && readSsoCertificate(cert) == null) {
+    fields['cert'] = cert === '' ? 'The certificate is required' : 'The certificate cannot be read';
+  }
+  if (
+    checks('sso.autoProvision', 'sso.defaultRoleId') &&
+    enabled &&
+    body.autoProvision &&
+    body.defaultRoleId === ''
+  ) {
+    fields['defaultRoleId'] = 'Creating accounts automatically needs a default role';
+  }
+  const domains = (body.allowedDomains ?? []).map((d) => d.trim().toLowerCase());
+  const wrong = domains.filter((d) => d !== '' && !isEmailDomain(d));
+  if (checks('sso.allowedDomains') && wrong.length > 0) {
+    fields['allowedDomains'] = `Not an email domain: ${wrong.join(', ')}`;
+  }
+  return fields;
+}
+
 /** The identity provider fields (the notice says whether one changed). */
 const IDP_FIELDS = ['sso.entryPoint', 'sso.issuer', 'sso.certEnc'] as const;
 
@@ -126,7 +171,10 @@ function comparable(key: string, value: unknown): string {
     );
   }
   if (value == null || value === '') return JSON.stringify(null);
-  if (key === 'sso.attributeMapping' && typeof value === 'string') return value;
+  // Stored as a JSON text: compared by its content, not its spacing.
+  if (key === 'sso.attributeMapping' && typeof value === 'string') {
+    return JSON.stringify(tryParseJson(value) ?? value);
+  }
   return JSON.stringify(value);
 }
 
@@ -166,7 +214,7 @@ export function ssoSettingsRoutes(app: FastifyInstance): void {
         tags: ['Settings'],
         summary: 'Get SSO (SAML 2.0) settings',
         description:
-          'Returns the stored sso.* settings. The IdP certificate is never returned: sso.certEnc is null and sso.certConfigured says whether one is stored.',
+          'Returns the stored sso.* settings. The IdP certificate is never returned: sso.certEnc is null and sso.certConfigured says whether one is stored and sso.certExpiresAt when it ends.',
         operationId: 'getSsoSettings',
         security: [{ bearerAuth: [] }],
         response: {
@@ -180,7 +228,15 @@ export function ssoSettingsRoutes(app: FastifyInstance): void {
       const rows = await db.select().from(settings).where(like(settings.key, 'sso.%'));
       // The certificate (`sso.certEnc`) is never returned (case 759): null, and
       // sso.certConfigured says whether one is stored.
-      return readSettingsWithSecretFlags(rows.filter((row) => SSO_KEYS.includes(row.key)));
+      const certRow = rows.find((row) => row.key === 'sso.certEnc');
+      const cert = certRow != null ? decryptForRead(certRow.key, certRow.value) : null;
+      return {
+        ...readSettingsWithSecretFlags(rows.filter((row) => SSO_KEYS.includes(row.key))),
+        // Null without a certificate, for an unreadable one and for a bare public key.
+        'sso.certExpiresAt':
+          (typeof cert === 'string' ? readSsoCertificate(cert)?.expiresAt : null)?.toISOString() ??
+          null,
+      };
     },
   );
 
@@ -197,7 +253,7 @@ export function ssoSettingsRoutes(app: FastifyInstance): void {
         response: {
           200: successResponse,
           400: errorWith(
-            'Unknown default role, or a missing or wrong proof',
+            'Settings that cannot work (details names each field), an unknown default role, or a missing or wrong proof',
             SESSION_PROOF_ERROR_CODES,
             sessionProofErrorFields,
           ),
@@ -226,8 +282,8 @@ export function ssoSettingsRoutes(app: FastifyInstance): void {
       const written: Array<{ key: string; value: unknown }> = [
         { key: 'sso.enabled', value: body.enabled },
         { key: 'sso.provider', value: body.provider },
-        { key: 'sso.entryPoint', value: body.entryPoint },
-        { key: 'sso.issuer', value: body.issuer },
+        { key: 'sso.entryPoint', value: body.entryPoint.trim() },
+        { key: 'sso.issuer', value: body.issuer.trim() },
         { key: 'sso.autoProvision', value: body.autoProvision },
         { key: 'sso.defaultRoleId', value: body.defaultRoleId },
         { key: 'sso.attributeMapping', value: JSON.stringify(body.attributeMapping) },
@@ -272,8 +328,12 @@ export function ssoSettingsRoutes(app: FastifyInstance): void {
       }
 
       // Auto-provisioned users get the role's defaults: no one sets a role that
-      // grants more than it holds itself (API key scope included).
-      if (body.defaultRoleId !== '' && (body.autoProvision || changed.has('sso.defaultRoleId'))) {
+      // grants more than it holds itself (API key scope included). A role stored before never
+      // stops the save that switches single sign-on off.
+      if (
+        body.defaultRoleId !== '' &&
+        ((body.enabled && body.autoProvision) || changed.has('sso.defaultRoleId'))
+      ) {
         const [role] = await db
           .select({ name: roles.name })
           .from(roles)
@@ -309,6 +369,22 @@ export function ssoSettingsRoutes(app: FastifyInstance): void {
           });
           return;
         }
+      }
+
+      const cert = certChanged ? body.cert : stored.get('sso.certEnc');
+      const fields = ssoFieldErrors(
+        body,
+        typeof cert === 'string' ? cert : '',
+        stored.get('sso.enabled') === true,
+        changed,
+      );
+      if (Object.keys(fields).length > 0) {
+        await reply.status(400).send({
+          error: `Invalid single sign-on settings: ${Object.values(fields).join('. ')}`,
+          code: 'VALIDATION_ERROR',
+          details: fields,
+        });
+        return;
       }
 
       // Who signs in as whom: from a session, every change but the provider hint

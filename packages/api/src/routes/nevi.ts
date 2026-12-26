@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance } from 'fastify';
@@ -11,6 +11,8 @@ import {
   chargingStations,
   isOperatorStation,
 } from '@evtivity/database';
+import { outagesRecordedFrom } from '@evtivity/services/port-outages';
+import { hideInvisibleUsers } from '../lib/user-management-scope.js';
 import { zodSchema } from '../lib/zod-schema.js';
 import { ID_PARAMS } from '../lib/id-validation.js';
 import { paginationQuery } from '../lib/pagination.js';
@@ -64,6 +66,12 @@ const neviStationDataItem = z
 const neviStationDataList = z
   .object({
     data: z.array(neviStationDataItem).describe('NEVI station data rows for accessible stations'),
+    outagesRecordedFrom: z
+      .string()
+      .nullable()
+      .describe(
+        'From when the outages of the ports are known (ISO 8601): the uptime of a month that began before says Not Recorded. Null while no status is stored.',
+      ),
   })
   .loose();
 
@@ -185,7 +193,7 @@ export function neviRoutes(app: FastifyInstance): void {
     async (request) => {
       const { userId } = request.user as { userId: string };
       const siteIds = await getUserSiteIds(userId);
-      if (siteIds != null && siteIds.length === 0) return { data: [] };
+      if (siteIds != null && siteIds.length === 0) return { data: [], outagesRecordedFrom: null };
 
       // Conformance test stations are never in a NEVI report.
       const conditions = [isOperatorStation()];
@@ -193,32 +201,35 @@ export function neviRoutes(app: FastifyInstance): void {
         conditions.push(inArray(chargingStations.siteId, siteIds));
       }
 
-      const rows = await db
-        .select({
-          id: neviStationData.id,
-          stationId: neviStationData.stationId,
-          stationName: chargingStations.stationId,
-          operatorName: neviStationData.operatorName,
-          operatorAddress: neviStationData.operatorAddress,
-          operatorPhone: neviStationData.operatorPhone,
-          operatorEmail: neviStationData.operatorEmail,
-          installationCost: neviStationData.installationCost,
-          gridConnectionCost: neviStationData.gridConnectionCost,
-          maintenanceCostAnnual: neviStationData.maintenanceCostAnnual,
-          maintenanceCostYear: neviStationData.maintenanceCostYear,
-          derCapacityKw: neviStationData.derCapacityKw,
-          derCapacityKwh: neviStationData.derCapacityKwh,
-          derType: neviStationData.derType,
-          programParticipation: neviStationData.programParticipation,
-          createdAt: neviStationData.createdAt,
-          updatedAt: neviStationData.updatedAt,
-        })
-        .from(neviStationData)
-        .innerJoin(chargingStations, eq(neviStationData.stationId, chargingStations.id))
-        .where(conditions.length > 0 ? and(...conditions) : undefined)
-        .orderBy(chargingStations.stationId);
+      const [rows, outagesRecorded] = await Promise.all([
+        db
+          .select({
+            id: neviStationData.id,
+            stationId: neviStationData.stationId,
+            stationName: chargingStations.stationId,
+            operatorName: neviStationData.operatorName,
+            operatorAddress: neviStationData.operatorAddress,
+            operatorPhone: neviStationData.operatorPhone,
+            operatorEmail: neviStationData.operatorEmail,
+            installationCost: neviStationData.installationCost,
+            gridConnectionCost: neviStationData.gridConnectionCost,
+            maintenanceCostAnnual: neviStationData.maintenanceCostAnnual,
+            maintenanceCostYear: neviStationData.maintenanceCostYear,
+            derCapacityKw: neviStationData.derCapacityKw,
+            derCapacityKwh: neviStationData.derCapacityKwh,
+            derType: neviStationData.derType,
+            programParticipation: neviStationData.programParticipation,
+            createdAt: neviStationData.createdAt,
+            updatedAt: neviStationData.updatedAt,
+          })
+          .from(neviStationData)
+          .innerJoin(chargingStations, eq(neviStationData.stationId, chargingStations.id))
+          .where(conditions.length > 0 ? and(...conditions) : undefined)
+          .orderBy(chargingStations.stationId),
+        outagesRecordedFrom(),
+      ]);
 
-      return { data: rows };
+      return { data: rows, outagesRecordedFrom: outagesRecorded };
     },
   );
 
@@ -543,7 +554,8 @@ export function neviRoutes(app: FastifyInstance): void {
         }
       }
 
-      return updated;
+      if (updated == null) return updated;
+      return (await hideInvisibleUsers(request, [updated], ['createdById']))[0];
     },
   );
 

@@ -1,10 +1,18 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { PubSubClient } from '@evtivity/lib';
 
-const { initiateRegistration } = vi.hoisted(() => ({ initiateRegistration: vi.fn() }));
+const { initiateRegistration, logged } = vi.hoisted(() => ({
+  initiateRegistration: vi.fn(),
+  logged: [] as unknown[],
+}));
+vi.mock('@evtivity/database', () => ({
+  db: { insert: () => ({ values: (row: unknown) => Promise.resolve(logged.push(row)) }) },
+  ocpiSyncLog: {},
+}));
+vi.mock('../lib/pubsub.js', () => ({ announceSyncLogChange: vi.fn() }));
 vi.mock('../services/credentials.service.js', () => ({ initiateRegistration }));
 
 const { OcpiRegisterListener } = await import('../services/register-listener.service.js');
@@ -55,6 +63,24 @@ describe('OcpiRegisterListener', () => {
     await deliver([JSON.stringify({ partnerId: 'opr_1' }), JSON.stringify({ partnerId: 'opr_2' })]);
     expect(initiateRegistration).toHaveBeenCalledTimes(2);
     expect(initiateRegistration).toHaveBeenLastCalledWith('opr_2', '2.2.1');
+  });
+
+  it('writes the result of each registration to the sync log', async () => {
+    logged.length = 0;
+    initiateRegistration.mockRejectedValueOnce(new Error('partner unreachable'));
+    await deliver([JSON.stringify({ partnerId: 'opr_1' }), JSON.stringify({ partnerId: 'opr_2' })]);
+    expect(logged).toHaveLength(2);
+    expect(logged).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          partnerId: 'opr_1',
+          action: 'register',
+          status: 'failed',
+          errorMessage: 'partner unreachable',
+        }),
+        expect.objectContaining({ partnerId: 'opr_2', action: 'register', status: 'completed' }),
+      ]),
+    );
   });
 
   it('stop() without start() resolves', async () => {

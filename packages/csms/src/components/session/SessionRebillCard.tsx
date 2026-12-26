@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -8,6 +8,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Receipt } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { InfoNote } from '@/components/ui/info-note';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { useToast } from '@/components/ui/toast';
@@ -44,6 +45,10 @@ export interface SessionRebillCardProps {
     /** Server-computed: the re-bill can run now (an expired claim or a re-bill's own record does not block it). */
     rebillable: boolean;
     rebillBlockedReason: RebillBlockedReason | null;
+    /** What the re-bill would bill, null when it is not known. */
+    rebillAmountCents: number | null;
+    /** The amount passes a limit of the fleet or RFID card. */
+    rebillPassesLimit: boolean;
   };
 }
 
@@ -219,7 +224,18 @@ export function SessionRebillCard({ session }: SessionRebillCardProps): React.JS
           rebillMutation.mutate();
           return false;
         }}
-      />
+      >
+        {session.rebillAmountCents != null && (
+          <p className="text-sm font-medium">
+            {t('sessions.rebill.confirmAmount', {
+              cost: formatCents(session.rebillAmountCents, session.currency),
+            })}
+          </p>
+        )}
+        {session.rebillPassesLimit && (
+          <InfoNote tone="warning">{t('sessions.rebill.confirmPassesLimit')}</InfoNote>
+        )}
+      </ConfirmDialog>
     </>
   );
 }

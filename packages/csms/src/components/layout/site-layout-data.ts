@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The data a site layout view reads: the stations with their positions, the
@@ -19,10 +19,17 @@ import {
   type PlacedLayoutSettings,
   type SiteLayoutSettings,
 } from '@evtivity/lib/site-layout';
+import {
+  isCaliforniaSite,
+  roadSignSet,
+  siteRegion,
+  type RoadSignSet,
+  type SiteRegion,
+} from '@evtivity/lib/site-region';
+import { lotDimensions } from './regions';
 import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import type { LayoutStation } from './StationCard';
-import { isCaliforniaSite } from './site-layout-signs';
 import { layoutStationCountsOf } from './site-layout-free';
 import type { HierarchyLinkNode } from './site-layout-links';
 import { useSiteTerminals, type LayoutTerminal } from './layout-terminals';
@@ -54,36 +61,6 @@ export interface LoadManagementResponse {
   stations: LoadManagementStation[];
 }
 
-const COLUMN_COUNT = 5;
-const SPACING_X = 200;
-const SPACING_Y = 140;
-const PADDING = 20;
-
-/** Positions for a site whose stations were never placed (all at 0, 0): rows of five. */
-export function autoLayout(stations: LayoutStation[]): Map<string, { x: number; y: number }> {
-  const positions = new Map<string, { x: number; y: number }>();
-  stations.forEach((station, i) => {
-    const col = i % COLUMN_COUNT;
-    const row = Math.floor(i / COLUMN_COUNT);
-    positions.set(station.id, {
-      x: PADDING + col * SPACING_X,
-      y: PADDING + row * SPACING_Y,
-    });
-  });
-  return positions;
-}
-
-/** The stored positions, or rows of five when none was ever placed. */
-export function placedLayoutStations(stations: readonly LayoutStation[]): LayoutStation[] {
-  const allZero = stations.every((s) => s.positionX === 0 && s.positionY === 0);
-  if (!allZero) return [...stations];
-  const auto = autoLayout([...stations]);
-  return stations.map((s) => {
-    const p = auto.get(s.id);
-    return p == null ? s : { ...s, positionX: p.x, positionY: p.y };
-  });
-}
-
 /** The company logo of the public branding, or null. */
 export function useBrandingLogo(): string | null {
   const { data: branding } = useQuery({
@@ -99,16 +76,24 @@ export interface SiteLayoutView {
   stations: LayoutStation[];
   /** The effective settings with the site's power equipment at its positions. */
   settings: PlacedLayoutSettings;
+  /** The stored layout settings (null: never saved). */
+  stored: SiteLayoutSettings | null;
   terminals: Map<string, LayoutTerminal[]>;
   /** The site's panels and circuits, null without loadManagement:read (equipment shows either way). */
   hierarchy: HierarchyLinkNode[] | null;
   /** The site's transformers and energy assets (names and ratings). */
   equipment: LayoutPowerEquipment;
+  /** The viewer may not read them (`loadManagement:read`). */
+  equipmentHidden: boolean;
   /** Load management is on: the cable runs and the live power show only then. */
   loadManaged: boolean;
   logoUrl: string | null;
   /** The site name (from the site record), once loaded. */
   siteName: string | undefined;
+  /** The region of the site's country (`siteRegion`; us while the site loads). */
+  region: SiteRegion;
+  /** Whose road signs stand on the site (`roadSignSet`). */
+  roadSigns: RoadSignSet;
   /** The site is in California (its state and country): the stalls add the tow-away sign. */
   california: boolean;
   power: Map<string, { currentDrawKw: number; allocatedLimitKw: number | null }>;
@@ -153,17 +138,21 @@ export function useSiteLayoutView(siteId: string, live: boolean): SiteLayoutView
     refetchInterval: live ? 5000 : false,
   });
 
-  const stations = useMemo(() => placedLayoutStations(layout.data ?? []), [layout.data]);
+  const stations = useMemo(() => layout.data ?? [], [layout.data]);
   const settings = useMemo(() => {
+    // The lot of the site's region: default equipment places keep clear of the lot it draws.
+    const dims = lotDimensions(site.data != null ? siteRegion(site.data) : 'us');
     const effective = effectiveLayoutSettings(
       site.data?.layoutSettings,
       stations.map((s) => positionToBay({ x: s.positionX, y: s.positionY })),
       layoutStationCountsOf(stations),
+      dims,
     );
     return placePowerEquipment(
       effective,
       site.data?.powerEquipment ?? NO_POWER_EQUIPMENT,
-      layoutStationPlaces(stations, effective),
+      layoutStationPlaces(stations, effective, dims),
+      dims,
     );
   }, [site.data, stations]);
   const power = useMemo(() => {
@@ -178,12 +167,16 @@ export function useSiteLayoutView(siteId: string, live: boolean): SiteLayoutView
   return {
     stations,
     settings,
+    stored: site.data?.layoutSettings ?? null,
     terminals,
     hierarchy: lm?.hierarchy ?? null,
     equipment: site.data?.powerEquipment ?? NO_POWER_EQUIPMENT,
+    equipmentHidden: site.data != null && site.data.powerEquipment == null,
     loadManaged: lm?.config?.isEnabled === true,
     logoUrl,
     siteName: site.data?.name,
+    region: site.data != null ? siteRegion(site.data) : 'us',
+    roadSigns: roadSignSet(site.data ?? {}),
     california: site.data != null && isCaliforniaSite(site.data),
     power,
     isLoading: layout.isLoading || site.isLoading,

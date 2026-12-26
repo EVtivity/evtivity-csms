@@ -1,9 +1,9 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest';
 import { useState } from 'react';
-import { render, fireEvent } from '@testing-library/react';
+import { cleanup, render, fireEvent } from '@testing-library/react';
 
 let language = 'en';
 
@@ -14,7 +14,9 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 
+import { UNREADABLE_NUMBER } from '@/lib/typed-decimal';
 import { DecimalInput, type DecimalInputProps } from '../ui/decimal-input';
+import { FormField } from '../ui/form-field';
 
 function Harness({
   initial,
@@ -48,6 +50,7 @@ describe('DecimalInput', () => {
   beforeEach(() => {
     language = 'en';
   });
+  afterEach(cleanup);
 
   it('displays a canonical value with the separator of the UI language', () => {
     language = 'de';
@@ -69,53 +72,37 @@ describe('DecimalInput', () => {
     expect(getInput(container).value).toBe('0,49');
   });
 
-  it('accepts a pasted "." as decimal separator in German', () => {
+  it('takes the other separator when it can only be the decimal one, and keeps it as typed', () => {
     language = 'de';
     const onChange = vi.fn();
     const { container } = render(<Harness initial="" onChange={onChange} />);
     fireEvent.change(getInput(container), { target: { value: '0.49' } });
     expect(onChange).toHaveBeenLastCalledWith('0.49');
-    expect(getInput(container).value).toBe('0,49');
-  });
-
-  it('accepts a pasted "," as decimal separator in English', () => {
-    const onChange = vi.fn();
-    const { container } = render(<Harness initial="" onChange={onChange} />);
-    fireEvent.change(getInput(container), { target: { value: '0,49' } });
-    expect(onChange).toHaveBeenLastCalledWith('0.49');
     expect(getInput(container).value).toBe('0.49');
   });
 
-  it('ignores pasted text with several separators instead of guessing', () => {
-    language = 'de';
+  it.each([
+    ['en', '1,234.50'],
+    ['de', '1.234,50'],
+    ['de', '1 234,50'],
+  ])('takes a pasted amount with thousands separators (%s, %s)', (lang, text) => {
+    language = lang;
     const onChange = vi.fn();
-    const { container } = render(<Harness initial="0.49" onChange={onChange} />);
-    fireEvent.change(getInput(container), { target: { value: '1.000,00' } });
-    expect(getInput(container).value).toBe('0,49');
-    expect(onChange).not.toHaveBeenCalledWith('1000.00');
-    expect(onChange).not.toHaveBeenCalledWith('1.00000');
+    const { container } = render(<Harness initial="" onChange={onChange} decimalScale={2} />);
+    fireEvent.change(getInput(container), { target: { value: text } });
+    expect(onChange).toHaveBeenLastCalledWith('1234.50');
+    expect(getInput(container).value).toBe(text);
   });
 
-  it('ignores a second decimal separator', () => {
-    language = 'de';
-    const { container } = render(<Harness initial="0.4" onChange={() => {}} />);
-    fireEvent.change(getInput(container), { target: { value: '0,4.' } });
-    expect(getInput(container).value).toBe('0,4');
-  });
-
-  it('converts a typed "." into "," while typing in German', () => {
-    language = 'de';
+  it('types an amount with thousands separators key by key', () => {
     const onChange = vi.fn();
-    const { container } = render(<Harness initial="" onChange={onChange} />);
+    const { container } = render(<Harness initial="" onChange={onChange} decimalScale={2} />);
     const input = getInput(container);
-    for (const char of '0.49') {
-      const next = input.value + char;
-      fireEvent.change(input, {
-        target: { value: next, selectionStart: next.length, selectionEnd: next.length },
-      });
+    for (const char of '1,234.50') {
+      fireEvent.change(input, { target: { value: input.value + char } });
     }
-    expect(input.value).toBe('0,49');
-    expect(onChange).toHaveBeenLastCalledWith('0.49');
+    expect(input.value).toBe('1,234.50');
+    expect(onChange).toHaveBeenLastCalledWith('1234.50');
   });
 
   it('reports an empty string when cleared', () => {
@@ -125,18 +112,44 @@ describe('DecimalInput', () => {
     expect(onChange).toHaveBeenLastCalledWith('');
   });
 
-  it('drops non-numeric characters', () => {
+  it.each([
+    ['1a2', 'validation.numberUnclear'],
+    ['1,23.45', 'validation.numberUnclear'],
+    ['-5', 'validation.numberNegative'],
+    ['1.2345', 'validation.numberDecimals'],
+  ])('refuses %s with a message and keeps the text', (text, message) => {
     const onChange = vi.fn();
-    const { container } = render(<Harness initial="" onChange={onChange} />);
-    fireEvent.change(getInput(container), { target: { value: '1a2' } });
-    expect(onChange).toHaveBeenLastCalledWith('12');
+    const { container, queryByText } = render(
+      <Harness initial="" onChange={onChange} decimalScale={2} />,
+    );
+    const input = getInput(container);
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: text } });
+    expect(onChange).toHaveBeenLastCalledWith(UNREADABLE_NUMBER);
+    expect(queryByText(message)).toBeNull();
+    fireEvent.blur(input);
+    expect(input.value).toBe(text);
+    expect(queryByText(message)).not.toBeNull();
+    expect(input.getAttribute('aria-invalid')).toBe('true');
   });
 
-  it('rejects a minus sign unless negatives are allowed', () => {
-    const onChange = vi.fn();
-    const { container } = render(<Harness initial="" onChange={onChange} />);
-    fireEvent.change(getInput(container), { target: { value: '-5' } });
-    expect(onChange).toHaveBeenLastCalledWith('5');
+  it('shows its message in place of the error of its FormField', () => {
+    function Row(): React.JSX.Element {
+      const [value, setValue] = useState('');
+      return (
+        <FormField id="amount" label="Amount" error="too small">
+          <DecimalInput id="amount" value={value} onChange={setValue} decimalScale={2} />
+        </FormField>
+      );
+    }
+    const row = render(<Row />);
+    const input = getInput(row.container);
+    fireEvent.change(input, { target: { value: '-5' } });
+    expect(row.queryByText('too small')).toBeNull();
+    expect(row.queryAllByText('validation.numberNegative')).toHaveLength(1);
+    expect(input.getAttribute('aria-describedby')).toBe('amount-error');
+    fireEvent.change(input, { target: { value: '5' } });
+    expect(row.queryByText('too small')).not.toBeNull();
   });
 
   it('keeps a minus sign when negatives are allowed', () => {
@@ -144,13 +157,6 @@ describe('DecimalInput', () => {
     const { container } = render(<Harness initial="" onChange={onChange} allowNegative />);
     fireEvent.change(getInput(container), { target: { value: '-12.5' } });
     expect(onChange).toHaveBeenLastCalledWith('-12.5');
-  });
-
-  it('limits fraction digits to decimalScale', () => {
-    const onChange = vi.fn();
-    const { container } = render(<Harness initial="" onChange={onChange} decimalScale={2} />);
-    fireEvent.change(getInput(container), { target: { value: '1.2345' } });
-    expect(onChange).toHaveBeenLastCalledWith('1.23');
   });
 
   it('does not report prop-driven values as changes', () => {

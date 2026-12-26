@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The fields of a bus depot system, shared by the create dialog and the edit
@@ -7,7 +7,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
-import { siteTypeOf, type SiteType } from '@evtivity/lib/site-layout';
+import { type SiteType } from '@evtivity/lib/site-layout';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Collapsible } from '@/components/ui/collapsible';
 import { Input } from '@/components/ui/input';
@@ -99,7 +99,7 @@ export function depotTimingsBody(values: DepotSystemFormValues): Record<DepotTim
 interface SiteOption {
   id: string;
   name: string;
-  layoutSettings?: { siteType?: SiteType } | null;
+  siteType?: SiteType;
 }
 
 export const DEPOT_SITE_OPTIONS_KEY = ['sites', 'depot-system-options'] as const;
@@ -133,7 +133,7 @@ export function useDepotSiteOptions(): {
     queryFn: readAllSites,
   });
   const sites = (data ?? [])
-    .filter((s) => siteTypeOf(s.layoutSettings ?? {}) === 'depot')
+    .filter((s) => s.siteType === 'depot')
     .map((s) => ({ id: s.id, name: s.name }))
     .sort((a, b) => a.name.localeCompare(b.name));
   return { sites, isLoading };

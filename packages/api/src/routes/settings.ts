@@ -1,13 +1,28 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { currentTimezone } from '@evtivity/lib/timezone-names';
 import { randomBytes } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { COMPANY_WEEK_START_KEY, WEEK_STARTS, isWeekStart } from '@evtivity/lib/report-period';
 import type { FastifyBaseLogger, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { AI_INSIGHT_SCOPE_SETTING_KEY } from '@evtivity/lib/ai-insights';
 import { isSessionsAtOnceValue } from '@evtivity/lib/sessions-at-once';
 import { COMPANY_PORTAL_URL_KEY, normalizePortalUrl } from '@evtivity/lib/portal-url';
+import {
+  numberProblem,
+  numberSettingError,
+  numberSettingRule,
+  parseNumberText,
+} from '@evtivity/lib/number-settings';
+import {
+  COMPANY_IMAGE_KEYS,
+  COMPANY_QR_ICON_KEY,
+  normalizeCompanyImage,
+  normalizeQrCodeIcon,
+} from '@evtivity/lib/company-image';
+import { checkedTextSetting } from '@evtivity/lib/text-settings';
 import { isListPageSizeSettingKey } from '@evtivity/lib/list-page-size';
 import { isWebPaymentSettingKey } from '@evtivity/lib/web-payment-settings';
 import { R2_REGION, effectiveStorageRegion } from '@evtivity/lib/object-storage-region';
@@ -71,6 +86,7 @@ import {
   getCompanyCurrency,
   getCompanyPriceDisplay,
   getCompanyTaxBasis,
+  getSystemTimezone,
   clearSystemSettingsCache,
   clearStationMessageSettingsCache,
   invalidateReservationSettingsCache,
@@ -101,6 +117,7 @@ import {
 } from '../lib/provider-switch.js';
 import {
   assertTemplateAllowed,
+  typedSettingValue,
   EMAIL_LAYOUT_TEMPLATE,
   encryptString,
   WEBHOOK_SIGNING_SECRET_KEY,
@@ -115,7 +132,6 @@ import {
   toIso3166Alpha2,
   isDistanceUnit,
   isUiLanguage,
-  isValidTimezone,
   SYSTEM_DISTANCE_UNIT_KEY,
   SYSTEM_DRIVER_LANGUAGE_KEY,
   SYSTEM_TIMEZONE_KEY,
@@ -197,13 +213,12 @@ import {
 } from '../lib/session-proof.js';
 
 /** The SVG drawn in the center of station QR codes. */
-const QR_CODE_ICON_KEY = 'company.qrCodeIcon';
+const QR_CODE_ICON_KEY = COMPANY_QR_ICON_KEY;
 
 /**
  * The settings GET /v1/portal/branding returns to anyone: what the portal,
  * the CSMS sign-in page and the mobile app show. Invoice seller, bank, tax
- * and e-invoice settings are left out, also a company.* key added later
- * (security review AZ-L2).
+ * and e-invoice settings are left out, also a company.* key added later.
  */
 export const PUBLIC_BRANDING_KEYS = [
   'company.name',
@@ -373,6 +388,7 @@ import { anySimProviderEnabled, isSimFeatureOn, readSimSettings } from '../lib/s
 import { DRIVER_AI_NOTICE_VERSION } from '@evtivity/lib/driver-ai';
 import {
   encryptForWrite,
+  isEncryptedAtRest,
   isServerManagedSetting,
   readSettingsWithSecretFlags,
   settingItemForReply,
@@ -482,7 +498,8 @@ function normalizeSettingValue(key: string, value: unknown): { value: unknown } 
   }
   // The defaults of new drivers (Settings > Company).
   if (key === SYSTEM_TIMEZONE_KEY) {
-    return typeof value === 'string' && value !== '' && isValidTimezone(value) ? { value } : null;
+    const zone = typeof value === 'string' ? currentTimezone(value) : null;
+    return zone != null ? { value: zone } : null;
   }
   if (key === SYSTEM_DISTANCE_UNIT_KEY) return isDistanceUnit(value) ? { value } : null;
   if (key === SYSTEM_DRIVER_LANGUAGE_KEY) return isUiLanguage(value) ? { value } : null;
@@ -517,6 +534,14 @@ function normalizeSettingValue(key: string, value: unknown): { value: unknown } 
   if (key === FLEET_INVOICE_RUN_DAY_KEY) {
     const day = parseFleetInvoiceRunDay(value);
     return day != null ? { value: day } : null;
+  }
+  if (COMPANY_IMAGE_KEYS.has(key)) {
+    const image = normalizeCompanyImage(value);
+    return image != null ? { value: image } : null;
+  }
+  if (key === QR_CODE_ICON_KEY) {
+    const icon = normalizeQrCodeIcon(value);
+    return icon != null ? { value: icon } : null;
   }
   if (key === PDF_LOGO_KEY) {
     // An SVG is stored sanitized: no scripts, no references outside the file.
@@ -558,7 +583,20 @@ function normalizeSettingValue(key: string, value: unknown): { value: unknown } 
   if (key === UPDATE_CHECK_SETTING_KEY) return typeof value === 'boolean' ? { value } : null;
   // Only true turns Local Controllers on, so only a boolean saves.
   if (key === LOCAL_CONTROLLER_SETTING_KEY) return typeof value === 'boolean' ? { value } : null;
-  if (key !== COMPANY_CURRENCY_KEY) return { value };
+  // A number is stored as sent or refused, never emptied, rounded or moved into its range.
+  const rule = numberSettingRule(key);
+  if (rule != null) {
+    const typed = typedSettingValue(key, value);
+    const problem = numberProblem(rule, typeof typed === 'string' ? parseNumberText(typed) : typed);
+    return problem == null ? { value: typed } : null;
+  }
+  const text = checkedTextSetting(key);
+  if (text != null) {
+    const trimmed = typeof value === 'string' ? value.trim() : null;
+    return trimmed != null && text.valid(trimmed) ? { value: trimmed } : null;
+  }
+  // The readers accept the setting's own type only: "true" for a switch is stored as true.
+  if (key !== COMPANY_CURRENCY_KEY) return { value: typedSettingValue(key, value) };
   const code = typeof value === 'string' ? value.trim().toUpperCase() : value;
   return isSupportedCurrency(code) ? { value: code } : null;
 }
@@ -646,7 +684,7 @@ const STORAGE_ENDPOINT_SETTING_DEFAULTS: Readonly<Record<string, unknown>> = {
  * Every storage setting (`s3.*`) is read and written only through
  * /v1/settings/s3 (its fresh proof, the API key refusal and the R2 bucket
  * check): the generic `/v1/settings/:key` routes refuse to read, write or
- * delete one (security review AZ50-L1, AZ50-I3). The bulk `GET /v1/settings`
+ * delete one. The bulk `GET /v1/settings`
  * still lists them for the CSMS storage card.
  */
 export function isStorageSettingKey(key: string): boolean {
@@ -662,8 +700,8 @@ const storageSettingError = {
  * Every mail server setting (`smtp.*`) is written only through
  * PUT /v1/settings/smtp (its fresh proof and API key refusal when the host or
  * port changes, and a stored password that never follows a new host): the
- * generic `/v1/settings/:key` routes refuse to read, write or delete one
- * (security review OO-1, case 709). The bulk `GET /v1/settings` still lists
+ * generic `/v1/settings/:key` routes refuse to read, write or delete one.
+ * The bulk `GET /v1/settings` still lists
  * them for the CSMS email card.
  */
 export function isMailServerSettingKey(key: string): boolean {
@@ -803,8 +841,8 @@ const dedicatedRouteSettingError = {
  * general payment settings the CSMS shows it read-only (Settings > Payments,
  * PrepaidSettings and InvoiceSettings). They are company-wide, so writing
  * them, like reading or writing every other key, needs access to every site
- * and answers a restricted user 404 SETTING_NOT_FOUND (owner decisions
- * 2026-10-09 and 2026-10-10, features/site-access-control.md). Never add an `*Enc`,
+ * and answers a restricted user 404 SETTING_NOT_FOUND (features/site-access-control.md). Never
+ * add an `*Enc`,
  * `payments.*`, `company.*`, `smtp.*`, `twilio.*`, `s3.*`, `sso.*` or
  * `security.*` key.
  */
@@ -891,6 +929,18 @@ function invalidSettingError(key: string, value?: unknown): { error: string; cod
   if (key === INVOICE_PAYMENT_TERMS_DAYS_KEY) return invalidInvoicePaymentTermsError;
   if (key === FLEET_CREDIT_RESERVATION_KEY) return invalidFleetCreditReservationError;
   if (key === FLEET_INVOICE_RUN_DAY_KEY) return invalidFleetInvoiceRunDayError;
+  if (COMPANY_IMAGE_KEYS.has(key)) {
+    return {
+      error: `${key} must be empty (the default), an https web address, or a data URI of a PNG, JPEG, WebP, GIF, ICO or SVG picture of at most ${String(MAX_PDF_LOGO_BYTES / 1024)} KB`,
+      code: 'VALIDATION_ERROR',
+    };
+  }
+  if (key === QR_CODE_ICON_KEY) {
+    return {
+      error: `${key} must be empty or an SVG drawing of at most ${String(MAX_PDF_LOGO_BYTES / 1024)} KB`,
+      code: 'VALIDATION_ERROR',
+    };
+  }
   if (key === PDF_LOGO_KEY) return invalidPdfLogoError;
   if (key === PDF_FOOTER_KEY) return invalidPdfFooterError;
   if (Object.hasOwn(REMOVED_INVOICE_SELLER_SETTING_KEYS, key)) {
@@ -929,6 +979,10 @@ function invalidSettingError(key: string, value?: unknown): { error: string; cod
   if (isOperationalSettingKey(key)) {
     return { error: operationalSettingError(key), code: 'VALIDATION_ERROR' };
   }
+  const rule = numberSettingRule(key);
+  if (rule != null) return { error: numberSettingError(key, rule), code: 'VALIDATION_ERROR' };
+  const text = checkedTextSetting(key);
+  if (text != null) return { error: `${key} must be ${text.form}`, code: 'VALIDATION_ERROR' };
   if (key === MOBILE_APP_URL_SCHEMES_KEY) return invalidMobileAppSchemesError;
   if (key === MOBILE_APP_ANDROID_PACKAGES_KEY) return invalidMobileAppPackagesError;
   if (key === MOBILE_APP_IOS_APP_IDS_KEY) return invalidMobileAppIosAppIdsError;
@@ -1148,7 +1202,7 @@ function portalUrlOrigin(value: unknown): string {
 /**
  * The Company Portal URL decides where driver links, station QR codes after
  * their next Enable or rotate, and the security template, reCAPTCHA and 3D
- * Secure allowlists point (release review AZ-L1, the case 709 rule). A change
+ * Secure allowlists point. A change
  * of its origin through the generic PUT, PATCH or DELETE (a new host, or a
  * delete back to PORTAL_URL) answers 403 SESSION_REQUIRED to an API key and
  * takes a fresh proof from a session. A path change on the same origin and an
@@ -1342,6 +1396,14 @@ async function writeAiBaseUrlSetting(
   return settingItemForReply(row.key, row.value);
 }
 
+/**
+ * Whether a save would write the value the row already holds: nothing is
+ * written then, so the history lists real changes only. A secret is always written.
+ */
+function holdsValue(row: typeof settings.$inferSelect, value: unknown): boolean {
+  return !isEncryptedAtRest(row.key) && isDeepStrictEqual(row.value, value);
+}
+
 export function settingsRoutes(app: FastifyInstance): void {
   // Webhook signing secret: generated here and shown once; the
   // generic settings routes never return or write it (server managed).
@@ -1431,7 +1493,7 @@ export function settingsRoutes(app: FastifyInstance): void {
             z
               .record(z.string(), z.string())
               .describe(
-                'Public branding values, an allowed list under each key without the prefix: name, logo, favicon, theme, themeColor, ogImage, metaDescription, metaKeywords, the contact and support email and phone, the postal address (street, city, state, zip, country), gtagCsms and gtagPortal (marketing.*), plus currency, priceDisplay, taxBasis, portalUrl (company.portalUrl, else the PORTAL_URL the API runs with), chargerColorAc and chargerColorDc (the #rrggbb front plate colors of AC and DC chargers in the 3D site layout, company.themeColor or #2563eb when unset), and qrCodeIcon (the SVG drawn in the center of station QR codes, absent when none is set). Values that are not strings are returned as an empty string',
+                'Public branding values, an allowed list under each key without the prefix: name, logo, favicon, theme, themeColor, ogImage, metaDescription, metaKeywords, the contact and support email and phone, the postal address (street, city, state, zip, country), gtagCsms and gtagPortal (marketing.*), plus currency, priceDisplay, taxBasis, portalUrl (company.portalUrl, else the PORTAL_URL the API runs with), timezone (the company time zone, system.timezone), chargerColorAc and chargerColorDc (the #rrggbb front plate colors of AC and DC chargers in the 3D site layout, company.themeColor or #2563eb when unset), and qrCodeIcon (the SVG drawn in the center of station QR codes, absent when none is set). Values that are not strings are returned as an empty string',
               ),
           ),
         },
@@ -1471,6 +1533,8 @@ export function settingsRoutes(app: FastifyInstance): void {
       // The driver portal address the mobile app links to: the operator's
       // company.portalUrl, else the PORTAL_URL this API runs with.
       result['portalUrl'] = await portalUrl();
+      // Payment days and invoice periods are days of the company time zone.
+      result['timezone'] = await getSystemTimezone();
       return result;
     },
   );
@@ -1573,6 +1637,12 @@ export function settingsRoutes(app: FastifyInstance): void {
                   .int()
                   .min(0)
                   .describe('Maximum reservation duration in hours'),
+                reservationBusyCheckHours: z
+                  .number()
+                  .min(0)
+                  .describe(
+                    'A reservation that starts within this many hours needs a port that is available now (409 EVSE_IN_USE); a later one only has to be free of other reservations. 0: no such check',
+                  ),
                 currency: z
                   .string()
                   .describe(
@@ -1685,6 +1755,7 @@ export function settingsRoutes(app: FastifyInstance): void {
         reservationCancellationFeeCents: reservationConfig.cancellationFeeCents,
         reservationCancellationWindowMinutes: reservationConfig.cancellationWindowMinutes,
         reservationMaxHours: reservationConfig.maxHours,
+        reservationBusyCheckHours: reservationConfig.activeSessionCheckHours,
         currency,
         avatarUploadEnabled: fileStorageEnabled,
         fileStorageEnabled,
@@ -1942,6 +2013,9 @@ export function settingsRoutes(app: FastifyInstance): void {
         if (written.ok) ({ before, row } = written);
       } else {
         [before] = await db.select().from(settings).where(eq(settings.key, key));
+        if (before != null && holdsValue(before, normalized.value)) {
+          return settingItemForReply(before.key, before.value);
+        }
         [row] = await db
           .update(settings)
           .set({ value: storedValue, updatedAt: new Date() })
@@ -2071,6 +2145,9 @@ export function settingsRoutes(app: FastifyInstance): void {
         ({ before, row } = written);
       } else {
         [before] = await db.select().from(settings).where(eq(settings.key, key));
+        if (before != null && holdsValue(before, normalized.value)) {
+          return settingItemForReply(before.key, before.value);
+        }
         const rows = await db
           .insert(settings)
           .values({ key, value: storedValue })
@@ -2145,7 +2222,7 @@ export function settingsRoutes(app: FastifyInstance): void {
       if (!(await requireAllSiteAccess(request, reply, settingNotFound))) return;
       if (!(await requireSettingKeyWritePermission(request, reply, key))) return;
       // The RFID self-service switch is set to true or false only: a delete would
-      // drop the operator's stored false (security review of v0.1.51).
+      // drop the operator's stored false.
       if (
         isServerManagedSetting(key) ||
         isDedicatedRouteSetting(key) ||
@@ -2478,7 +2555,7 @@ export function settingsRoutes(app: FastifyInstance): void {
       // The provider and the endpoint decide where the stored credentials are
       // sent, so changing them takes a fresh proof from a session (a stolen
       // session alone must not point storage at another host), and an API key
-      // cannot change them (security review case 280).
+      // cannot change them.
       const destinationChanged =
         storedValue('s3.provider') !== provider || storedValue('s3.endpoint') !== endpoint;
       if (destinationChanged && isApiKeyRequest(request)) {
@@ -2569,7 +2646,7 @@ export function settingsRoutes(app: FastifyInstance): void {
         return { success: true };
       } catch (err) {
         // The provider's message can name internal hosts or addresses, so it
-        // stays in the server log (security review case 279).
+        // stays in the server log.
         request.log.warn({ err }, 'Storage connection test failed');
         await reply
           .status(400)
@@ -2661,7 +2738,7 @@ export function settingsRoutes(app: FastifyInstance): void {
       // The host and port decide where the stored password and every email go,
       // so changing them takes a fresh proof from a session (a stolen session
       // alone must not point mail at another server), and an API key cannot
-      // change them (security review OO-1, case 709; the case 280 rule).
+      // change them.
       const destinationChanged =
         (typeof storedHost === 'string' ? storedHost.trim().toLowerCase() : '') !==
           body.host.toLowerCase() || Number(storedPort || DEFAULT_SMTP_PORT) !== body.port;

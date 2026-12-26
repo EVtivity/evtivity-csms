@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
@@ -31,6 +31,7 @@ import {
 } from '@/lib/home-cards';
 import { AddIconButton } from '@/components/add-icon-button';
 import { MinusIconButton } from '@/components/minus-icon-button';
+import { PressArea } from '@/components/ui/press-area';
 
 function SortableCardRow({
   id,
@@ -61,15 +62,14 @@ function SortableCardRow({
       data-testid={`home-card-row-${id}`}
       className="flex items-center gap-3 rounded-lg border bg-card p-3"
     >
-      <button
-        type="button"
+      <PressArea
         {...attributes}
         {...listeners}
         aria-label={t('homeCards.reorder', { card: label })}
         className="cursor-grab touch-none text-muted-foreground"
       >
         <GripVertical className="h-4 w-4" />
-      </button>
+      </PressArea>
       <Icon className="h-5 w-5 text-link" />
       <span className="flex-1 text-sm font-medium">{label}</span>
       <MinusIconButton

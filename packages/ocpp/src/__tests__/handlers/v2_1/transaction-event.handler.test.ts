@@ -1,10 +1,11 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest';
 import pino from 'pino';
 import type { HandlerContext } from '../../../server/middleware/pipeline.js';
 import {
+  sessionBilledKey,
   sessionGatedKey,
   sessionPricedKey,
   transactionKey,
@@ -23,6 +24,9 @@ vi.mock('@evtivity/database', async () => ({
   // The real station token rule, on this file's mocked driverTokens.
   ...(await vi.importActual<Record<string, unknown>>(
     '../../../../../database/src/lib/station-token-match.js',
+  )),
+  ...(await vi.importActual<Record<string, unknown>>(
+    '../../../../../database/src/lib/pg-errors.js',
   )),
   db: { select: selectFn, insert: vi.fn(() => ({ values: insertValuesFn })) },
   drivers: { id: 'drivers.id', isActive: 'drivers.is_active' },
@@ -44,8 +48,10 @@ vi.mock('@evtivity/database', async () => ({
 const accountCreditMock = vi.fn().mockResolvedValue(null);
 
 const costMock = vi.fn();
+const finalCostMock = vi.fn();
 vi.mock('../../../server/session-cost.js', () => ({
   transactionCostAt: costMock,
+  finalTransactionCost: finalCostMock,
 }));
 
 const settledMock = vi.fn();
@@ -71,11 +77,11 @@ const grownCeilingMock = vi.fn().mockResolvedValue(null);
 // CostLimitReached: whether the account ceiling was raised above the reached limit.
 const raiseCeilingMock = vi.fn().mockResolvedValue(false);
 vi.mock('../../../handlers/prepaid-session-limit.js', () => ({
-  raiseAccountCeilingAtCostLimit: raiseCeilingMock,
+  raiseCeilingAtCostLimit: raiseCeilingMock,
   prepaidSessionCeilingCents: ceilingMock,
   accountSessionCeilingCents: accountCeilingMock,
-  markAccountCeilingSent: markCeilingSentMock,
-  takeGrownAccountCeiling: grownCeilingMock,
+  markCeilingSent: markCeilingSentMock,
+  takeChangedCeiling: grownCeilingMock,
 }));
 
 // The station's TxCtrlr.SupportedLimits (E16.FR.12): null means not reported.
@@ -85,7 +91,7 @@ vi.mock('../../../handlers/supported-limits.js', async (importOriginal) => ({
   stationSupportedLimits: supportedLimitsMock,
 }));
 
-// The refused late token stop (controller review M2): membership and the stop itself.
+// The refused late token stop: membership and the stop itself.
 const memberMock = vi.fn().mockResolvedValue(false);
 const refusedStopMock = vi.fn().mockResolvedValue(true);
 vi.mock('../../../handlers/v2_1/refused-late-transaction-stop.js', async (importOriginal) => ({
@@ -164,6 +170,7 @@ beforeEach(() => {
   findLimitMock.mockResolvedValue(null);
   supportedLimitsMock.mockResolvedValue(null);
   costMock.mockResolvedValue(null);
+  finalCostMock.mockResolvedValue(null);
   settledMock.mockResolvedValue(true);
   waitForSignalMock.mockResolvedValue(true);
   accountCreditMock.mockResolvedValue(null);
@@ -306,6 +313,8 @@ describe('v2_1 TransactionEvent handler', () => {
         stationId: 'CS-001',
         stationDbId: 'sta_db_1',
         evseId: 1,
+        messageAt: expect.any(String) as unknown,
+        seqNo: 3,
         meterValues: meterValue,
         transactionId: 'tx-3',
         // The station's chargingState decides idle, not the meter fallbacks (JB-1).
@@ -566,7 +575,7 @@ describe('v2_1 TransactionEvent handler', () => {
     });
 
     it('accepts (status only) when the token lookup throws', async () => {
-      whereResult = new Error('db down');
+      whereResult = Object.assign(new Error('db down'), { code: 'ECONNREFUSED' });
       const { handleTransactionEvent } = transactionEventHandlerModule;
       const { ctx } = makeCtx(startedWithToken());
       const response = await handleTransactionEvent(ctx);
@@ -765,7 +774,7 @@ describe('v2_1 TransactionEvent handler', () => {
 
       const first = await handleTransactionEvent(makeCtx(update).ctx);
       expect(first['transactionLimit']).toEqual({ maxCost: 25 });
-      expect(grownCeilingMock).toHaveBeenCalledWith('CS-001', 'tx-acc');
+      expect(grownCeilingMock).toHaveBeenCalledWith('CS-001', 'tx-acc', expect.any(String));
 
       const second = await handleTransactionEvent(makeCtx(update).ctx);
       expect(second['transactionLimit']).toBeUndefined();
@@ -790,7 +799,7 @@ describe('v2_1 TransactionEvent handler', () => {
 
         const response = await handleTransactionEvent(ctx);
 
-        expect(raiseCeilingMock).toHaveBeenCalledWith('CS-001', 'tx-acc');
+        expect(raiseCeilingMock).toHaveBeenCalledWith('CS-001', 'tx-acc', null);
         // The station resumes at the raised limit (E16 scenario 2, step 4a).
         expect(response['transactionLimit']).toEqual({ maxCost: 30 });
         // The projection learns that the ceiling grew, so it does not claim the session.
@@ -1132,76 +1141,35 @@ describe('v2_1 TransactionEvent handler', () => {
       ...overrides,
     });
 
-    it('returns the final cost in major units and passes it and meterStop to the projection', async () => {
-      costMock.mockResolvedValue({ totalCostCents: 1234, calculated: true });
+    it('answers an end with the cost its projection stored', async () => {
+      finalCostMock.mockResolvedValue({ totalCostCents: 1234 });
       const { handleTransactionEvent } = transactionEventHandlerModule;
       const { ctx, publishMock } = makeCtx(ended());
 
       const response = await handleTransactionEvent(ctx);
 
       expect(response['totalCost']).toBe(12.34);
-      expect(settledMock).toHaveBeenCalledWith(
-        [transactionKey('CS-001', 'tx-cost'), 'CS-001'],
-        5000,
-      );
-      expect(costMock).toHaveBeenCalledWith(
-        {},
-        {
-          stationId: 'CS-001',
-          transactionId: 'tx-cost',
-          at: new Date('2026-06-04T01:00:00Z'),
-          meterRegisterWh: 15000,
-          end: { triggerReason: 'StopAuthorized', stoppedReason: 'Local' },
-        },
+      expect(finalCostMock).toHaveBeenCalledWith({}, 'CS-001', 'tx-cost');
+      expect(costMock).not.toHaveBeenCalled();
+      // Read after the end was published, with its meter values as part of it.
+      expect(publishMock).toHaveBeenCalledTimes(1);
+      expect(publishMock.mock.invocationCallOrder[0]).toBeLessThan(
+        finalCostMock.mock.invocationCallOrder[0] ?? 0,
       );
       expect(publishMock).toHaveBeenCalledWith(
         expect.objectContaining({
           eventType: 'ocpp.TransactionEvent',
-          payload: expect.objectContaining({ meterStop: 15000, finalCostCents: 1234 }) as unknown,
+          payload: expect.objectContaining({
+            meterStop: 15000,
+            meterValues: ended().meterValue,
+          }) as unknown,
         }),
         { requirePersisted: true },
       );
     });
 
-    it('returns 0.00 for an unbilled session without passing a cost to the projection', async () => {
-      costMock.mockResolvedValue({ totalCostCents: 0, calculated: false });
-      const { handleTransactionEvent } = transactionEventHandlerModule;
-      const { ctx, publishMock } = makeCtx(ended());
-
-      const response = await handleTransactionEvent(ctx);
-
-      expect(response['totalCost']).toBe(0);
-      const payload = (publishMock.mock.calls[0]?.[0] as { payload: Record<string, unknown> })
-        .payload;
-      expect(payload['finalCostCents']).toBeUndefined();
-    });
-
-    it('passes the end reasons of an EVConnectTimeout end to the cost lookup (C20.FR.03)', async () => {
-      costMock.mockResolvedValue({ totalCostCents: 0, calculated: false });
-      const { handleTransactionEvent } = transactionEventHandlerModule;
-      const { ctx, publishMock } = makeCtx(
-        ended({
-          triggerReason: 'EVConnectTimeout',
-          transactionInfo: { transactionId: 'tx-cost', stoppedReason: 'Timeout' },
-        }),
-      );
-
-      const response = await handleTransactionEvent(ctx);
-
-      expect(response['totalCost']).toBe(0);
-      expect(costMock).toHaveBeenCalledWith(
-        {},
-        expect.objectContaining({
-          end: { triggerReason: 'EVConnectTimeout', stoppedReason: 'Timeout' },
-        }),
-      );
-      const payload = (publishMock.mock.calls[0]?.[0] as { payload: Record<string, unknown> })
-        .payload;
-      expect(payload['finalCostCents']).toBeUndefined();
-    });
-
     it('omits totalCost when the session is unknown', async () => {
-      costMock.mockResolvedValue(null);
+      finalCostMock.mockResolvedValue(null);
       const { handleTransactionEvent } = transactionEventHandlerModule;
       const { ctx } = makeCtx(ended());
 
@@ -1251,6 +1219,25 @@ describe('v2_1 TransactionEvent handler', () => {
       expect(payload['costDetails']).toEqual(costDetails);
     });
 
+    it.each([
+      [1, 5050],
+      [61, 8050],
+      [5000, 15_000],
+    ])('waits for the final cost of an end with %i readings up to %i ms', async (count, ms) => {
+      const { handleTransactionEvent } = transactionEventHandlerModule;
+      const reading = { timestamp: '2026-06-04T00:00:00Z', sampledValue: [{ value: 1 }] };
+      const { ctx } = makeCtx({
+        eventType: 'Ended',
+        timestamp: '2026-06-04T00:00:00Z',
+        triggerReason: 'EVDeparted',
+        seqNo: 2,
+        transactionInfo: { transactionId: 'tx-long' },
+        meterValue: Array.from({ length: count }, () => reading),
+      });
+      await handleTransactionEvent(ctx);
+      expect(waitForSignalMock).toHaveBeenCalledWith(sessionBilledKey('CS-001', 'tx-long'), ms);
+    });
+
     it('omits totalCost when earlier projections do not finish in time', async () => {
       settledMock.mockResolvedValue(false);
       const { handleTransactionEvent } = transactionEventHandlerModule;
@@ -1263,7 +1250,7 @@ describe('v2_1 TransactionEvent handler', () => {
     });
 
     it('omits totalCost when the cost lookup fails', async () => {
-      costMock.mockRejectedValue(new Error('db down'));
+      finalCostMock.mockRejectedValue(new Error('db down'));
       const { handleTransactionEvent } = transactionEventHandlerModule;
       const { ctx } = makeCtx(ended());
 
@@ -1273,7 +1260,7 @@ describe('v2_1 TransactionEvent handler', () => {
     });
 
     it('returns the running cost on Updated without meterStop or finalCostCents', async () => {
-      costMock.mockResolvedValue({ totalCostCents: 450, calculated: true });
+      costMock.mockResolvedValue({ totalCostCents: 450 });
       const { handleTransactionEvent } = transactionEventHandlerModule;
       const { ctx, publishMock } = makeCtx(ended({ eventType: 'Updated' }));
 
@@ -1286,9 +1273,11 @@ describe('v2_1 TransactionEvent handler', () => {
       );
       expect(costMock).toHaveBeenCalledWith(
         {},
-        expect.objectContaining({ transactionId: 'tx-cost', meterRegisterWh: 15000 }),
+        expect.objectContaining({
+          transactionId: 'tx-cost',
+          readings: [expect.objectContaining({ registerWh: 15000.4 })],
+        }),
       );
-      expect(costMock.mock.calls[0]?.[1]).not.toHaveProperty('end');
       const payload = (publishMock.mock.calls[0]?.[0] as { payload: Record<string, unknown> })
         .payload;
       expect(payload).not.toHaveProperty('meterStop');
@@ -1296,7 +1285,7 @@ describe('v2_1 TransactionEvent handler', () => {
     });
 
     it('returns the running cost on Started once the session is priced', async () => {
-      costMock.mockResolvedValue({ totalCostCents: 100, calculated: true });
+      costMock.mockResolvedValue({ totalCostCents: 100 });
       const { handleTransactionEvent } = transactionEventHandlerModule;
       const { ctx, publishMock } = makeCtx(ended({ eventType: 'Started', meterValue: undefined }));
 

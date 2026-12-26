@@ -6,4 +6,4 @@
 >Reservation Expired</h2>
 <p
   style="color:#4b5563;line-height:1.6;margin:0 0 24px 0;font-size:16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;"
->Your reservation has expired. You can create a new reservation at any time.</p>
+>Your reservation at <strong>{{stationId}}</strong> has expired because you did not start charging.{{#if noShowFeeFormatted}} A reservation fee of {{noShowFeeFormatted}} was charged to your payment method for the time the charger was held for you. It is on the page of this reservation and in your monthly statement.{{/if}}</p>

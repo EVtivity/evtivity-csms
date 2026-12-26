@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -29,6 +29,10 @@ const m = vi.hoisted(() => {
         }),
       })),
     },
+    execute: vi.fn(),
+    remoteStartTimeoutDelayMs: vi.fn(),
+    writeCsmsSessionAudit: vi.fn(),
+    writeReservationAudit: vi.fn(),
     failUnstartedRemoteSession: vi.fn(),
     cancelOpenSessionHold: vi.fn(),
     pinnedProvider: vi.fn(),
@@ -37,7 +41,11 @@ const m = vi.hoisted(() => {
 });
 
 vi.mock('@evtivity/database', () => ({
-  db: m.db,
+  db: { ...m.db, execute: m.execute },
+  EV_CONNECT_TIMEOUT_REASON: 'EVConnectTimeout',
+  remoteStartTimeoutDelayMs: m.remoteStartTimeoutDelayMs,
+  writeCsmsSessionAudit: m.writeCsmsSessionAudit,
+  writeReservationAudit: m.writeReservationAudit,
   failUnstartedRemoteSession: m.failUnstartedRemoteSession,
   guestSessions: {
     id: 'gs.id',
@@ -66,7 +74,13 @@ vi.mock('../guest-payments.js', () => ({
   linkStartedGuestSession: m.linkStartedGuestSession,
 }));
 
-import { closeUnstartedRemoteStart, failUnstartedGuestSession } from '../unstarted-starts.js';
+import {
+  announceUnstartedSession,
+  closeExpiredRemoteStart,
+  closeUnstartedRemoteStart,
+  endGuestStartsAfterReservation,
+  failUnstartedGuestSession,
+} from '../unstarted-starts.js';
 import type { PaymentContext } from '../context.js';
 
 const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
@@ -207,5 +221,123 @@ describe('failUnstartedGuestSession', () => {
     cancelHold.mockRejectedValueOnce(new Error('provider down'));
 
     await expect(failUnstartedGuestSession(306, ctx)).rejects.toThrow('provider down');
+  });
+});
+
+const publish = vi.fn();
+const pubsub = { publish, subscribe: vi.fn(), close: vi.fn() };
+const ended = JSON.stringify({
+  eventType: 'session.ended',
+  stationId: 'sta_1',
+  siteId: 'sit_1',
+  sessionId: 'ses_1',
+});
+
+describe('announceUnstartedSession', () => {
+  beforeEach(() => {
+    publish.mockReset().mockResolvedValue(undefined);
+  });
+
+  it('writes the session audit row and refreshes the operator UI', async () => {
+    await announceUnstartedSession(session, 'remote-start-timeout', logger, pubsub);
+    expect(m.writeCsmsSessionAudit.mock.calls[0]?.[0]).toEqual({
+      sessionId: 'ses_1',
+      action: 'faulted',
+      actor: 'system',
+      actorLabel: 'remote-start-timeout',
+      before: { status: 'active' },
+      after: { status: 'failed', stoppedReason: 'EVConnectTimeout', finalCostCents: 0 },
+      notes: 'The station reported no transaction for the remote start',
+    });
+    expect(publish).toHaveBeenCalledWith('csms_events', ended);
+    expect(m.writeReservationAudit).not.toHaveBeenCalled();
+  });
+
+  it('writes the reservation timeline entry of a reserved session', async () => {
+    const reserved = { ...session, reservationId: 'rsv_1' };
+    m.writeReservationAudit.mockRejectedValueOnce(new Error('database down'));
+    await announceUnstartedSession(reserved, 'remote-start-timeout', logger, pubsub);
+    expect(m.writeReservationAudit.mock.calls[0]?.[0]).toEqual({
+      reservationId: 'rsv_1',
+      action: 'session_failed',
+      actor: 'system',
+      notes: 'session ses_1: failed: EVConnectTimeout',
+    });
+    // Fail-open: the refresh still goes out.
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(publish).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps going when the UI refresh publish fails, and without a client', async () => {
+    publish.mockRejectedValueOnce(new Error('redis down'));
+    await announceUnstartedSession(session, 'remote-start-timeout', logger, pubsub);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ sessionId: 'ses_1' }),
+      'session.ended publish failed; continuing',
+    );
+    await announceUnstartedSession(session, 'remote-start-timeout', logger, null);
+    expect(publish).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('closeExpiredRemoteStart', () => {
+  const start = (ageMs: number) => [
+    { station_uuid: 'sta_1', ocpp_protocol: 'ocpp2.1', age_ms: ageMs },
+  ];
+  beforeEach(() => {
+    publish.mockReset().mockResolvedValue(undefined);
+    m.remoteStartTimeoutDelayMs.mockResolvedValue(240_000);
+  });
+
+  it('leaves a start alone within the connection timeout and its margins', async () => {
+    m.execute.mockResolvedValue(start(330_000));
+    expect(await closeExpiredRemoteStart('ses_1', ctx, pubsub)).toBe(false);
+    expect(m.remoteStartTimeoutDelayMs).toHaveBeenCalledWith({
+      id: 'sta_1',
+      ocppProtocol: 'ocpp2.1',
+    });
+    m.execute.mockResolvedValue([]);
+    expect(await closeExpiredRemoteStart('ses_1', ctx, pubsub)).toBe(false);
+    expect(m.failUnstartedRemoteSession).not.toHaveBeenCalled();
+  });
+
+  it('fails an expired start, announces it and cancels its hold', async () => {
+    m.execute.mockResolvedValue(start(330_001));
+    m.failUnstartedRemoteSession.mockResolvedValue({ outcome: 'failed', session });
+    m.cancelOpenSessionHold.mockRejectedValue(new Error('provider down'));
+    expect(await closeExpiredRemoteStart('ses_1', ctx, pubsub)).toBe(true);
+    expect(m.writeCsmsSessionAudit).toHaveBeenCalledTimes(1);
+    expect(publish).toHaveBeenCalledWith('csms_events', ended);
+    expect(m.cancelOpenSessionHold).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a start whose transaction arrived meanwhile', async () => {
+    m.execute.mockResolvedValue(start(330_001));
+    m.failUnstartedRemoteSession.mockResolvedValue({ outcome: 'skipped' });
+    expect(await closeExpiredRemoteStart('ses_1', ctx, pubsub)).toBe(false);
+    expect(m.cancelOpenSessionHold).not.toHaveBeenCalled();
+  });
+});
+
+describe('endGuestStartsAfterReservation', () => {
+  const place = { stationOcppId: 'CS-1', evseId: 1, reservationId: 'rsv_1' };
+
+  it('fails every open guest start, also after a cancel that failed', async () => {
+    m.execute.mockResolvedValue([{ id: 1 }, { id: 2 }]);
+    for (const paymentId of ['pi_1', 'pi_2']) {
+      m.updateReturns.push([{ provider: 'stripe', paymentId, sessionToken: paymentId }]);
+    }
+    cancelHold.mockRejectedValueOnce(new Error('provider down'));
+    await endGuestStartsAfterReservation(place, ctx);
+    expect(
+      cancelHold.mock.calls.map(([input]) => (input as { paymentId: string }).paymentId),
+    ).toEqual(['pi_1', 'pi_2']);
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+  });
+
+  it('never stops the start of the reservation holder', async () => {
+    m.execute.mockRejectedValue(new Error('database down'));
+    await expect(endGuestStartsAfterReservation(place, ctx)).resolves.toBeUndefined();
   });
 });

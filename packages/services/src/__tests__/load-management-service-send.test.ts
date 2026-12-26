@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -116,6 +116,24 @@ describe('prepareAllocationSend station limit split per phase', () => {
     );
     expect(back.stationCuts).toHaveLength(1);
     expect(back.stationRaises).toHaveLength(0);
+  });
+
+  it('orders a limit by what its target may enforce now, reserved or not', () => {
+    const order = (allocatedKw: number, mightKw?: number) => {
+      const send = prepareAllocationSend(
+        [{ stationId: 'LC01', stationDbId: 'lc', allocatedKw, currentDrawKw: 0 }],
+        new Date('2026-06-04T10:00:00Z'),
+        new Map(),
+        new Map(mightKw == null ? [] : [['lc', mightKw]]),
+        { reserved: new Set(['lc']) },
+      );
+      return [send.stationCuts.length, send.stationRaises.length];
+    };
+    // The budget of a zone that counts above it: up only behind the gate of every raise.
+    expect(order(51, 29.4)).toEqual([0, 1]);
+    expect(order(29.4, 29.4)).toEqual([1, 0]);
+    expect(order(12, 29.4)).toEqual([1, 0]);
+    expect(order(12)).toEqual([1, 0]);
   });
 
   it('records the stack level 1 limit each station is sent (third review 1)', () => {
@@ -314,7 +332,7 @@ describe('load management profile id (K01.FR.80)', () => {
 
 describe('unconfirmed load management limits', () => {
   it('picks a unit the station has not rejected, else its preferred one', () => {
-    // A typed AC connector: a station reporting no unit takes A only with one (review M1).
+    // A typed AC connector: a station reporting no unit takes A only with one.
     const stationEvses = [
       {
         evseNumber: 1,

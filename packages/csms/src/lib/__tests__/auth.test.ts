@@ -1,22 +1,27 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook } from '@testing-library/react';
 
-const { mockGet, mockPost, mockPatch, mockLoadLanguage, mockApplyTheme } = vi.hoisted(() => ({
-  mockGet: vi.fn(),
-  mockPost: vi.fn(),
-  mockPatch: vi.fn(),
-  mockLoadLanguage: vi.fn(() => Promise.resolve()),
-  mockApplyTheme: vi.fn(),
-}));
+const { mockGet, mockPost, mockPatch, mockLoadLanguage, mockApplyTheme, mockClearDesigner } =
+  vi.hoisted(() => ({
+    mockClearDesigner: vi.fn(() => Promise.resolve()),
+    mockGet: vi.fn(),
+    mockPost: vi.fn(),
+    mockPatch: vi.fn(),
+    mockLoadLanguage: vi.fn(() => Promise.resolve()),
+    mockApplyTheme: vi.fn(),
+  }));
 
 vi.mock('../api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../api')>()),
   api: { get: mockGet, post: mockPost, patch: mockPatch },
 }));
 vi.mock('../../i18n', () => ({ loadLanguage: mockLoadLanguage }));
+vi.mock('../../components/layout/designer/designer-browser-data', () => ({
+  clearDesignerBrowserData: mockClearDesigner,
+}));
 vi.mock('../theme', () => ({
   applyTheme: mockApplyTheme,
   applyUiTheme: vi.fn(),
@@ -37,6 +42,7 @@ import {
   useHasCompanyWidePermission,
   MustResetPasswordError,
 } from '../auth';
+import { printPdf } from '../print-pdf';
 import { queryClient } from '../query';
 import { useAiPanelStore } from '../../components/ai/use-ai-panel-store';
 
@@ -170,6 +176,7 @@ describe('useAuth', () => {
       mockGet.mockResolvedValueOnce({ permissions: [], hasAllSiteAccess: true });
       await useAuth.getState().login('a@b.c', 'pw');
       queryClient.setQueryData(['ai', 'conversations'], [{ id: 'c1', title: 'Admin only' }]);
+      mockClearDesigner.mockClear();
 
       // The session ended without a sign-out (expiry), then another user signs in.
       useAuth.setState({ user: null, isAuthenticated: false });
@@ -178,6 +185,8 @@ describe('useAuth', () => {
       await useAuth.getState().login('o@b.c', 'pw');
 
       expect(queryClient.getQueryData(['ai', 'conversations'])).toBeUndefined();
+      // The previous user's layout designer drafts and floor plan pictures go too.
+      expect(mockClearDesigner).toHaveBeenCalledTimes(1);
     });
 
     it('a sign-in as the same user keeps the cache', async () => {
@@ -185,11 +194,13 @@ describe('useAuth', () => {
       mockGet.mockResolvedValueOnce({ permissions: [], hasAllSiteAccess: true });
       await useAuth.getState().login('a@b.c', 'pw');
       queryClient.setQueryData(['sites'], []);
+      mockClearDesigner.mockClear();
       mockPost.mockResolvedValueOnce({ token: 't', user, role: null });
       mockGet.mockResolvedValueOnce({ permissions: [], hasAllSiteAccess: true });
       await useAuth.getState().login('a@b.c', 'pw');
 
       expect(queryClient.getQueryData(['sites'])).toEqual([]);
+      expect(mockClearDesigner).not.toHaveBeenCalled();
       queryClient.clear();
     });
 
@@ -352,6 +363,28 @@ describe('useAuth', () => {
       expect(queryClient.getQueryCache().getAll()).toHaveLength(0);
       expect(useAiPanelStore.getState().open).toBe(false);
       expect(useAiPanelStore.getState().request).toBeNull();
+    });
+
+    it('deletes the layout designer drafts and floor plan pictures kept in this browser', async () => {
+      useAuth.setState({ user, isAuthenticated: true });
+      mockClearDesigner.mockClear();
+
+      await useAuth.getState().logout();
+
+      expect(mockClearDesigner).toHaveBeenCalledTimes(1);
+    });
+
+    it('removes the frame that still holds the last printed file', async () => {
+      URL.createObjectURL = vi.fn(() => 'blob:invoice');
+      URL.revokeObjectURL = vi.fn();
+      useAuth.setState({ user, isAuthenticated: true });
+      printPdf(new Blob(['%PDF']));
+      expect(document.querySelectorAll('iframe')).toHaveLength(1);
+
+      await useAuth.getState().logout();
+
+      expect(document.querySelectorAll('iframe')).toHaveLength(0);
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:invoice');
     });
 
     it('clears the cache even when the server call fails', async () => {

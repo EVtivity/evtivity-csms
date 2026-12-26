@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Departure-aware allocation of a depot site: builds the planner input from the
@@ -161,6 +161,12 @@ export interface PlanBuildInput {
   binding: DepartureBinding;
   /** The measurement state per session id: a taper cap lowers its maximum. */
   measures?: ReadonlyMap<string, PlanMeasureState>;
+  /** Sessions measured above their planned limit until they follow it again. */
+  notFollowing?: ReadonlySet<string>;
+  /** Stations that refused the limit last sent to them. */
+  refusedLimit?: ReadonlySet<string>;
+  /** Sessions the plan before this one gives power now: they keep charging when they can. */
+  chargingNow?: ReadonlySet<string>;
 }
 
 export interface PlanDepartureContext {
@@ -171,7 +177,7 @@ export interface PlanDepartureContext {
   /** The session's minimum power in the plan (0 for a waiting vehicle). */
   minKw: number;
   /** A reserved station holds the session at its last limit for the hold slots. */
-  stationIssue: 'station_offline' | 'charger_not_following' | null;
+  stationIssue: 'station_offline' | 'charger_not_following' | 'profile_rejected' | null;
 }
 
 export interface PlanBuild {
@@ -211,6 +217,7 @@ export function buildPlanInput(build: PlanBuildInput): PlanBuild {
 
   const holdKw = unplannedHoldKw(build, nodes, pluggedSessions);
   const nodeCapacityKw: Record<string, number[]> = {};
+  const lastingCapacityKw: Record<string, number[]> = {};
   for (const [nodeId, headroom] of nodes.headroomKw) {
     const hold = holdKw.get(nodeId) ?? 0;
     // Slot 0 has the live battery and solar credit, later slots the grid only (D10).
@@ -219,6 +226,9 @@ export function buildPlanInput(build: PlanBuildInput): PlanBuild {
       const slotHeadroom = s === 0 ? live : headroom;
       return Math.max(0, s < UNPLANNED_HOLD_SLOTS ? slotHeadroom - hold : slotHeadroom);
     });
+    lastingCapacityKw[nodeId] = slots.map((_, s) =>
+      Math.max(0, (s === 0 ? live : headroom) - hold),
+    );
   }
 
   const pricePerKwh = slots.map((slot) => {
@@ -285,10 +295,16 @@ export function buildPlanInput(build: PlanBuildInput): PlanBuild {
       const acMin = session.acCharging ? (nodes.acMinKw.get(station.id) ?? 0) : 0;
       minKw = Math.min(maxKw, Math.max(stationShare, acMin));
       if (build.reservedKw.has(station.id)) {
-        stationIssue = station.isOnline ? 'charger_not_following' : 'station_offline';
+        // A reservation alone (a limit still waiting for its answer or for a reading, a
+        // pause) says nothing against the charger.
+        if (!station.isOnline) stationIssue = 'station_offline';
+        else if (build.notFollowing?.has(session.id) === true)
+          stationIssue = 'charger_not_following';
+        else if (build.refusedLimit?.has(station.id) === true) stationIssue = 'profile_rejected';
         // Its reservation already holds its power for the hold slots.
         const holdId = holdNodeId(station.id);
         nodeCapacityKw[holdId] = slots.map((_, s) => (s < UNPLANNED_HOLD_SLOTS ? 0 : UNLIMITED_KW));
+        lastingCapacityKw[holdId] = nodeCapacityKw[holdId] ?? [];
         path = [...path, { nodeId: holdId, weight: 1 }];
       }
     }
@@ -312,6 +328,7 @@ export function buildPlanInput(build: PlanBuildInput): PlanBuild {
       path,
       ...(extraKwh > 0 ? { extraKwh } : {}),
       ...(d.adHoc === true ? { adHoc: true } : {}),
+      ...(plugged && build.chargingNow?.has(session.id) === true ? { chargingNow: true } : {}),
       ...(auxKw != null ? { auxKw } : {}),
     });
     departures.push({
@@ -331,6 +348,8 @@ export function buildPlanInput(build: PlanBuildInput): PlanBuild {
       slots,
       pricePerKwh,
       nodeCapacityKw,
+      // The share is held again by every new plan, so the plan is made as if the cars stay.
+      ...(holdKw.size > 0 ? { lastingCapacityKw } : {}),
       rootNodeId: PLAN_SITE_NODE,
       vehicles,
     },
@@ -406,7 +425,8 @@ export function readinessWrites(build: PlanBuild, result: PlanResult): Departure
     }
     if (
       context?.unknownSoc === true &&
-      readiness.readinessReason == null &&
+      // The energy of an empty battery is a guess, so the vehicle's power is not to blame.
+      (readiness.readinessReason == null || readiness.readinessReason === 'vehicle_power') &&
       readiness.readiness != null &&
       readiness.readiness !== 'ready'
     ) {

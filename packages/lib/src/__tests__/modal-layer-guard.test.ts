@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // A modal is the shared `Dialog` of its app (CSMS and portal `components/ui/dialog.tsx`,
@@ -22,6 +22,10 @@ const ALLOWED: Record<string, string> = {
     'a non-modal popup anchored to a station in the site layout scene',
   'csms/src/components/layout/SessionLayoutPopup.tsx':
     'a non-modal popup anchored to a session in the site layout scene',
+  'csms/src/components/layout/designer/DesignerEditor.tsx':
+    'the full-screen view of the layout designer, a page mode and not a modal (and its keyboard handler naming dialogs to skip)',
+  'csms/src/components/layout/designer/PdfPagePicker.tsx':
+    'a non-modal page picker over the layout designer canvas, inside its full-screen view',
   'csms/src/components/ai/AiPanel.tsx':
     'the AI assistant side panel, a layer of the shared escape stack that stays open beside the page',
   'portal/src/components/ImageCarousel.tsx':

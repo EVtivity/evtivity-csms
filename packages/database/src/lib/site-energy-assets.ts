@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The one writer of a site's batteries and solar (`site_energy_assets`) and
@@ -46,6 +46,7 @@ type AssetShape = Pick<
   | 'type'
   | 'capacityKwh'
   | 'peakKwp'
+  | 'carportRow'
   | 'maxDischargeKw'
   | 'maxChargeKw'
   | 'inverterKw'
@@ -67,7 +68,7 @@ type AssetShape = Pick<
  * only, so the per-phase credit the cycle gives a three-phase asset above it
  * would raise phases it does not feed. A connected battery that may charge
  * from the grid needs `maxChargeKw` or `inverterKw`: without data it counts
- * as a load at that rating (owner decision D9), and without one there is no
+ * as a load at that rating, and without one there is no
  * bound to count. An unconnected asset counts nowhere, so this does not
  * apply to it (the informational rows the 0.1.50 migration moved from the
  * layout have no connection).
@@ -83,6 +84,9 @@ async function assertAssetShape(
       'Simulated readings are not allowed on this installation',
       'telemetry',
     );
+  }
+  if (asset.type === 'battery' && asset.carportRow != null) {
+    throw new LoadTreeValidationError('A battery covers no lot row', 'carportRow');
   }
   if (asset.type === 'battery' && asset.peakKwp != null) {
     throw new LoadTreeValidationError('A battery has no peak power in kWp', 'peakKwp');
@@ -175,6 +179,21 @@ export async function createEnergyAsset(
     notes: `energy asset created: ${created.name}`,
   });
   return created;
+}
+
+/**
+ * Moves the lot row an earlier release stored for a solar carport onto its asset, once,
+ * in the conversion of the site's layout (site-layout-conversion.ts). A data move like a
+ * migration step: no audit row.
+ */
+export async function moveCarportRow(
+  tx: Pick<typeof db, 'update'>,
+  input: { siteId: string; assetId: string; row: number },
+): Promise<void> {
+  await tx
+    .update(siteEnergyAssets)
+    .set({ carportRow: Math.min(100, Math.max(0, Math.round(input.row))) })
+    .where(and(eq(siteEnergyAssets.id, input.assetId), eq(siteEnergyAssets.siteId, input.siteId)));
 }
 
 /**

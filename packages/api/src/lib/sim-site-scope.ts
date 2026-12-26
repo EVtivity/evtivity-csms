@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyReply, FastifyRequest } from 'fastify';
@@ -32,7 +32,7 @@ export function simVisibleWhere(siteIds: readonly string[]): SQL {
  * state. False for a null time. A correlated condition on `sims`. An
  * attachment counts by the site stored on it, else its station's current
  * site: a station site change stamps the old site on the station's rows and
- * opens the attachment again (release review AZ-M2), and a payment terminal
+ * opens the attachment again, and a payment terminal
  * attachment stores its site at attach time (security case 276).
  */
 export function fetchedInSiteWindowsSql(at: SQL, siteIds: readonly string[]): SQL {

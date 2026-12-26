@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect } from 'vitest';
@@ -64,6 +64,7 @@ function cdrInput(): Parameters<typeof transformCdr>[0] {
       evseId: 'CS-1-EVSE-1',
       connectorId: '1',
       connectorType: 'Type2',
+      maxPowerKw: '22',
     },
     countryCode: 'DE',
     partyId: 'EVT',
@@ -239,9 +240,13 @@ describe('cdr_location', () => {
     ['CCS2', 'IEC_62196_T2_COMBO'],
     ['CCS1', 'IEC_62196_T1_COMBO'],
     ['CHAdeMO', 'CHADEMO'],
-    ['GBT', 'IEC_62196_T2'],
+    ['GBT', 'GBT_DC'],
+    ['Tesla', 'TESLA_S'],
+    ['NACS', 'TESLA_S'],
   ])('maps DC connector %s to %s with a cable', (connectorType, standard) => {
-    expect(transformCdr(withLocation({ connectorType }), '2.2.1').cdr_location).toMatchObject({
+    expect(
+      transformCdr(withLocation({ connectorType, maxPowerKw: '60' }), '2.2.1').cdr_location,
+    ).toMatchObject({
       connector_standard: standard,
       connector_format: 'CABLE',
       connector_power_type: 'DC',
@@ -258,7 +263,7 @@ describe('cdr_location', () => {
     );
     expect(
       transformCdr(withLocation({ connectorType: 'Type1' }), '2.2.1').cdr_location,
-    ).toMatchObject({ connector_standard: 'IEC_62196_T1', connector_format: 'SOCKET' });
+    ).toMatchObject({ connector_standard: 'IEC_62196_T1', connector_format: 'CABLE' });
   });
 
   it('fills missing address fields with defaults and copies postal code and state', () => {

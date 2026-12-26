@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -40,7 +40,7 @@ import { useHasAllSiteAccess } from '@/lib/auth';
 import { useSavedToast } from '@/components/saved-message';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
-import { FieldError } from '@/components/ui/field-error';
+import { FieldError, SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
 
 export interface CampaignDetail {
@@ -103,7 +103,7 @@ export function FirmwareCampaignDetailsTab({ campaign }: Props): React.JSX.Eleme
     signature: '',
   });
   const [editDelivery, setEditDelivery] = useState<FirmwareDeliveryValue>(
-    firmwareDeliveryValue(campaign),
+    firmwareDeliveryValue(campaign, timezone),
   );
   const [editServe, setEditServe] = useState<LocalControllerServeValue>(
     localControllerServeValue(campaign),
@@ -131,6 +131,7 @@ export function FirmwareCampaignDetailsTab({ campaign }: Props): React.JSX.Eleme
   });
 
   const startMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: () => api.post(`/v1/firmware-campaigns/${id}/start`, {}),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['firmware-campaigns', id] });
@@ -140,6 +141,7 @@ export function FirmwareCampaignDetailsTab({ campaign }: Props): React.JSX.Eleme
   });
 
   const deleteMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: () => api.delete(`/v1/firmware-campaigns/${id}`),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['firmware-campaigns'] });
@@ -164,7 +166,7 @@ export function FirmwareCampaignDetailsTab({ campaign }: Props): React.JSX.Eleme
   }
 
   const signingErrors = getFirmwareSignatureErrors(editSigning, t);
-  const deliveryErrors = getFirmwareDeliveryErrors(editDelivery, t);
+  const deliveryErrors = getFirmwareDeliveryErrors(editDelivery, t, timezone);
   const serveErrors = localControllerEnabled ? getLocalControllerServeErrors(editServe, t) : {};
   const validationErrors: Record<string, string> = {
     ...getValidationErrors(),
@@ -181,7 +183,7 @@ export function FirmwareCampaignDetailsTab({ campaign }: Props): React.JSX.Eleme
       signingCertificate: campaign.signingCertificate ?? '',
       signature: campaign.signature ?? '',
     });
-    setEditDelivery(firmwareDeliveryValue(campaign));
+    setEditDelivery(firmwareDeliveryValue(campaign, timezone));
     setEditServe(localControllerServeValue(campaign));
     setEditFilter({
       ...(campaign.targetFilter?.siteId != null ? { siteId: campaign.targetFilter.siteId } : {}),
@@ -194,6 +196,7 @@ export function FirmwareCampaignDetailsTab({ campaign }: Props): React.JSX.Eleme
         : {}),
     });
     setHasSubmitted(false);
+    updateMutation.reset();
     setEditing(true);
   }
 
@@ -277,7 +280,7 @@ export function FirmwareCampaignDetailsTab({ campaign }: Props): React.JSX.Eleme
                 signingCertificate: signingCertificate !== '' ? signingCertificate : null,
                 signature: signature !== '' ? signature : null,
                 // An empty field clears the stored value.
-                ...firmwareDeliveryPayload(editDelivery, true),
+                ...firmwareDeliveryPayload(editDelivery, true, timezone, campaign.installDateTime),
                 // Sent only while the switch is on: the API refuses the option otherwise.
                 ...(localControllerEnabled ? localControllerServePayload(editServe) : {}),
               };
@@ -365,6 +368,7 @@ export function FirmwareCampaignDetailsTab({ campaign }: Props): React.JSX.Eleme
               <FieldError>{validationErrors.editTargetFilter}</FieldError>
             )}
 
+            {updateMutation.isError && <SaveError error={updateMutation.error} />}
             <div className="flex justify-end gap-2">
               <CancelButton
                 onClick={() => {
@@ -381,7 +385,7 @@ export function FirmwareCampaignDetailsTab({ campaign }: Props): React.JSX.Eleme
               {campaign.firmwareUrl}
             </DescriptionItem>
             <DescriptionItem label={t('firmwareCampaigns.version')}>
-              {campaign.version ?? 'n/a'}
+              {campaign.version ?? '-'}
             </DescriptionItem>
             <DescriptionItem label={t('firmwareCampaigns.signatureStatus')}>
               {campaign.signingCertificate != null && campaign.signature != null

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { normalizedPhone } from './phone-input.js';
@@ -70,4 +70,23 @@ export function mfaCodeDestination(
 ): string | undefined {
   if (method !== 'sms') return undefined;
   return normalizedPhone(contact.phone) ?? undefined;
+}
+
+/**
+ * Where a sign-in code went, masked: enough for the owner to know which mailbox or phone to
+ * open, too little for someone who only knows the password. Undefined without a code.
+ */
+export function maskedMfaContact(
+  method: string,
+  contact: { email: string | null; phone: string | null },
+): string | undefined {
+  if (method === 'email') {
+    const [name = '', domain] = (contact.email ?? '').split('@');
+    return domain != null && name !== '' ? `${name.slice(0, 1)}***@${domain}` : undefined;
+  }
+  if (method === 'sms') {
+    const digits = (contact.phone ?? '').replace(/\D/g, '');
+    return digits.length >= 6 ? `***${digits.slice(-3)}` : undefined;
+  }
+  return undefined;
 }

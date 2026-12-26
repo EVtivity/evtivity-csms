@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -17,7 +17,7 @@ let inserts: InsertRec[] = [];
 
 function makeSelectChain(): Record<string, unknown> {
   const chain: Record<string, unknown> = {};
-  for (const m of ['from', 'where', 'limit']) chain[m] = vi.fn(() => chain);
+  for (const m of ['from', 'where', 'orderBy', 'limit', 'for']) chain[m] = vi.fn(() => chain);
   chain['then'] = (
     onF?: (v: unknown) => unknown,
     onR?: (r: unknown) => unknown,
@@ -56,6 +56,10 @@ vi.mock('../lib/pubsub.js', async (importOriginal) => ({
 
 vi.mock('@evtivity/database', () => ({
   db: {
+    // The callback runs on the same fake.
+    transaction: vi.fn(async function (this: unknown, run: (tx: unknown) => unknown) {
+      return run(this);
+    }),
     select: vi.fn(() => makeSelectChain()),
     insert: vi.fn(() => makeInsertChain()),
   },
@@ -65,6 +69,7 @@ vi.mock('@evtivity/database', () => ({
   ocpiExternalTariffs: { partnerId: {}, countryCode: {}, partyId: {}, tariffId: {} },
   ocpiCdrs: { partnerId: {}, ocpiCdrId: {}, chargingSessionId: {} },
   ocpiSyncLog: {},
+  pgConnectionErrorKind: () => null,
 }));
 
 const getPaginatedEachMock = vi.fn();
@@ -84,7 +89,7 @@ import { pullCdrs, pullLocations } from '../services/pull.service.js';
 function primePartnerLookups(): void {
   selectResults = [
     [{ url: 'http://127.0.0.1/locations' }],
-    [{ countryCode: 'DE', partyId: 'ABC' }],
+    [{ countryCode: 'DE', partyId: 'ABC', status: 'connected', approvedRoles: ['CPO', 'EMSP'] }],
   ];
   selectIndex = 0;
 }
@@ -200,7 +205,10 @@ describe('pullLocations', () => {
   });
 
   it('records a failed sync when the partner has no locations endpoint', async () => {
-    selectResults = [[], [{ countryCode: 'DE', partyId: 'ABC' }]]; // no endpoint row
+    selectResults = [
+      [],
+      [{ countryCode: 'DE', partyId: 'ABC', status: 'connected', approvedRoles: ['CPO', 'EMSP'] }],
+    ]; // no endpoint row
     selectIndex = 0;
 
     const res = await pullLocations('opr_1');
@@ -266,7 +274,15 @@ describe('pullCdrs', () => {
   function primeCdrLookups(version: string | null): void {
     selectResults = [
       [{ url: 'http://127.0.0.1/cdrs' }],
-      [{ countryCode: 'DE', partyId: 'ABC', version }],
+      [
+        {
+          countryCode: 'DE',
+          partyId: 'ABC',
+          version,
+          status: 'connected',
+          approvedRoles: ['CPO', 'EMSP'],
+        },
+      ],
       [], // no CDR of the page stored yet
     ];
     selectIndex = 0;

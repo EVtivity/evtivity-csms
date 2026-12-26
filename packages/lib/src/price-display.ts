@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { resolveLocale } from './number.js';
@@ -80,6 +80,36 @@ export function netUnitPrice(price: number, taxRate: number, basis: TaxBasis): n
 /** A tariff unit price including tax: the stored price on the 'gross' basis, else with the rate added. */
 export function grossUnitPrice(price: number, taxRate: number, basis: TaxBasis): number {
   return basis === 'gross' ? price : price * (1 + taxRate);
+}
+
+/**
+ * A tariff price (of a session, a kWh, a minute) with tax in whole cents, rounded up, so an
+ * amount of that size covers it. 0 for no price.
+ */
+export function grossPriceCents(
+  price: string | number | null | undefined,
+  taxRate: string | number | null | undefined,
+  basis: TaxBasis,
+): number {
+  const value = Number(price ?? 0);
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  const cents = grossUnitPrice(value, taxRateFraction(taxRate), basis) * 100;
+  // Float noise (0.5 * 1.0825 * 100 = 54.12499999...) must not round a cent up.
+  return Math.ceil(Math.round(cents * 1e6) / 1e6);
+}
+
+/**
+ * What one kWh costs with tax when it takes `minutes`, at least a cent (the money limits of
+ * running sessions, `limit-room.ts`).
+ */
+export function kwhCents(
+  tariff: Record<'pricePerKwh' | 'pricePerMinute' | 'taxRate', string | number | null>,
+  basis: TaxBasis,
+  minutes: number,
+): number {
+  const perMinute = grossPriceCents(tariff.pricePerMinute, tariff.taxRate, basis);
+  const perKwh = grossPriceCents(tariff.pricePerKwh, tariff.taxRate, basis);
+  return Math.max(perKwh + minutes * perMinute, 1);
 }
 
 /**

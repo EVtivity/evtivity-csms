@@ -1,10 +1,11 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { and, eq, sql } from 'drizzle-orm';
 import {
   client,
   db,
+  drivers,
   fleets,
   isFleetEnabled,
   userFleetAssignments,
@@ -62,6 +63,17 @@ async function mayStillManageMembers(
   return held != null;
 }
 
+/** The driver who confirmed this address: the notice names it, also when nobody answered. */
+async function confirmedDriverOf(email: string): Promise<string | undefined> {
+  const [driver] = await db
+    .select({ id: drivers.id })
+    .from(drivers)
+    .where(
+      and(eq(sql`lower(${drivers.email})`, email.toLowerCase()), eq(drivers.emailVerified, true)),
+    );
+  return driver?.id;
+}
+
 /**
  * Tells the user who sent a fleet invitation that it was accepted, declined
  * or expired. Nothing goes out while Fleets is off (a failed read counts as
@@ -77,6 +89,8 @@ export async function notifyFleetInvitationInviter(
     email: string;
     fleetName: string;
     driverName?: string | undefined;
+    /** The driver the notice names, once there is one. */
+    driverId?: string | null | undefined;
   },
   log: ServiceLogger,
 ): Promise<void> {
@@ -107,6 +121,7 @@ export async function notifyFleetInvitationInviter(
         lastName: user.lastName ?? undefined,
         language: user.language,
         userId: user.id,
+        aboutDriverId: invitation.driverId ?? (await confirmedDriverOf(invitation.email)),
       },
       {
         firstName: user.firstName ?? '',

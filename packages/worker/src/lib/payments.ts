@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { getPaymentTerminalSettings } from '@evtivity/database';
@@ -80,6 +80,7 @@ export function terminalFlowDeps(logger: PaymentLogger & ServiceLogger): Termina
     payments: paymentContext(logger, 'payment-terminal'),
     logger,
     deploymentPortalUrl,
+    csmsUrl: config.CSMS_URL,
   };
 }
 

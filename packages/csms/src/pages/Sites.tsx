@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState, useRef } from 'react';
@@ -436,7 +436,9 @@ export function Sites(): React.JSX.Element {
                 >
                   <TableCell className="font-medium text-link" data-testid="row-click-target">
                     <span className="inline-flex items-center gap-2">
-                      {site.name}
+                      <span className="max-w-xs truncate" title={site.name}>
+                        {site.name}
+                      </span>
                       {site.underMaintenance && (
                         <Badge variant="warning">{t('sites.underMaintenanceBadge')}</Badge>
                       )}

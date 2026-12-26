@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The routes of the holstered charger cables of the 3D site layout, without
@@ -13,13 +13,13 @@ import {
   holsterPose,
   type ConnectorKind,
 } from './site-layout-connectors';
-import { cableOutOfGland } from './site-layout-model-cable-gland';
+import { cableOutOfGland } from './regions/generic/site-layout-model-cable-gland';
 import {
   DC_HOLSTER as DC_HOLSTER_MOUNT,
   DC_SIDE_X,
   dcGland,
   dcHookZ,
-} from './site-layout-model-dc-dispenser';
+} from './regions/generic/site-layout-model-dc-dispenser';
 import {
   CABLE_HOOK,
   cableHookSpec,
@@ -29,10 +29,10 @@ import {
   turnsWidth,
   type CableClass,
   type CableHookSpec,
-} from './site-layout-model-cable-hook';
+} from './regions/generic/site-layout-model-cable-hook';
 import { bottomRadiusSteps, clearCoilCable, type CoilPlace } from './site-layout-cable-coil';
 import type { Vec3 } from './site-layout-model-kit';
-import { AC_PEDESTAL, acGland } from './site-layout-model-ac-pedestal';
+import { AC_PEDESTAL, acGland } from './regions/generic/site-layout-model-ac-pedestal';
 import { SURFACE_M, type SurfaceAt } from './site-layout-cable-surface';
 
 /** How far over the ground an idle loop's bottom hangs (cable center above the surface). */
@@ -92,9 +92,10 @@ export function dcHolsterEntry(
   side: -1 | 1,
   backM: number,
   kind: ConnectorKind,
+  holsterY: number = DC_HOLSTER.y,
 ): { lead: Vec3; end: Vec3 } {
   const pose = holsterPose(
-    { x: side * DC_HOLSTER.x, y: DC_HOLSTER.y, z: DC_HOLSTER.z - backM },
+    { x: side * DC_HOLSTER.x, y: holsterY, z: DC_HOLSTER.z - backM },
     {
       x: side,
       z: 0,
@@ -123,8 +124,7 @@ export const DC_CABLE_M = 3.6;
  * vehicles at the same time",
  * https://library.e.abb.com/public/dde7c01ce17b45b1857b214235bbb7e7/Terra_124_184_NA_Data-Sheet-J.pdf,
  * verified 2026-11-10). The 3.6 m median cable does not reach the port of a
- * car on the far side of its stall from the dispenser (layout review H2,
- * owner decision 2026-11-10).
+ * car on the far side of its stall from the dispenser.
  */
 export const DC_PAIRED_CABLE_M = 6;
 
@@ -174,12 +174,12 @@ export function hookCoilPlace(o: {
  * than 0.15 m in radius for every connector, so the loops of a side's two
  * cables never meet and the way up to the handle stays clear of the gland's
  * U (at 1.1 m the CHAdeMO loop needed a 0.27 m bottom and touched the back
- * loop). Derived (review 2026-11-10, H1).
+ * loop). Derived.
  */
 export const DC_HOOK_TOP_M = 1.2;
 
 /** Turns a DC cable may take on its hook: up to 2. */
-const DC_HOOK_TURNS = 2;
+export const DC_HOOK_TURNS = 2;
 
 /** The J hook of a DC holster's cable: its throat holds the cable's turns. */
 export function dcHookSpec(kind: ConnectorKind): CableHookSpec {
@@ -233,15 +233,16 @@ export function dcHolsterCable(
   surface: SurfaceAt = (x, z) =>
     Math.abs(x) <= 0.8 && Math.abs(z) <= 0.6 ? 0.08 : SURFACE_M.paving,
   lengthM: number = DC_CABLE_M,
+  holsterY: number = DC_HOLSTER.y,
 ): Vec3[] {
   const d = CONNECTOR_SPECS[kind].cableDiameterM;
   const gland = dcGland(side, backM);
   const out = cableOutOfGland(gland.at, gland.axis, d, [0, -1, 0]);
-  const entry = dcHolsterEntry(side, backM, kind);
+  const entry = dcHolsterEntry(side, backM, kind, holsterY);
   const place = dcCoilPlace(side, backM, kind);
   const under = surface(place.center[0], place.center[2]);
   const floorY = under + d / 2 + COIL_GROUND_CLEARANCE_M;
-  const key = `${String(side)}|${String(backM)}|${kind}|${floorY.toFixed(4)}|${String(lengthM)}`;
+  const key = `${String(side)}|${String(backM)}|${kind}|${floorY.toFixed(4)}|${String(lengthM)}|${String(holsterY)}`;
   const known = DC_IDLE_ROUTES.get(key);
   if (known != null) return known;
   // The loop's bottom as open as it must be (0.12 to 0.36 m) for the length
@@ -259,6 +260,11 @@ export function dcHolsterCable(
       entryHeading: [0, -1, 0],
     },
     bottomRadiusSteps(0.12, 0.36),
+    [0],
+    undefined,
+    // Checked on the drawn curve too: at a German holster (1.05 m) a two-EVSE
+    // dispenser's back CHAdeMO cable cleared itself on its points only.
+    true,
   ).points;
   DC_IDLE_ROUTES.set(key, points);
   return points;
@@ -296,7 +302,7 @@ export function acHolsterEntry(side: -1 | 1, kind: ConnectorKind): { lead: Vec3;
 export const AC_HOOK_TOP_M = AC_PEDESTAL.head.bottomM - 0.03;
 
 /** Turns an AC pedestal or curb post cable may take on its hook: up to 4. */
-const AC_HOOK_TURNS = 4;
+export const AC_HOOK_TURNS = 4;
 
 /** The J hook of an AC pedestal cable: out of the column side, the turns parallel to the side. */
 export function acHookSpec(cableDiameterM: number): CableHookSpec {
@@ -374,7 +380,7 @@ export function acHolsterCable(
   if (known != null) return known;
   // The turns' bottom as open as the top bend (at least 0.12 m), else wider
   // in 0.03 m steps up to 0.3 m, the first that never passes through itself
-  // (`clearCoilCable`, owner decision 2026-11-10).
+  // (`clearCoilCable`).
   const points = clearCoilCable(
     {
       entry: acGlandRun(glandX, side, d),

@@ -1,10 +1,10 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it } from 'vitest';
 import { decideReverseCharge } from '../invoice-reverse-charge.js';
 
-// Security review PP-M1 and AZ-M1 (owner decision 2026-12-04): no domestic reverse charge.
+// No domestic reverse charge.
 describe('decideReverseCharge', () => {
   it('applies to a cross-border supply', () => {
     expect(

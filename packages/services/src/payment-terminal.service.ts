@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The payment terminal registry service (features/payment-terminals.md):
@@ -38,6 +38,7 @@ import {
   enterTerminalIccid,
   type TerminalSimResult,
 } from './sim-inventory.service.js';
+import type { SameAuditFields } from '@evtivity/database';
 
 /** Who acts: the audit fields and the user written as creator and SIM attacher. */
 export interface TerminalActor {
@@ -85,7 +86,7 @@ export function terminalAuditSiteIds(
   return [...new Set(named.filter((s): s is string => s != null))];
 }
 
-async function audit(
+async function audit<B, A>(
   terminalId: string,
   action:
     | 'created'
@@ -101,8 +102,8 @@ async function audit(
     | 'payment_started'
     | 'payment_voided',
   ctx: Ctx,
-  before: unknown,
-  after: unknown,
+  before: B,
+  after: A & SameAuditFields<B, A>,
   notes: string | null = null,
   entityGone = false,
   site?: string | null,

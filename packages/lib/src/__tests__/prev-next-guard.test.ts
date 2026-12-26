@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // One previous and next pair in the CSMS and the portal (UI consolidation,
@@ -17,8 +17,6 @@ const FRONTEND_SRC = ['csms/src', 'portal/src'];
 const ALLOWED: Record<string, string> = {
   'csms/src/components/layout/LayoutSimulatePanel.tsx': 'the back button of the simulate panel',
   'portal/src/components/PageHeader.tsx': 'the back button of the portal page header',
-  'portal/src/components/ImageCarousel.tsx':
-    'the image lightbox, an open point (inventory B11) left unchanged',
 };
 
 function listSources(dir: string): string[] {

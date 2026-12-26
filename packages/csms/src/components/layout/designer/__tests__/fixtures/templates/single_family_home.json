@@ -1,0 +1,73 @@
+{
+  "name": "Single Family Home",
+  "designType": "single_family_home",
+  "counts": {
+    "spaces": 2
+  },
+  "stations": [
+    {
+      "id": "sta_sfh01",
+      "stationId": "SFH-01",
+      "model": "Pulsar Plus",
+      "status": "available",
+      "statusReason": null,
+      "isOnline": true,
+      "securityProfile": 1,
+      "positionX": 0,
+      "positionY": 0,
+      "placed": false,
+      "freePosition": null,
+      "boardPosition": null,
+      "chargingKind": "ac",
+      "cellular": false,
+      "connectionType": "wifi_or_wired",
+      "ocppVersion": "2.1",
+      "networkType": null,
+      "signal": null,
+      "inMaintenance": false,
+      "isSimulator": true,
+      "displayMessage": null,
+      "screenMessage": {
+        "text": "EVtivity\nCS-3019\nEnergy: $0.18/kWh | Session: $0.50\nexcl. 8.25% tax\nPlug in to start",
+        "source": "station_message_template"
+      },
+      "evses": [
+        {
+          "evseId": 1,
+          "unitId": null,
+          "retired": false,
+          "connectors": [
+            {
+              "connectorId": 1,
+              "retired": false,
+              "connectorType": "Type1",
+              "maxPowerKw": 6.66,
+              "status": "available",
+              "isPluggedIn": false,
+              "energyDeliveredWh": null
+            }
+          ],
+          "status": "available"
+        },
+        {
+          "evseId": 2,
+          "unitId": null,
+          "retired": false,
+          "connectors": [
+            {
+              "connectorId": 1,
+              "retired": false,
+              "connectorType": "Type1",
+              "maxPowerKw": 6.66,
+              "status": "available",
+              "isPluggedIn": false,
+              "energyDeliveredWh": null
+            }
+          ],
+          "status": "available"
+        }
+      ],
+      "units": []
+    }
+  ]
+}

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -22,6 +22,7 @@ vi.mock('@/lib/auth', async () => {
 });
 vi.mock('@/components/ui/toast', () => ({ useToast: () => ({ toast: toastMock }) }));
 
+import { ApiError } from '@/lib/api';
 import { SessionPaymentTab, type PaymentRecord } from '../session/SessionPaymentTab';
 
 const base: PaymentRecord = {
@@ -119,13 +120,41 @@ describe('SessionPaymentTab', () => {
           state: 'pending',
           requestedAt: '2026-10-02T10:00:00.000Z',
         },
+        {
+          refundId: 'earlier_7_pi_1',
+          kind: 'earlier',
+          amountCents: 300,
+          state: 'failed',
+          requestedAt: '2026-09-02T10:00:00.000Z',
+        },
       ],
     });
+    // The reference of an amount an earlier release refunded is made up.
+    expect(screen.queryByText('earlier_7_pi_1')).toBeNull();
     expect(screen.getByText('sessions.providerRefunds')).toBeDefined();
     expect(screen.getByText('REF_OK')).toBeDefined();
     expect(screen.getByText('sessions.refundState.succeeded')).toBeDefined();
     expect(screen.getByText('REF_WAIT')).toBeDefined();
     expect(screen.getByText('sessions.refundState.pending')).toBeDefined();
+  });
+
+  it('links the paid invoice that collected a failed payment', () => {
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={new QueryClient()}>
+          <SessionPaymentTab
+            sessionId="sess_1"
+            payment={{ ...base, status: 'failed', failureReason: 'Your card was declined' }}
+            canRefund={false}
+            formatCents={(cents) => `$${String(cents)}`}
+            timezone="UTC"
+            paidInvoiceId="inv_7"
+          />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+    const notice = screen.getByTestId('session-paid-by-invoice');
+    expect(notice.querySelector('a')?.getAttribute('href')).toBe('/invoices/inv_7');
   });
 
   it('prefills the refund with what is left after pending refunds', () => {
@@ -144,16 +173,38 @@ describe('SessionPaymentTab', () => {
     expect(screen.getByLabelText<HTMLInputElement>('sessions.refundAmount').value).toBe('20.00');
   });
 
+  it('keeps the dialog, the amount and the reason when the refund failed', async () => {
+    postMock.mockRejectedValue(new ApiError(0, { code: 'OFFLINE' }));
+    renderTab(base);
+    fireEvent.click(screen.getByText('sessions.refund'));
+    fireEvent.change(screen.getByLabelText('sessions.refundAmount'), { target: { value: '5' } });
+    fireEvent.change(screen.getByLabelText('sessions.refundReason'), { target: { value: 'Late' } });
+    fireEvent.click(screen.getAllByText('sessions.refundConfirm').at(-1) as HTMLElement);
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.getByLabelText<HTMLInputElement>('sessions.refundAmount').value).toBe('5');
+    expect(screen.getByLabelText<HTMLTextAreaElement>('sessions.refundReason').value).toBe('Late');
+  });
+
   it('tells the operator a pending refund is confirmed later', async () => {
     postMock.mockResolvedValue({ ...base, refundStatus: 'pending' });
     renderTab(base);
     fireEvent.click(screen.getByText('sessions.refund'));
+    // A refund needs its reason, like the reversal of a payment.
+    fireEvent.click(screen.getAllByText('sessions.refundConfirm').at(-1) as HTMLElement);
+    expect(screen.getByText('sessions.refundReasonRequired')).toBeDefined();
+    expect(postMock).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText('sessions.refundReason'), {
+      target: { value: ' Goodwill ' },
+    });
     fireEvent.click(screen.getAllByText('sessions.refundConfirm').at(-1) as HTMLElement);
     await waitFor(() => {
       expect(toastMock).toHaveBeenCalledWith(
         expect.objectContaining({ title: 'sessions.refundPending' }),
       );
     });
-    expect(postMock).toHaveBeenCalledWith('/v1/sessions/sess_1/refund', { amountCents: 3000 });
+    expect(postMock).toHaveBeenCalledWith('/v1/sessions/sess_1/refund', {
+      amountCents: 3000,
+      reason: 'Goodwill',
+    });
   });
 });

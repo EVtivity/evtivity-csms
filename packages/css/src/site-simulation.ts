@@ -1,8 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-// The decisions of the per-site automatic simulation (owner decisions
-// 2026-12-02), pure: the driver passes the runs, the site's simulator EVSEs,
+// The decisions of the per-site automatic simulation,
+// pure: the driver passes the runs, the site's simulator EVSEs,
 // the free cards, the cars it drives, the clock and a random source. A run
 // keeps `cars` cars charging on its site's simulator EVSEs until it ends; each
 // car starts 5 to 30 s after it plugs in, charges 5 to 30 minutes, stops and

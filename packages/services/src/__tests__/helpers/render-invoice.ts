@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Renders an invoice in unit tests the way an issued invoice renders: a
@@ -81,6 +81,7 @@ export function testSnapshot(
   const logo = logoSourceFromSetting(values['pdf.logo']);
   return {
     schemaVersion: INVOICE_SNAPSHOT_SCHEMA_VERSION,
+    timeZone: null,
     language: invoiceLanguageAtIssue(invoice.language ?? driver?.language),
     numberFormat: (options.document ?? DEFAULT_INVOICE_DOCUMENTS.classic).numberFormat,
     seller: {

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeAll, beforeEach, afterAll } from 'vitest';
@@ -19,7 +19,6 @@ interface UsageRead {
   states: { kind: string; scope: string; limit: number; used: number }[];
   reached: { kind: string; scope: string; limit: number; used: number } | null;
   alertPercent: number | null;
-  ceilingCents: null;
   energyLimitWh: null;
 }
 type Cond =
@@ -49,7 +48,10 @@ const h = vi.hoisted(() => {
     fleetCardCredit: 'unbillable' | { fleetId: string; remainingCents: number } | null | Error;
     fleetCardCreditCalls: string[];
     cardLimit: { remainingCents: number } | null | Error;
-    cardLimitCalls: string[];
+    /** What a start at the station is worth. */
+    startWorth: number | Error;
+    startReads: Record<string, unknown>[];
+    worthReads: Record<string, unknown>[];
     accountBilling: { fleetId: string } | null | Error;
     usage: UsageRead | null | Error;
     usageCalls: { tokenId: string | null; fleetId: string | null; driverId: string | null }[];
@@ -79,7 +81,9 @@ const h = vi.hoisted(() => {
     fleetCardCredit: null,
     fleetCardCreditCalls: [],
     cardLimit: null,
-    cardLimitCalls: [],
+    startWorth: 1,
+    startReads: [],
+    worthReads: [],
     accountBilling: null,
     usage: null,
     usageCalls: [],
@@ -156,20 +160,28 @@ const selectFn = vi.fn(() => ({
   }),
 }));
 
+/** The driver error of an unreachable database, wrapped as drizzle-orm wraps it. */
+const dbDown = (): Error =>
+  Object.assign(new Error('Failed query'), {
+    cause: Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }),
+  });
+
 vi.mock('@evtivity/database', async () => ({
   // The real station token rule, on this file's mocked driverTokens.
   ...(await vi.importActual<Record<string, unknown>>(
     '../../../../database/src/lib/station-token-match.js',
   )),
-  // The pool and member spend left, as the database rule reads it.
-  spendLeftCents: (c: UsageRead): number | null => {
-    const spend = c.states.filter((x) => x.kind === 'pool_spend' || x.kind === 'member_spend');
-    return spend.length === 0 ? null : Math.min(...spend.map((x) => Math.max(x.limit - x.used, 0)));
+  ...(await vi.importActual<Record<string, unknown>>('../../../../database/src/lib/pg-errors.js')),
+  stationStartWorthCents: (start: Record<string, unknown>) => {
+    h.worthReads.push(start);
+    return h.startWorth instanceof Error
+      ? Promise.reject(h.startWorth)
+      : Promise.resolve(h.startWorth);
   },
   resolveAccountBilling: () =>
     h.accountBilling instanceof Error
       ? Promise.reject(h.accountBilling)
-      : Promise.resolve(h.accountBilling),
+      : Promise.resolve(h.accountBilling ?? (h.accountCredit as { fleetId: string } | null)),
   readUsageLimits: (
     _sql: unknown,
     subject: { tokenId: string | null; fleetId: string | null; driverId: string | null },
@@ -198,11 +210,24 @@ vi.mock('@evtivity/database', async () => ({
       ? Promise.reject(h.accountCredit)
       : Promise.resolve(h.accountCredit);
   },
-  readCardMonthlyLimit: (_sql: unknown, tokenId: string) => {
-    h.cardLimitCalls.push(tokenId);
-    return h.cardLimit instanceof Error
-      ? Promise.reject(h.cardLimit)
-      : Promise.resolve(h.cardLimit);
+  // The rule itself: limit-room.test.ts (database). Here: what is left against the worth.
+  readStartRefusal: (
+    _sql: unknown,
+    start: { tokenId: string | null; worthCents: number; excludeTransaction?: unknown },
+  ) => {
+    h.startReads.push(start);
+    const credit = start.tokenId != null ? h.fleetCardCredit : h.accountCredit;
+    for (const read of [h.cardLimit, credit])
+      if (read instanceof Error) return Promise.reject(read);
+    const left = (read: unknown): number =>
+      read == null ? Infinity : (read as { remainingCents: number }).remainingCents;
+    const kind =
+      start.tokenId != null && left(h.cardLimit) < start.worthCents
+        ? 'card_spend'
+        : left(credit) < start.worthCents
+          ? 'fleet_credit'
+          : null;
+    return Promise.resolve(kind == null ? null : { kind, limitCents: 1000, usedCents: 1000 });
   },
   loadFleetCardAccountCredit: (_sql: unknown, fleetId: string) => {
     h.fleetCardCreditCalls.push(fleetId);
@@ -210,6 +235,7 @@ vi.mock('@evtivity/database', async () => ({
       ? Promise.reject(h.fleetCardCredit)
       : Promise.resolve(h.fleetCardCredit);
   },
+  evses: h.table('evses', ['id', 'stationId', 'evseId']),
   driverTokens: h.table('driver_tokens', [
     'id',
     'driverId',
@@ -272,6 +298,14 @@ vi.mock('drizzle-orm', () => ({
 }));
 
 const logAuthorizeAttemptMock = vi.fn().mockResolvedValue(undefined);
+const startPaymentProblem = vi.hoisted(() =>
+  vi.fn(() => Promise.resolve<'no_payment_method' | 'provider_unavailable' | null>(null)),
+);
+vi.mock('@evtivity/payments', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@evtivity/payments')>()),
+  startPaymentProblem,
+}));
+
 vi.mock('../../authorization/authorize-log.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../authorization/authorize-log.js')>()),
   logAuthorizeAttempt: logAuthorizeAttemptMock,
@@ -316,7 +350,9 @@ beforeEach(() => {
   h.fleetCardCredit = null;
   h.fleetCardCreditCalls = [];
   h.cardLimit = null;
-  h.cardLimitCalls = [];
+  h.startWorth = 1;
+  h.startReads = [];
+  h.worthReads = [];
   h.accountBilling = null;
   h.usage = null;
   h.usageCalls = [];
@@ -430,10 +466,34 @@ describe('authorizeToken: free vend', () => {
   });
 
   it('accepts without a match and warns when the match lookup fails', async () => {
-    h.tables['driver_tokens'] = new Error('db down');
+    h.tables['driver_tokens'] = dbDown();
     const d = await authorizeToken(input('authorize', 'TAG', null), logger);
     expect(d).toMatchObject({ status: 'accepted', source: 'free_vend', matchedTokenId: null });
     expect(logger.warn).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('authorizeToken: a failed token lookup (finding F8)', () => {
+  const contexts = [
+    ['authorize', null],
+    ['tx_start', null],
+    ['authorize', 'ISO14443'],
+    ['tx_start', 'ISO14443'],
+    ['tx_update', 'ISO14443'],
+  ] as const;
+
+  it.each(contexts)('%s (type %s) accepts while the database is unreachable', async (c, type) => {
+    h.tables['driver_tokens'] = dbDown();
+    const d = await authorizeToken(input(c, 'TAG', type), logger);
+    expect(d).toMatchObject({ status: 'accepted', reason: 'db_unreachable' });
+  });
+
+  it.each(contexts)('%s (type %s) refuses when PostgreSQL refused the value', async (c, type) => {
+    h.tables['driver_tokens'] = Object.assign(new Error('Failed query'), {
+      cause: Object.assign(new Error('invalid byte sequence for encoding'), { code: '22021' }),
+    });
+    const d = await authorizeToken(input(c, 'TAG', type), logger);
+    expect(d).toMatchObject({ status: 'invalid', outcome: 'db_error', reason: 'lookup_failed' });
   });
 });
 
@@ -977,7 +1037,7 @@ describe('authorizeToken: database error', () => {
     ['tx_start', 'ISO14443', 'warn'],
     ['tx_update', 'ISO14443', 'warn'],
   ] as const)('%s (%s) accepts and logs at %s', async (context, type, level) => {
-    h.tables['driver_tokens'] = new Error('db down');
+    h.tables['driver_tokens'] = dbDown();
     const d = await authorizeToken(input(context, 'TAG', type), logger);
     expect(d).toEqual<AuthorizeDecision>({
       status: 'accepted',
@@ -1384,7 +1444,19 @@ describe('authorizeToken: fleet card with a monthly spending limit', () => {
     const d = await authorizeToken(input(ctx, 'LIMITCARD', type), logger);
     expect(d).toMatchObject({ status: 'no_credit', reason: 'card_monthly_limit' });
     expect(authorizeDecisionMessage(d)).toBe('Fleet card monthly limit reached');
-    expect(h.cardLimitCalls).toEqual(['tok-l']);
+    expect(h.startReads).toMatchObject([{ fleetId: 'flt-1', tokenId: 'tok-l' }]);
+    // Priced as the start would be: an RFID card no member holds at its fleet's tariff.
+    expect(h.worthReads).toMatchObject([{ fleetUuid: 'flt-1' }]);
+  });
+
+  it('refuses a card that may spend less than a start is worth', async () => {
+    h.startWorth = 191;
+    h.cardLimit = { remainingCents: 190 };
+    const refused = await authorizeToken(input('authorize', 'LIMITCARD', 'ISO14443'), logger);
+    expect(refused).toMatchObject({ status: 'no_credit', reason: 'card_monthly_limit' });
+    h.cardLimit = { remainingCents: 191 };
+    const d = await authorizeToken(input('authorize', 'LIMITCARD', 'ISO14443'), logger);
+    expect(d.status).toBe('accepted');
   });
 
   it('accepts a card with limit left and marks it for the transaction limit', async () => {
@@ -1412,7 +1484,7 @@ describe('authorizeToken: fleet card with a monthly spending limit', () => {
       }),
     ];
     await authorizeToken(input('tx_update', 'LIMITCARD', 'ISO14443'), logger);
-    expect(h.cardLimitCalls).toEqual([]);
+    expect(h.startReads).toEqual([]);
   });
 
   it('keeps the decision when the limit cannot be read', async () => {
@@ -1555,6 +1627,37 @@ describe('authorizeToken: fleet credit limit', () => {
     });
     expect(h.accountCreditCalls).toEqual(['drv-1']);
     expect(authorizeDecisionMessage(d)).toBe('Fleet credit limit reached');
+  });
+
+  it('refuses while the credit leaves less than a start is worth', async () => {
+    h.startWorth = 191;
+    h.accountCredit = { fleetId: 'flt-1', remainingCents: 190 };
+    const refused = await authorizeToken(input('authorize', 'TAG', 'ISO14443'), logger);
+    expect(refused).toMatchObject({ status: 'no_credit', reason: 'account_credit_limit' });
+    h.accountCredit = { fleetId: 'flt-1', remainingCents: 191 };
+    const d = await authorizeToken(input('authorize', 'TAG', 'ISO14443'), logger);
+    expect(d.status).toBe('accepted');
+    // The price cannot be read: any credit counts, the payment gate decides again.
+    h.startWorth = new Error('db down');
+    h.accountCredit = { fleetId: 'flt-1', remainingCents: 1 };
+    const unread = await authorizeToken(input('authorize', 'TAG', 'ISO14443'), logger);
+    expect(unread.status).toBe('accepted');
+    expect(logger.warn).toHaveBeenCalled();
+  });
+
+  it('asks a 1.6 start at the EVSE it names, an Authorize and an unknown EVSE at the station', async () => {
+    h.accountCredit = { fleetId: 'flt-1', remainingCents: 1200 };
+    h.tables['evses'] = [
+      { id: 'evs-ac', stationId: 'sta_db_1', evseId: 1 },
+      { id: 'evs-dc', stationId: 'sta_db_1', evseId: 2 },
+      { id: 'evs-other', stationId: 'sta_db_2', evseId: 3 },
+    ];
+    const at = (context: AuthorizeContext, evseId: number | null) =>
+      authorizeToken(input(context, 'TAG', null, { evseId }), logger);
+    await at('tx_start', 2);
+    await at('tx_start', 3);
+    await at('authorize', null);
+    expect(h.worthReads.map((r) => r['evseUuid'])).toEqual(['evs-dc', null, null]);
   });
 
   it('accepts and names the fleet while credit is left', async () => {
@@ -1859,7 +1962,8 @@ describe('authorizeDecisionMessage and logAuthorizeDecision', () => {
     [{ status: 'concurrent_tx' }, 'Token rejected: concurrent transaction'],
     [{ source: 'ocpi', status: 'blocked' }, 'OCPI external token blocked'],
     [{ source: 'not_found', status: 'invalid' }, 'Token not found'],
-    [{ source: 'db_error' }, 'Token lookup failed, accepting by default'],
+    [{ source: 'db_error', status: 'accepted' }, 'Database unreachable, accepting by default'],
+    [{ source: 'db_error', status: 'invalid' }, 'Token lookup failed, refusing the token'],
     [{ source: 'driver_id' }, 'Driver-id token accepted'],
     [{ source: 'driver_id', status: 'blocked' }, 'Driver-id token blocked'],
     [{ source: 'guest', status: 'blocked' }, 'Guest session token blocked'],
@@ -2280,7 +2384,6 @@ function usageRead(kind: string, limit: number, used: number): UsageRead {
     states: [state],
     reached: used >= limit ? state : null,
     alertPercent: 80,
-    ceilingCents: null,
     energyLimitWh: null,
   };
 }
@@ -2422,5 +2525,34 @@ describe('authorizeToken: fleet card charge scope', () => {
     h.chargePlace = { allowed: false };
     const d = await authorizeToken(input('tx_update', 'SCOPED', 'ISO14443'), logger);
     expect(d.status).toBe('accepted');
+  });
+});
+
+describe('authorizeToken: payment method', () => {
+  beforeEach(() => {
+    h.tables['driver_tokens'] = [
+      token({ id: 'tok-d', idToken: 'DRIVERTAG', tokenType: 'ISO14443', driverId: 'drv-1' }),
+    ];
+    startPaymentProblem.mockClear();
+  });
+
+  it('keeps the decision and warns when the read fails (the gate decides)', async () => {
+    startPaymentProblem.mockRejectedValueOnce(new Error('db down'));
+    const d = await authorizeToken(input('authorize', 'DRIVERTAG', 'ISO14443'), logger);
+    expect(d.status).toBe('accepted');
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+  });
+
+  it('is not asked once the transaction runs', async () => {
+    startPaymentProblem.mockResolvedValue('no_payment_method');
+    for (const type of ['ISO14443', null]) {
+      const d = await authorizeToken(
+        input('tx_start', 'DRIVERTAG', type, { transactionId: 'tx-9' }),
+        logger,
+      );
+      expect(d.status).toBe('accepted');
+    }
+    expect(startPaymentProblem).not.toHaveBeenCalled();
+    startPaymentProblem.mockResolvedValue(null);
   });
 });

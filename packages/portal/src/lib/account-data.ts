@@ -1,8 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { API_BASE_URL } from './config';
-import { ApiError, getCsrfToken } from './api';
+import { refusedWrite, writeHeaders } from './api';
 
 export const ACCOUNT_DELETION_KEY = ['portal-account-deletion'] as const;
 
@@ -24,17 +24,16 @@ export interface AccountDeletionStatus {
 
 /**
  * Downloads POST /v1/portal/driver/account/export as a JSON file, the bytes
- * as the API sent them (`fetch` with the session cookie and the CSRF token:
+ * as the API sent them (`fetch` with the session cookie and `writeHeaders`:
  * the JSON client parses the body). The API refuses a cookie GET of the export.
  */
 export async function downloadAccountData(): Promise<void> {
-  const csrf = getCsrfToken();
   const res = await fetch(`${API_BASE_URL}/v1/portal/driver/account/export`, {
     method: 'POST',
     credentials: 'include',
-    headers: csrf != null ? { 'X-CSRF-Token': csrf } : {},
+    headers: writeHeaders(),
   });
-  if (!res.ok) throw new ApiError(res.status, await res.json().catch(() => null));
+  if (!res.ok) throw await refusedWrite(res);
   const blob = await res.blob();
   const link = document.createElement('a');
   link.href = URL.createObjectURL(blob);

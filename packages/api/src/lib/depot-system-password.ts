@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Passwords of bus depot systems (VDV 463 HTTP Basic authentication). The
@@ -28,8 +28,7 @@ export function generateDepotSystemPassword(): string {
 /**
  * argon2id with the station password parameters (19 MiB, t=2, p=1, the OWASP
  * minimum): the password is 186 random bits, so a heavier hash adds no
- * guessing cost, while every unauthenticated upgrade pays one verify
- * (security review M2 of the bus depot interface).
+ * guessing cost, while every unauthenticated upgrade pays one verify.
  */
 const HASH_OPTIONS = { ...STATION_PASSWORD_HASH_OPTIONS, type: argon2.argon2id } as const;
 

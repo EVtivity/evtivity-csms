@@ -1,7 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-// Local Controllers of the demo (owner request 2026-12-15): three demo sites
+// Local Controllers of the demo: three demo sites
 // get a registered controller with a few member stations, and the first site
 // a delegated panel. The database package cannot import the API's controller
 // service, so this module keeps its rules: a controller is a station row of
@@ -56,7 +56,7 @@ export const DEMO_LOCAL_CONTROLLER_MEMBERS = 4;
 export const DEMO_LOCAL_CONTROLLER_NOTES = 'Demo data: local controller registered';
 
 /**
- * The breaker of a demo controller zone (owner request 2026-12-15): about 27.7 kW at
+ * The breaker of a demo controller zone: about 27.7 kW at
  * 230 V three-phase, so two 22 kW members charging at once share it and the
  * controller's budget limits them.
  */
@@ -70,7 +70,7 @@ export const DEMO_LOCAL_CONTROLLER_LM_NOTES =
 const ZONE_STRATEGIES = new Set(['equal_share', 'priority_based']);
 
 /** The reported version of a demo controller, inside the compatible range. */
-export const DEMO_LOCAL_CONTROLLER_VERSION = '0.1.0';
+export const DEMO_LOCAL_CONTROLLER_VERSION = '0.1.57';
 
 /**
  * The commissioning password of the demo controllers' own connection (security
@@ -152,7 +152,7 @@ export function demoZoneCapacityKw(voltageV: number, phases: number): number {
 }
 
 /**
- * True when a station belongs in a demo zone (owner decision 2026-12-16): AC
+ * True when a station belongs in a demo zone: AC
  * only, and no connector rated above the zone's capacity, so a car charging
  * alone gets its full rating. A zone capacity that is not known checks AC only.
  */
@@ -526,7 +526,7 @@ async function releaseMember(
 /**
  * The zone of an earlier seed with members that do not fit it (DC chargers, a
  * rating above the zone): they leave, and fitting AC stations of the site join
- * in their place, onto the zone feeder (owner decision 2026-12-16).
+ * in their place, onto the zone feeder.
  */
 async function replaceUnfitMembers(
   sql: postgres.Sql,
@@ -590,8 +590,8 @@ async function replaceUnfitMembers(
 }
 
 /**
- * Gives every demo controller a delegated zone and its site load management
- * (owner request 2026-12-15): a controller without a delegated panel gets a
+ * Gives every demo controller a delegated zone and its site load management:
+ * a controller without a delegated panel gets a
  * zone sub-panel of DEMO_LOCAL_CONTROLLER_ZONE_AMPS under the panel holding
  * most of its members, its members moved onto the zone feeder; a zone an
  * earlier seed created at its parent's rating gets the demo rating. The site's

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
@@ -122,6 +122,7 @@ const batteryRow = {
   name: 'Battery',
   capacityKwh: 500,
   peakKwp: null,
+  carportRow: null,
   inverterKw: '250',
   maxDischargeKw: '250',
   maxChargeKw: '200',
@@ -143,6 +144,7 @@ const solarRow = {
   name: 'Canopy',
   capacityKwh: null,
   peakKwp: 100,
+  carportRow: null,
   inverterKw: '90',
   maxDischargeKw: null,
   maxChargeKw: null,
@@ -224,13 +226,13 @@ describe('energy asset routes', () => {
       expect.objectContaining({
         inverterKw: 250,
         reading: null,
-        supply: { state: 'stale', counted: true, creditKw: 0, loadKw: 200 },
+        supply: { state: 'stale', counted: true, creditKw: 0, creditApplied: true, loadKw: 200 },
       }),
     );
     expect(solar).toEqual(
       expect.objectContaining({
         reading: expect.objectContaining({ powerKw: 40, source: 'api' }),
-        supply: { state: 'fresh', counted: false, creditKw: 0, loadKw: 0 },
+        supply: { state: 'fresh', counted: false, creditKw: 0, creditApplied: false, loadKw: 0 },
       }),
     );
     expect(hierarchyMock).toHaveBeenCalledWith(
@@ -279,6 +281,7 @@ describe('energy asset routes', () => {
         siteId: SITE,
         type: 'solar',
         peakKwp: 100,
+        carportRow: null,
         inverterKw: '90',
         telemetry: 'none',
         reservePercent: 10,

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
@@ -54,6 +54,7 @@ const fleetSwitch = vi.hoisted(() => ({ on: true }));
 
 vi.mock('@evtivity/database', async () => ({
   isFleetEnabled: async () => fleetSwitch.on,
+  standingPaymentSql: (alias: string) => `STANDING(${alias})`,
   evses: {},
   connectors: {},
   stationUnits: {},
@@ -67,12 +68,23 @@ vi.mock('@evtivity/database', async () => ({
     delete: vi.fn(() => makeChain()),
     execute: vi.fn(() => Promise.resolve([])),
   },
+  sessionTariffSegments: {},
   chargingSessions: {},
   chargingStations: {},
   sites: {},
   paymentRecords: {},
   drivers: {},
 }));
+
+// The charges run against the database in 237-reservation-charges.
+vi.mock('../lib/reservation-charges.js', async () => {
+  const { z } = await import('zod');
+  return {
+    reservationChargeItem: z.object({}),
+    reservationChargesInMonth: vi.fn(() => Promise.resolve([])),
+    reservationChargesTotal: () => 0,
+  };
+});
 
 vi.mock('drizzle-orm', () => {
   const sqlTag = (...args: unknown[]) => ({ __brand: 'SQL', args });
@@ -81,7 +93,7 @@ vi.mock('drizzle-orm', () => {
     and: vi.fn(),
     or: vi.fn(),
     ilike: vi.fn(),
-    sql: sqlTag,
+    sql: Object.assign(sqlTag, { raw: vi.fn() }),
     desc: vi.fn(),
     count: vi.fn(),
     asc: vi.fn(),
@@ -150,6 +162,10 @@ describe('Portal monthly summary routes', () => {
       expect(response.statusCode).toBe(200);
       expect(response.json()).toEqual({
         totalCostCents: 5000,
+        reservationCharges: [],
+        reservationFeeCents: 0,
+        totalChargedCents: 5000,
+        refundedCents: 0,
         totalEnergyWh: 45000,
         totalCo2AvoidedKg: 7.5,
         sessionCount: 3,
@@ -167,6 +183,10 @@ describe('Portal monthly summary routes', () => {
       expect(response.statusCode).toBe(200);
       expect(response.json()).toEqual({
         totalCostCents: 0,
+        reservationCharges: [],
+        reservationFeeCents: 0,
+        totalChargedCents: 0,
+        refundedCents: 0,
         totalEnergyWh: 0,
         totalCo2AvoidedKg: 0,
         sessionCount: 0,
@@ -194,6 +214,7 @@ describe('Portal monthly summary routes', () => {
             endedAt: '2026-02-10T11:00:00Z',
             energyDeliveredWh: '30000',
             co2AvoidedKg: '5.2',
+            payment: null,
             finalCostCents: 1500,
             taxCents: 160,
             currency: 'EUR',
@@ -207,6 +228,7 @@ describe('Portal monthly summary routes', () => {
             endedAt: '2026-02-11T11:00:00Z',
             energyDeliveredWh: '10000',
             co2AvoidedKg: '1.8',
+            payment: null,
             finalCostCents: 500,
             taxCents: null,
             currency: 'EUR',
@@ -233,6 +255,9 @@ describe('Portal monthly summary routes', () => {
       ]);
       expect(body.totals).toEqual({
         totalCostCents: 2000,
+        reservationFeeCents: 0,
+        totalChargedCents: 2000,
+        refundedCents: 0,
         currency: 'EUR',
         totalEnergyWh: 40000,
         totalCo2AvoidedKg: 7,
@@ -254,6 +279,7 @@ describe('Portal monthly summary routes', () => {
         endedAt: '2026-02-10T11:00:00Z',
         energyDeliveredWh: '1000',
         co2AvoidedKg: null,
+        payment: null,
         finalCostCents: cents,
         taxCents: null,
         currency,
@@ -326,6 +352,10 @@ describe('Portal monthly summary routes', () => {
             siteAddress: null,
             siteState: null,
             co2AvoidedKg: null,
+            payment: null,
+            stoppedReason: null,
+            currentPrice: null,
+            pausedBy: null,
             reservationId: null,
           },
         ],

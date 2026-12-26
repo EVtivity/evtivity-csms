@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -955,8 +955,8 @@ describe('readinessWrites', () => {
     });
   });
 
-  it('names a reserved online station whose limit is not confirmed as not following', () => {
-    const pending = station({ id: 'sta_a', circuitId: 'cir_a' });
+  it('blames an unknown state of charge, not the power of the vehicle, for a guessed need', () => {
+    const online = station({ id: 'sta_a', circuitId: 'cir_a' });
     const departures = [departure({ id: 'vdp_1', targetEnergyKwh: 10 })];
     const sessions = [session({ id: 'ses_1' })];
     const build = buildPlanInput({
@@ -964,14 +964,56 @@ describe('readinessWrites', () => {
       bufferMinutes: 30,
       timezone: 'UTC',
       ratePeriods: [],
-      hierarchy: [panel('pnl_root', [circuit('cir_a', [pending])])],
-      stations: [pending],
-      reservedKw: new Map([['sta_a', 22]]),
+      hierarchy: [panel('pnl_root', [circuit('cir_a', [online])])],
+      stations: [online],
+      reservedKw: new Map(),
       departures,
       sessions,
       binding: bindDepartures(departures, sessions, NOW),
     });
-    expect(build.departures[0]?.stationIssue).toBe('charger_not_following');
+    const reason = (unknownSoc: boolean, readinessReason: 'vehicle_power' | 'site_capacity') => {
+      const context = { ...build.departures[0], unknownSoc };
+      const entry = {
+        departureId: 'vdp_1',
+        readiness: 'cannot_meet' as const,
+        readinessReason,
+        shortfallKwh: 5,
+        plannedKwh: 1,
+        predictedReadyMs: null,
+      };
+      const [write] = readinessWrites(
+        { ...build, departures: [context] } as typeof build,
+        { entries: [entry] } as unknown as Parameters<typeof readinessWrites>[1],
+      );
+      return write?.readinessReason;
+    };
+    expect(reason(true, 'vehicle_power')).toBe('unknown_soc');
+    expect(reason(false, 'vehicle_power')).toBe('vehicle_power');
+    expect(reason(true, 'site_capacity')).toBe('site_capacity');
+  });
+
+  it('blames a reserved online station only for what it did', () => {
+    const pending = station({ id: 'sta_a', circuitId: 'cir_a' });
+    const departures = [departure({ id: 'vdp_1', targetEnergyKwh: 10 })];
+    const sessions = [session({ id: 'ses_1' })];
+    const issue = (over: Partial<Parameters<typeof buildPlanInput>[0]>) =>
+      buildPlanInput({
+        nowMs: NOW,
+        bufferMinutes: 30,
+        timezone: 'UTC',
+        ratePeriods: [],
+        hierarchy: [panel('pnl_root', [circuit('cir_a', [pending])])],
+        stations: [pending],
+        reservedKw: new Map([['sta_a', 22]]),
+        departures,
+        sessions,
+        binding: bindDepartures(departures, sessions, NOW),
+        ...over,
+      }).departures[0]?.stationIssue;
+    // Paused by load management, its limit accepted or on its way: not its fault.
+    expect(issue({})).toBeNull();
+    expect(issue({ notFollowing: new Set(['ses_1']) })).toBe('charger_not_following');
+    expect(issue({ refusedLimit: new Set(['sta_a']) })).toBe('profile_rejected');
   });
 });
 
@@ -1198,7 +1240,7 @@ describe('departureAwareAllocation', () => {
   });
 });
 
-// D13 (owner decision 2026-12-09): a planned car is never starved by the load of
+// D13: a planned car is never starved by the load of
 // now of the unplanned cars, and a plan made around a reservation is planned again
 // once the capacity returns.
 describe('D13a: the unplanned sessions hold their equal share in the hold slots', () => {
@@ -1258,6 +1300,58 @@ describe('D13a: the unplanned sessions hold their equal share in the hold slots'
     // the hold slots too (before D13a the unplanned draws left it 0 kW there).
     expect(powers[0]).toBeCloseTo(60 / 5.5, 6);
     expect(powers[1]).toBeCloseTo(60 / 5.5, 6);
+  });
+
+  it('calls a bus at risk that is ready only when the cars beside it leave', () => {
+    const lot = Array.from({ length: 9 }, (_, i) =>
+      station({ id: `sta_c${String(i)}`, circuitId: 'cir_a', maxPowerKw: 50 }),
+    );
+    const fast = station({ id: 'sta_p', circuitId: 'cir_a', maxPowerKw: 60 });
+    const bus = [
+      departure({
+        id: 'vdp_p',
+        sessionId: 'ses_p',
+        targetEnergyKwh: 200,
+        maxChargePowerKw: 60,
+        departureAt: new Date(NOW + 5 * 3_600_000),
+      }),
+    ];
+    const write = (cars: number) => {
+      const all = [
+        session({ id: 'ses_p', stationDbId: 'sta_p', evseDbId: 'evs_p1', evseMaxKw: 60 }),
+        ...lot
+          .slice(0, cars)
+          .map((st) =>
+            session({ id: `ses_${st.id}`, stationDbId: st.id, evseDbId: null, vehicleId: null }),
+          ),
+      ];
+      const build = buildPlanInput({
+        nowMs: NOW,
+        bufferMinutes: 30,
+        timezone: 'UTC',
+        ratePeriods: [],
+        hierarchy: [
+          panel('pnl_root', [circuit('cir_a', [fast, ...lot], { maxContinuousKw: 80 })], {
+            maxContinuousKw: 80,
+          }),
+        ],
+        stations: [fast, ...lot],
+        reservedKw: new Map(),
+        departures: bus,
+        sessions: all,
+        binding: bindDepartures(bus, all, NOW),
+      });
+      const plan = planDepotCharging(build.input);
+      return { plan: plan.entries[0], stored: readinessWrites(build, plan)[0] };
+    };
+    const { plan, stored } = write(9);
+    // With the nine cars there it gets 8 kW: 40 of 200 kWh in 5 hours. They may leave, so
+    // it is not out of reach.
+    for (const kw of plan?.powerKw ?? []) expect(kw).toBeCloseTo(8);
+    expect(stored).toMatchObject({ readiness: 'at_risk', readinessReason: 'site_capacity' });
+    expect(stored?.shortfallKwh).toBeCloseTo(160);
+    expect(stored?.predictedReadyAt).toBeNull();
+    expect(write(0).stored).toMatchObject({ readiness: 'on_track', readinessReason: null });
   });
 
   it('keeps an unplanned station at its own minimum and never above its demand limit', () => {

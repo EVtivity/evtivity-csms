@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The RFID card reader pads of the 3D site scene (site-layout-model-rfid-pad.ts):
@@ -18,13 +18,13 @@ import {
   drawRfidLabel,
   drawRfidPictogram,
   rfidLabelZ,
-} from './site-layout-model-rfid-pad';
-import type { WallBoxRingReader } from './site-layout-model-wall-box';
+} from './regions/generic/site-layout-model-rfid-pad';
+import type { WallBoxRingReader } from './regions/generic/site-layout-model-wall-box';
 import type { SceneSlice } from './site-layout-scene-context';
 import { SIGN_FONT_FAMILY } from './site-layout-signs';
 
 type RfidCtx = SceneSlice<
-  'M' | 'built' | 'modelKit' | 'modelOf' | 'theme' | 'track',
+  'shared' | 'M' | 'built' | 'modelKit' | 'modelOf' | 'theme' | 'track',
   'addRfidPad' | 'addRingReader'
 >;
 
@@ -40,28 +40,30 @@ export function installRfidPads(scn: RfidCtx): void {
   function parts(): NonNullable<typeof cached> {
     const text = scn.theme.signs.rfidTap;
     if (cached?.built === scn.built && cached.text === text) return cached;
-    let label: THREE.Material | null = null;
-    const canvas = typeof document === 'undefined' ? null : document.createElement('canvas');
-    const ctx = canvas?.getContext('2d') ?? null;
-    // fail-open: without a 2D context the pad shows its plain window, no label
-    if (canvas != null && ctx != null) {
-      canvas.width = RFID_LABEL_PX;
-      canvas.height = RFID_LABEL_PX;
-      drawRfidLabel(ctx, text, SIGN_FONT_FAMILY);
-      const texture = scn.track(new THREE.CanvasTexture(canvas));
-      texture.colorSpace = THREE.SRGBColorSpace;
-      // Seen at a slant from a standing height (three.js caps it at the GPU maximum).
-      texture.anisotropy = 8;
-      label = scn.track(new THREE.MeshBasicMaterial({ map: texture, toneMapped: false }));
-    }
-    cached = {
-      built: scn.built,
-      text,
-      label,
-      bezel: scn.M(SCENE_COLORS.dark1, { roughness: 0.45, metalness: 0.2 }),
-      window: scn.M(SCENE_COLORS.dark1, { roughness: 0.15, metalness: 0.3 }),
-    };
-    return cached;
+    return scn.shared(() => {
+      let label: THREE.Material | null = null;
+      const canvas = typeof document === 'undefined' ? null : document.createElement('canvas');
+      const ctx = canvas?.getContext('2d') ?? null;
+      // fail-open: without a 2D context the pad shows its plain window, no label
+      if (canvas != null && ctx != null) {
+        canvas.width = RFID_LABEL_PX;
+        canvas.height = RFID_LABEL_PX;
+        drawRfidLabel(ctx, text, SIGN_FONT_FAMILY);
+        const texture = scn.track(new THREE.CanvasTexture(canvas));
+        texture.colorSpace = THREE.SRGBColorSpace;
+        // Seen at a slant from a standing height (three.js caps it at the GPU maximum).
+        texture.anisotropy = 8;
+        label = scn.track(new THREE.MeshBasicMaterial({ map: texture, toneMapped: false }));
+      }
+      cached = {
+        built: scn.built,
+        text,
+        label,
+        bezel: scn.M(SCENE_COLORS.dark1, { roughness: 0.45, metalness: 0.2 }),
+        window: scn.M(SCENE_COLORS.dark1, { roughness: 0.15, metalness: 0.3 }),
+      };
+      return cached;
+    });
   }
 
   /**
@@ -122,17 +124,19 @@ export function installRfidPads(scn: RfidCtx): void {
   function ringParts(): NonNullable<typeof ringCached> {
     const text = scn.theme.signs.rfidTap;
     if (ringCached?.built === scn.built && ringCached.text === text) return ringCached;
-    ringCached = {
-      built: scn.built,
-      text,
-      pictogram: canvasMaterial(RFID_LABEL_PX, RFID_LABEL_PX, (ctx) => {
-        drawRfidPictogram(ctx);
-      }),
-      caption: canvasMaterial(RFID_CAPTION_PX.width, RFID_CAPTION_PX.height, (ctx) => {
-        drawRfidCaption(ctx, text, SIGN_FONT_FAMILY);
-      }),
-    };
-    return ringCached;
+    return scn.shared(() => {
+      ringCached = {
+        built: scn.built,
+        text,
+        pictogram: canvasMaterial(RFID_LABEL_PX, RFID_LABEL_PX, (ctx) => {
+          drawRfidPictogram(ctx);
+        }),
+        caption: canvasMaterial(RFID_CAPTION_PX.width, RFID_CAPTION_PX.height, (ctx) => {
+          drawRfidCaption(ctx, text, SIGN_FONT_FAMILY);
+        }),
+      };
+      return ringCached;
+    });
   }
 
   /**

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyBaseLogger, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -25,9 +25,12 @@ import {
   writeAudit,
 } from '@evtivity/database';
 import {
+  settingText,
   assertTemplateAllowed,
   compileAllowedTemplate,
   decryptString,
+  EMAIL_FAILURE_REASONS,
+  emailFailureReason,
   smtpTransportOptions,
   DEFAULT_SMTP_PORT,
   EMAIL_BODY_TEMPLATE,
@@ -364,6 +367,7 @@ export const SYSTEM_EVENT_TYPES = [
   'supportCase.DriverClosed',
   'session.EndRequestFailed',
   'paymentTerminal.Offline',
+  'operator.PaymentsNeedAttention',
   'loadManagement.StationHeldCharging',
   'localController.CertificateExpiring',
   'localController.Unregistered',
@@ -377,6 +381,7 @@ export const SYSTEM_EVENT_TYPES = [
   'fleet.ManagerInvoiceIssued',
   'fleet.UsageLimitWarning',
   'fleet.UsageLimitReached',
+  'fleet.LimitTooLittleLeft',
   'fleet.InvitationNewDriver',
   'fleet.InvitationAccepted',
   'fleet.InvitationDeclined',
@@ -679,6 +684,7 @@ const TEMPLATE_VARIABLES: Record<string, string[]> = {
     'email',
     'stationId',
     'transactionId',
+    'energyFormatted',
     'energyDeliveredWh',
     'currentCostCents',
     'currency',
@@ -690,6 +696,7 @@ const TEMPLATE_VARIABLES: Record<string, string[]> = {
     'email',
     'stationId',
     'transactionId',
+    'energyFormatted',
     'energyDeliveredWh',
     'finalCostCents',
     'costIncludesTax',
@@ -739,12 +746,15 @@ const TEMPLATE_VARIABLES: Record<string, string[]> = {
     'fleetNames',
     'fleetCount',
   ],
+  'session.GuestStarted': ['siteName', 'stationId', 'evseId', 'sessionUrl'],
+  'driver.AccountDeleted': ['firstName'],
   'driver.RegistrationAttempt': ['firstName', 'lastName', 'email', 'signInUrl', 'resetUrl'],
   'invoice.Sent': [
     'firstName',
     'lastName',
     'invoiceNumber',
     'status',
+    'isPaid',
     'issuedAt',
     'dueAt',
     'total',
@@ -866,6 +876,7 @@ const TEMPLATE_VARIABLES: Record<string, string[]> = {
     'lastName',
     'email',
     'transactionId',
+    'energyFormatted',
     'energyDeliveredWh',
     'finalCostCents',
     'costIncludesTax',
@@ -922,6 +933,7 @@ const TEMPLATE_VARIABLES: Record<string, string[]> = {
     'exposureCents',
     'limitCents',
     'warningPercent',
+    'usedPercent',
     'currency',
   ],
   'fleet.CreditLimitReached': [
@@ -933,6 +945,7 @@ const TEMPLATE_VARIABLES: Record<string, string[]> = {
     'exposureCents',
     'limitCents',
     'warningPercent',
+    'usedPercent',
     'currency',
   ],
   // Fleet users (Fleet Manager) with payments:read of the fleet.
@@ -945,6 +958,7 @@ const TEMPLATE_VARIABLES: Record<string, string[]> = {
     'exposureCents',
     'limitCents',
     'warningPercent',
+    'usedPercent',
     'currency',
   ],
   'fleet.ManagerCreditLimitReached': [
@@ -956,6 +970,7 @@ const TEMPLATE_VARIABLES: Record<string, string[]> = {
     'exposureCents',
     'limitCents',
     'warningPercent',
+    'usedPercent',
     'currency',
   ],
   // Usage limit alerts to the fleet managers and the operators who manage fleets.
@@ -988,6 +1003,18 @@ const TEMPLATE_VARIABLES: Record<string, string[]> = {
     'limitFormatted',
     'usedFormatted',
     'warningPercent',
+  ],
+  'fleet.LimitTooLittleLeft': [
+    'firstName',
+    'lastName',
+    'fleetName',
+    'limitLabel',
+    'isCardLimit',
+    'isMemberLimit',
+    'cardLabel',
+    'memberName',
+    'limitFormatted',
+    'leftFormatted',
   ],
   'fleet.InvitationNewDriver': [
     'email',
@@ -1122,6 +1149,25 @@ const TEMPLATE_VARIABLES: Record<string, string[]> = {
     'reverseCharge',
     'changedBy',
     'fleetUrl',
+  ],
+  'operator.PaymentsNeedAttention': [
+    'firstName',
+    'lastName',
+    'totalCount',
+    'unknownCount',
+    'unknownPayments',
+    'leftCount',
+    'leftPayments',
+    'failedCount',
+    'failedPayments',
+    'foundCount',
+    'foundPayments',
+    'invoicedCount',
+    'invoicedPayments',
+    'returnedCount',
+    'returnedRefunds',
+    'differenceCount',
+    'paymentsUrl',
   ],
   'fleet.InvoiceRunFailed': [
     'firstName',
@@ -1634,10 +1680,18 @@ export function notificationRoutes(app: FastifyInstance): void {
             ERROR_CODES.EMAIL_NOT_CONFIGURED,
             ERROR_CODES.SMS_NOT_CONFIGURED,
           ]),
-          500: errorWith('Server error', [
-            ERROR_CODES.EMAIL_SEND_FAILED,
-            ERROR_CODES.SMS_SEND_FAILED,
-          ]),
+          500: errorWith(
+            'Server error',
+            [ERROR_CODES.EMAIL_SEND_FAILED, ERROR_CODES.SMS_SEND_FAILED],
+            {
+              reason: z
+                .enum(EMAIL_FAILURE_REASONS)
+                .optional()
+                .describe(
+                  'EMAIL_SEND_FAILED: connection (no mail server answered), login (it refused the username or password) or address (it refused the sender or recipient)',
+                ),
+            },
+          ),
           404: errorWith('Setting not found, or the user is restricted to some sites', [
             ERROR_CODES.SETTING_NOT_FOUND,
           ]),
@@ -1715,9 +1769,14 @@ export function notificationRoutes(app: FastifyInstance): void {
           return { success: true };
         } catch (err) {
           // The transport error can name internal hosts or echo a foreign
-          // greeting, so it stays in the server log (security review OO-2).
+          // greeting, so it stays in the server log. The reply
+          // carries one reason of a fixed list.
           request.log.warn({ err }, 'Test email failed');
-          await reply.status(500).send({ error: 'Email test failed', code: 'EMAIL_SEND_FAILED' });
+          await reply.status(500).send({
+            error: 'Email test failed',
+            code: 'EMAIL_SEND_FAILED',
+            reason: emailFailureReason(err),
+          });
           return;
         }
       }
@@ -2278,7 +2337,8 @@ export function notificationRoutes(app: FastifyInstance): void {
       const allCompanySettings = await db.select().from(settings);
       const companyMap = new Map<string, string>();
       for (const row of allCompanySettings) {
-        if (typeof row.value === 'string') companyMap.set(row.key, row.value);
+        const text = settingText(row.value);
+        if (text != null) companyMap.set(row.key, text);
       }
 
       const sampleVariables = {
@@ -2311,11 +2371,12 @@ export function notificationRoutes(app: FastifyInstance): void {
         feeType: 'cancellation',
         isNoShowFee: false,
         refundedAt: new Date().toISOString(),
-        idToken: 'PREPAID-0042',
+        idToken: '••••0042',
         invoiceNumber: 'INV-202606-0042',
         creditNoteNumber: 'CN-202606-0001',
         creditReason: 'Wrong tariff applied',
         wasPaid: true,
+        isPaid: true,
         issuedAt: new Date().toISOString(),
         dueAt: new Date(Date.now() + 30 * 86_400_000).toISOString(),
         periodLabel: 'September 2026',
@@ -2345,12 +2406,15 @@ export function notificationRoutes(app: FastifyInstance): void {
             outstanding: notificationMoney(1250, companyCurrency),
             amountPaid: notificationMoney(0, companyCurrency),
             cancellationFeeFormatted: notificationMoney(595, companyCurrency),
+            noShowFeeFormatted: notificationMoney(1650, companyCurrency),
+            noShowFeeCents: 1650,
             balanceFormatted: notificationMoney(350, companyCurrency),
             thresholdFormatted: notificationMoney(500, companyCurrency),
             creditFormatted: notificationMoney(2500, companyCurrency),
             exposureFormatted: notificationMoney(812_500, companyCurrency),
             limitFormatted: notificationMoney(1_000_000, companyCurrency),
             usedFormatted: notificationMoney(812_500, companyCurrency),
+            leftFormatted: notificationMoney(40, companyCurrency),
             idleFeeFormatted: notificationUnitPrice(0.25, companyCurrency),
             taxFormatted: notificationMoney(200, companyCurrency),
             netFormatted: notificationMoney(1050, companyCurrency),
@@ -2393,6 +2457,7 @@ export function notificationRoutes(app: FastifyInstance): void {
         exposureCents: 812_500,
         limitCents: 1_000_000,
         warningPercent: 80,
+        usedPercent: 84,
         idleFeeIncludesTax: true,
         evseId: 1,
         connectorId: 1,

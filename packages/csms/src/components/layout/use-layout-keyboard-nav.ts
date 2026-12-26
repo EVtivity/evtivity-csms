@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Keyboard navigation of the 3D layout stage, "game style": keys act only
@@ -28,8 +28,6 @@ export interface LayoutKeyboardNavOptions {
   reducedMotion: boolean;
   /** Whether a key event from this element navigates (default: the stage itself). */
   acceptsTarget?: (target: EventTarget | null) => boolean;
-  /** A key another handler owns right now (Edit Layout arrows and R): left alone. */
-  isReserved?: (e: KeyboardEvent) => boolean;
 }
 
 export function useLayoutKeyboardNav(
@@ -80,7 +78,7 @@ export function useLayoutKeyboardNav(
         return;
       }
       const key = navKeyOf(e);
-      if (key == null || opts.isReserved?.(e) === true) return;
+      if (key == null) return;
       e.preventDefault();
       fast = e.shiftKey;
       if (key === 'fit') {

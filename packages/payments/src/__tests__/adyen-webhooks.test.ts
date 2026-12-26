@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi } from 'vitest';
@@ -302,6 +302,8 @@ describe('normalizeAdyenItem', () => {
       paymentId: 'KHQC5N7G84BLNK43',
       reason: 'Refused',
       occurredAt: at,
+      // Names the top-up whose answer was lost.
+      merchantReference: 'sess_s1',
     });
   });
 
@@ -374,8 +376,8 @@ describe('normalizeAdyenItem', () => {
       ...modification,
       refundId: 'MODPSP0000000001',
       amountCents: 700,
-      cumulativeRefundedCents: null,
-      capturedCents: null,
+      // Names the payment the CSMS has no answer for.
+      merchantReference: 'sess_s1',
     });
     expect(
       n({ eventCode: 'REFUND', success: 'false', reason: 'Not enough balance' }),

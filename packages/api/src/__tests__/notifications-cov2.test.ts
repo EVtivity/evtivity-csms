@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi, beforeEach } from 'vitest';
@@ -134,6 +134,8 @@ vi.mock('@evtivity/lib', async () => {
   return {
     assertTemplateAllowed: actual.assertTemplateAllowed,
     readBodyPrefix: actual.readBodyPrefix,
+    EMAIL_FAILURE_REASONS: actual.EMAIL_FAILURE_REASONS,
+    emailFailureReason: actual.emailFailureReason,
     DEFAULT_SMTP_PORT: 587,
     smtpTransportOptions: actual.smtpTransportOptions,
     EMAIL_BODY_TEMPLATE: actual.EMAIL_BODY_TEMPLATE,
@@ -477,18 +479,37 @@ describe('Notification routes: validation, test sends, templates', () => {
       expect(mockSendMail).toHaveBeenCalledWith(expect.objectContaining({ from: '' }));
     });
 
-    // The transport error can name internal hosts or echo a foreign greeting
-    // (security review OO-2, case 710), so the reply is constant.
-    it('email test failure answers a constant error', async () => {
-      mockSendMail.mockRejectedValue(new Error('Invalid greeting. response=SSH-2.0-x'));
+    // The transport error can name internal hosts or echo a foreign greeting,
+    // so the reply is constant.
+    it('email test failure answers a reason of a fixed list, never the server text', async () => {
+      mockSendMail.mockRejectedValue(
+        Object.assign(new Error('Invalid greeting. response=SSH-2.0-x'), { code: 'EPROTOCOL' }),
+      );
       setupDbResults([{ key: 'smtp.host', value: 'smtp.example.com' }]);
       const res = await req('POST', '/notifications/test', {
         channel: 'email',
         recipient: 'ops@example.com',
       });
       expect(res.statusCode).toBe(500);
-      expect(res.json()).toEqual({ error: 'Email test failed', code: 'EMAIL_SEND_FAILED' });
+      expect(res.json()).toEqual({
+        error: 'Email test failed',
+        code: 'EMAIL_SEND_FAILED',
+        reason: 'connection',
+      });
       expect(res.body).not.toContain('SSH-2.0');
+    });
+
+    it('says that the mail server refused the login', async () => {
+      mockSendMail.mockRejectedValue(
+        Object.assign(new Error('Invalid login: 535 bad'), { code: 'EAUTH' }),
+      );
+      setupDbResults([{ key: 'smtp.host', value: 'smtp.example.com' }]);
+      const res = await req('POST', '/notifications/test', {
+        channel: 'email',
+        recipient: 'ops@example.com',
+      });
+      expect(res.json().reason).toBe('login');
+      expect(res.body).not.toContain('535');
     });
 
     it('answers the same constant error when the SMTP failure is not an Error', async () => {
@@ -498,7 +519,11 @@ describe('Notification routes: validation, test sends, templates', () => {
         channel: 'email',
         recipient: 'ops@example.com',
       });
-      expect(res.json()).toEqual({ error: 'Email test failed', code: 'EMAIL_SEND_FAILED' });
+      expect(res.json()).toEqual({
+        error: 'Email test failed',
+        code: 'EMAIL_SEND_FAILED',
+        reason: 'connection',
+      });
     });
 
     it('skips decryption when no encryption key is configured', async () => {

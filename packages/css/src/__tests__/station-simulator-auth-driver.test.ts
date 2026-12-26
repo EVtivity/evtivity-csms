@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
@@ -288,15 +288,20 @@ describe('sendAuthorize local decisions', () => {
     async (protocol, key, field) => {
       const h = await makeHarness({ protocol });
       h.sim.setConfigValue(key, 'true');
-      h.sim.addToLocalAuthList('L', 'Blocked');
+      h.sim.addToLocalAuthList('L', 'Accepted');
+      h.sim.addToLocalAuthList('B', 'Blocked');
+      h.sim.addToAuthCache('B', 'Accepted');
       h.sim.addToAuthCache('C', 'Accepted');
       h.sim.addToAuthCache('X', 'Blocked');
-      expect(await h.sim.sendAuthorize('L')).toEqual({ [field]: { status: 'Blocked' } });
+      expect(await h.sim.sendAuthorize('L')).toEqual({ [field]: { status: 'Accepted' } });
       expect(await h.sim.sendAuthorize('C')).toEqual({ [field]: { status: 'Accepted' } });
       expect(h.sent('Authorize')).toHaveLength(0);
       // A non-Accepted cache entry goes to the CSMS.
       await h.sim.sendAuthorize('X');
       expect(h.sent('Authorize')).toHaveLength(1);
+      // So does a non-Accepted list entry, which has priority over the cache (C14.FR.01, C14.FR.03).
+      await h.sim.sendAuthorize('B');
+      expect(h.sent('Authorize')).toHaveLength(2);
     },
   );
 
@@ -671,6 +676,19 @@ describe('unplug during a transaction', () => {
     expect(infoOf(updates[1])).toMatchObject({ transactionId: txId, chargingState: 'Charging' });
     expect(ctxOf(h)['state']).toBe('Charging');
   });
+
+  it.each(['EVConnected', 'PowerPathClosed'])(
+    '2.1: ends the transaction at the stop point %s although StopTxOnEVSideDisconnect is false',
+    async (point) => {
+      const h = await liveHarness('ocpp2.1');
+      h.sim.setConfigValue('TxCtrlr.StopTxOnEVSideDisconnect', 'false');
+      h.sim.setConfigValue('TxCtrlr.TxStopPoint', point);
+      await h.sim.plugIn(1);
+      await h.sim.startCharging(1, 'TAG-1');
+      await h.sim.unplug(1);
+      expect(txEvents(h, 'Ended')[0]?.['triggerReason']).toBe('EVCommunicationLost');
+    },
+  );
 
   it('1.6: StopTransactionOnEVSideDisconnect=false suspends the connector as SuspendedEV', async () => {
     const h = await liveHarness('ocpp1.6');

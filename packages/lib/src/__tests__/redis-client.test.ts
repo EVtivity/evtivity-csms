@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { mkdtempSync, writeFileSync } from 'node:fs';
@@ -76,7 +76,10 @@ describe('createRedisClient', () => {
 
   it('passes the options through and logs connection errors', () => {
     const client = createRedisClient('redis://redis:6379', 'test', { lazyConnect: true });
-    expect(ctorCalls[0]).toEqual(['redis://redis:6379', { lazyConnect: true }]);
+    expect(ctorCalls[0]).toEqual([
+      'redis://redis:6379',
+      { protocol: 2, replyMapping: 'legacy', lazyConnect: true },
+    ]);
     expect(client.on).toHaveBeenCalledWith('error', expect.any(Function));
   });
 
@@ -85,7 +88,7 @@ describe('createRedisClient', () => {
     createRedisClient('rediss://redis:6379', 'test', { maxRetriesPerRequest: null });
     expect(ctorCalls[0]).toEqual([
       'rediss://redis:6379',
-      { maxRetriesPerRequest: null, tls: { ca: PEM } },
+      { protocol: 2, replyMapping: 'legacy', maxRetriesPerRequest: null, tls: { ca: PEM } },
     ]);
     delete process.env['REDIS_TLS_CA_PEM'];
   });

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect } from 'vitest';
@@ -40,6 +40,8 @@ describe('buttonVariants sizes', () => {
     ['cell', ['h-auto', 'p-0', 'whitespace-normal']],
     ['fab', ['h-12', 'w-12', 'rounded-full', 'shadow-lg']],
     ['wrap', ['h-auto', 'min-h-10', 'whitespace-normal', 'text-center']],
+    ['icon-touch', ['h-10', 'w-10', 'pointer-coarse:h-11', 'pointer-coarse:w-11']],
+    ['touch', ['h-10', 'px-4', 'pointer-coarse:h-11']],
   ] as const)('%s has its shared classes and keeps the focus ring', (size, expected) => {
     const classes = buttonVariants({ size }).split(' ');
     for (const c of expected) expect(classes).toContain(c);

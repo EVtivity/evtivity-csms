@@ -1,7 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import {
+  asc,
   eq,
   and,
   or,
@@ -18,11 +19,14 @@ import {
   announceAuditChange,
   db,
   client,
+  getCompanyCurrency,
   pgErrorCode,
   PG_UNIQUE_VIOLATION,
   PG_FOREIGN_KEY_VIOLATION,
   isDriverRfidSelfServiceEnabled,
   isFleetEnabled,
+  applyLimitsToRunningSessions,
+  lockCardFleets,
 } from '@evtivity/database';
 import {
   chargingSessions,
@@ -49,7 +53,9 @@ import {
   escapeLikePattern,
   isNewOcpiToken,
   ValidationError,
+  ActorValue,
 } from '@evtivity/lib';
+import { centsToMajorInput } from '@evtivity/lib/currency';
 import { isFleetUserCardType, isOcppIdTokenType } from '@evtivity/lib/id-token-types';
 import { isSessionsAtOnceValue } from '@evtivity/lib/sessions-at-once';
 import {
@@ -67,6 +73,8 @@ import {
   type FleetCardChargeScope,
 } from '@evtivity/lib/fleet-usage-limits';
 import { ALL_TEMPLATES_DIRS } from '@evtivity/services/template-dirs';
+import type { ChangedLimit, SessionLimitPush } from '@evtivity/database';
+import { pushSessionLimits } from '../lib/session-limit-push.js';
 import type { PaginationParams, PaginatedResponse } from '../lib/pagination.js';
 import type { ListSortParams } from '../lib/list-sort.js';
 import { tokenListSort } from '../lib/sorts/token-list-sort.js';
@@ -75,6 +83,7 @@ import { isAllSiteUser } from '../lib/site-access.js';
 import { isFleetUser } from '../lib/fleet-scope.js';
 import { sitesOfFleetStations } from '../lib/fleet-station-sites.js';
 import { publishOcpiTokenPush, type OcpiTokenTombstoneRef } from '../lib/ocpi-token-push.js';
+import { fullNameMatches } from '../lib/person-search.js';
 import {
   TOKEN_LABEL_MAX_LENGTH,
   tokenLabelProblem,
@@ -119,8 +128,8 @@ export interface TokenWriteOptions {
    * refuses, on the locked row, a change of the driver of a card and a change
    * of the idToken or tokenType of a card linked to a driver
    * (DriverCardBindingError): either makes a card charge on a driver's account,
-   * which needs `drivers:write` as before the tokens permissions (security
-   * review PP-M1). Left out, it is not checked (system writes).
+   * which needs `drivers:write` as before the tokens permissions.
+   * Left out, it is not checked (system writes).
    */
   driverCardsWrite?: boolean | undefined;
 }
@@ -210,7 +219,7 @@ function tokenWhere(filters: TokenFilters, access: TokenReadAccess) {
   const { search, tokenType, status, fleetId } = filters;
   const conditions = [];
   if (search) {
-    // `%` and `_` match only as typed (security review PP-I1, case 49 rule).
+    // `%` and `_` match only as typed.
     const pattern = `%${escapeLikePattern(search)}%`;
     conditions.push(
       or(
@@ -220,6 +229,7 @@ function tokenWhere(filters: TokenFilters, access: TokenReadAccess) {
           ? [
               ilike(drivers.firstName, pattern),
               ilike(drivers.lastName, pattern),
+              fullNameMatches(drivers.firstName, drivers.lastName, pattern),
               ilike(drivers.email, pattern),
             ]
           : []),
@@ -443,7 +453,7 @@ export class RfidSelfServiceDisabledError extends Error {
 
 /**
  * Refuses every driver-actor card write while drivers do not manage their
- * own cards. Strictly read-only (owner decision 2026-11-10): a driver cannot
+ * own cards. Strictly read-only: a driver cannot
  * add, rename, deactivate, reactivate or remove a card then, and contacts the
  * operator to block a lost one. Operators, API keys and the system are never
  * refused. The reader fails closed, so a settings read error refuses too.
@@ -864,10 +874,9 @@ function actorColumns(actor: TokenActor): {
 }
 
 /** The notification wording: an API key acts for the operator. */
-function actorLabel(actor: TokenActor): string {
-  if (actor.type === 'operator' || actor.type === 'api_key') return 'operator';
-  if (actor.type === 'driver') return 'you';
-  return 'system';
+function actorLabel(actor: TokenActor): ActorValue {
+  if (actor.type === 'operator' || actor.type === 'api_key') return new ActorValue('operator');
+  return new ActorValue(actor.type === 'driver' ? 'driver' : 'system');
 }
 
 interface TokenSnapshot {
@@ -884,6 +893,7 @@ interface TokenSnapshot {
   dailySessionLimit?: number | null;
   concurrentSessionLimit?: number | null;
   monthlyEnergyLimitKwh?: number | null;
+  revokedReason?: string | null;
 }
 
 /**
@@ -1475,6 +1485,86 @@ export async function createToken(
   return token;
 }
 
+/** The RFID card holds no prepaid balance to add money to. */
+export class TokenNotPrepaidError extends Error {
+  constructor() {
+    super('The RFID card has no prepaid balance');
+    this.name = 'TokenNotPrepaidError';
+  }
+}
+
+/** The request id was used for another amount. */
+export class PrepaidRequestReusedError extends Error {
+  constructor() {
+    super('This request id already added another amount');
+    this.name = 'PrepaidRequestReusedError';
+  }
+}
+
+/**
+ * Adds money to the balance of a prepaid RFID card: one UPDATE by an amount,
+ * so a session debit at the same moment is never lost. `requestId` makes a
+ * repeated request (a lost answer) add it once: it is stored with the audit
+ * row, in the same transaction, and looked up on the locked token. It belongs
+ * to its amount: with another one the request is refused. Null when
+ * the token does not exist.
+ */
+export async function addPrepaidMoney(
+  id: string,
+  input: { amountCents: number; requestId: string },
+  actor: TokenActor,
+): Promise<{ prepaidBalanceCents: number } | null> {
+  return db.transaction(async (tx) => {
+    const [current] = await tx
+      .select({ balance: driverTokens.prepaidBalanceCents, fleetId: driverTokens.fleetId })
+      .from(driverTokens)
+      .where(eq(driverTokens.id, id))
+      .for('update');
+    if (current == null) return null;
+    // The RFID card of a fleet never holds a balance, whatever its row says.
+    if (current.balance == null || current.fleetId != null) throw new TokenNotPrepaidError();
+    const [repeated] = await tx
+      .select({ amountCents: sql<string | null>`${tokenAuditLog.after}->>'amountCents'` })
+      .from(tokenAuditLog)
+      .where(
+        and(
+          eq(tokenAuditLog.tokenId, id),
+          sql`${tokenAuditLog.after}->>'requestId' = ${input.requestId}`,
+        ),
+      )
+      .limit(1);
+    if (repeated != null) {
+      if (Number(repeated.amountCents) !== input.amountCents) throw new PrepaidRequestReusedError();
+      return { prepaidBalanceCents: current.balance };
+    }
+    const [updated] = await tx
+      .update(driverTokens)
+      .set({
+        prepaidBalanceCents: sql`${driverTokens.prepaidBalanceCents} + ${input.amountCents}`,
+        updatedAt: new Date(),
+      })
+      .where(eq(driverTokens.id, id))
+      .returning({ balance: driverTokens.prepaidBalanceCents });
+    if (updated?.balance == null) return null;
+    await writeAudit(
+      { table: tokenAuditLog, idColumn: 'token_id' },
+      {
+        entityId: id,
+        entityIdSnapshot: id,
+        action: 'updated',
+        ...actorColumns(actor),
+        before: { prepaidBalanceCents: current.balance },
+        after: { prepaidBalanceCents: updated.balance },
+        facts: { requestId: input.requestId, amountCents: input.amountCents },
+        notes: `Prepaid money added: ${centsToMajorInput(input.amountCents)} ${await getCompanyCurrency()}`,
+      },
+      tx,
+      logger,
+    );
+    return { prepaidBalanceCents: updated.balance };
+  });
+}
+
 export async function updateToken(
   id: string,
   data: {
@@ -1564,10 +1654,20 @@ export async function updateToken(
     };
     token: typeof driverTokens.$inferSelect;
     sitesBefore: string[];
+    pushes: SessionLimitPush[];
     sitesAfter: string[];
   } | null;
   try {
     changed = await db.transaction(async (tx) => {
+      // The limits of the card also apply to the sessions it runs now: the fleet
+      // rows lock first, as at a start.
+      if (
+        data.fleetId !== undefined ||
+        data.monthlyLimitCents !== undefined ||
+        data.monthlyEnergyLimitKwh !== undefined
+      ) {
+        await lockCardFleets(tx, id, data.fleetId ?? null);
+      }
       const [current] = await tx
         .select({
           idToken: driverTokens.idToken,
@@ -1624,7 +1724,7 @@ export async function updateToken(
       // A driver's update is decided on the locked row: the token must still
       // be the driver's, and the driver active and not erased, read FOR SHARE
       // so an erasure or a move to another driver cannot commit in between.
-      // Otherwise it is not found, like a foreign card (security review PP-L1).
+      // Otherwise it is not found, like a foreign card.
       if (actor.type === 'driver') {
         if (current.driverId !== actor.driverId) return null;
         const [owner] = await tx
@@ -1781,7 +1881,7 @@ export async function updateToken(
       delete setValues['chargeSiteIds'];
       const sentLabel = normalizeTokenLabel(data.label);
       if (sentLabel !== undefined) setValues['label'] = sentLabel;
-      // A token moved to another driver loses its label (owner decision): the
+      // A token moved to another driver loses its label: the
       // next driver sees the label, which the previous driver or an operator
       // typed for the previous driver. A label the request changes stays. A
       // fleet card given to another member, or taken back, keeps its label:
@@ -1809,6 +1909,13 @@ export async function updateToken(
         setValues['revokedAt'] = null;
         setValues['revokedReason'] = null;
         setValues['deactivatedBy'] = null;
+      } else if (
+        reassigned &&
+        data.revokedReason === undefined &&
+        current.revokedReason === DRIVER_DEACTIVATION_REASON
+      ) {
+        // It was revoked with the previous driver, not with this one.
+        setValues['revokedReason'] = null;
       }
 
       const [token] = await tx
@@ -1817,8 +1924,26 @@ export async function updateToken(
         .where(eq(driverTokens.id, id))
         .returning();
       if (token == null) return null;
+      const limits: ChangedLimit[] = [];
+      if (token.monthlyLimitCents !== current.monthlyLimitCents) {
+        limits.push({
+          kind: 'card_spend',
+          tokenId: id,
+          cents: token.monthlyLimitCents,
+          before: current.monthlyLimitCents,
+        });
+      }
+      if (token.monthlyEnergyLimitKwh !== current.monthlyEnergyLimitKwh) {
+        limits.push({
+          kind: 'card_energy',
+          tokenId: id,
+          kwh: token.monthlyEnergyLimitKwh,
+          before: current.monthlyEnergyLimitKwh,
+        });
+      }
+      const pushes = limits.length > 0 ? await applyLimitsToRunningSessions(tx, limits) : [];
       if (!sameSites(sitesBefore, sitesAfter)) await replaceChargeSites(tx, id, sitesAfter);
-      return { current, token, sitesBefore, sitesAfter };
+      return { current, token, sitesBefore, sitesAfter, pushes };
     });
   } catch (err) {
     if (
@@ -1856,6 +1981,7 @@ export async function updateToken(
     vehicleId: current.vehicleId,
     fleetId: current.fleetId,
     monthlyLimitCents: current.monthlyLimitCents,
+    revokedReason: current.revokedReason,
     ...cardUsageSnapshot(current, sitesBefore),
   };
   const afterSnapshot: TokenSnapshot = {
@@ -1867,6 +1993,7 @@ export async function updateToken(
     vehicleId: token.vehicleId,
     fleetId: token.fleetId,
     monthlyLimitCents: token.monthlyLimitCents,
+    revokedReason: token.revokedReason,
     ...cardUsageSnapshot(token, sitesAfter),
   };
 
@@ -1971,6 +2098,7 @@ export async function updateToken(
   if (!labelOnlyChange(current, token)) {
     await publishOcpiTokenPush({ tokenIds: [token.id], tombstones });
   }
+  void pushSessionLimits(changed.pushes, logger);
   return token;
 }
 
@@ -2102,11 +2230,66 @@ export async function deleteToken(
   return token;
 }
 
+/**
+ * The `revoked_reason` of a token the deactivation of its driver turned off.
+ * Reactivating the driver can bring exactly these back
+ * (`reactivateDriverTokens`), never one that was turned off by itself.
+ */
+export const DRIVER_DEACTIVATION_REASON = 'Driver deactivated';
+
+const revokedWithDriver = (driverId: string): SQL | undefined =>
+  and(
+    eq(driverTokens.driverId, driverId),
+    eq(driverTokens.isActive, false),
+    eq(driverTokens.revokedReason, DRIVER_DEACTIVATION_REASON),
+  );
+
+export interface TokenRevokedWithDriver {
+  id: string;
+  idToken: string;
+  tokenType: string;
+  label: string | null;
+}
+
+/** The tokens the deactivation of the driver turned off that can come back. */
+export async function tokensRevokedWithDriver(driverId: string): Promise<TokenRevokedWithDriver[]> {
+  const rows = await db
+    .select({
+      id: driverTokens.id,
+      idToken: driverTokens.idToken,
+      tokenType: driverTokens.tokenType,
+      label: driverTokens.label,
+    })
+    .from(driverTokens)
+    .where(revokedWithDriver(driverId))
+    .orderBy(asc(driverTokens.idToken));
+  // No eMAID of a revoked Plug and Charge contract comes back.
+  const statuses = await contractStatuses(rows.map((r) => r.id));
+  return rows.filter((r) => statuses.get(r.id) !== 'revoked');
+}
+
+/**
+ * Once the driver is active again, a token that did not come back stays off
+ * like one turned off by itself: a later deactivation and reactivation never
+ * offers it again.
+ */
+export async function forgetTokensRevokedWithDriver(driverId: string): Promise<void> {
+  await db
+    .update(driverTokens)
+    .set({ revokedReason: null, updatedAt: new Date() })
+    .where(revokedWithDriver(driverId));
+}
+
 export async function bulkSetActive(
   ids: string[],
   isActive: boolean,
   actor: TokenActor = { type: 'system' },
-  options: Pick<TokenWriteOptions, 'fleetCardsWrite'> = {},
+  options: Pick<TokenWriteOptions, 'fleetCardsWrite'> & {
+    /** Stored on the tokens a deactivation turns off. */
+    revokedReason?: string | undefined;
+    /** Only tokens still revoked with this driver: one moved or marked as lost meanwhile stays off. */
+    revokedWithDriver?: string | undefined;
+  } = {},
 ): Promise<{ updated: number }> {
   if (ids.length === 0) return { updated: 0 };
   const restricted = await assertMayWriteTokenFleets(ids, actor, options);
@@ -2141,6 +2324,7 @@ export async function bulkSetActive(
   } else {
     updates.revokedAt = new Date();
     updates.deactivatedBy = deactivatedByOf(actor);
+    if (options.revokedReason != null) updates.revokedReason = options.revokedReason;
   }
   // Only tokens not already in the target state: a token already inactive
   // keeps its original revokedAt and who deactivated it, and its driver gets
@@ -2153,6 +2337,9 @@ export async function bulkSetActive(
         inArray(driverTokens.id, ids),
         ne(driverTokens.isActive, isActive),
         restricted ? isNull(driverTokens.fleetId) : undefined,
+        options.revokedWithDriver != null
+          ? revokedWithDriver(options.revokedWithDriver)
+          : undefined,
       ),
     )
     .returning();
@@ -2247,7 +2434,7 @@ export async function releaseMemberFleetCards(
         vehicleId: null,
         isActive: false,
         deactivatedBy: sql`CASE WHEN ${driverTokens.isActive} THEN 'system' ELSE ${driverTokens.deactivatedBy} END`,
-        revokedReason: sql`CASE WHEN ${driverTokens.isActive} THEN ${FLEET_CARD_RELEASE_REASON} ELSE ${driverTokens.revokedReason} END`,
+        revokedReason: sql`CASE WHEN ${driverTokens.isActive} THEN ${FLEET_CARD_RELEASE_REASON} ELSE NULLIF(${driverTokens.revokedReason}, ${DRIVER_DEACTIVATION_REASON}) END`,
         updatedAt: new Date(),
       })
       .where(

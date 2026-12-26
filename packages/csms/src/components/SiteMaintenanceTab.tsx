@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useEffect, useMemo, useState } from 'react';
@@ -29,6 +29,7 @@ import {
 } from '@/components/ui/table';
 import { api } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
+import { fromZonedInput, isoOrNull, toZonedInput, zonedInputToIso } from '@evtivity/lib/timezone';
 import { formatDateTime } from '@/lib/timezone';
 import { useHasPermission } from '@/lib/auth';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -114,11 +115,6 @@ const STATUS_I18N_KEY = {
 
 type StationFilter = 'all' | 'charging' | 'reserved' | 'idle' | 'offline';
 
-function toDatetimeLocal(d: Date): string {
-  const pad = (n: number): string => String(n).padStart(2, '0');
-  return `${String(d.getFullYear())}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
-
 export function SiteMaintenanceTab({ siteId, timezone }: Props): React.JSX.Element {
   const { t } = useTranslation();
   const { toast } = useToast();
@@ -133,11 +129,11 @@ export function SiteMaintenanceTab({ siteId, timezone }: Props): React.JSX.Eleme
   const [mode, setMode] = useState<'immediate' | 'one_off'>('immediate');
   const [startsAt, setStartsAt] = useState<string>(() => {
     const d = new Date(Date.now() + 15 * 60 * 1000);
-    return toDatetimeLocal(d);
+    return toZonedInput(d, timezone);
   });
   const [endsAt, setEndsAt] = useState<string>(() => {
     const d = new Date(Date.now() + 75 * 60 * 1000);
-    return toDatetimeLocal(d);
+    return toZonedInput(d, timezone);
   });
   const [policy, setPolicy] = useState<'ignore' | 'stop_graceful'>('ignore');
   const [customMessage, setCustomMessage] = useState('');
@@ -163,24 +159,21 @@ export function SiteMaintenanceTab({ siteId, timezone }: Props): React.JSX.Eleme
     };
   }, [createOpen, mode]);
 
-  const previewStart = mode === 'immediate' ? immediateNow : new Date(startsAt);
-  const previewEnd = new Date(endsAt);
+  const previewStart = mode === 'immediate' ? immediateNow : fromZonedInput(startsAt, timezone);
+  const previewEnd = fromZonedInput(endsAt, timezone);
+  // Null while a field is empty.
+  const previewStartIso = isoOrNull(previewStart);
+  const previewEndIso = isoOrNull(previewEnd);
   const previewRangeValid =
-    !Number.isNaN(previewStart.getTime()) &&
-    !Number.isNaN(previewEnd.getTime()) &&
+    previewStartIso != null &&
+    previewEndIso != null &&
     previewEnd.getTime() > previewStart.getTime();
 
   const { data: previewData, isLoading: previewLoading } = useQuery({
-    queryKey: [
-      'maintenance',
-      'station-preview',
-      siteId,
-      previewStart.toISOString(),
-      previewEnd.toISOString(),
-    ],
+    queryKey: ['maintenance', 'station-preview', siteId, previewStartIso, previewEndIso],
     queryFn: () =>
       api.get<StationPreviewRow[]>(
-        `/v1/sites/${siteId}/maintenance/station-preview?startAt=${encodeURIComponent(previewStart.toISOString())}&endAt=${encodeURIComponent(previewEnd.toISOString())}`,
+        `/v1/sites/${siteId}/maintenance/station-preview?startAt=${encodeURIComponent(previewStartIso ?? '')}&endAt=${encodeURIComponent(previewEndIso ?? '')}`,
       ),
     enabled: createOpen && previewRangeValid,
   });
@@ -195,7 +188,8 @@ export function SiteMaintenanceTab({ siteId, timezone }: Props): React.JSX.Eleme
     (sum, s) => sum + s.upcomingReservationCount,
     0,
   );
-  const requiresAck = totalSessions > 0 || totalReservations > 0;
+  const stopsSessions = policy === 'stop_graceful';
+  const requiresAck = (stopsSessions && totalSessions > 0) || totalReservations > 0;
 
   const { data: allSiteStationsData } = useQuery({
     queryKey: ['sites', siteId, 'stations-for-maintenance'],
@@ -272,8 +266,8 @@ export function SiteMaintenanceTab({ siteId, timezone }: Props): React.JSX.Eleme
       api.post(`/v1/sites/${siteId}/maintenance/events`, {
         eventType: mode,
         plannedStartAt:
-          mode === 'immediate' ? new Date().toISOString() : new Date(startsAt).toISOString(),
-        plannedEndAt: new Date(endsAt).toISOString(),
+          mode === 'immediate' ? new Date().toISOString() : zonedInputToIso(startsAt, timezone),
+        plannedEndAt: zonedInputToIso(endsAt, timezone),
         affectedStationIds: selectAllStations ? null : Array.from(selectedStationIds),
         activeSessionPolicy: policy,
         customMessage: customMessage.length > 0 ? customMessage : null,
@@ -652,7 +646,11 @@ export function SiteMaintenanceTab({ siteId, timezone }: Props): React.JSX.Eleme
                 </Select>
               </FormField>
 
-              <FormField id="m-message" label={t('maintenance.customMessage')}>
+              <FormField
+                id="m-message"
+                label={t('maintenance.customMessage')}
+                help={t('maintenance.driversSeeText')}
+              >
                 <Textarea
                   id="m-message"
                   value={customMessage}
@@ -663,7 +661,11 @@ export function SiteMaintenanceTab({ siteId, timezone }: Props): React.JSX.Eleme
                 />
               </FormField>
 
-              <FormField id="m-reason" label={t('maintenance.reason')}>
+              <FormField
+                id="m-reason"
+                label={t('maintenance.reason')}
+                help={t('maintenance.driversSeeText')}
+              >
                 <Input
                   id="m-reason"
                   value={reason}
@@ -689,6 +691,7 @@ export function SiteMaintenanceTab({ siteId, timezone }: Props): React.JSX.Eleme
               onFilterChange={setStationFilter}
               inputIdPrefix="create-station"
               impactPreview={{
+                stopsSessions,
                 totalSessions,
                 totalReservations,
                 acknowledged,
@@ -975,8 +978,8 @@ function EditEventForm({
 
   const [reason, setReason] = useState(event.reason ?? '');
   const [customMessage, setCustomMessage] = useState(event.customMessage ?? '');
-  const [endsAt, setEndsAt] = useState(() => toDatetimeLocal(new Date(event.plannedEndAt)));
-  const [startsAt, setStartsAt] = useState(() => toDatetimeLocal(new Date(event.plannedStartAt)));
+  const [endsAt, setEndsAt] = useState(() => toZonedInput(event.plannedEndAt, timezone));
+  const [startsAt, setStartsAt] = useState(() => toZonedInput(event.plannedStartAt, timezone));
   const [acknowledged, setAcknowledged] = useState(false);
   const [stationSearch, setStationSearch] = useState('');
   const [stationFilter, setStationFilter] = useState<StationFilter>('all');
@@ -987,21 +990,20 @@ function EditEventForm({
     () => new Set(event.affectedStationIds ?? []),
   );
 
-  const start = isActive ? new Date(event.plannedStartAt) : new Date(startsAt);
-  const end = new Date(endsAt);
-  const rangeValid =
-    !Number.isNaN(start.getTime()) &&
-    !Number.isNaN(end.getTime()) &&
-    end.getTime() > start.getTime();
-
-  const startIso = start.toISOString();
-  const endIso = end.toISOString();
+  const start = isActive
+    ? new Date(event.plannedStartAt)
+    : fromZonedInput(startsAt, timezone, event.plannedStartAt);
+  const end = fromZonedInput(endsAt, timezone, event.plannedEndAt);
+  // Null while a field is empty.
+  const startIso = isoOrNull(start);
+  const endIso = isoOrNull(end);
+  const rangeValid = startIso != null && endIso != null && end.getTime() > start.getTime();
 
   const { data: previewData, isLoading: previewLoading } = useQuery({
     queryKey: ['maintenance', 'station-preview', siteId, startIso, endIso],
     queryFn: () =>
       api.get<StationPreviewRow[]>(
-        `/v1/sites/${siteId}/maintenance/station-preview?startAt=${encodeURIComponent(startIso)}&endAt=${encodeURIComponent(endIso)}`,
+        `/v1/sites/${siteId}/maintenance/station-preview?startAt=${encodeURIComponent(startIso ?? '')}&endAt=${encodeURIComponent(endIso ?? '')}`,
       ),
     enabled: rangeValid,
   });
@@ -1037,7 +1039,9 @@ function EditEventForm({
     (sum, s) => sum + s.upcomingReservationCount,
     0,
   );
-  const requiresAck = totalSessions > 0 || totalReservations > 0;
+  // The policy of a window is set when it is created.
+  const stopsSessions = event.activeSessionPolicy === 'stop_graceful';
+  const requiresAck = (stopsSessions && totalSessions > 0) || totalReservations > 0;
 
   function buildPayload(): {
     metadata: Record<string, unknown>;
@@ -1053,12 +1057,12 @@ function EditEventForm({
     if ((event.customMessage ?? '') !== trimmedMessage) {
       metadata['customMessage'] = trimmedMessage.length > 0 ? trimmedMessage : null;
     }
-    if (new Date(endsAt).toISOString() !== new Date(event.plannedEndAt).toISOString()) {
-      metadata['plannedEndAt'] = new Date(endsAt).toISOString();
+    if (endIso !== new Date(event.plannedEndAt).toISOString()) {
+      metadata['plannedEndAt'] = endIso;
     }
     if (!isActive) {
-      if (new Date(startsAt).toISOString() !== new Date(event.plannedStartAt).toISOString()) {
-        metadata['plannedStartAt'] = new Date(startsAt).toISOString();
+      if (startIso !== new Date(event.plannedStartAt).toISOString()) {
+        metadata['plannedStartAt'] = startIso;
       }
     }
     const stationsToAdd: string[] = [];
@@ -1128,7 +1132,11 @@ function EditEventForm({
             </Select>
           </FormField>
 
-          <FormField id="edit-message" label={t('maintenance.customMessage')}>
+          <FormField
+            id="edit-message"
+            label={t('maintenance.customMessage')}
+            help={t('maintenance.driversSeeText')}
+          >
             <Textarea
               id="edit-message"
               value={customMessage}
@@ -1139,14 +1147,17 @@ function EditEventForm({
             />
           </FormField>
 
-          <FormField id="edit-reason" label={t('maintenance.reason')}>
+          <FormField
+            id="edit-reason"
+            label={t('maintenance.reason')}
+            help={t('maintenance.driversSeeText')}
+          >
             <Input
               id="edit-reason"
               value={reason}
               onChange={(e) => {
                 setReason(e.target.value);
               }}
-              placeholder={t('maintenance.reasonPlaceholder')}
             />
           </FormField>
         </div>
@@ -1166,6 +1177,7 @@ function EditEventForm({
           onFilterChange={setStationFilter}
           inputIdPrefix={`edit-station-${event.id}`}
           impactPreview={{
+            stopsSessions,
             totalSessions,
             totalReservations,
             acknowledged,
@@ -1336,6 +1348,8 @@ interface MaintenanceStationSelectorProps {
   onFilterChange: (v: StationFilter) => void;
   inputIdPrefix: string;
   impactPreview?: {
+    /** Whether the window stops the running sessions, else they go on. */
+    stopsSessions: boolean;
     totalSessions: number;
     totalReservations: number;
     acknowledged: boolean;
@@ -1496,12 +1510,21 @@ function MaintenanceStationSelector({
         <Alert variant="warning" className="items-start" data-testid="maintenance-impact-preview">
           <AlertTriangle className="mt-0.5 h-4 w-4" />
           <AlertDescription className="space-y-1">
-            <p>
-              {t('maintenance.previewSummary', {
-                sessions: impactPreview.totalSessions,
-                reservations: impactPreview.totalReservations,
-              })}
-            </p>
+            {impactPreview.totalSessions > 0 && (
+              <p>
+                {t(
+                  impactPreview.stopsSessions
+                    ? 'maintenance.impactSessionsStop'
+                    : 'maintenance.impactSessionsRun',
+                  { count: impactPreview.totalSessions },
+                )}
+              </p>
+            )}
+            {impactPreview.totalReservations > 0 && (
+              <p>
+                {t('maintenance.impactReservations', { count: impactPreview.totalReservations })}
+              </p>
+            )}
             <CheckboxField
               id="maintenance-acknowledge"
               label={t('maintenance.acknowledge')}

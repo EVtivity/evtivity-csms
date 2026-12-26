@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { isRoamingEnabled } from '@evtivity/database';
@@ -16,11 +16,17 @@ const logger = createLogger('ocpi-tariff-push');
 export interface OcpiTariffPushTarget {
   partnerId: string | null;
   ocpiTariffId: string;
+  /**
+   * The mapping's source. The OCPI server pushes the locations it prices too:
+   * their connectors name another tariff id now.
+   */
+  tariffId?: string | null;
+  pricingGroupId?: string | null;
 }
 
 /**
  * The push targets of a pricing group mapping: its own id and the per-kind
- * ids (`<id>-AC`, `<id>-DC`, owner decision D-C), so a group that publishes
+ * ids (`<id>-AC`, `<id>-DC`), so a group that publishes
  * per charging kind, or stops doing so, gets every id it publishes pushed and
  * every id it no longer publishes deleted at the partner.
  */

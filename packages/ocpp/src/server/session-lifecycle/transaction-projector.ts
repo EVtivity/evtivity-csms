@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type postgres from 'postgres';
@@ -6,10 +6,12 @@ import type { DomainEvent } from '@evtivity/lib';
 import {
   isSiteFreeVendEnabledByStation,
   getElectricityRatePeriodsForSite,
+  sessionElectricityCost,
   getCompanyCurrency,
   applyEvseChargingState,
   getCompanyTaxBasis,
   snapshotSessionTariff,
+  storeRunningCost,
   openFirstTariffSegment,
   repriceSessionForDriver,
   resolveStationTariff,
@@ -23,15 +25,21 @@ import {
   priceSessionAt,
   loadSessionPricing,
   storeFinalCost,
+  chargeUnderLimits,
+  CEILING_TOLERANCE_CENTS,
   closeSegmentsAt,
   eventTimeAtMostNow,
   sessionIdleMinutesAt,
+  measureSession,
+  measureSessionEnd,
+  setRemoteStartClock,
   pgConnectionErrorKind,
   SESSION_END_FAILED_REASON,
   findVehicleIdOwners,
   markSitePlanStale,
+  withBookedReservationFee,
 } from '@evtivity/database';
-import type { TariffPriceSnapshot } from '@evtivity/database';
+import type { RegisterSample, TariffPriceSnapshot } from '@evtivity/database';
 import { recordReportedPhaseCount, requestLoadManagementRecompute } from '@evtivity/database';
 import {
   isStartableOcpiToken,
@@ -45,27 +53,43 @@ import {
 } from '@evtivity/payments';
 import { cardMayAuthorizeVehicleId, isVehicleIdType } from '@evtivity/lib/vehicle-id';
 import { findLinkableStationTokenMatch } from '../../authorization/station-token-match.js';
+import { judgeStart } from '@evtivity/lib/session-judge';
+import type { Arrival } from '@evtivity/lib/session-judge';
 import type { ProjectionDeps } from '../projection-support/context.js';
 import type { ProjectionAttempt } from '../projection-retry.js';
 import { linkStartedReservation, markReservationUsed } from '../reservation-projections.js';
-import { runPaymentGate } from './payment-gate.js';
-import { noteCostLimitReached } from './payment-stop.js';
+import {
+  runPaymentGate,
+  trackRunningFleetCreditNotices,
+  trackRunningUsageLimitNotices,
+} from './payment-gate.js';
+import { runSegmentPaymentGate } from './segment-payment-gate.js';
+import { noteCostLimitReached, repeatSessionStop } from './payment-stop.js';
 import { settleTransactionEnded } from './settlement.js';
 import { recordStationCost } from './station-cost.js';
+import { REUSED_TRANSACTION_ID_EVENT, reusedTransaction } from './reused-transaction.js';
 import type { SessionLifecycleState } from './state.js';
 import { getString } from '../projection-support/payload.js';
 import { requestCsmsSessionEnd, SESSION_ENDED_BY_CSMS } from '../csms-session-end.js';
+import { isTariffFree } from '@evtivity/lib/payment-helpers';
 import {
   generateId,
   calculateCo2AvoidedKg,
-  computeSessionElectricityCost,
   notificationMoney,
   costContainsTax,
-  reconcileCostBreakdown,
   chargedCostBreakdown,
+  publishOcppCommand,
 } from '@evtivity/lib';
 import { dispatchDriverNotification, ALL_TEMPLATES_DIRS } from '../notification-dispatcher.js';
-import { projectionLane, sessionGatedKey, sessionPricedKey } from '../projection-queue.js';
+import { eventRegisters } from '../meter-units.js';
+import { arrivalOfEvent, judgedText } from '../station-queue.js';
+import {
+  projectionLane,
+  sessionGatedKey,
+  sessionPricedKey,
+  sessionBilledKey,
+  transactionKey,
+} from '../projection-queue.js';
 import { isUnbilledTimeoutEnd } from '../session-cost.js';
 import {
   autochargeNoticeVariables,
@@ -73,6 +97,7 @@ import {
   linkCapturedVehicle,
   readVehicleCapture,
   recordSessionVehicleCapture,
+  ownVehicleDecides,
   resolveAutochargeVehicle,
 } from './vehicle-capture.js';
 import { linkSessionVehicle } from './session-vehicle-link.js';
@@ -116,11 +141,38 @@ function getSessionId(rows: postgres.RowList<postgres.Row[]>): string | null {
   return row.id as string;
 }
 
+/** The energy registers an Ended carries: its meter values, and the 1.6 meterStop. */
+function endSamples(payload: DomainEvent['payload'], timestamp: string): RegisterSample[] {
+  const samples: RegisterSample[] = eventRegisters(payload.meterValues).map((r) => ({
+    ...r,
+    stationAt: new Date(r.stationAt),
+  }));
+  const meterStop = payload.meterStop != null ? Number(payload.meterStop) : Number.NaN;
+  if (
+    Number.isFinite(meterStop) &&
+    Math.round(samples.at(-1)?.registerWh ?? Number.NaN) !== meterStop
+  ) {
+    samples.push({ stationAt: new Date(timestamp), registerWh: meterStop, context: 'end' });
+  }
+  return samples;
+}
+
 /** The fields of a TransactionEvent every event type reads. */
 /** The OCPP 2.1 remoteStartId a transaction event carries, else null (1.6 has none). */
 function startedRemoteStartId(payload: DomainEvent['payload']): number | null {
   const value = payload['remoteStartId'];
   return typeof value === 'number' ? value : null;
+}
+
+/** The EVSE number a transaction event names, 0 when it names none. */
+function eventEvseId(payload: DomainEvent['payload']): number {
+  if (typeof payload.evseId === 'number') return payload.evseId;
+  return typeof payload.evseId === 'string' ? parseInt(payload.evseId, 10) : 0;
+}
+
+/** The connector number a transaction event names (1.6 connectorId, 2.x evse.connectorId), else null. */
+function eventConnectorId(payload: DomainEvent['payload']): number | null {
+  return typeof payload.connectorId === 'number' ? payload.connectorId : null;
 }
 
 interface TransactionEventContext {
@@ -133,10 +185,19 @@ interface TransactionEventContext {
   transactionId: string;
   seqNo: number;
   triggerReason: string;
+  /** The time the station gave, as sent: the event's identity. */
   timestamp: string;
+  /** How old the event can be (station-queue.ts). */
+  arrival: Arrival;
   payloadJson: string;
   /** 2.1 numberOfPhasesUsed (0 to 3) as the station reported it; null when omitted. */
   numberOfPhasesUsed: number | null;
+}
+
+/** The start of the session: the station's own time while it can be right (`judgeStart`). */
+function startTime(tx: TransactionEventContext): string {
+  const { startedAt, offsetMs } = judgeStart(new Date(tx.timestamp), tx.arrival);
+  return offsetMs === 0 ? tx.timestamp : startedAt.toISOString();
 }
 
 /** What resolveStartedSession resolved for the session, read by completeStartedSession. */
@@ -169,6 +230,9 @@ interface StartedContext {
   autochargeVehicleId: string | null;
 }
 
+/** A station that still reports such a transaction is asked again to stop this often. */
+const REUSED_ID_STOP_INTERVAL_MS = 60_000;
+
 /** The largest value `charging_sessions.meter_start` and `meter_stop` hold (integer columns). */
 const METER_REGISTER_MAX = 2_147_483_647;
 
@@ -189,6 +253,11 @@ export class TransactionProjector {
   constructor(
     private readonly deps: ProjectionDeps,
     private readonly state: SessionLifecycleState,
+    /** Projects the meter values an Ended carries (event-projections.ts). */
+    private readonly projectReadings: (
+      event: DomainEvent,
+      attempt: ProjectionAttempt,
+    ) => Promise<void>,
   ) {}
 
   async project(event: DomainEvent, attempt: ProjectionAttempt): Promise<void> {
@@ -202,7 +271,8 @@ export class TransactionProjector {
     const seqNo = payload.seqNo as number;
     const triggerReason = payload.triggerReason as string;
     const timestamp = payload.timestamp as string;
-    const payloadJson = JSON.stringify(payload);
+    // The meter values are stored as meter_values.
+    const payloadJson = JSON.stringify({ ...payload, meterValues: undefined });
     const phasesUsed = payload['numberOfPhasesUsed'];
     const numberOfPhasesUsed = typeof phasesUsed === 'number' ? phasesUsed : null;
 
@@ -216,9 +286,12 @@ export class TransactionProjector {
       seqNo,
       triggerReason,
       timestamp,
+      arrival: arrivalOfEvent(payload.arrival, event.occurredAt),
       payloadJson,
       numberOfPhasesUsed,
     };
+
+    if (event.eventType !== SESSION_ENDED_BY_CSMS && (await this.refuseReusedId(tx))) return;
 
     if (eventType === 'Started') {
       await this.projectStarted(tx);
@@ -383,21 +456,183 @@ export class TransactionProjector {
     return true;
   }
 
+  /** The stored EVSE the event names, or null (none named, or not known). */
+  private async resolveNamedEvse(tx: TransactionEventContext): Promise<string | null> {
+    const { event, payload, stationId, stationUuid } = tx;
+    const ocppEvseId = eventEvseId(payload);
+    const known = await this.deps.lookups.resolveEvseUuid(stationUuid, ocppEvseId);
+    if (known != null || ocppEvseId <= 0 || projectionLane(event) === stationId) return known;
+    // The EVSE is created by the projection of the station's first
+    // StatusNotification, which runs on the station lane, while this event runs
+    // on the transaction lane. The station sent that StatusNotification before
+    // this event, so its projection is already queued: wait for the station
+    // lane (bounded) and look again. An event already on the station lane never
+    // waits for its own lane.
+    await this.state.projectionQueue.settled([stationId], EVSE_LANE_WAIT_MS);
+    return this.deps.lookups.resolveEvseUuid(stationUuid, ocppEvseId, true);
+  }
+
+  /**
+   * The session took its EVSE, at the start or in the first event that names it
+   * (`takeNamedPlace`): every other active session there is over. A new
+   * transaction on an EVSE means the previous one ended without a proper Ended
+   * event (e.g., station rebooted, connection lost). Such a session is ended the
+   * normal way, as completed with its final cost, settlement, and receipt:
+   * requestCsmsSessionEnd claims it while it is still
+   * active (P5) and queues a CSMS end behind this event. Only sessions the CSMS
+   * knew when this event arrived (its own clock, a station's may be wrong): an
+   * event projected late, after a database outage, never ends a newer session.
+   * Only the newer session replaces the older one: a transaction a station sends
+   * late from its queue may have started before the one that runs there now. One
+   * that starts live is the newest, whatever the station's clock says.
+   */
+  private async endOthersOnEvse(tx: TransactionEventContext, sessionId: string): Promise<void> {
+    const arrivedAt = (tx.event.occurredAt ?? new Date()).toISOString();
+    const stale = await this.deps.sql`
+          SELECT other.id FROM charging_sessions other
+          JOIN charging_sessions own ON own.id = ${sessionId} AND other.evse_id = own.evse_id
+          WHERE other.station_id = ${tx.stationUuid} AND other.status = 'active'
+            AND other.id != own.id
+            AND other.created_at <= ${arrivedAt}::timestamptz
+            AND (${!tx.arrival.queued} OR other.started_at <= own.started_at)
+        `;
+    for (const r of stale) {
+      const staleId = r['id'] as string;
+      try {
+        await requestCsmsSessionEnd(this.deps.sql, this.deps.eventBus, staleId, 'Superseded');
+      } catch (err: unknown) {
+        this.deps.logger.error({ err, sessionId: staleId }, 'Failed to end a superseded session');
+      }
+    }
+  }
+
+  /**
+   * Links the session to its reservation: the echoed reservation id, or the
+   * holder's live hold on this EVSE (G12). A start by someone else leaves the
+   * hold active with its fee waived (G13, reservation-projections.ts). Run at
+   * the start, and again when a later event brings what was missing: the idToken
+   * (cable first, E02.FR.01), the reservation id (E02.FR.03) or the EVSE (RFID
+   * first, E01.FR.16). `awaitingToken`: nobody presented a token yet, so nobody
+   * took a hold either (finding F9).
+   */
+  private async linkHold(
+    tx: TransactionEventContext,
+    sessionId: string,
+    awaitingToken: boolean,
+  ): Promise<string | null> {
+    const { payload } = tx;
+    try {
+      return await linkStartedReservation(this.deps, {
+        sessionId,
+        stationUuid: tx.stationUuid,
+        stationOcppId: tx.stationId,
+        ocppReservationId: typeof payload.reservationId === 'number' ? payload.reservationId : null,
+        idToken: (payload.idToken as string | null | undefined) ?? null,
+        awaitingToken,
+        attempt: tx.attempt,
+      });
+    } catch (err) {
+      // A lost connection goes to the projection retry. These statements run
+      // outside a `once` step, so even an interrupted one is retried, and the
+      // rerun finds the reservation through the session's link (the taken
+      // hold through its waiver guard). On the last run it continues: the
+      // gate must still run (P11), at the cost of a missing reservation link.
+      if (pgConnectionErrorKind(err) != null && !tx.attempt.isLast) throw err;
+      this.deps.logger.debug({ err, sessionId }, 'Reservation linking failed; continuing');
+      return null;
+    }
+  }
+
+  /** True while nobody presented a token for the session (cable first, E02) and it is not free vend. */
+  private async awaitsToken(tx: TransactionEventContext, sessionId: string): Promise<boolean> {
+    if (tx.payload.idToken != null) return false;
+    const [row] = await this.deps.sql`
+      SELECT 1 FROM charging_sessions cs
+      WHERE cs.id = ${sessionId} AND NOT cs.free_vend AND NOT cs.is_roaming
+        AND cs.driver_id IS NULL AND cs.token_id IS NULL
+        AND NOT EXISTS (
+          SELECT 1 FROM transaction_events te
+          WHERE te.session_id = cs.id AND te.payload->>'idToken' IS NOT NULL
+        )
+    `;
+    return row != null;
+  }
+
+  /**
+   * Stores the EVSE and connector a 2.x station names after the start (finding
+   * F2): the first event after the EV is connected carries them (E01.FR.16),
+   * and with TxStartPoint Authorized the transaction starts before that. The
+   * session then gets what the start would have done for its EVSE: the other
+   * sessions there end, it is priced at the EVSE's kind, load management and
+   * the station watch know its place. A session that ends with this event only
+   * gets its place and price: it replaces nobody. Only an active session without
+   * an EVSE; one that has its EVSE takes the connector and kind it still lacks.
+   * Returns true when this event named the EVSE.
+   */
+  private async takeNamedPlace(
+    tx: TransactionEventContext,
+    sessionId: string,
+    stage: 'updated' | 'ended',
+  ): Promise<boolean> {
+    const { payload, stationId, stationUuid } = tx;
+    const connector = eventConnectorId(payload);
+    let placed = false;
+    if (eventEvseId(payload) > 0) {
+      const evseUuid = await this.resolveNamedEvse(tx);
+      if (evseUuid != null) {
+        // Memoized: a rerun after the write committed still ends the others.
+        placed = await tx.attempt.memo(`${stage}:evse`, async () => {
+          const rows = await this.deps.sql`
+            UPDATE charging_sessions cs
+            SET evse_id = ${evseUuid},
+                connector_id = COALESCE(cs.connector_id, (
+                  SELECT c.id FROM connectors c
+                  WHERE c.evse_id = ${evseUuid}
+                    AND (c.connector_id = ${connector}
+                      OR (SELECT count(*) FROM connectors c2 WHERE c2.evse_id = ${evseUuid}) = 1)
+                  LIMIT 1
+                )),
+                updated_at = now()
+            WHERE cs.id = ${sessionId} AND cs.status = 'active' AND cs.evse_id IS NULL
+            RETURNING cs.id
+          `;
+          return rows.length > 0;
+        });
+      }
+    }
+    if (placed) {
+      this.deps.logger.info(
+        { sessionId, stationId, evseId: eventEvseId(payload), connectorId: connector },
+        'The station named the EVSE of a running session',
+      );
+      if (stage === 'updated') await this.endOthersOnEvse(tx, sessionId);
+    }
+    if (placed || connector != null) {
+      await tx.attempt.once(`${stage}:charging-kind`, () =>
+        this.applyNamedConnector(sessionId, stationUuid, connector),
+      );
+    }
+    if (placed && stage === 'updated') {
+      await this.requestRecompute(stationId, 'session_evse_named');
+      await this.markDepotPlanStale(
+        await this.deps.lookups.resolveSiteId(stationUuid),
+        'session_evse_named',
+      );
+      await this.clearStationWatch(stationUuid, sessionId);
+    }
+    return placed;
+  }
+
   private async projectStarted(tx: TransactionEventContext): Promise<void> {
-    const { event, payload, stationId, stationUuid, transactionId, triggerReason, timestamp } = tx;
+    const { payload, stationId, stationUuid, transactionId, triggerReason, timestamp } = tx;
     // For remote starts, link back to the session created by the portal/API
     // instead of creating a duplicate.
     // The connector the station reports for the transaction (1.6 connectorId,
     // 2.1 evse.connectorId). When it is missing or matches no connector, an
     // EVSE with a single connector uses that one. Applied in the insert and
     // the remote-start link.
-    const reportedConnector = typeof payload.connectorId === 'number' ? payload.connectorId : null;
-    const ocppEvseId =
-      typeof payload.evseId === 'number'
-        ? payload.evseId
-        : typeof payload.evseId === 'string'
-          ? parseInt(payload.evseId, 10)
-          : 0;
+    const reportedConnector = eventConnectorId(payload);
+    const ocppEvseId = eventEvseId(payload);
     let sessionId: string | null = null;
     // The session already holding this transaction id when it has ended (H4).
     let endedHolder: { id: string; status: string } | null = null;
@@ -412,6 +647,7 @@ export class TransactionProjector {
     // reading as meter_start. Inserting 0 here would defeat that guard and cause
     // energy_delivered_wh to be computed against the station's lifetime register.
     const meterStartVal = meterRegister(payload.meterStart);
+    const clock = judgeStart(new Date(timestamp), tx.arrival);
     const remoteStartId = typeof payload.remoteStartId === 'number' ? payload.remoteStartId : null;
     const linkEvseUuid =
       triggerReason === 'RemoteStart' && remoteStartId == null && ocppEvseId > 0
@@ -430,7 +666,11 @@ export class TransactionProjector {
       // holding it. Only a remote start still waiting for its transaction
       // (no transaction_events row) is linked, so a session never moves to
       // another transaction.
-      const linked = await this.deps.sql`
+      // With the clock of the station in one step: a reading of the same event is projected on
+      // another lane, and would be judged by a clock that is not known yet.
+      sessionId = await this.deps.sql.begin(async (transaction) => {
+        const link = transaction as unknown as postgres.Sql;
+        const linked = await link`
           WITH target AS (
             SELECT pending.id FROM charging_sessions pending
             WHERE pending.station_id = ${stationUuid}
@@ -469,27 +709,15 @@ export class TransactionProjector {
           WHERE cs.id = target.id
           RETURNING cs.id
         `;
-      if (linked[0] != null) {
-        sessionId = linked[0].id as string;
-      }
+        const id = (linked[0]?.id as string | undefined) ?? null;
+        if (id != null) await setRemoteStartClock(link, id, new Date(timestamp), tx.arrival);
+        return id;
+      });
     }
 
     if (sessionId == null) {
       const newSessionId = generateId('session');
-      let txEvseUuid = await this.deps.lookups.resolveEvseUuid(stationUuid, ocppEvseId);
-      if (txEvseUuid == null && ocppEvseId > 0 && projectionLane(event) !== stationId) {
-        // The EVSE is created by the projection of the station's first
-        // StatusNotification, which runs on the station lane, while this
-        // event runs on the transaction lane. A new station that reports the
-        // EVSE and starts a transaction right after would get a session
-        // without its EVSE and connector, which nothing fills in later. The
-        // station sent that StatusNotification before this event, so its
-        // projection is already queued: wait for the station lane (bounded)
-        // and look again. An event already on the station lane never waits
-        // for its own lane.
-        await this.state.projectionQueue.settled([stationId], EVSE_LANE_WAIT_MS);
-        txEvseUuid = await this.deps.lookups.resolveEvseUuid(stationUuid, ocppEvseId, true);
-      }
+      const txEvseUuid = await this.resolveNamedEvse(tx);
       // Resolve the roaming-token state BEFORE the INSERT so is_roaming is
       // set atomically with row creation. Any consumer that reads the
       // session row between INSERT and a downstream UPDATE will see the
@@ -502,15 +730,18 @@ export class TransactionProjector {
         try {
           // A token one connected partner owns at this station (its
           // START_SESSION, else its one valid pushed token): an ambiguous
-          // uid starts no roaming session (resolveOcpiTokenOwner).
-          initialIsRoaming = await isStartableOcpiToken(
-            {
-              stationOcppId: stationId,
-              tokenUid: earlyIdToken,
-              remoteStartId: startedRemoteStartId(payload),
-            },
-            this.deps.sql,
-          );
+          // uid starts no roaming session (resolveOcpiTokenOwner), nor does
+          // a number of ours: an own RFID card or vehicle comes first, as in
+          // Authorize.
+          initialIsRoaming =
+            (await isStartableOcpiToken(
+              {
+                stationOcppId: stationId,
+                tokenUid: earlyIdToken,
+                remoteStartId: startedRemoteStartId(payload),
+              },
+              this.deps.sql,
+            )) && !(await ownVehicleDecides(readVehicleCapture(payload)));
         } catch (err) {
           // A lost connection goes to the projection retry: defaulting to
           // non-roaming would insert a roaming session the gate then stops.
@@ -533,14 +764,14 @@ export class TransactionProjector {
       // The session is billed in the company currency at its start.
       const initialCurrency = await getCompanyCurrency();
       const inserted = await this.deps.sql`
-          INSERT INTO charging_sessions (id, station_id, site_id, evse_id, connector_id, transaction_id, status, started_at, meter_start, is_roaming, currency)
+          INSERT INTO charging_sessions (id, station_id, site_id, evse_id, connector_id, transaction_id, status, started_at, clock_offset_ms, start_floor_at, start_received_at, start_live_at, judged_at, meter_start, is_roaming, currency)
           VALUES (${newSessionId}, ${stationUuid}, ${sessionSiteIdSql(this.deps.sql, stationUuid)}, ${txEvseUuid}, (
             SELECT c.id FROM connectors c
             WHERE c.evse_id = ${txEvseUuid}
               AND (c.connector_id = ${reportedConnector}
                 OR (SELECT count(*) FROM connectors c2 WHERE c2.evse_id = ${txEvseUuid}) = 1)
             LIMIT 1
-          ), ${transactionId}, 'active', ${timestamp}, ${meterStartVal}, ${initialIsRoaming}, ${initialCurrency})
+          ), ${transactionId}, 'active', ${startTime(tx)}, ${clock.offsetMs}, ${clock.floorAt?.toISOString() ?? null}, ${clock.startReceivedAt?.toISOString() ?? null}, ${clock.liveStartAt?.toISOString() ?? null}, ${clock.judgedAt.toISOString()}, ${meterStartVal}, ${initialIsRoaming}, ${initialCurrency})
           ON CONFLICT (station_id, transaction_id) DO UPDATE
             SET updated_at = CASE
               WHEN charging_sessions.status = 'active' THEN now()
@@ -569,23 +800,12 @@ export class TransactionProjector {
       this.state.projectionQueue.signal(sessionGatedKey(stationId, transactionId));
       return;
     }
+    // Ended between the check of the id (`refuseReusedId`) and the insert: it is
+    // never reopened for a new charge. The next event of the charge is refused.
     if (endedHolder != null) {
-      // A new Started (not a resend: that returned above) whose transaction
-      // id the station already used for a session that has ended, such as a
-      // station that restarts its transaction counter. Merging it would
-      // reopen a settled session and bill the new charge on it, so the
-      // Started is not projected: the station id and transaction id are
-      // unique per station and the event stays in domain_events.
       this.deps.logger.warn(
-        {
-          stationId,
-          transactionId,
-          sessionId: endedHolder.id,
-          sessionStatus: endedHolder.status,
-          seqNo: tx.seqNo,
-          timestamp,
-        },
-        'Started reuses the transaction id of an ended session; not linked to it',
+        { stationId, transactionId, sessionId: endedHolder.id, sessionStatus: endedHolder.status },
+        'Started for a session that ended meanwhile; not linked to it',
       );
       this.state.projectionQueue.signal(sessionPricedKey(stationId, transactionId));
       this.state.projectionQueue.signal(sessionGatedKey(stationId, transactionId));
@@ -639,31 +859,7 @@ export class TransactionProjector {
       timestamp,
       payloadJson,
     } = tx;
-    // Close stale active sessions on the same EVSE (if any).
-    // A new transaction starting means any previous session on this EVSE ended
-    // without a proper Ended event (e.g., station rebooted, connection lost).
-    // Such a session is ended the normal way, as completed with its
-    // final cost, settlement, and receipt (owner decision 2026-10-04):
-    // requestCsmsSessionEnd claims it while it is still active (P5) and
-    // queues a CSMS end behind this event. Only sessions the CSMS knew when
-    // this event arrived (its own clock, a station's may be wrong): a Started
-    // projected late, after a database outage, never ends a newer session.
-    const arrivedAt = (tx.event.occurredAt ?? new Date()).toISOString();
-    const stale = await this.deps.sql`
-          SELECT id FROM charging_sessions
-          WHERE station_id = ${stationUuid} AND status = 'active'
-            AND id != ${sessionId}
-            AND created_at <= ${arrivedAt}::timestamptz
-            AND evse_id = (SELECT evse_id FROM charging_sessions WHERE id = ${sessionId})
-        `;
-    for (const r of stale) {
-      const staleId = r['id'] as string;
-      try {
-        await requestCsmsSessionEnd(this.deps.sql, this.deps.eventBus, staleId, 'Superseded');
-      } catch (err: unknown) {
-        this.deps.logger.error({ err, sessionId: staleId }, 'Failed to end a superseded session');
-      }
-    }
+    await this.endOthersOnEvse(tx, sessionId);
 
     // Set connector to 'ev_connected' on transaction start (cable connected).
     // Only applies to OCPP 2.1 where the Started event carries
@@ -777,6 +973,12 @@ export class TransactionProjector {
             SET free_vend = true, updated_at = now()
             WHERE id = ${sessionId}
           `;
+      // Nothing is billed: the running cost is a known zero from the start.
+      await storeRunningCost(
+        this.deps.sql,
+        sessionId,
+        chargedCostBreakdown(0, 0, await getCompanyTaxBasis()),
+      );
     } else {
       // Resolve driver from idToken if not already set (e.g., RFID tap)
       const sessionRows = await this.deps
@@ -889,7 +1091,8 @@ export class TransactionProjector {
       const tariffDriverUuid = driverUuid;
       // A fleet card no member holds is priced by its fleet's pricing group.
       const tariffFleetUuid = driverUuid == null ? (tokenLookup?.fleetCardFleetId ?? null) : null;
-      const tariffAt = eventTimeAtMostNow(timestamp);
+      const startedAt = startTime(tx);
+      const tariffAt = eventTimeAtMostNow(startedAt);
       // The charging kind from the session's EVSE (or the named connector of
       // a mixed EVSE); unknown resolves the Both tariffs only (D-E).
       const chargingKind = await tx.attempt.memo('started:charging-kind', () =>
@@ -912,7 +1115,7 @@ export class TransactionProjector {
         await snapshotSessionTariff(this.deps.sql, sessionId, tariff, await getCompanyTaxBasis());
         await tx.attempt.once('started:tariff-segment', async () => {
           try {
-            await openFirstTariffSegment(this.deps.sql, sessionId, tariff, timestamp);
+            await openFirstTariffSegment(this.deps.sql, sessionId, tariff, startedAt);
           } catch (err) {
             // An interrupted INSERT may have committed and is not retried:
             // escaping would skip the payment gate (P11), so it warns and
@@ -941,31 +1144,15 @@ export class TransactionProjector {
       }
     }
 
-    // Link the session to its reservation: the echoed reservation id, or the
-    // holder's live hold on this EVSE (G12). A start by someone else leaves
-    // the hold active with its fee waived (G13, reservation-projections.ts).
-    let linkedReservationId: string | null = null;
-    try {
-      linkedReservationId = await linkStartedReservation(this.deps, {
-        sessionId,
-        stationUuid,
-        stationOcppId: stationId,
-        ocppReservationId: typeof payload.reservationId === 'number' ? payload.reservationId : null,
-        idToken: (payload.idToken as string | null | undefined) ?? null,
-        attempt: tx.attempt,
-      });
-    } catch (err) {
-      // A lost connection goes to the projection retry. These statements run
-      // outside a `once` step, so even an interrupted one is retried, and the
-      // rerun finds the reservation through the session's link (the taken
-      // hold through its waiver guard). On the last run it continues: the
-      // gate must still run (P11), at the cost of a missing reservation link.
-      if (pgConnectionErrorKind(err) != null && !tx.attempt.isLast) throw err;
-      this.deps.logger.debug(
-        { err, sessionId },
-        'Reservation linking failed; continuing session creation',
-      );
-    }
+    const linkedReservationId = await this.linkHold(
+      tx,
+      sessionId,
+      !isFreeVend &&
+        payload.idToken == null &&
+        driverUuid == null &&
+        !isRoamingSession &&
+        guestStatus == null,
+    );
 
     return {
       sessionId,
@@ -1187,6 +1374,56 @@ export class TransactionProjector {
     await linkSessionVehicle(this.deps.sql, sessionId, driverId);
   }
 
+  /** The prices the session was snapshotted with, null without a tariff. */
+  private async sessionTariff(sessionId: string): Promise<TariffPriceSnapshot | null> {
+    const pricing = await loadSessionPricing(this.deps.sql, sessionId);
+    if (pricing?.tariffId == null) return null;
+    return {
+      id: pricing.tariffId,
+      ...pricing.tariff,
+      maxCurrentA: pricing.tariffMaxCurrentA,
+      loadPriority: pricing.tariffLoadPriority,
+    };
+  }
+
+  /**
+   * The starter of a session as a later event names it: the first idToken with
+   * its driver, reservation and payment gate, else a reservation that this event
+   * can link now (its id, or a hold of the EVSE it just named). Returns a gate
+   * failure for the caller to rethrow.
+   */
+  private async takeLateStarter(
+    tx: TransactionEventContext,
+    sessionId: string,
+    stage: 'updated' | 'ended',
+    placed: boolean,
+  ): Promise<{ err: unknown } | null> {
+    const first = await this.linkFirstPresentedToken(tx, sessionId, stage);
+    if (first != null) return first.gateFailure;
+    if (!placed && typeof tx.payload.reservationId !== 'number') return null;
+    const linked = await this.linkHold(tx, sessionId, await this.awaitsToken(tx, sessionId));
+    if (linked == null) return null;
+    // The gate ran without the reservation. `reserved` decides one thing in it: a
+    // tariff whose only price is the reservation fee is free without it. Such a
+    // session now has a price, so the gate runs again with the facts of now.
+    // On every other tariff the first decision holds.
+    const tariff = await this.sessionTariff(sessionId);
+    if (tariff == null) return null;
+    // The reservation fee that is billed is the booked one, not the tariff's of now.
+    const billed = await withBookedReservationFee(this.deps.sql, sessionId, tariff);
+    if (!isTariffFree(billed) || isTariffFree(billed, { reserved: true })) return null;
+    try {
+      await tx.attempt.memo(`${stage}:reserved-gate`, () =>
+        runSegmentPaymentGate(this.deps, sessionId, tariff, {
+          transactionEnded: stage === 'ended',
+        }),
+      );
+    } catch (err: unknown) {
+      return { err };
+    }
+    return null;
+  }
+
   /**
    * Links the idToken a 2.1 station presents first after the transaction
    * started (E02.FR.01, E03.FR.01: cable plugged in first with TxStartPoint
@@ -1211,14 +1448,14 @@ export class TransactionProjector {
    * linked driver's own tariff reprices the session from its start before the
    * gate (repriceSessionForDriver). The read is memoized and comes before this event's
    * transaction_events row, so a rerun links the same token again (each write
-   * repeats safely) and keeps the first gate decision. Returns the gate
-   * failure for the caller to rethrow.
+   * repeats safely) and keeps the first gate decision. Returns null when the
+   * event presents no first token, else the gate failure, if any.
    */
   private async linkFirstPresentedToken(
     tx: TransactionEventContext,
     sessionId: string,
     stage: 'updated' | 'ended',
-  ): Promise<{ err: unknown } | null> {
+  ): Promise<{ gateFailure: { err: unknown } | null } | null> {
     const idTokenValue = getString(tx.payload, 'idToken');
     const remoteStartId =
       typeof tx.payload.remoteStartId === 'number' ? tx.payload.remoteStartId : null;
@@ -1244,7 +1481,13 @@ export class TransactionProjector {
                -- roaming session; the same rule as isStartableOcpiToken
                -- (@evtivity/database ocpi-token-owner.ts), inline so the
                -- step stays one statement.
-               cs.driver_id IS NULL AND COALESCE(
+               cs.driver_id IS NULL
+               AND EXISTS (
+                 SELECT 1 FROM settings WHERE key = 'roaming.enabled' AND value = 'true'::jsonb)
+               AND NOT EXISTS (
+                 SELECT 1 FROM driver_tokens WHERE lower(id_token) = lower(${idTokenValue}))
+               AND NOT EXISTS (SELECT 1 FROM drivers WHERE id = ${idTokenValue})
+               AND COALESCE(
                  (SELECT COALESCE(ot.is_valid, (oc.token_data->>'valid') IS DISTINCT FROM 'false')
                   FROM ocpi_commands oc
                   JOIN ocpi_partners op ON op.id = oc.partner_id AND op.status = 'connected'
@@ -1321,7 +1564,7 @@ export class TransactionProjector {
                 prepaid: card.prepaidBalanceCents != null,
               }
             : null,
-        roaming: row.roaming === true,
+        roaming: row.roaming === true && !(await ownVehicleDecides(vehicleCapture)),
       };
     });
     if (pending == null) return null;
@@ -1369,7 +1612,12 @@ export class TransactionProjector {
         UPDATE charging_sessions SET is_roaming = true, updated_at = now()
         WHERE id = ${sessionId}
       `;
-      await this.deps.notify.linkCpoRoamingSession(sessionId, idTokenValue, remoteStartId);
+      await this.deps.notify.linkCpoRoamingSession(
+        sessionId,
+        idTokenValue,
+        remoteStartId,
+        tx.attempt.isLast,
+      );
     } else if (idTokenValue != null) {
       guest = await this.linkGuestSession(sessionId, stationId, idTokenValue);
     }
@@ -1456,18 +1704,12 @@ export class TransactionProjector {
       }
     }
 
+    // The hold of the driver just linked, before the gate reads it.
+    const linkedReservationId = await this.linkHold(tx, sessionId, false);
+
     // The gate decides from the session's tariff snapshot (the driver's, when
     // repriced above).
-    const pricing = await loadSessionPricing(this.deps.sql, sessionId);
-    const sessionTariff: TariffPriceSnapshot | null =
-      pricing?.tariffId != null
-        ? {
-            id: pricing.tariffId,
-            ...pricing.tariff,
-            maxCurrentA: pricing.tariffMaxCurrentA,
-            loadPriority: pricing.tariffLoadPriority,
-          }
-        : null;
+    const sessionTariff = await this.sessionTariff(sessionId);
     try {
       await tx.attempt.memo(`${stage}:gate`, () =>
         runPaymentGate(this.deps, {
@@ -1486,16 +1728,16 @@ export class TransactionProjector {
           fleetCardFleetId: tokenLookup?.fleetCardFleetId ?? null,
           tokenId: tokenLookup?.id ?? null,
           prepaidBalanceCents: tokenLookup?.prepaidCreditCents ?? null,
-          reserved: pending.reserved,
+          reserved: pending.reserved || linkedReservationId != null,
           sessionTariff,
           transactionEnded: stage === 'ended',
           startRefused: getString(tx.payload, 'startRefusal') === 'no_credit',
         }),
       );
     } catch (err: unknown) {
-      return { err };
+      return { gateFailure: { err } };
     }
-    return null;
+    return { gateFailure: null };
   }
 
   /**
@@ -1652,7 +1894,7 @@ export class TransactionProjector {
     tx: TransactionEventContext,
     started: StartedContext,
   ): Promise<{ err: unknown } | null> {
-    const { payload, stationId, stationUuid, transactionId, timestamp } = tx;
+    const { payload, stationId, stationUuid, transactionId } = tx;
     const {
       sessionId,
       isFreeVend,
@@ -1689,6 +1931,7 @@ export class TransactionProjector {
         sessionId,
         roamingIdToken,
         startedRemoteStartId(payload),
+        tx.attempt.isLast,
       );
     }
     // Both repeat safely on a rerun: the link is ON CONFLICT DO NOTHING, and
@@ -1719,7 +1962,7 @@ export class TransactionProjector {
             siteName: startedSiteName ?? '',
             stationId,
             transactionId,
-            startedAt: timestamp,
+            startedAt: startTime(tx),
           };
           if (autochargeVehicleId != null) {
             await dispatchDriverNotification(
@@ -1840,19 +2083,48 @@ export class TransactionProjector {
     }
   }
 
+  /**
+   * The time a station stands at a cost limit of the CSMS is no charging time on the bill
+   * (`limit_pauses`, session-pricing.ts). It starts with a CostLimitReached report whose answer
+   * raised nothing, only when the station had got a ceiling and the cost had reached it: a limit
+   * the driver sets frees no time. It ends when a higher ceiling is sent (takeChangedCeiling),
+   * with the first event of another charging state, or with the session. Both statements are
+   * guarded, so a rerun changes nothing.
+   */
+  private async recordLimitPause(
+    sessionId: string,
+    event: { atLimit: boolean; costCents: number | null; suspended: boolean; at: string },
+  ): Promise<void> {
+    if (event.atLimit) {
+      await this.deps.sql`
+        UPDATE charging_sessions
+        SET limit_pauses = limit_pauses || jsonb_build_array(
+              jsonb_build_object('from', ${event.at}::timestamptz, 'to', NULL)), updated_at = now()
+        WHERE id = ${sessionId} AND status = 'active'
+          AND cost_ceiling_sent_cents - ${CEILING_TOLERANCE_CENTS}::int
+              <= GREATEST(COALESCE(${event.costCents}::int, cost_ceiling_sent_cents), current_cost_cents)
+          AND billing_mode IS NOT NULL
+          AND (jsonb_array_length(limit_pauses) = 0 OR limit_pauses->-1->>'to' IS NOT NULL)
+      `;
+    } else if (!event.suspended) {
+      await this.deps.sql`
+        UPDATE charging_sessions
+        SET limit_pauses = jsonb_set(limit_pauses, '{-1,to}', to_jsonb(${event.at}::timestamptz)),
+            updated_at = now()
+        WHERE id = ${sessionId} AND status = 'active'
+          AND jsonb_array_length(limit_pauses) > 0 AND limit_pauses->-1->>'to' IS NULL
+      `;
+    }
+  }
+
   // A 2.1 station reported reaching the cost limit (triggerReason
-  // CostLimitReached, E16.FR.05) of a session whose ceiling is a prepaid
-  // token's credit (C17.FR.03) or an account session's reserved fleet credit
-  // (plan S8). The station suspends or ends the transaction itself, so the
-  // CSMS does not stop it: it shows the prepaid_exhausted (account:
-  // account_credit_limit) station message and sends prepaid.CreditExhausted
-  // (account: payment.AccountCreditLimit), once per session (the stop claim
-  // shared with stopSessionForPayment). An account session whose ceiling the
-  // handler raised at this report (payload accountCeilingRaised, Updated
-  // only) is not claimed: the response sent the raised limit and the station
-  // resumes. A once step: a rerun never
-  // claims again. Inside it only a statement that never reached the server
-  // is retried; an interrupted claim may have committed, so it warns.
+  // CostLimitReached, E16.FR.05): noteCostLimitReached ends or keeps the
+  // session, sends its station message and notice. A session under a limit
+  // whose ceiling the handler raised at this report (payload
+  // accountCeilingRaised, Updated only) goes on: the response sent the raised
+  // limit and the station resumes. A once step: a rerun never claims again.
+  // Inside it only a statement that never reached the server is retried; an
+  // interrupted claim may have committed, so it warns.
   private async notePrepaidCostLimit(
     tx: TransactionEventContext,
     sessionId: string,
@@ -1868,29 +2140,35 @@ export class TransactionProjector {
             ocppStationId: tx.stationId,
             stationDbId: tx.stationUuid,
           },
-          { accountCeilingRaised: stage === 'updated' && tx.payload.accountCeilingRaised === true },
+          {
+            accountCeilingRaised: stage === 'updated' && tx.payload.accountCeilingRaised === true,
+            transactionEnded: stage === 'ended',
+            costCents: (tx.payload.costAtLimitCents as number | null | undefined) ?? null,
+          },
         );
       } catch (err: unknown) {
         if (pgConnectionErrorKind(err) === 'not-sent') throw err;
         this.deps.logger.warn(
           { err, sessionId, transactionId: tx.transactionId },
-          'Prepaid cost limit notice failed; continuing',
+          'Cost limit report not followed; continuing',
         );
       }
     });
   }
 
   /**
-   * Owner decision D-E: a session on a mixed EVSE started with no connector
+   * A session on a mixed EVSE started with no connector
    * named was priced from the Both tariffs. The first event that names the
    * connector stores it, and the session is re-priced from its start at that
    * connector's kind (repriceSessionForChargingKind, under the session row
-   * lock). A station with local cost then gets the session's tariff (I11).
+   * lock). A station with local cost then gets the session's tariff (I11). The
+   * same for a session whose EVSE was named after the start, also when its
+   * station names no connector and the EVSE has one kind.
    */
   private async applyNamedConnector(
     sessionId: string,
     stationUuid: string,
-    connectorId: number,
+    connectorId: number | null,
   ): Promise<void> {
     const [row] = await this.deps.sql`
       UPDATE charging_sessions cs
@@ -1903,9 +2181,13 @@ export class TransactionProjector {
         AND cs.evse_id IS NOT NULL
       RETURNING cs.evse_id, cs.connector_id, cs.energy_delivered_wh
     `;
-    if (row == null || row.connector_id == null) return;
+    if (row == null) return;
     const kind = resolvableKind(
-      await loadEvseChargingKind(this.deps.sql, row.evse_id as string, row.connector_id as string),
+      await loadEvseChargingKind(
+        this.deps.sql,
+        row.evse_id as string,
+        row.connector_id as string | null,
+      ),
     );
     if (kind == null) return;
     const repriced = await repriceSessionForChargingKind(this.deps.sql, {
@@ -1934,6 +2216,88 @@ export class TransactionProjector {
     });
   }
 
+  /**
+   * A new charge under the transaction id of an ended session (`reusedTransaction`): true when
+   * the event belongs to it. It gets no session, so its events change nothing. The station is
+   * told to stop, again at most once in REUSED_ID_STOP_INTERVAL_MS while it reports, and its
+   * security log names the charge once.
+   */
+  private async refuseReusedId(tx: TransactionEventContext): Promise<boolean> {
+    const { stationId, stationUuid, transactionId, timestamp } = tx;
+    const eventType = (tx.payload.eventType as string).toLowerCase() as
+      | 'started'
+      | 'updated'
+      | 'ended';
+    const starts = eventType === 'started';
+    // Asked once: the first run of an end writes the row a retry would find.
+    const reused = await tx.attempt.memo('reused-id', async () => {
+      const event = { stationUuid, transactionId, at: timestamp, seqNo: tx.seqNo, starts };
+      const found = await reusedTransaction(this.deps.sql, event);
+      return found != null && !(await this.isResentEvent(tx, eventType)) ? found : null;
+    });
+    if (reused == null) return false;
+    const key = transactionKey(stationId, transactionId);
+    if (!reused.noted) {
+      this.deps.logger.warn(
+        { stationId, transactionId, seqNo: tx.seqNo, timestamp },
+        'Transaction id of an ended session reused; the charge gets no session',
+      );
+      await tx.attempt.once(
+        'reused-id:note',
+        () => this.deps.sql`
+          INSERT INTO security_events (station_id, type, severity, timestamp, tech_info)
+          VALUES (${stationUuid}, ${REUSED_TRANSACTION_ID_EVENT}, 'warning', ${timestamp},
+            ${reused.note})
+        `,
+      );
+    }
+    // Over: nothing to stop. Its security log event is written, whichever event came first.
+    if (eventType === 'ended') {
+      this.state.reusedIdStops.delete(key);
+      return true;
+    }
+    const now = Date.now();
+    const lastStop = reused.noted ? (this.state.reusedIdStops.get(key) ?? 0) : 0;
+    if (now - lastStop >= REUSED_ID_STOP_INTERVAL_MS) {
+      this.state.reusedIdStops.set(key, now);
+      try {
+        await publishOcppCommand(this.deps.pubsub, {
+          stationId,
+          action: 'RequestStopTransaction',
+          payload: { transactionId },
+          noQueue: true,
+        });
+      } catch (err) {
+        this.deps.logger.warn(
+          { err, stationId, transactionId },
+          'Stop of a reused transaction id not sent; the next report asks again',
+        );
+      }
+    }
+    if (starts) {
+      this.state.projectionQueue.signal(sessionPricedKey(stationId, transactionId));
+      this.state.projectionQueue.signal(sessionGatedKey(stationId, transactionId));
+    }
+    return true;
+  }
+
+  /** When the event of an active session happened (`measureSession`), as an ISO time. */
+  private async eventTime(
+    tx: TransactionEventContext,
+    sessionId: string,
+    stage: 'updated',
+  ): Promise<string> {
+    const measured = await tx.attempt.memo(`${stage}:time`, () =>
+      measureSession(this.deps.sql, {
+        sessionId,
+        stationAt: new Date(tx.timestamp),
+        arrival: tx.arrival,
+        samples: [],
+      }),
+    );
+    return judgedText(measured?.at, tx.timestamp);
+  }
+
   private async projectUpdated(tx: TransactionEventContext): Promise<void> {
     const {
       event,
@@ -1952,27 +2316,22 @@ export class TransactionProjector {
       `;
     const updatedRow = updatedRows[0];
     const sessionId = updatedRow != null ? (updatedRow.id as string) : null;
-    const sessionEvseUuid = updatedRow != null ? (updatedRow.evse_id as string | null) : null;
+    let sessionEvseUuid = updatedRow != null ? (updatedRow.evse_id as string | null) : null;
     // A queued Updated delivered after the Ended changes neither the idle
     // state nor the connector of the ended session (P5).
     const sessionActive = updatedRow != null && updatedRow.status === 'active';
     if (sessionId != null && (await this.isResentEvent(tx, 'updated'))) return;
     if (sessionId != null) {
-      // An idToken first presented after the transaction started (cable
-      // plugged in first, E02.FR.01, E03.FR.01): link it and run its gate as
-      // the Started step would, before this event's transaction_events row.
-      // A gate failure is rethrown after the station screen.
-      const gateFailure = sessionActive
-        ? await this.linkFirstPresentedToken(tx, sessionId, 'updated')
-        : null;
-      // A mixed EVSE (AC and DC connectors) that names the connector after
-      // the start: the session is priced at that connector's kind from its
-      // start (D-E). Nothing changes once the kind is known.
-      if (sessionActive && typeof payload.connectorId === 'number') {
-        const connectorId = payload.connectorId;
-        await tx.attempt.once('updated:charging-kind', () =>
-          this.applyNamedConnector(sessionId, stationUuid, connectorId),
-        );
+      // What the start did not know yet, each through the function the start
+      // uses: the EVSE and connector, the idToken with its driver and gate
+      // (cable plugged in first, E02.FR.01, E03.FR.01), and the reservation.
+      // All before this event's transaction_events row. A gate failure is
+      // rethrown after the station screen.
+      let gateFailure: { err: unknown } | null = null;
+      if (sessionActive) {
+        const placed = await this.takeNamedPlace(tx, sessionId, 'updated');
+        if (placed) sessionEvseUuid = await this.resolveNamedEvse(tx);
+        gateFailure = await this.takeLateStarter(tx, sessionId, 'updated', placed);
       }
 
       await tx.attempt.once('updated:transaction-event', async () => {
@@ -2014,12 +2373,13 @@ export class TransactionProjector {
       // at the event timestamp. Both UPDATEs touch only an active session.
       // First, an idle period open for IDLE_NOTICE_MIN_SECONDS at this event
       // notifies the driver or guest, before this event can end it (JB-2).
+      const at = sessionActive ? await this.eventTime(tx, sessionId, 'updated') : timestamp;
       if (sessionActive) {
         await this.deps.notify.dispatchDueIdlingNotification(
           sessionId,
           stationId,
           transactionId,
-          timestamp,
+          at,
         );
       }
       // 2.1 preconditioning status of the EV battery, kept for bus depot
@@ -2042,19 +2402,31 @@ export class TransactionProjector {
         if (chargingState === 'SuspendedEV') {
           await this.deps.sql`
               UPDATE charging_sessions
-              SET idle_started_at = ${timestamp}, updated_at = now()
+              SET idle_started_at = ${at}, updated_at = now()
               WHERE id = ${sessionId} AND status = 'active' AND idle_started_at IS NULL
             `;
         } else {
           await this.deps.sql`
               UPDATE charging_sessions
-              SET idle_minutes = idle_minutes + GREATEST(0, EXTRACT(EPOCH FROM (${timestamp}::timestamptz - idle_started_at)) / 60),
+              SET idle_minutes = idle_minutes + GREATEST(0, EXTRACT(EPOCH FROM (${at}::timestamptz - idle_started_at)) / 60),
                   idle_started_at = NULL,
                   updated_at = now()
               WHERE id = ${sessionId} AND status = 'active' AND idle_started_at IS NOT NULL
-                AND idle_started_at <= ${timestamp}::timestamptz
+                AND idle_started_at <= ${at}::timestamptz
             `;
         }
+      }
+
+      if (chargingState != null) {
+        await this.recordLimitPause(sessionId, {
+          costCents: (payload.costAtLimitCents as number | null | undefined) ?? null,
+          atLimit:
+            triggerReason === 'CostLimitReached' &&
+            chargingState === 'SuspendedEVSE' &&
+            payload.accountCeilingRaised !== true,
+          suspended: chargingState === 'SuspendedEVSE',
+          at,
+        });
       }
 
       // Update connector status from chargingState (OCPP 2.1 enrichment).
@@ -2073,11 +2445,17 @@ export class TransactionProjector {
         }
       }
 
+      // The station still runs a transaction the CSMS asked it to stop.
+      await tx.attempt.memo('updated:repeat-stop', () =>
+        repeatSessionStop(this.deps, stationId, sessionId),
+      );
+
       const siteId = await this.deps.lookups.resolveSiteId(stationUuid);
       await this.deps.notify.notifyChange('session.updated', stationUuid, siteId, sessionId);
       await this.deps.notify.notifyOcpiPush('session', { sessionId });
 
-      // Driver notification: transaction updated (throttled to once per 15 min via DB).
+      // Driver notification: transaction updated (throttled to once per 15 min via DB,
+      // the first one 15 min after the start: the start has its own notice).
       // Gate on status = 'active' so a stray TransactionEvent.Updated that
       // arrives after the payment gate stopped the session (faulted/failed)
       // does not fire a phantom "session update" notification.
@@ -2093,8 +2471,8 @@ export class TransactionProjector {
           WHERE id = ${sessionId}
             AND driver_id IS NOT NULL
             AND status = 'active'
-            AND (last_update_notified_at IS NULL
-              OR last_update_notified_at < now() - make_interval(secs => ${SESSION_UPDATE_THROTTLE_MS / 1000}))
+            AND COALESCE(last_update_notified_at, started_at)
+              < now() - make_interval(secs => ${SESSION_UPDATE_THROTTLE_MS / 1000})
           RETURNING driver_id, energy_delivered_wh, current_cost_cents, started_at,
                     tax_cents, UPPER(currency) AS currency
         `,
@@ -2147,6 +2525,62 @@ export class TransactionProjector {
     }
   }
 
+  /**
+   * The meter values of an Ended are part of it: stored, and their idle time and
+   * tariff changes taken, before the session is measured and priced.
+   */
+  private async projectEndReadings(tx: TransactionEventContext): Promise<{ err: unknown } | null> {
+    const { event, payload, timestamp, attempt } = tx;
+    if (!Array.isArray(payload.meterValues)) return null;
+    try {
+      await this.projectReadings(
+        {
+          ...event,
+          payload: { ...payload, messageAt: timestamp, source: 'TransactionEvent', ending: true },
+        },
+        attempt,
+      );
+      return null;
+    } catch (err: unknown) {
+      if (pgConnectionErrorKind(err) != null && !attempt.isLast) throw err;
+      this.deps.logger.error(
+        { err, stationId: tx.stationId, transactionId: tx.transactionId },
+        'The readings sent with the end failed; ending the session without their idle time and tariff changes',
+      );
+      return { err };
+    }
+  }
+
+  /** The credit and usage limit notices of a session, after its final cost. Fail-open. */
+  private async noteFinalUse(sessionId: string): Promise<void> {
+    try {
+      const [row] = await this.deps.sql`
+      SELECT cs.billing_fleet_id, cs.driver_id, cs.token_id, dt.fleet_id AS card_fleet_id,
+             cs.billing_mode = 'account' AS account
+      FROM charging_sessions cs
+      LEFT JOIN driver_tokens dt ON dt.id = cs.token_id
+      WHERE cs.id = ${sessionId}
+    `;
+      if (row == null) return;
+      const fleetId = row.account === true ? (row.billing_fleet_id as string | null) : null;
+      const cardFleetId = row.card_fleet_id as string | null;
+      if (fleetId != null)
+        trackRunningFleetCreditNotices(this.deps, fleetId, this.state.fleetCredit);
+      trackRunningUsageLimitNotices(
+        this.deps,
+        {
+          tokenId: cardFleetId != null ? (row.token_id as string | null) : null,
+          fleetId,
+          driverId: fleetId != null ? (row.driver_id as string | null) : null,
+          cardFleetId,
+        },
+        this.state.fleetCredit,
+      );
+    } catch (err: unknown) {
+      this.deps.logger.warn({ err, sessionId }, 'Limit notices of an ended session failed');
+    }
+  }
+
   private async projectEnded(tx: TransactionEventContext): Promise<void> {
     const {
       event,
@@ -2162,24 +2596,43 @@ export class TransactionProjector {
     const stoppedReason = getString(payload, 'stoppedReason');
 
     if (await this.isResentEvent(tx, 'ended')) return;
-    if (await this.recordLateEnded(tx)) return;
+    if (await this.recordLateEnded(tx)) {
+      const failure = await this.projectEndReadings(tx);
+      if (failure != null) throw failure.err;
+      return;
+    }
+    // The readings and status reports the station sent before run on the station's
+    // own lane: every one of them counts in this end, however slow the database is.
+    if (projectionLane(event) !== stationId) {
+      await this.state.projectionQueue.enqueue(stationId, () => Promise.resolve());
+    }
 
-    // An idToken (or a portal remote start's remoteStartId) first presented
-    // in the Ended event (E03.FR.01: the event after authorization can be
-    // the last one): link it and run its gate
-    // while the session is still active, so the settlement debits a prepaid
-    // token or captures the card hold. A gate failure is rethrown at the end.
+    // The EVSE, an idToken (or a portal remote start's remoteStartId) or a
+    // reservation first named in the Ended event (E03.FR.01: the event after
+    // authorization can be the last one): taken while the session is still
+    // active, so the settlement debits a prepaid token or captures the card
+    // hold. A gate failure is rethrown at the end.
     let gateFailure: { err: unknown } | null = null;
-    if (payload.idToken != null || payload.remoteStartId != null) {
+    if (
+      payload.idToken != null ||
+      payload.remoteStartId != null ||
+      payload.reservationId != null ||
+      eventEvseId(payload) > 0
+    ) {
       const [activeSession] = await this.deps.sql`
         SELECT id FROM charging_sessions
         WHERE station_id = ${stationUuid} AND transaction_id = ${transactionId}
           AND status = 'active'
       `;
       if (activeSession != null) {
-        gateFailure = await this.linkFirstPresentedToken(tx, activeSession.id as string, 'ended');
+        const activeId = activeSession.id as string;
+        const placed = await this.takeNamedPlace(tx, activeId, 'ended');
+        gateFailure = await this.takeLateStarter(tx, activeId, 'ended', placed);
       }
     }
+
+    const readingsFailure = await this.projectEndReadings(tx);
+    gateFailure ??= readingsFailure;
 
     // Check if this session was stopped due to a payment failure (pre-auth or missing payment method)
     const failedPaymentRows = await this.deps.sql`
@@ -2205,21 +2658,38 @@ export class TransactionProjector {
       }
     }
 
+    // When the session ended and what it measured, from the station's times and
+    // registers and the readings before (session-measurement.ts). Every later
+    // step reads the stored row. Memoized: the end is judged once.
+    const [endingSession] = await this.deps.sql`
+        SELECT id, status = 'active' AND idle_started_at IS NOT NULL AS idling
+        FROM charging_sessions
+        WHERE station_id = ${stationUuid} AND transaction_id = ${transactionId}
+      `;
+    const measured =
+      endingSession != null
+        ? await tx.attempt.memo('ended:measured', () =>
+            measureSessionEnd(this.deps.sql, {
+              sessionId: endingSession.id as string,
+              stationAt: new Date(timestamp),
+              arrival: tx.arrival,
+              samples: endSamples(payload, timestamp),
+              byCsms: event.eventType === SESSION_ENDED_BY_CSMS,
+              readingsFailed: readingsFailure != null,
+            }),
+          )
+        : null;
+    const endedAt = judgedText(measured?.at, timestamp);
     // An idle period open for IDLE_NOTICE_MIN_SECONDS at the end notifies
     // the driver before the Ended UPDATE folds it; a shorter one (an EV that
     // reports full and ends the transaction a moment later) sends nothing
     // (JB-2). A rerun after the UPDATE finds no active session.
-    const [endingIdleSession] = await this.deps.sql`
-        SELECT id FROM charging_sessions
-        WHERE station_id = ${stationUuid} AND transaction_id = ${transactionId}
-          AND status = 'active' AND idle_started_at IS NOT NULL
-      `;
-    if (endingIdleSession != null) {
+    if (endingSession?.idling === true) {
       await this.deps.notify.dispatchDueIdlingNotification(
-        endingIdleSession.id as string,
+        endingSession.id as string,
         stationId,
         transactionId,
-        timestamp,
+        endedAt,
       );
     }
 
@@ -2231,35 +2701,19 @@ export class TransactionProjector {
     // (no payment_records row -> hasPaymentFailure false), which then let
     // the cost-calc block below apply pricePerSession against an
     // already-stopped session.
-    //
-    // OCPP 1.6 StopTransaction carries the final register reading. Energy
-    // is otherwise only derived from periodic MeterValues, which lag behind
-    // the stop (a 60s sample interval leaves up to a minute uncounted), so
-    // use meterStop - meterStart as the final energy. Never lower the value
-    // already derived from meter readings (e.g. a station reporting 0).
     await this.deps.sql`
         UPDATE charging_sessions
         SET status = CASE
               WHEN status IN ('faulted', 'failed') THEN status
               ELSE ${endStatus}
             END,
-            ended_at = ${timestamp},
+            ended_at = ${endedAt},
             -- An idle period still open at the end closes at the end (JC-2).
             idle_minutes = idle_minutes + COALESCE(
-              GREATEST(0, EXTRACT(EPOCH FROM (${timestamp}::timestamptz - idle_started_at)) / 60), 0),
+              GREATEST(0, EXTRACT(EPOCH FROM (${endedAt}::timestamptz - idle_started_at)) / 60), 0),
             idle_started_at = NULL,
             stopped_reason = COALESCE(stopped_reason, ${stoppedReason}),
             meter_stop = COALESCE(${meterStopVal}, meter_stop),
-            -- A stop register below the newest projected register (a meter
-            -- reset or replacement) keeps the energy so far; above it, the
-            -- register offset of earlier drops applies (finding B10).
-            energy_delivered_wh = CASE
-              WHEN ${meterStopVal}::numeric IS NOT NULL AND meter_start IS NOT NULL
-                AND ${meterStopVal}::numeric >= COALESCE(meter_last_register_wh, meter_start)
-              THEN GREATEST(COALESCE(energy_delivered_wh, 0),
-                ${meterStopVal}::numeric + meter_register_offset_wh - meter_start)
-              ELSE energy_delivered_wh
-            END,
             updated_at = now()
         WHERE station_id = ${stationUuid} AND transaction_id = ${transactionId}
       `;
@@ -2267,7 +2721,9 @@ export class TransactionProjector {
     const sessionRows = await this.deps.sql`
         SELECT id, evse_id, status, tariff_id, current_cost_cents, started_at, ended_at,
                energy_delivered_wh, currency, tariff_tax_rate, idle_started_at, idle_minutes,
-               reservation_id, free_vend, site_id
+               reservation_id, free_vend, site_id, billing_mode,
+               ((billing_mode = 'account' AND billing_fleet_id IS NOT NULL)
+                 OR energy_limit_wh IS NOT NULL) AS has_limits
         FROM charging_sessions
         WHERE station_id = ${stationUuid} AND transaction_id = ${transactionId}
       `;
@@ -2379,7 +2835,7 @@ export class TransactionProjector {
           chargedCostBreakdown(0, 0, await getCompanyTaxBasis()),
         );
       } else if (hasTariffSnapshot && !skipCostCalc) {
-        const endedAt = new Date(sessionRow.ended_at as string);
+        const billedEnd = new Date(sessionRow.ended_at as string);
         const energyWh = Number(sessionRow.energy_delivered_wh ?? 0);
         const idleMinutes = sessionIdleMinutesAt(
           {
@@ -2389,53 +2845,35 @@ export class TransactionProjector {
                 : null,
             idleMinutes: Number(sessionRow.idle_minutes ?? 0),
           },
-          endedAt,
+          billedEnd,
         );
 
         // End the tariff segments at the reported end (finding B6): a
         // segment the boundary job opened at or after it is removed, and the
         // latest remaining one closes at the end with the idle not yet
         // attributed to the other segments.
-        await closeSegmentsAt(this.deps.sql, sessionId, endedAt, energyWh, idleMinutes);
+        await closeSegmentsAt(this.deps.sql, sessionId, billedEnd, energyWh, idleMinutes);
 
-        // The one cost assembly prices the session from its snapshots. The
-        // OCPP 2.1 handler priced it the same way and returned the result to
-        // the station as totalCost (I03.FR.02); that amount is what is
-        // charged, so the session and the station display agree. Should the
-        // two ever differ, the breakdown is reconciled to the responded amount.
-        const breakdown = await priceSessionAt(this.deps.sql, sessionId, endedAt, energyWh);
-        if (breakdown != null) {
-          const respondedCostCents = payload.finalCostCents;
-          const responded =
-            typeof respondedCostCents === 'number' &&
-            Number.isInteger(respondedCostCents) &&
-            respondedCostCents >= 0
-              ? respondedCostCents
-              : null;
-          if (responded != null && responded !== breakdown.grossCents) {
-            this.deps.logger.warn(
-              { sessionId, respondedCostCents: responded, pricedCents: breakdown.grossCents },
-              'Final cost differs from the totalCost sent to the station; charging the sent amount',
-            );
-          }
-          await storeFinalCost(
-            this.deps.sql,
-            sessionId,
-            responded != null
-              ? reconcileCostBreakdown(
-                  breakdown,
-                  responded,
-                  Number(sessionRow.tariff_tax_rate ?? 0),
-                )
-              : breakdown,
-          );
+        // The one cost assembly prices the session from its snapshots. The 2.x
+        // handler answers with what is stored here (I03.FR.02).
+        const breakdown = await priceSessionAt(this.deps.sql, sessionId, billedEnd, energyWh);
+        if (breakdown != null && sessionRow.billing_mode == null) {
+          await storeFinalCost(this.deps.sql, sessionId, breakdown);
+        } else if (breakdown != null) {
+          // At most what the money limits of its fleet or RFID card leave.
+          await chargeUnderLimits(this.deps.sql, sessionId, breakdown, {
+            measuredAt: billedEnd,
+            final: true,
+          });
         }
       }
+      this.state.projectionQueue.signal(sessionBilledKey(stationId, transactionId));
+      if (sessionRow.has_limits === true) await this.noteFinalUse(sessionId);
 
       // The site the session happened at (charging_sessions.site_id) prices
       // its electricity cost, sets its carbon region and scopes its end
       // notice, so a station moved to another site later does not move the
-      // session's money (owner decision 2026-10-14). A session without one
+      // session's money. A session without one
       // (inserted by an older pod during a rolling upgrade) uses the
       // station's site, which is what the insert would have stamped.
       const sessionSiteId =
@@ -2516,7 +2954,7 @@ export class TransactionProjector {
             logNoElectricityCost('no_periods');
           } else {
             const [ctxRow] = await this.deps.sql`
-                SELECT cs.ended_at, s.timezone
+                SELECT cs.started_at, cs.ended_at, s.timezone
                 FROM charging_sessions cs
                 JOIN sites s ON s.id = ${siteId}
                 WHERE cs.id = ${sessionId}
@@ -2524,12 +2962,18 @@ export class TransactionProjector {
             const timezone = (ctxRow?.['timezone'] as string | null) ?? undefined;
             const endedAtValue = ctxRow?.['ended_at'] as string | Date | null | undefined;
             const ratedAt = endedAtValue != null ? new Date(endedAtValue) : new Date();
-            const cost = computeSessionElectricityCost({
+            const startedAtValue = ctxRow?.['started_at'] as string | Date | null | undefined;
+            const cost = await sessionElectricityCost(
+              this.deps.sql,
+              {
+                id: sessionId,
+                startedAt: startedAtValue != null ? new Date(startedAtValue) : null,
+                endedAt: ratedAt,
+                energyWh: Number(sessionRow.energy_delivered_wh ?? 0),
+                timezone,
+              },
               periods,
-              endedAt: ratedAt,
-              energyWh: Number(sessionRow.energy_delivered_wh ?? 0),
-              timezone,
-            });
+            );
             if (cost.costCents == null) {
               logNoElectricityCost(cost.reason);
             } else {

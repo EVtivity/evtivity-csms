@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { CsTestCase, StepResult } from '../../../../cs-types.js';
@@ -114,7 +114,6 @@ export const TC_E_100_CS: CsTestCase = {
     );
 
     await startChargingFast(ctx, 1, 'OCTT-TOKEN-001');
-    await waitForChargingState(ctx.server, 'Charging', 10_000);
 
     // Step 1: LimitSet with maxEnergy 2000 (from Started response)
     const ls1 = await waitForTriggerReason(ctx.server, 'LimitSet', 10_000);
@@ -210,7 +209,6 @@ export const TC_E_101_CS: CsTestCase = {
     );
 
     await startChargingFast(ctx, 1, 'OCTT-TOKEN-001');
-    await waitForChargingState(ctx.server, 'Charging', 10_000);
 
     // Step 1: LimitSet maxCost 45.30
     const ls = await waitForTriggerReason(ctx.server, 'LimitSet', 10_000);
@@ -289,7 +287,6 @@ export const TC_E_102_CS: CsTestCase = {
     );
 
     await startChargingFast(ctx, 1, 'OCTT-TOKEN-001');
-    await waitForChargingState(ctx.server, 'Charging', 10_000);
 
     // Step 1: LimitSet maxEnergy 20000
     const ls1 = await waitForTriggerReason(ctx.server, 'LimitSet', 10_000);
@@ -389,7 +386,6 @@ export const TC_E_103_CS: CsTestCase = {
 
     // Start charging
     await startChargingFast(ctx, 1, 'OCTT-TOKEN-001');
-    await waitForChargingState(ctx.server, 'Charging', 10_000);
 
     // Step 2: LimitSet maxCost 2.00
     const ls = await waitForTriggerReason(ctx.server, 'LimitSet', 10_000);
@@ -469,7 +465,6 @@ export const TC_E_104_CS: CsTestCase = {
     );
 
     await startChargingFast(ctx, 1, 'OCTT-TOKEN-001');
-    await waitForChargingState(ctx.server, 'Charging', 10_000);
 
     // Step 1: LimitSet maxCost 99.13
     const ls = await waitForTriggerReason(ctx.server, 'LimitSet', 10_000);
@@ -547,7 +542,6 @@ export const TC_E_105_CS: CsTestCase = {
     );
 
     await startChargingFast(ctx, 1, 'OCTT-TOKEN-001');
-    await waitForChargingState(ctx.server, 'Charging', 10_000);
 
     // Step 1: LimitSet maxTime 3600
     const ls1 = await waitForTriggerReason(ctx.server, 'LimitSet', 10_000);
@@ -620,7 +614,6 @@ export const TC_E_106_CS: CsTestCase = {
     ctx.station.setConfigValue('TxCtrlr.MaxEnergyLimit', '20000');
 
     await startChargingFast(ctx, 1, 'OCTT-TOKEN-001');
-    await waitForChargingState(ctx.server, 'Charging', 10_000);
 
     // Step 1: LimitSet maxEnergy 20000
     const ls1 = await waitForTriggerReason(ctx.server, 'LimitSet', 10_000);
@@ -696,7 +689,6 @@ export const TC_E_107_CS: CsTestCase = {
     ctx.station.setConfigValue('TxCtrlr.MaxTimeLimit', '3600');
 
     await startChargingFast(ctx, 1, 'OCTT-TOKEN-001');
-    await waitForChargingState(ctx.server, 'Charging', 10_000);
 
     // Step 1: LimitSet maxTime 3600
     const ls1 = await waitForTriggerReason(ctx.server, 'LimitSet', 10_000);
@@ -785,6 +777,10 @@ export const TC_E_108_CS: CsTestCase = {
       expected: 'SetDefaultTariffResponse',
       actual: tariffResp ? 'Received' : 'Timeout',
     });
+
+    // A running cost message every 10 seconds
+    ctx.station.setConfigValue('TariffCostCtrlr.Enabled#RunningCost', 'true');
+    ctx.station.setConfigValue('TariffCostCtrlr.Interval#Cost', '10');
 
     // Start charging (no maxCost set yet so RunningCost fires first)
     await startChargingFast(ctx, 1, 'OCTT-TOKEN-001');

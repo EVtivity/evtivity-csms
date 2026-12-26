@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useMemo, useState } from 'react';
@@ -26,7 +26,7 @@ import { Input } from '@/components/ui/input';
 import { SectionHeading } from '@/components/ui/section-heading';
 import { Select } from '@/components/ui/select';
 import { useLoadedValues } from '@/hooks/use-loaded-values';
-import { api } from '@/lib/api';
+import { useSettingsSave, type SettingEntries } from '@/hooks/use-settings-save';
 import { useHasCompanyWidePermission } from '@/lib/auth';
 
 interface Props {
@@ -74,12 +74,10 @@ export function WebPaymentSettings({ settings, readOnly = false }: Props): React
     setHasSubmitted(false);
   });
 
+  const saveSettings = useSettingsSave(base);
   const mutation = useMutation({
-    mutationFn: async (changes: Array<[string, unknown]>) => {
-      for (const [key, value] of changes) {
-        await api.put(`/v1/settings/${key}`, { value });
-      }
-    },
+    mutationFn: ({ next, previous }: { next: SettingEntries; previous: SettingEntries }) =>
+      saveSettings(next, previous),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['settings'] });
     },
@@ -97,27 +95,29 @@ export function WebPaymentSettings({ settings, readOnly = false }: Props): React
   function handleSave(): void {
     setHasSubmitted(true);
     if (holdSeconds == null || validity == null || length == null) return;
-    const next: Array<[string, unknown]> = [
-      [WEB_PAYMENT_HOLD_ENABLED_KEY, values.holdEnabled],
-      [WEB_PAYMENT_HOLD_SECONDS_KEY, holdSeconds],
-      [WEB_PAYMENT_QR_VALIDITY_KEY, validity],
-      [WEB_PAYMENT_QR_LENGTH_KEY, length],
-      [WEB_PAYMENT_QR_QUALITY_KEY, values.quality],
-    ];
-    const previous: Record<string, unknown> = {
+    const next: SettingEntries = {
+      [WEB_PAYMENT_HOLD_ENABLED_KEY]: values.holdEnabled,
+      [WEB_PAYMENT_HOLD_SECONDS_KEY]: holdSeconds,
+      [WEB_PAYMENT_QR_VALIDITY_KEY]: validity,
+      [WEB_PAYMENT_QR_LENGTH_KEY]: length,
+      [WEB_PAYMENT_QR_QUALITY_KEY]: values.quality,
+    };
+    const previous: SettingEntries = {
       [WEB_PAYMENT_HOLD_ENABLED_KEY]: base.holdEnabled,
       [WEB_PAYMENT_HOLD_SECONDS_KEY]: Number(base.holdSeconds),
       [WEB_PAYMENT_QR_VALIDITY_KEY]: Number(base.validity),
       [WEB_PAYMENT_QR_LENGTH_KEY]: Number(base.length),
       [WEB_PAYMENT_QR_QUALITY_KEY]: base.quality,
     };
-    const changes = next.filter(([key, value]) => previous[key] !== value);
     const sent = { ...values };
-    mutation.mutate(changes, {
-      onSuccess: () => {
-        takeNextLoad(sent);
+    mutation.mutate(
+      { next, previous },
+      {
+        onSuccess: () => {
+          takeNextLoad(sent);
+        },
       },
-    });
+    );
   }
 
   const showError = (invalid: boolean, message: string): string | undefined =>

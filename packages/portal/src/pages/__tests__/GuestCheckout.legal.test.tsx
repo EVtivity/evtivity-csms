@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -82,6 +82,7 @@ function renderCheckout(): void {
 }
 
 afterEach(() => {
+  localStorage.clear();
   cleanup();
   owedNow = OWED;
   getMock.mockReset();
@@ -89,20 +90,17 @@ afterEach(() => {
 });
 
 describe('GuestCheckout legal checkbox (OD-3)', () => {
-  it('shows one unchecked checkbox with the documents to accept and to read linked apart', async () => {
+  it('shows one unchecked checkbox with every document linked', async () => {
     getMock.mockImplementation(answer);
     renderCheckout();
     const box = await screen.findByLabelText<HTMLInputElement>('legal.guestConsentBoth');
     expect(box.checked).toBe(false);
     expect(getMock).toHaveBeenCalledWith(LEGAL_URL);
-    const toAccept = screen.getByTestId('guest-legal-to-accept');
-    const toRead = screen.getByTestId('guest-legal-to-read');
-    expect(
-      within(toAccept).getByRole('link', { name: 'Terms of Service' }).getAttribute('href'),
-    ).toBe('/terms-of-service');
-    expect(within(toRead).getByRole('link', { name: 'Privacy Policy' }).getAttribute('href')).toBe(
-      '/privacy-policy',
-    );
+    const links = within(screen.getByTestId('guest-legal-consent')).getAllByRole('link');
+    expect(links.map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
+      ['Terms of Service', '/terms-of-service'],
+      ['Privacy Policy', '/privacy-policy'],
+    ]);
   });
 
   it('links every owed document in the API order, an operator-added one under /legal', async () => {
@@ -121,6 +119,7 @@ describe('GuestCheckout legal checkbox (OD-3)', () => {
     await waitFor(() => {
       expect(postMock).toHaveBeenCalledWith('/v1/portal/guest/start/CS-1/1', {
         language: 'en',
+        startKey: expect.any(String) as string,
         legalAcceptances: [
           { documentKey: 'terms_of_service', versionId: 'ldv_t1' },
           { documentKey: 'charging_rules', versionId: 'ldv_r1' },
@@ -144,6 +143,7 @@ describe('GuestCheckout legal checkbox (OD-3)', () => {
     await waitFor(() => {
       expect(postMock).toHaveBeenCalledWith('/v1/portal/guest/start/CS-1/1', {
         language: 'en',
+        startKey: expect.any(String) as string,
         legalAcceptances: [
           { documentKey: 'terms_of_service', versionId: 'ldv_t1' },
           { documentKey: 'privacy_policy', versionId: 'ldv_p1' },

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -271,7 +271,18 @@ export function accessLogRoutes(app: FastifyInstance): void {
 
       if (search) {
         const pattern = containsPattern(search);
-        conditions.push(or(ilike(accessLogs.action, pattern), ilike(accessLogs.path, pattern)));
+        // The person columns the list shows, over the users and drivers joined below.
+        conditions.push(
+          or(
+            ilike(accessLogs.action, pattern),
+            ilike(accessLogs.path, pattern),
+            ilike(accessLogs.apiKeyName, pattern),
+            sql`concat_ws(' ', ${users.firstName}, ${users.lastName}) ILIKE ${pattern}`,
+            ilike(users.email, pattern),
+            sql`concat_ws(' ', ${drivers.firstName}, ${drivers.lastName}) ILIKE ${pattern}`,
+            ilike(drivers.email, pattern),
+          ),
+        );
       }
 
       const where = conditions.length > 0 ? and(...conditions) : undefined;
@@ -311,10 +322,18 @@ export function accessLogRoutes(app: FastifyInstance): void {
           .orderBy(...accessLogListSort.orderBy(query))
           .limit(limit)
           .offset(offset),
-        db
-          .select({ count: sql<number>`count(*)::int` })
-          .from(accessLogs)
-          .where(where),
+        // The person columns are joined only for a search that reads them.
+        search
+          ? db
+              .select({ count: sql<number>`count(*)::int` })
+              .from(accessLogs)
+              .leftJoin(users, eq(accessLogs.userId, users.id))
+              .leftJoin(drivers, eq(accessLogs.driverId, drivers.id))
+              .where(where)
+          : db
+              .select({ count: sql<number>`count(*)::int` })
+              .from(accessLogs)
+              .where(where),
       ]);
 
       const redacted = data.map((row) => ({

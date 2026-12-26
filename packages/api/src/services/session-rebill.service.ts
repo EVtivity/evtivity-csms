@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyBaseLogger } from 'fastify';
@@ -15,11 +15,13 @@ import {
   claimSessionRebill,
   client,
   completeRebilledSession,
+  previewRebill,
   priceRebill,
   releaseSessionRebill,
   sessionAuditLog,
   writeAudit,
 } from '@evtivity/database';
+import type { RebillPreview } from '@evtivity/database';
 import {
   chargeSessionRebill,
   classifySessionPayment,
@@ -275,18 +277,25 @@ export function assertRebillable(session: RebillSession, record: RebillRecord | 
 export interface SessionRebillState {
   rebillable: boolean;
   blockedReason: RebillBlockedReason | null;
+  /** What the re-bill would bill and whether that passes a money limit; null when not asked. */
+  preview: RebillPreview | null;
 }
 
 /**
  * Whether an operator can re-bill the session now (the session detail's
- * `rebillable`), with the same checks as the re-bill itself. Null for an
- * unknown session.
+ * `rebillable`), with the same checks as the re-bill itself, and with
+ * `withPreview` what it would bill. Null for an unknown session.
  */
-export async function getSessionRebillState(sessionId: string): Promise<SessionRebillState | null> {
+export async function getSessionRebillState(
+  sessionId: string,
+  options: { withPreview: boolean },
+): Promise<SessionRebillState | null> {
   const session = await loadSession(sessionId);
   if (session == null) return null;
   const blockedReason = rebillBlockedReason(session, await loadRecord(sessionId));
-  return { rebillable: blockedReason == null, blockedReason };
+  const rebillable = blockedReason == null;
+  const preview = rebillable && options.withPreview ? await previewRebill(client, sessionId) : null;
+  return { rebillable, blockedReason, preview };
 }
 
 interface PaymentOutcome {
@@ -592,13 +601,16 @@ export async function rebillSession(
       entityIdSnapshot: sessionId,
       action: rebillStatus === 'manual' ? 'manual_billing' : 'rebilled',
       ...ctx.actor,
-      before: { status: 'faulted', stoppedReason: SESSION_END_FAILED_REASON, finalCostCents: 0 },
+      before: { status: 'faulted', finalCostCents: 0 },
       after: {
         status: 'completed',
+        finalCostCents: response.finalCostCents,
+      },
+      facts: {
+        previousStoppedReason: SESSION_END_FAILED_REASON,
         rebillStatus,
         result: payment.result,
         manualReason: payment.manualReason,
-        finalCostCents: response.finalCostCents,
         currency: response.currency,
         endedAt: response.endedAt.toISOString(),
         paymentRecordId: payment.paymentRecordId,

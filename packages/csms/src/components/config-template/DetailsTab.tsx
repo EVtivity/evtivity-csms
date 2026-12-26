@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -130,6 +130,7 @@ export function ConfigTemplateDetailsTab({ template }: Props): React.JSX.Element
   });
 
   const deleteMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: () => api.delete(`/v1/config-templates/${id}`),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['config-templates'] });
@@ -138,6 +139,7 @@ export function ConfigTemplateDetailsTab({ template }: Props): React.JSX.Element
   });
 
   const duplicateMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: () => api.post<TemplateDetail>(`/v1/config-templates/${id}/duplicate`, {}),
     onSuccess: (data) => {
       void queryClient.invalidateQueries({ queryKey: ['config-templates'] });
@@ -392,7 +394,7 @@ export function ConfigTemplateDetailsTab({ template }: Props): React.JSX.Element
           <div className="space-y-4">
             <DescriptionList layout="grid">
               <DescriptionItem label={t('common.description')}>
-                {template.description ?? 'n/a'}
+                {template.description ?? '-'}
               </DescriptionItem>
               <DescriptionItem label={t('configTemplates.ocppVersion')}>
                 OCPP {templateVersion}

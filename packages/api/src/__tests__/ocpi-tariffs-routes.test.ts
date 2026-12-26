@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
@@ -336,9 +336,24 @@ describe('OCPI tariff mapping routes', () => {
       expect(res.json()).toMatchObject({ pricingGroupId: 'pgr_000000000001', tariffId: null });
       expect(publishOcpiTariffPush).toHaveBeenCalledWith({
         targets: [
-          { partnerId: null, ocpiTariffId: 'TARIFF-001' },
-          { partnerId: null, ocpiTariffId: 'TARIFF-001-AC' },
-          { partnerId: null, ocpiTariffId: 'TARIFF-001-DC' },
+          {
+            partnerId: null,
+            ocpiTariffId: 'TARIFF-001',
+            tariffId: null,
+            pricingGroupId: 'pgr_000000000001',
+          },
+          {
+            partnerId: null,
+            ocpiTariffId: 'TARIFF-001-AC',
+            tariffId: null,
+            pricingGroupId: 'pgr_000000000001',
+          },
+          {
+            partnerId: null,
+            ocpiTariffId: 'TARIFF-001-DC',
+            tariffId: null,
+            pricingGroupId: 'pgr_000000000001',
+          },
         ],
       });
       // One row on the pricing group the mapping names, none for a null partner.
@@ -367,7 +382,14 @@ describe('OCPI tariff mapping routes', () => {
       const res = await post({ ocpiTariffId: '  T-1  ', tariffId: 'trf_000000000001' });
       expect(res.statusCode).toBe(201);
       expect(publishOcpiTariffPush).toHaveBeenCalledWith({
-        targets: [{ partnerId: null, ocpiTariffId: 'T-1' }],
+        targets: [
+          {
+            partnerId: null,
+            ocpiTariffId: 'T-1',
+            tariffId: 'trf_000000000001',
+            pricingGroupId: null,
+          },
+        ],
       });
     });
 
@@ -460,10 +482,30 @@ describe('OCPI tariff mapping routes', () => {
       expect(res.statusCode).toBe(200);
       expect(publishOcpiTariffPush).toHaveBeenCalledWith({
         targets: [
-          { partnerId: null, ocpiTariffId: 'NEW-1' },
-          { partnerId: null, ocpiTariffId: 'NEW-1-AC' },
-          { partnerId: null, ocpiTariffId: 'NEW-1-DC' },
-          { partnerId: null, ocpiTariffId: 'OLD-1' },
+          {
+            partnerId: null,
+            ocpiTariffId: 'NEW-1',
+            tariffId: null,
+            pricingGroupId: 'pgr_000000000001',
+          },
+          {
+            partnerId: null,
+            ocpiTariffId: 'NEW-1-AC',
+            tariffId: null,
+            pricingGroupId: 'pgr_000000000001',
+          },
+          {
+            partnerId: null,
+            ocpiTariffId: 'NEW-1-DC',
+            tariffId: null,
+            pricingGroupId: 'pgr_000000000001',
+          },
+          {
+            partnerId: null,
+            ocpiTariffId: 'OLD-1',
+            tariffId: 'trf_000000000001',
+            pricingGroupId: null,
+          },
         ],
       });
       // The old tariff and the new pricing group each get the changed fields.
@@ -510,8 +552,18 @@ describe('OCPI tariff mapping routes', () => {
       expect(res.statusCode).toBe(200);
       expect(publishOcpiTariffPush).toHaveBeenCalledWith({
         targets: [
-          { partnerId: null, ocpiTariffId: 'NEW-1' },
-          { partnerId: null, ocpiTariffId: 'OLD-1' },
+          {
+            partnerId: null,
+            ocpiTariffId: 'NEW-1',
+            tariffId: 'trf_000000000001',
+            pricingGroupId: null,
+          },
+          {
+            partnerId: null,
+            ocpiTariffId: 'OLD-1',
+            tariffId: 'trf_000000000001',
+            pricingGroupId: null,
+          },
         ],
       });
     });
@@ -549,7 +601,14 @@ describe('OCPI tariff mapping routes', () => {
       });
       expect(res.statusCode).toBe(200);
       expect(publishOcpiTariffPush).toHaveBeenCalledWith({
-        targets: [{ partnerId: 'opr_000000000001', ocpiTariffId: 'T-1' }],
+        targets: [
+          {
+            partnerId: 'opr_000000000001',
+            ocpiTariffId: 'T-1',
+            tariffId: 'trf_000000000001',
+            pricingGroupId: null,
+          },
+        ],
       });
       const before = {
         id: 1,

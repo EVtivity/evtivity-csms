@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // An explanation on hover is the shared `Tooltip` (or `HelpTip` for a hint), which
@@ -22,8 +22,12 @@ const FRONTEND_SRC = ['csms/src', 'portal/src'];
 const ALLOWED: Record<string, string> = {
   'csms/src/components/layout/StationStateIcon.tsx':
     'the 3D/2D layout state icons, drawn per frame (open point of the UI consolidation plan)',
-  'csms/src/components/layout/StationCardContent.tsx':
-    'the full charger name over its two truncated lines',
+  'csms/src/components/layout/designer/CanvasOverlay.tsx':
+    'the layout designer shape handles, placed over the canvas on every camera move',
+  'csms/src/components/layout/designer/PlanOverlay.tsx':
+    'the layout designer floor plan handles, placed over the canvas on every camera move',
+  'csms/src/components/layout/designer/SelectionOverlay.tsx':
+    'the layout designer selection handles, placed over the canvas on every camera move',
 };
 
 function listSources(dir: string): string[] {

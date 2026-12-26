@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { PageHeader } from '@/components/PageHeader';
@@ -9,7 +9,7 @@ import { useTranslation } from 'react-i18next';
 import {
   Zap,
   Clock,
-  DollarSign,
+  ReceiptText,
   MapPin,
   Pause,
   AlertCircle,
@@ -20,6 +20,8 @@ import {
 } from 'lucide-react';
 import { CopyableId } from '@/components/copyable-id';
 import { Button } from '@/components/ui/button';
+import { CostLines, type SessionCostLine } from '@/components/CostLines';
+import { StatTile } from '@/components/StatTile';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { LinkCard } from '@/components/ui/link-card';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -42,13 +44,16 @@ import {
 } from '@/lib/utils';
 import { usePriceDisplay } from '@/hooks/use-price-display';
 import { useAuth } from '@/lib/auth';
+import { SessionNotes } from '@/components/SessionNotes';
 import { useDriverTimezone } from '@/lib/timezone';
 import { LoadingLogo } from '@/components/loading-logo';
 import type { SessionAccountBilling } from '@/lib/fleet-billing';
 import { isUnchargedSession, sessionDisplayCostCents } from '@evtivity/lib/session-cost';
+import { sessionEndReason } from '@evtivity/lib/session-end-reason';
 import { useChargingPointPath } from '@/hooks/use-charging-point-path';
 import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
 import { StopButton } from '@/components/stop-button';
+import { PressArea } from '@/components/ui/press-area';
 
 /** Longer than the API's 35 s wait for the station's stop answer plus the session end. */
 const STOP_SAFETY_TIMEOUT_MS = 50_000;
@@ -68,6 +73,9 @@ interface SessionDetailData {
   // Null when tariffs with different tax rates applied.
   taxRate: string | null;
   finalCostCents: number | null;
+  /** Free charging: no price applies and no card is held. */
+  isFree?: boolean;
+  costLines?: SessionCostLine[] | null;
   currency: string;
   meterStart: number | null;
   meterStop: number | null;
@@ -83,6 +91,9 @@ interface SessionDetailData {
   siteState: string | null;
   updatedAt: string | null;
   idleStartedAt: string | null;
+  /** Who paused a running session, null while it charges. */
+  pausedBy?: 'vehicle' | 'charger' | null;
+  idleFeeStartsAt?: string | null;
   /** Transaction limit the station reported reaching (it then suspends charging). */
   limitReached?: 'cost' | 'energy' | 'time' | null;
   currentPowerW: number | null;
@@ -92,6 +103,7 @@ interface SessionDetailData {
     status: string;
     preAuthAmountCents: number | null;
     capturedAmountCents: number | null;
+    refundedAmountCents?: number;
     currency: string;
   } | null;
   reservationId: string | null;
@@ -176,14 +188,18 @@ export function SessionDetail(): React.JSX.Element {
     queryFn: () => api.get<SessionDetailData>(`/v1/portal/sessions/${id ?? ''}`),
     enabled: id != null,
     refetchInterval: (query) => {
-      const status = query.state.data?.status;
-      if (status === 'active') return 5000;
-      return false;
+      const last = query.state.data;
+      if (last == null) return false;
+      if (last.status === 'active') return 5000;
+      // The session ended before its payment is final: ask on until it is, slowly
+      // after a few minutes (a payment that waits for the operator).
+      if (last.payment?.status !== 'pre_authorized' || last.endedAt == null) return false;
+      return Date.now() - new Date(last.endedAt).getTime() < 180_000 ? 5000 : 60_000;
     },
   });
 
   const isActive = session?.status === 'active';
-  const isIdle = isActive && session.idleStartedAt != null;
+  const isIdle = isActive && (session.idleStartedAt != null || session.pausedBy != null);
 
   const { data: powerHistory } = useQuery({
     queryKey: ['portal-session-power', id],
@@ -229,7 +245,7 @@ export function SessionDetail(): React.JSX.Element {
       setStopping(false);
       setShowStopConfirm(false);
       // The station refused the stop (SESSION_STOP_REJECTED), is offline
-      // (STATION_OFFLINE) or did not answer (STATION_TIMEOUT): the API code says which.
+      // (SESSION_STOP_QUEUED) or did not answer (STATION_TIMEOUT): the API code says which.
       toast({
         variant: 'destructive',
         title: getErrorMessage(err, t, 'sessionDetail.stopFailed'),
@@ -276,15 +292,18 @@ export function SessionDetail(): React.JSX.Element {
     return <ErrorCard message={t('sessionDetail.notFound')} />;
   }
 
+  const endReason = isActive ? null : sessionEndReason(session.stoppedReason);
   // Site / Station / Unit / EVSE / Connector type on one line.
   const chargingPoint = chargingPointPath(session);
 
-  // A faulted or failed session that cost nothing was not charged; any other
-  // session at 0 was free (shared rule: @evtivity/lib/session-cost).
+  // A faulted or failed session that cost nothing was not charged (shared rule:
+  // @evtivity/lib/session-cost). "Free" only for free charging: a paid session that has
+  // cost nothing yet shows its amount.
   const costCents = sessionDisplayCostCents(session);
   const cost = isUnchargedSession(session)
     ? t('common.notCharged')
-    : costCents === 0
+    : // A session without a tariff has no cost at all.
+      (costCents ?? 0) === 0 && session.isFree === true
       ? t('sessionDetail.free')
       : formatCents(costCents, session.currency);
   // Costs include tax. The API splits out the tax they contain per tariff, as
@@ -322,7 +341,7 @@ export function SessionDetail(): React.JSX.Element {
   const StatusIcon = isActive && !isIdle ? Zap : isIdle ? Pause : isFaulted ? AlertCircle : Check;
 
   const statusLabel = isIdle
-    ? t('sessionDetail.idle')
+    ? t(session.pausedBy === 'charger' ? 'status.suspended_evse' : 'sessionDetail.idle')
     : isActive
       ? t('sessionDetail.charging')
       : t(`sessionStatus.${session.status}`, { defaultValue: session.status });
@@ -344,24 +363,25 @@ export function SessionDetail(): React.JSX.Element {
       {/* Status and miles estimate */}
       <div className="text-center space-y-2">
         <div
-          className={`inline-flex items-center gap-2 rounded-full px-6 py-2.5 text-xl font-bold capitalize ${statusClass}${isActive ? ' animate-status-pulse' : isFaulted ? ' animate-flash' : ''}`}
+          className={`inline-flex items-center gap-2 rounded-full px-6 py-2.5 text-xl font-bold ${statusClass}${isActive ? ' animate-status-pulse' : isFaulted ? ' animate-flash' : ''}`}
         >
           <StatusIcon className="h-5 w-5" />
           {statusLabel}
         </div>
-        {session.limitReached != null && (
-          <p role="status" className="text-sm text-muted-foreground">
-            {t(`sessionDetail.limitReached.${session.limitReached}`)}
-          </p>
-        )}
+        <SessionNotes
+          active={isActive}
+          pausedBy={session.pausedBy}
+          limitReached={session.limitReached}
+          idleFeeStartsAt={session.idleFeeStartsAt}
+          timezone={timezone}
+        />
         {session.energyDeliveredWh != null && (
-          <button
-            type="button"
+          <PressArea
             onClick={() => {
               setPendingVehicleId(session.vehicle?.id ?? null);
               setShowVehicleDialog(true);
             }}
-            className="block w-full focus:outline-hidden focus-visible:ring-2 focus-visible:ring-ring rounded-md"
+            className="block w-full rounded-md"
             aria-label={t('sessionDetail.changeVehicle')}
           >
             <p className="text-3xl font-bold hover:underline decoration-dotted underline-offset-4">
@@ -370,7 +390,7 @@ export function SessionDetail(): React.JSX.Element {
             <p className="text-xs text-muted-foreground mt-0.5">
               {vehicleLabel ?? t('sessionDetail.tapToSetVehicle')}
             </p>
-          </button>
+          </PressArea>
         )}
         {isActive && session.updatedAt != null && (
           <p className="text-xs text-muted-foreground">
@@ -383,35 +403,13 @@ export function SessionDetail(): React.JSX.Element {
 
       {/* Stats grid */}
       <div className="grid grid-cols-3 gap-3">
-        <Card>
-          <CardContent className="p-3 text-center">
-            <Clock className="mx-auto h-5 w-5 text-muted-foreground mb-1" />
-            <p className="text-xs text-muted-foreground h-8 flex items-center justify-center">
-              {t('sessionDetail.timeElapsed')}
-            </p>
-            <p className="text-base font-bold">
-              {isActive ? elapsed : formatStaticDuration(session.startedAt, session.endedAt)}
-            </p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-3 text-center">
-            <DollarSign className="mx-auto h-5 w-5 text-muted-foreground mb-1" />
-            <p className="text-xs text-muted-foreground h-8 flex items-center justify-center">
-              {costLabel}
-            </p>
-            <p className="text-base font-bold">{cost}</p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-3 text-center">
-            <Zap className="mx-auto h-5 w-5 text-muted-foreground mb-1" />
-            <p className="text-xs text-muted-foreground h-8 flex items-center justify-center">
-              {t('sessionDetail.energyAdded')}
-            </p>
-            <p className="text-base font-bold">{energy}</p>
-          </CardContent>
-        </Card>
+        <StatTile
+          icon={Clock}
+          label={t('sessionDetail.timeElapsed')}
+          value={isActive ? elapsed : formatStaticDuration(session.startedAt, session.endedAt)}
+        />
+        <StatTile icon={ReceiptText} label={costLabel} value={cost} testId="session-cost" />
+        <StatTile icon={Zap} label={t('sessionDetail.energyAdded')} value={energy} />
       </div>
 
       {/* CO2 avoided */}
@@ -523,6 +521,7 @@ export function SessionDetail(): React.JSX.Element {
                 label={t('sessionDetail.battery')}
               >{`${formatNumber(session.batteryPercent, 0)}%`}</DescriptionItem>
             )}
+            <CostLines lines={session.costLines} currency={session.currency} />
             {hasTaxSplit && priceDisplay === 'net' && (
               <>
                 <DescriptionItem label={t('sessionDetail.netCost')}>
@@ -551,9 +550,9 @@ export function SessionDetail(): React.JSX.Element {
                 {formatCents(taxCents, session.currency)}
               </DescriptionItem>
             )}
-            {session.stoppedReason != null && (
+            {endReason != null && (
               <DescriptionItem label={t('sessionDetail.stopReason')}>
-                {session.stoppedReason}
+                {t(`sessionEndReason.${endReason}`)}
               </DescriptionItem>
             )}
             {session.token != null && (
@@ -584,6 +583,11 @@ export function SessionDetail(): React.JSX.Element {
               <DescriptionItem label={t('sessionDetail.captured')}>
                 {formatCents(session.payment.capturedAmountCents, session.payment.currency)}
               </DescriptionItem>
+              {(session.payment.refundedAmountCents ?? 0) > 0 && (
+                <DescriptionItem label={t('sessionDetail.refunded')}>
+                  {formatCents(session.payment.refundedAmountCents, session.payment.currency)}
+                </DescriptionItem>
+              )}
             </DescriptionList>
           </CardContent>
         </Card>

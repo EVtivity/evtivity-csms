@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The Dashboard Local Controller charts: per controller of the user's sites,
@@ -21,11 +21,8 @@ import {
   toIsoOrNull,
 } from '@evtivity/database';
 import { SERVER_SHUTDOWN_DISCONNECT_REASON } from '@evtivity/lib';
-import {
-  parseHeldMessages,
-  parseZoneStatus,
-  zoneStatusBounded,
-} from '@evtivity/lib/local-controller';
+import { parseHeldMessages, parseZoneStatus, readZoneCount } from '@evtivity/lib/local-controller';
+import { zoneWithinBudget } from '@evtivity/load-rules/load-management-zone';
 import { authorize } from '../middleware/rbac.js';
 import type { JwtPayload } from '../plugins/auth.js';
 import { getUserSiteIds } from '../lib/site-access.js';
@@ -64,7 +61,7 @@ const controllerItem = z
     budgetConfirmed: z
       .boolean()
       .describe(
-        'The last zone status is bounded, fresh while the controller is online, and names the current zone configuration',
+        'The last zone status counts the stations within the budget, is fresh while the controller is online, and names the current zone configuration',
       ),
     budgetAt: z.string().nullable().describe('When the controller reported that zone status'),
     drawKw: z
@@ -141,6 +138,7 @@ export function dashboardController(
 ): DashboardController {
   const status = row.delegatedPanel ? parseZoneStatus(row.zoneStatus) : null;
   const statusAt = row.zoneStatusAt == null ? null : new Date(row.zoneStatusAt);
+  const counted = readZoneCount(status, statusAt, row.isOnline, nowMs);
   const held = parseHeldMessages(row.heldMessages) ?? [];
   const offline = Math.max(0, row.memberCount - row.membersOnline);
   const oldest = held.reduce<string | null>(
@@ -162,7 +160,7 @@ export function dashboardController(
       status != null &&
       status.configHash != null &&
       status.configHash === row.zoneConfigHash &&
-      zoneStatusBounded(row.zoneStatus, statusAt, row.isOnline, nowMs),
+      zoneWithinBudget({ counted, budgetKw: status.budgetKw }),
     budgetAt: status == null ? null : toIsoOrNull(row.zoneStatusAt),
     drawKw: Math.round(Number(row.drawKw ?? 0) * 100) / 100,
     heldMessages: held.reduce((sum, h) => sum + h.count, 0),

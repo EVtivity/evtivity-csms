@@ -1,9 +1,9 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
  * The pricing engine: the one place that turns tariffs, quantities, and tax
- * rates into money (owner decision 2026-10-09). Every amount the system
+ * rates into money. Every amount the system
  * charges or shows comes from these entry points or from a breakdown they
  * produced; tax, cent rounding, and price times quantity happen only here and
  * in the two modules it is built on (cost-calculator.ts for the dimension
@@ -30,6 +30,8 @@
  * - chargeSplit: a charged gross amount split into net and tax at one rate.
  * - centsFromMajorUnits: an amount typed or received in major units (12.34)
  *   as whole cents, exact and half up.
+ * - ratedEnergyCents: the electricity cost of energy bought at several rates,
+ *   added first and rounded once.
  * - multiplyCents: an amount times an exact factor (a percentage fee).
  * - aiUsageCostMicros: the provider cost of AI model usage, in micro-USD,
  *   from token counts and the model registry's per-million-token prices.
@@ -59,6 +61,8 @@ import {
 import type { CostDimension, SessionCostBreakdown, TaxBasis, TaxLine } from './price-display.js';
 
 export { multiplyCents };
+export { ratedEnergyCents } from './cost-calculator.js';
+export type { RatedEnergy } from './cost-calculator.js';
 export type { CostDimension };
 
 /** An amount at one tax rate with its net amount, tax, and gross (what is charged), in cents. */

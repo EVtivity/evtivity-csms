@@ -1,6 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { REPORT_PERIODS } from '@evtivity/lib/report-period';
 import { Worker, type ConnectionOptions, type Queue } from 'bullmq';
 import { z } from 'zod';
 import type { PubSubClient } from '@evtivity/lib';
@@ -10,16 +11,29 @@ import {
   generateReport,
   reportJobId,
 } from '@evtivity/services/report.service';
+import { emailScheduledReport, type ScheduledReportEmail } from './handlers/report-email.js';
 import { QUEUE_NAMES } from './queues.js';
 import { loadInvoiceStorage } from './lib/invoice-storage.js';
 import { logJobStarted, logJobCompleted, logJobFailed } from './job-logger.js';
 
 const log = createLogger('report-worker');
 
-const messageSchema = z.object({ reportId: z.string().min(1) });
+const messageSchema = z.object({
+  reportId: z.string().min(1),
+  email: z
+    .object({
+      scheduleId: z.number().int(),
+      recipients: z.array(z.string()),
+      reportName: z.string(),
+      reportPeriod: z.enum(REPORT_PERIODS),
+    })
+    .optional(),
+});
 
 interface ReportJobData {
   reportId: string;
+  /** Run Now: who gets the report by email once it is generated, as the API decided. */
+  email?: ScheduledReportEmail | undefined;
 }
 
 let reportQueue: Queue | null = null;
@@ -30,9 +44,12 @@ export function setReportQueue(queue: Queue): void {
 }
 
 /** Queues the generation of a stored report; one job per report (P7). */
-export async function enqueueReport(reportId: string): Promise<void> {
+export async function enqueueReport(reportId: string, email?: ScheduledReportEmail): Promise<void> {
   if (reportQueue == null) throw new Error('Report queue is not set');
-  const data: ReportJobData = { reportId };
+  const data: ReportJobData = {
+    reportId,
+    ...(email != null ? { email } : {}),
+  };
   await reportQueue.add('report-generate', data, { jobId: reportJobId(reportId) });
 }
 
@@ -50,7 +67,7 @@ export async function startReportBridge(pubsub: PubSubClient): Promise<() => Pro
       log.warn({ err }, 'Malformed report message dropped');
       return;
     }
-    enqueueReport(message.reportId).catch((err: unknown) => {
+    enqueueReport(message.reportId, message.email).catch((err: unknown) => {
       log.error({ err, reportId: message.reportId }, 'Failed to queue report generation');
     });
   });
@@ -61,6 +78,18 @@ export async function startReportBridge(pubsub: PubSubClient): Promise<() => Pro
     await subscription.unsubscribe();
     log.info('Report bridge stopped');
   };
+}
+
+/** Emails a Run Now report. A failure is logged: a retry would send it twice. */
+async function emailRunNow(reportId: string, email: ScheduledReportEmail): Promise<void> {
+  try {
+    await emailScheduledReport(email, reportId, log);
+  } catch (err) {
+    log.error(
+      { err, reportId, scheduleId: email.scheduleId },
+      'The report was generated but not emailed',
+    );
+  }
 }
 
 /**
@@ -76,6 +105,7 @@ export function createReportWorker(connection: ConnectionOptions): Worker {
       try {
         // The invoice PDF report reads the stored invoice PDFs from object storage.
         await generateReport(job.data.reportId, { loadStorage: loadInvoiceStorage });
+        if (job.data.email != null) await emailRunNow(job.data.reportId, job.data.email);
         await logJobCompleted(logId, Date.now() - startTime);
       } catch (err) {
         const errorMsg = err instanceof Error ? err.message : 'Unknown error';

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The portal date-time window: start and end with the end-after-start error
@@ -24,6 +24,7 @@ function Harness(props: { from?: string; to?: string }): React.JSX.Element {
       <DateTimeRangeControl
         id="win"
         layout="fields"
+        timeZone="America/Chicago"
         from={from}
         to={to}
         onFromChange={setFrom}

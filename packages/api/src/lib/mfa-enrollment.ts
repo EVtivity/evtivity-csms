@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import crypto from 'node:crypto';
@@ -7,7 +7,7 @@ import { eq } from 'drizzle-orm';
 import { db, readMfaConfig, roles, users, type MfaConfig } from '@evtivity/database';
 import { isMfaRequiredForRole } from '@evtivity/lib/mfa-config';
 import { hasMfaContact } from './mfa-contact.js';
-import { usableFactors } from './mfa-factors.js';
+import { lastingFactors, usableFactors } from './mfa-factors.js';
 import { getUserSessionState } from './user-active.js';
 import { selfService } from '../middleware/rbac.js';
 import { mfaFactorCounts } from '../services/mfa-factor.service.js';
@@ -106,7 +106,7 @@ export interface MfaPolicyUnavailable {
   mfaPolicyUnavailable: true;
 }
 
-/** Whether required MFA (Settings > Security > MFA) covers the role. */
+/** Whether required MFA (Settings > Security > Two-Factor Authentication) covers the role. */
 async function mfaRequiredForRole(config: MfaConfig, roleId: string): Promise<boolean> {
   if (config.required === 'off') return false;
   return isMfaRequiredForRole(config, await roleName(roleId));
@@ -142,7 +142,7 @@ export async function sendMfaPolicyUnavailable(
 }
 
 /**
- * Required MFA (Settings > Security > MFA) for a user without MFA: the
+ * Required MFA (Settings > Security > Two-Factor Authentication) for a user without MFA: the
  * enrollment reply when the setting covers the user's role, else null. When
  * no method can be set up (every switch off, or SMS only without a phone),
  * the sign-in is refused instead of signing in without MFA. A failed
@@ -216,8 +216,8 @@ export interface MfaEnrollmentRejection {
 
 /**
  * Whether an enrollment JWT may still set up MFA: the user is active, the
- * token is of the current session version, and the account has no usable
- * factor. Once MFA is set up, the token is refused.
+ * token is of the current session version, and the account has no lasting
+ * factor (`lastingFactors`). Once MFA is set up, the token is refused.
  */
 export async function mfaEnrollmentTokenRejection(
   payload: Record<string, unknown>,
@@ -236,7 +236,7 @@ export async function mfaEnrollmentTokenRejection(
     .from(users)
     .where(eq(users.id, userId));
   if (user == null) return { error: 'Unauthorized', code: 'UNAUTHORIZED' };
-  const factors = usableFactors(
+  const factors = lastingFactors(
     { ...user, ...(await mfaFactorCounts({ userId })) },
     await readMfaConfig(),
   );

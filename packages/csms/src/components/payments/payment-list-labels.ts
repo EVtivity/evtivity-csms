@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { TFunction } from 'i18next';
@@ -39,7 +39,7 @@ export function paymentStatusLabel(
       ? `finance.payments.ledgerStatuses.${status}`
       : source === 'refund'
         ? `finance.payments.refundStatuses.${status}`
-        : source === 'provider'
+        : source === 'provider' || source === 'prepaid'
           ? `payments.statuses.${status}`
           : `finance.payments.statusOptions.${status}`;
   return t(key as never, { defaultValue: status });
@@ -50,7 +50,11 @@ export function paymentSourceLabel(t: TFunction, source: PaymentSource): string 
   return t(`finance.payments.sources.${source}`);
 }
 
-/** The short label of a row's source in the list. */
-export function paymentSourceBadge(t: TFunction, source: PaymentSource): string {
+/**
+ * The short label of a row's source in the list. The ledger row of a credit card payment is
+ * the assignment of that payment to an invoice, not another payment.
+ */
+export function paymentSourceBadge(t: TFunction, source: PaymentSource, method?: string): string {
+  if (source === 'ledger' && method === 'provider') return t('finance.payments.assignedToInvoice');
   return t(`finance.payments.sourceBadges.${source}`);
 }

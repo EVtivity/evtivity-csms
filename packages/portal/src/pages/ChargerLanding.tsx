@@ -1,8 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useEffect, useState } from 'react';
-import { useParams, useNavigate, useSearchParams, useLocation, Link } from 'react-router';
+import { Navigate, useParams, useNavigate, useSearchParams, useLocation, Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { AlertCircle, AlertTriangle, MapPin, Info } from 'lucide-react';
@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { PublicLoadError } from '@/components/PublicLoadError';
 import { AuthBranding, AuthFooter, useAuthBranding } from '@/components/AuthBranding';
 import { PricingDisplay } from '@/components/PricingDisplay';
 import { usePriceDisplay } from '@/hooks/use-price-display';
@@ -18,12 +19,15 @@ import type { PricingInfo } from '@/components/PricingDisplay';
 import { EvPlugAnimation } from '@/components/EvPlugAnimation';
 import { api, getApiErrorCode } from '@/lib/api';
 import { ChargerHeading } from '@/components/ChargerHeading';
+import { OpeningHours } from '@/components/OpeningHours';
 import { PortCard } from '@/components/PortCard';
 import { getErrorMessage } from '@/lib/error-message';
 import { formatDate } from '@/lib/utils';
 import { isStartable, portDisplayStatus } from '@/lib/connector-status';
 import { checkGuestConnectorStatus, qrTransactionLimits } from '@/lib/charger-utils';
 import { guestStartExtras } from '@/lib/guest-start';
+import { useGuestStart, useOwnGuestSession } from '@/hooks/use-guest-start';
+import { STATION_POLL_FALLBACK_MS } from '@/lib/live-refresh';
 import { useStationEvents } from '@/hooks/use-station-events';
 import { useCableCheck } from '@/hooks/use-cable-check';
 import { evseDisplayStatus } from '@evtivity/lib/evse-status';
@@ -60,6 +64,8 @@ interface ChargerInfo {
     }>;
     reservationExpiresAt: string | null;
   };
+  hoursOfOperation?: string | null;
+  timezone?: string | null;
   /** The unit (physical charger box) of the EVSE, null when it has none. */
   unit?: { id: string; name: string } | null;
   maintenance: { active: boolean; plannedEndAt: string | null; message: string | null } | null;
@@ -92,16 +98,15 @@ export function ChargerLanding(): React.JSX.Element {
     data: charger,
     isLoading,
     error,
+    refetch,
   } = useQuery({
     queryKey: ['charger-info', stationId, evseId],
     queryFn: () =>
       api.get<ChargerInfo>(`/v1/portal/chargers/${stationId ?? ''}/evse/${evseId ?? ''}`),
     enabled: stationId != null && evseId != null,
-    // SSE via useStationEvents is the primary update path -- it invalidates
-    // this query within ~50ms of any 'station.status' event. Polling at 2s
-    // is a defensive fallback that catches transient SSE drops or events
-    // missed during page transitions. Stays within the 60/min rate limit.
-    refetchInterval: 2000,
+    // The event stream of useStationEvents is the update path; the slow poll covers a
+    // stream that is down.
+    refetchInterval: STATION_POLL_FALLBACK_MS,
     // Override the global 30s staleTime: connector status must never serve
     // a stale cached value when the page mounts or the tab regains focus.
     // Without this, navigating back within 30s would render the last-known
@@ -112,7 +117,7 @@ export function ChargerLanding(): React.JSX.Element {
 
   const {
     data: guestConfig,
-    isError: guestConfigError,
+    error: guestConfigError,
     refetch: refetchGuestConfig,
   } = useQuery({
     queryKey: ['guest-charger-config', stationId, evseId],
@@ -122,6 +127,7 @@ export function ChargerLanding(): React.JSX.Element {
         paymentEnabled?: boolean;
         isSimulator?: boolean;
         pricing?: PricingInfo;
+        preAuthAmountCents?: number;
       }>(`/v1/portal/guest/charger-config/${stationId ?? ''}/${evseId ?? ''}`),
     enabled: stationId != null && evseId != null,
     retry: false,
@@ -135,21 +141,22 @@ export function ChargerLanding(): React.JSX.Element {
   const { legal, query: legalVersions } = useGuestLegalState();
   const { isCheckingStatus, showEvWarning, setShowEvWarning, runWithCableCheck } = useCableCheck();
 
+  const guestStart = useGuestStart(stationId ?? '', evseId ?? '', false);
+  // The code scanned again on this phone: back to the running session.
+  const own = useOwnGuestSession(stationId, evseId);
+
   async function handleFreeStart(): Promise<void> {
     if (stationId == null || evseId == null) return;
     setFreeStartError('');
     setFreeStartLoading(true);
     try {
       const extras = await guestStartExtras(stationId, evseId, i18n.language);
-      const result = await api.post<{ sessionToken: string }>(
-        `/v1/portal/guest/start/${stationId}/${evseId}`,
-        {
-          ...qrTransactionLimits(searchParams),
-          ...extras,
-          legalAcceptances: legalAcceptancesFor(legal.owed),
-        },
-      );
-      void navigate(`/guest-session/${result.sessionToken}`);
+      const result = await guestStart.start({
+        ...qrTransactionLimits(searchParams),
+        ...extras,
+        legalAcceptances: legalAcceptancesFor(legal.owed),
+      });
+      if (result != null) void navigate(`/guest-session/${result.sessionToken}`);
     } catch (err: unknown) {
       // A version published since the page loaded: load the new ones, which show unchecked.
       const code = getApiErrorCode(err);
@@ -187,7 +194,11 @@ export function ChargerLanding(): React.JSX.Element {
   const isFreeForGuest = guestConfig?.isFree === true;
   const paymentNotConfigured = !isFreeForGuest && guestConfig?.paymentEnabled !== true;
 
-  if (isLoading) {
+  if (own.sessionToken != null) {
+    return <Navigate to={`/guest-session/${own.sessionToken}`} replace />;
+  }
+
+  if (isLoading || own.checking) {
     return (
       <div className="flex min-h-screen items-center justify-center">
         <p className="text-muted-foreground">{t('charger.loadingInfo')}</p>
@@ -195,18 +206,9 @@ export function ChargerLanding(): React.JSX.Element {
     );
   }
 
-  if (error != null || charger == null) {
-    return (
-      <div className="flex min-h-screen flex-col items-center justify-center p-4">
-        <AuthBranding companyName={companyName} companyLogo={companyLogo} />
-        <Card className="w-full max-w-sm text-center">
-          <CardContent className="p-6">
-            <FieldError>{t('charger.notFound')}</FieldError>
-          </CardContent>
-        </Card>
-        <AuthFooter companyName={companyName} branding={branding} />
-      </div>
-    );
+  // A failed refresh keeps the data already shown.
+  if (charger == null) {
+    return <PublicLoadError error={error} onRetry={() => void refetch()} />;
   }
 
   const connectorStatus = evseDisplayStatus(charger.evse.connectors.map((c) => c.status));
@@ -244,6 +246,7 @@ export function ChargerLanding(): React.JSX.Element {
           )}
         </CardHeader>
         <CardContent className="space-y-4">
+          {own.notice}
           {!charger.isOnline && (
             <Alert variant="warning" className="text-left" data-testid="station-offline-notice">
               <AlertTriangle className="h-4 w-4" />
@@ -302,6 +305,8 @@ export function ChargerLanding(): React.JSX.Element {
             </div>
           ) : null}
 
+          <OpeningHours hours={charger.hoursOfOperation} timezone={charger.timezone} beforeStart />
+
           {/* The port, as the port lists show it. */}
           <PortCard
             testId="charger-port"
@@ -314,11 +319,18 @@ export function ChargerLanding(): React.JSX.Element {
           />
 
           {isAvailable && charger.isOnline && displayPricing != null && priceDisplay != null && (
-            <PricingDisplay pricing={displayPricing} priceDisplay={priceDisplay} />
+            <PricingDisplay
+              pricing={displayPricing}
+              priceDisplay={priceDisplay}
+              holdCents={isFreeForGuest ? null : (guestConfig?.preAuthAmountCents ?? null)}
+            />
           )}
 
           {/* Actions */}
-          {guestConfig == null && guestConfigError ? (
+          {getApiErrorCode(guestConfigError) === 'GUEST_CHARGING_DISABLED' ? (
+            // The operator offers no guest charging: charge with an account.
+            <GuestAccountPrompt />
+          ) : guestConfig == null && guestConfigError != null ? (
             // The guest options could not be read: retry, or sign in instead.
             <div className="space-y-2 pt-2" data-testid="guest-config-error">
               <ErrorState
@@ -348,6 +360,7 @@ export function ChargerLanding(): React.JSX.Element {
           ) : isAvailable && charger.isOnline ? (
             <div className="space-y-2 pt-2">
               {freeStartError !== '' && <FieldError>{freeStartError}</FieldError>}
+              {guestStart.notice}
               {isFreeForGuest && legalVersions.isError ? (
                 // What a guest owes cannot be read: the free start waits, as the API does.
                 <ErrorState

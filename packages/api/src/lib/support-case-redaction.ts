@@ -1,7 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-// Foreign session links on support cases (owner decision 2026-10-09).
+// Foreign session links on support cases.
 //
 // A case visible to a site-restricted operator (supportCaseSiteCondition) can
 // still hold sessions of other sites: linked by an all-site operator or a

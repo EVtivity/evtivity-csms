@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -87,7 +87,10 @@ describe('loadStationDriverUnits', () => {
   });
 
   it('reads no EVSEs when no station has units', async () => {
-    results.push([], [{ stationId: 'sta_1', evseId: 1, unitId: null, available: true }]);
+    results.push(
+      [],
+      [{ stationId: 'sta_1', evseId: 1, unitId: null, available: true, free: true }],
+    );
     expect((await loadStationDriverUnits(['sta_1'])).size).toBe(0);
     expect(results).toHaveLength(1);
   });
@@ -148,8 +151,8 @@ describe('expandToDriverChargers', () => {
         {
           units: [{ id: 'unt_1', name: 'Box 1', sortOrder: 0 }],
           evses: [
-            { evseId: 1, unitId: 'unt_1', available: true },
-            { evseId: 2, unitId: null, available: false },
+            { evseId: 1, unitId: 'unt_1', available: true, free: true },
+            { evseId: 2, unitId: null, available: false, free: false },
           ],
         },
       ],
@@ -161,6 +164,7 @@ describe('expandToDriverChargers', () => {
       evseCount: 2,
       availableCount: 1,
       connectors: connectors.map(({ evseId: _e, ...c }) => c),
+      evseKinds: ['ac', 'dc'],
       unitId: null,
       unitName: null,
       latitude: null,
@@ -173,6 +177,7 @@ describe('expandToDriverChargers', () => {
       evseCount: 1,
       availableCount: 1,
       connectors: [{ connectorType: 'Type2' }],
+      evseKinds: ['ac'],
     });
     expect(out[2]).toMatchObject({
       unitId: null,
@@ -249,6 +254,7 @@ describe('expandToDriverChargers', () => {
         evseCount: 0,
         availableCount: 0,
         connectors: [],
+        evseKinds: [],
         unitId: null,
         unitName: null,
         latitude: null,
@@ -268,9 +274,9 @@ describe('extraUnitChargerCount', () => {
         { id: 'unt_3', stationId: 'sta_2', name: 'Box 1', sortOrder: 0 },
       ],
       [
-        { stationId: 'sta_1', evseId: 1, unitId: 'unt_1', available: true },
-        { stationId: 'sta_1', evseId: 2, unitId: 'unt_2', available: true },
-        { stationId: 'sta_1', evseId: 3, unitId: null, available: true },
+        { stationId: 'sta_1', evseId: 1, unitId: 'unt_1', available: true, free: true },
+        { stationId: 'sta_1', evseId: 2, unitId: 'unt_2', available: true, free: true },
+        { stationId: 'sta_1', evseId: 3, unitId: null, available: true, free: true },
       ],
     );
     // sta_1: three chargers (two units and the EVSEs without one); sta_2: no EVSE, no charger.
@@ -292,21 +298,21 @@ describe('locationChargers', () => {
         { id: 'unt_3', stationId: 'sta_u', name: 'Box 3', sortOrder: 2 },
       ],
       [
-        { stationId: 'sta_u', evseId: 1, unitId: 'unt_1', available: true },
-        { stationId: 'sta_u', evseId: 2, unitId: 'unt_1', available: true },
-        { stationId: 'sta_u', evseId: 3, unitId: 'unt_2', available: true },
+        { stationId: 'sta_u', evseId: 1, unitId: 'unt_1', available: true, free: true },
+        { stationId: 'sta_u', evseId: 2, unitId: 'unt_1', available: true, free: true },
+        { stationId: 'sta_u', evseId: 3, unitId: 'unt_2', available: true, free: true },
         // Box 3's EVSE has no connector, so the page lists no row for it.
-        { stationId: 'sta_u', evseId: 4, unitId: 'unt_3', available: true },
-        { stationId: 'sta_u', evseId: 5, unitId: null, available: true },
+        { stationId: 'sta_u', evseId: 4, unitId: 'unt_3', available: true, free: true },
+        { stationId: 'sta_u', evseId: 5, unitId: null, available: true, free: true },
       ],
     );
     const out = await locationChargers([
-      { stationUuid: 'sta_p', stationId: 'PLAIN', evseId: 1, available: true },
-      { stationUuid: 'sta_u', stationId: 'EM4', evseId: 1, available: true },
-      { stationUuid: 'sta_u', stationId: 'EM4', evseId: 1, available: false },
-      { stationUuid: 'sta_u', stationId: 'EM4', evseId: 2, available: false },
-      { stationUuid: 'sta_u', stationId: 'EM4', evseId: 3, available: false },
-      { stationUuid: 'sta_u', stationId: 'EM4', evseId: 5, available: true },
+      { stationUuid: 'sta_p', stationId: 'PLAIN', evseId: 1, available: true, free: true },
+      { stationUuid: 'sta_u', stationId: 'EM4', evseId: 1, available: true, free: true },
+      { stationUuid: 'sta_u', stationId: 'EM4', evseId: 1, available: false, free: false },
+      { stationUuid: 'sta_u', stationId: 'EM4', evseId: 2, available: false, free: false },
+      { stationUuid: 'sta_u', stationId: 'EM4', evseId: 3, available: false, free: false },
+      { stationUuid: 'sta_u', stationId: 'EM4', evseId: 5, available: true, free: true },
     ]);
     expect(out).toEqual([
       {
@@ -348,9 +354,11 @@ describe('locationChargers', () => {
     results.push([]);
     expect(
       await locationChargers([
-        { stationUuid: 'sta_p', stationId: 'PLAIN', evseId: 2, available: false },
-        { stationUuid: 'sta_p', stationId: 'PLAIN', evseId: 1, available: true },
-        { stationUuid: 'sta_q', stationId: 'OTHER', evseId: 1, available: true },
+        { stationUuid: 'sta_p', stationId: 'PLAIN', evseId: 2, available: false, free: false },
+        { stationUuid: 'sta_p', stationId: 'PLAIN', evseId: 1, available: true, free: true },
+        { stationUuid: 'sta_q', stationId: 'OTHER', evseId: 1, available: true, free: true },
+        // A car is plugged in: this port can be started, but nobody else finds it free.
+        { stationUuid: 'sta_q', stationId: 'OTHER', evseId: 2, available: true, free: false },
       ]),
     ).toEqual([
       {
@@ -365,8 +373,8 @@ describe('locationChargers', () => {
         stationId: 'OTHER',
         unitId: null,
         unitName: null,
-        evseIds: [1],
-        evseCount: 1,
+        evseIds: [1, 2],
+        evseCount: 2,
         availableCount: 1,
       },
     ]);

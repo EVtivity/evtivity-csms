@@ -1,11 +1,19 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { eq, and, sql, desc } from 'drizzle-orm';
 import { db } from '@evtivity/database';
-import { notifications, drivers, driverPushTokens } from '@evtivity/database';
+import {
+  chargingSessions,
+  chargingStations,
+  drivers,
+  driverPushTokens,
+  invoices,
+  notifications,
+  supportCases,
+} from '@evtivity/database';
 import { zodSchema } from '../../lib/zod-schema.js';
 import { successResponse, paginatedResponse, itemResponse } from '../../lib/response-schemas.js';
 import { paginationQuery } from '../../lib/pagination.js';
@@ -23,6 +31,15 @@ const notificationItem = z
       .max(500)
       .nullable()
       .describe('Subject line (email) or summary text (other channels)'),
+    body: z.string().nullable().describe('The message as plain text'),
+    reservationId: z.string().nullable().describe('The reservation the notification is about'),
+    sessionId: z.string().nullable().describe('The charging session the notification is about'),
+    supportCaseId: z.string().nullable().describe('The support case the notification is about'),
+    invoiceId: z.string().nullable().describe('The invoice the notification is about'),
+    stationId: z
+      .string()
+      .nullable()
+      .describe('OCPP station ID of the charger that is free again (a watched charger)'),
     eventType: z
       .string()
       .max(255)
@@ -41,6 +58,23 @@ const unreadCountResponse = z
 function driverPushFilter(driverId: string): ReturnType<typeof sql> {
   return sql`${notifications.metadata}->>'driverId' = ${driverId} AND ${notifications.channel} = 'push'`;
 }
+
+/** The text of a push row, stored as `{"title": ..., "message": ...}`. */
+function messageText(body: string): string {
+  try {
+    const parsed: unknown = JSON.parse(body);
+    if (parsed != null && typeof parsed === 'object' && 'message' in parsed) {
+      return typeof parsed.message === 'string' ? parsed.message : '';
+    }
+  } catch {
+    // fail-open: a body that is no JSON is the text itself
+  }
+  return body;
+}
+
+/** What a notification is about, from its metadata. The keys are fixed words of this file. */
+const about = (key: string): ReturnType<typeof sql<string | null>> =>
+  sql<string | null>`${notifications.metadata}->>'${sql.raw(key)}'`;
 
 export function portalNotificationRoutes(app: FastifyInstance): void {
   app.get(
@@ -68,6 +102,27 @@ export function portalNotificationRoutes(app: FastifyInstance): void {
             id: notifications.id,
             channel: notifications.channel,
             subject: notifications.subject,
+            body: notifications.body,
+            reservationId: about('reservationId'),
+            sessionId: sql<string | null>`(
+              SELECT s.id FROM ${chargingSessions} s
+              JOIN ${chargingStations} st ON st.id = s.station_id
+              WHERE s.driver_id = ${driverId}
+                -- A refund notice names the session itself.
+                AND (s.id = ${about('transactionId')}
+                  OR (s.transaction_id = ${about('transactionId')}
+                    AND st.station_id = ${about('transactionStationId')}))
+              LIMIT 1
+            )`,
+            supportCaseId: sql<string | null>`(
+              SELECT c.id FROM ${supportCases} c
+              WHERE c.driver_id = ${driverId} AND c.case_number = ${about('caseNumber')}
+            )`,
+            invoiceId: sql<string | null>`(
+              SELECT i.id FROM ${invoices} i
+              WHERE i.driver_id = ${driverId} AND i.invoice_number = ${about('invoiceNumber')}
+            )`,
+            stationId: about('stationId'),
             eventType: notifications.eventType,
             createdAt: notifications.createdAt,
           })
@@ -82,9 +137,10 @@ export function portalNotificationRoutes(app: FastifyInstance): void {
           .where(baseFilter),
       ]);
 
-      return { data, total: countRows[0]?.count ?? 0 } satisfies PaginatedResponse<
-        (typeof data)[number]
-      >;
+      return {
+        data: data.map((row) => ({ ...row, body: messageText(row.body) })),
+        total: countRows[0]?.count ?? 0,
+      } satisfies PaginatedResponse<(typeof data)[number]>;
     },
   );
 

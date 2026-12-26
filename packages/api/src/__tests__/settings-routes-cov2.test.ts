@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi, beforeEach } from 'vitest';
@@ -349,6 +349,7 @@ describe('settings routes (cov2)', () => {
       cancellationFeeCents: 250,
       cancellationWindowMinutes: 15,
       maxHours: 4,
+      activeSessionCheckHours: 3,
     });
     const res = await app.inject({ method: 'GET', url: '/portal/features' });
     expect(res.statusCode).toBe(200);
@@ -373,6 +374,7 @@ describe('settings routes (cov2)', () => {
       reservationCancellationFeeCents: 250,
       reservationCancellationWindowMinutes: 15,
       reservationMaxHours: 4,
+      reservationBusyCheckHours: 3,
       currency: 'EUR',
       avatarUploadEnabled: false,
       fileStorageEnabled: false,
@@ -400,6 +402,7 @@ describe('settings routes (cov2)', () => {
       cancellationFeeCents: 0,
       cancellationWindowMinutes: 0,
       maxHours: 1,
+      activeSessionCheckHours: 3,
     });
     mocks.getObjectStorage.mockResolvedValueOnce({ bucket: 'b' });
     let res = await app.inject({ method: 'GET', url: '/portal/features' });
@@ -430,6 +433,7 @@ describe('settings routes (cov2)', () => {
       cancellationFeeCents: 0,
       cancellationWindowMinutes: 0,
       maxHours: 1,
+      activeSessionCheckHours: 3,
     });
     const keys = async (): Promise<Record<string, unknown>> => {
       const res = await app.inject({ method: 'GET', url: '/portal/features' });

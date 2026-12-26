@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -11,7 +11,8 @@ import { CreateButton } from '@/components/create-button';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent } from '@/components/ui/card';
-import { api, getApiErrorFieldDetails } from '@/lib/api';
+import { useFormErrors } from '@/hooks/use-form-errors';
+import { api } from '@/lib/api';
 import { useCreatedToast } from '@/components/saved-message';
 import { CheckboxField } from '@/components/ui/checkbox-field';
 import { SaveError } from '@/components/ui/field-error';
@@ -72,12 +73,21 @@ export function RoamingPartnerCreate(): React.JSX.Element {
     return errors;
   }
 
-  const errors = { ...getValidationErrors(), ...getApiErrorFieldDetails(createMutation.error) };
+  const clientErrors = getValidationErrors();
+  const { errors, saveError } = useFormErrors(createMutation, clientErrors, {
+    name,
+    countryCode,
+    partyId,
+    versionUrl,
+    partnerRegistrationToken,
+    allowPrivateNetwork,
+    allowRawToken,
+  });
 
   function handleSubmit(e: React.SyntheticEvent): void {
     e.preventDefault();
     setHasSubmitted(true);
-    if (Object.keys(errors).length > 0) return;
+    if (Object.keys(clientErrors).length > 0) return;
     const data: {
       name: string;
       countryCode: string;
@@ -174,7 +184,11 @@ export function RoamingPartnerCreate(): React.JSX.Element {
                   />
                 </FormField>
               </div>
-              <FormField id="partner-version-url" label={t('roaming.partners.versionsUrl')}>
+              <FormField
+                id="partner-version-url"
+                label={t('roaming.partners.versionsUrl')}
+                error={hasSubmitted && errors.versionUrl}
+              >
                 <Input
                   id="partner-version-url"
                   value={versionUrl}
@@ -188,6 +202,7 @@ export function RoamingPartnerCreate(): React.JSX.Element {
                 id="partner-registration-token"
                 label={t('roaming.partners.partnerRegistrationToken')}
                 help={t('roaming.partners.partnerRegistrationTokenHint')}
+                error={hasSubmitted && errors.partnerRegistrationToken}
               >
                 <Input
                   id="partner-registration-token"
@@ -226,7 +241,7 @@ export function RoamingPartnerCreate(): React.JSX.Element {
                   {t('roaming.partners.allowRawTokenHint')}
                 </p>
               </div>
-              {createMutation.isError && <SaveError error={createMutation.error} />}
+              {createMutation.isError && <SaveError error={saveError} />}
               <div className="flex justify-end gap-2">
                 <CancelButton
                   onClick={() => {

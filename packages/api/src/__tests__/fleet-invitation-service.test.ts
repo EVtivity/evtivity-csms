@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import crypto from 'node:crypto';
@@ -26,6 +26,10 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('argon2', () => ({ default: { hash: mocks.argonHash } }));
+vi.mock(
+  '../services/driver-email.service.js',
+  async () => (await import('./helpers/driver-email-mock.js')).driverEmailMock,
+);
 vi.mock('drizzle-orm', async () => (await import('./helpers/mini-drizzle.js')).drizzleOps);
 vi.mock('../lib/config.js', () => ({ config: mocks.config }));
 vi.mock('@evtivity/services/template-dirs', () => ({ ALL_TEMPLATES_DIRS: ['templates'] }));
@@ -66,6 +70,8 @@ vi.mock('@evtivity/database', async () => {
       drivers: [['email']],
     },
     sqlValue: (text, ctx) => {
+      // Replaced by a newer invitation: integration 195.
+      if (text.includes('newer.created_at')) return false;
       if (text.includes('pricing_group_fleets')) return priced.has(String(ctx['fleets']?.['id']));
       throw new Error(`unknown sql ${text}`);
     },
@@ -111,6 +117,7 @@ vi.mock('@evtivity/database', async () => {
 
 import * as database from '@evtivity/database';
 import type { MiniDb } from './helpers/mini-drizzle.js';
+import { driverEmailMock } from './helpers/driver-email-mock.js';
 import {
   createFleetInvitation,
   revokeFleetInvitation,
@@ -1211,10 +1218,18 @@ describe('registerWithFleetInvitation', () => {
     expect(rows('drivers')).toHaveLength(1);
     expect(rows('drivers')[0]).toMatchObject({
       passwordHash: `argon2:${PASSWORD}`,
-      emailVerified: true,
       firstName: 'Ana',
     });
-    expect(rows('user_tokens')[0]?.['revokedAt']).toEqual(NOW);
+    expect(driverEmailMock.endDriverEmailLinksOfType).toHaveBeenCalledWith(
+      expect.anything(),
+      DRIVER,
+      'portal_invite',
+    );
+    expect(driverEmailMock.writeDriverEmail).toHaveBeenCalledWith(
+      expect.anything(),
+      DRIVER,
+      expect.objectContaining({ verified: true, setByOperator: false }),
+    );
     expect(invitation(id)).toMatchObject({ status: 'accepted', driverId: DRIVER });
     expect(auditActions()).toContain('portal_activated');
     expect(mocks.endDriverSessions).toHaveBeenCalledWith(DRIVER);

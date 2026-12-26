@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import {
@@ -12,11 +12,11 @@ import {
   numeric,
   boolean,
   timestamp,
-  jsonb,
   index,
   uniqueIndex,
   check,
 } from 'drizzle-orm/pg-core';
+import { jsonb, packedJsonb } from './jsonb.js';
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 import { createId } from '../lib/id.js';
@@ -66,6 +66,12 @@ export const chargingSessions = pgTable(
     driverId: text('driver_id').references(() => drivers.id),
     tokenId: text('token_id').references(() => driverTokens.id, { onDelete: 'set null' }),
     vehicleId: text('vehicle_id').references(() => vehicles.id, { onDelete: 'set null' }),
+    // Year, make and model of a vehicle deleted since (deleteVehicle), never its license
+    // plate, and its owner: the erasure of the owner clears both on every session.
+    deletedVehicleName: varchar('deleted_vehicle_name', { length: 255 }),
+    deletedVehicleDriverId: text('deleted_vehicle_driver_id').references(() => drivers.id, {
+      onDelete: 'set null',
+    }),
     // An operator set the vehicle by hand (PUT /v1/sessions/:id/vehicle): the
     // driver cannot replace or clear it while the depot plan charges the session.
     vehicleAssignedByOperator: boolean('vehicle_assigned_by_operator').notNull().default(false),
@@ -81,10 +87,33 @@ export const chargingSessions = pgTable(
     // register + offset - meter_start. A newer reading below the newest
     // projected register (a meter reset or replacement, OCPP 2.1 J02.FR.16)
     // adds the drop to the offset; a reading older than
-    // meter_last_register_at never changes the energy (session-energy.ts).
+    // meter_last_register_at never changes the energy. This and the columns
+    // below it are the judge state; session-measurement.ts is their only
+    // reader and writer.
     meterRegisterOffsetWh: numeric('meter_register_offset_wh').notNull().default('0'),
     meterLastRegisterWh: numeric('meter_last_register_wh'),
     meterLastRegisterAt: timestamp('meter_last_register_at', { withTimezone: true }),
+    // The register before the last one and its offset: the next reading can show
+    // that the last one was wrong.
+    meterPrevWh: numeric('meter_prev_wh'),
+    meterPrevOffsetWh: numeric('meter_prev_offset_wh'),
+    // The clock of the station during the session: what is added to its times,
+    // the earliest the start can have been, when it arrived (null: the start is
+    // settled), when it arrived if that was as it happened (kept; null: it may have
+    // waited in a queue), and the latest judged time.
+    clockOffsetMs: bigint('clock_offset_ms', { mode: 'number' }),
+    startFloorAt: timestamp('start_floor_at', { withTimezone: true }),
+    startReceivedAt: timestamp('start_received_at', { withTimezone: true }),
+    startLiveAt: timestamp('start_live_at', { withTimezone: true }),
+    judgedAt: timestamp('judged_at', { withTimezone: true }),
+    // A value of the station that was not used for the bill (`time`, `energy`,
+    // `both`), or energy above the rated power (`rating`), what it was, and who
+    // checked the session.
+    implausible: varchar('implausible', { length: 16 }),
+    implausibleDetails: jsonb('implausible_details'),
+    implausibleCheckedAt: timestamp('implausible_checked_at', { withTimezone: true }),
+    // The user id; the session audit row keeps the name.
+    implausibleCheckedBy: text('implausible_checked_by'),
     // Meter summary (v0.1.48, session-meter-summary.ts): the peak overall
     // Outlet Power.Active.Import in W and the newest state of charge, kept here
     // because meter_values is pruned after logs.meterValues.retentionDays.
@@ -151,6 +180,13 @@ export const chargingSessions = pgTable(
     // monthly energy limits, stamped by the payment gate (Wh; null: no energy
     // limit). The meter loop then checks the period energy at each reading.
     energyLimitWh: bigint('energy_limit_wh', { mode: 'number' }),
+    // When a limit of its fleet or RFID card was last lowered or set while the session ran:
+    // a reading measured before never stops it, the first one after it may. Null: never.
+    limitsSavedAt: timestamp('limits_saved_at', { withTimezone: true }),
+    // Times an OCPP 2.1 station paused the session at a cost limit of the CSMS
+    // (CostLimitReached until it charges again): [{ from, to }], `to` null while it
+    // lasts. They are no charging time on the bill (session-pricing.ts).
+    limitPauses: jsonb('limit_pauses').notNull().default([]),
     // When the payment gate gave the session its daily and concurrent usage
     // slot, under the fleet row lock. Another start still waiting for its gate
     // (null, created moments ago) is left out of those counts, so of two starts
@@ -188,6 +224,10 @@ export const chargingSessions = pgTable(
     endClaimedAt: timestamp('end_claimed_at', { withTimezone: true }),
     // Claims taken for the end request; the sweep gives up after a cap.
     endAttempts: integer('end_attempts').notNull().default(0),
+    // When the CSMS last asked the station to stop the session on its own
+    // decision; asked again while the station still reports the transaction
+    // (lib/session-stop-request.ts, the only writer).
+    stopRequestedAt: timestamp('stop_requested_at', { withTimezone: true }),
     // When the station booted while this session was active (database time).
     // Cleared by a report that the transaction goes on and by every session end.
     bootCheckAt: timestamp('boot_check_at', { withTimezone: true }),
@@ -270,6 +310,12 @@ export const chargingSessions = pgTable(
     index('idx_sessions_driver_status').on(table.driverId, table.status),
     index('idx_sessions_token_id').on(table.tokenId),
     index('idx_sessions_vehicle_id').on(table.vehicleId),
+    index('idx_sessions_deleted_vehicle_driver_id')
+      .on(table.deletedVehicleDriverId)
+      .where(sql`deleted_vehicle_driver_id IS NOT NULL`),
+    index('idx_charging_sessions_implausible')
+      .on(table.startedAt)
+      .where(sql`implausible IS NOT NULL AND implausible_checked_at IS NULL`),
     index('idx_charging_sessions_end_request')
       .on(table.endRequestReason)
       .where(sql`status = 'active' AND end_request_reason IS NOT NULL`),
@@ -328,7 +374,7 @@ export const transactionEvents = pgTable(
     offline: boolean('offline').notNull().default(false),
     numberOfPhasesUsed: integer('number_of_phases_used'),
     cableMaxCurrent: integer('cable_max_current'),
-    payload: jsonb('payload'),
+    payload: packedJsonb('payload'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [

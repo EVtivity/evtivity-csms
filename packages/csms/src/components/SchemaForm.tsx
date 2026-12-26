@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -287,7 +287,7 @@ function ObjectFieldRenderer({
   if (field.objectFields == null || field.objectFields.length === 0) {
     return (
       <FieldWrapper id={fieldId(path)} field={field} error={error} as="group">
-        <p className="text-sm text-muted-foreground">n/a</p>
+        <p className="text-sm text-muted-foreground">-</p>
       </FieldWrapper>
     );
   }

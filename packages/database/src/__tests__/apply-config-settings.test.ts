@@ -1,8 +1,14 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it } from 'vitest';
-import { decryptString, encryptString } from '@evtivity/lib';
+import {
+  BOOLEAN_SETTING_KEYS,
+  LIST_SETTING_KEYS,
+  NUMBER_SETTING_KEYS,
+  decryptString,
+  encryptString,
+} from '@evtivity/lib';
 import {
   decryptSettingValue,
   encryptSettingValue,
@@ -13,7 +19,9 @@ import {
   checkIgnoredSettingNames,
   classifyConfigSettings,
   ignoredSettingsMessage,
+  typedDeploymentSettingKeys,
 } from '../../../../scripts/lib/apply-config-settings.mjs';
+import { isDeploymentSetting } from '../../../../scripts/lib/setting-ownership.mjs';
 import type { ApplyConfigSettingsSql } from '../../../../scripts/lib/apply-config-settings.mjs';
 
 /** A tagged-template sql that answers every query with one row and keeps the JSON values sent. */
@@ -62,7 +70,7 @@ describe('deployment values classification', () => {
     expect(ignored).toEqual(['company.name', 'ocpp.heartbeatInterval', 'security.mfa.required']);
   });
 
-  // Security review AU-L2: an SSO certificate or a server managed secret in
+  // An SSO certificate or a server managed secret in
   // deployment values would skip the fresh proof, the notice and the audit.
   it('ignores sso.certEnc, server managed and unlisted secrets', () => {
     const { apply, ignored } = classifyConfigSettings({
@@ -140,5 +148,74 @@ describe('ignored setting names from the chart or the CDK', () => {
       }),
     ).rejects.toThrow(ApplyConfigSettingsError);
     expect(json).toEqual([]);
+  });
+});
+
+describe('typed deployment settings', () => {
+  it('know every deployment setting that is no text', () => {
+    const typed = [
+      ...[...BOOLEAN_SETTING_KEYS].map((key) => [key, 'boolean']),
+      ...[...NUMBER_SETTING_KEYS].map((key) => [key, 'number']),
+      ...[...LIST_SETTING_KEYS].map((key) => [key, 'list']),
+    ].filter(([key]) => isDeploymentSetting(key ?? ''));
+    expect(Object.fromEntries(typedDeploymentSettingKeys())).toEqual(Object.fromEntries(typed));
+  });
+
+  it('are stored as text when an unquoted number is given for a text setting', async () => {
+    const { sql, json } = fakeSql();
+    await applyConfigSettings(sql, {
+      settings: { 's3.bucket': 2024 },
+      encryptionKey: undefined,
+    });
+    expect(json.slice(0, -1)).toEqual(['2024']);
+  });
+
+  it('are stored in their type when the values pass them as text', async () => {
+    const { sql, json } = fakeSql();
+    await applyConfigSettings(sql, {
+      settings: {
+        's3.forcePathStyle': 'true',
+        'guest.startsPerIpPerHour': '20',
+        'mobile.app.urlSchemes': '["acme"]',
+        's3.bucket': '2024',
+        'system.updateCheckEnabled': 'no',
+      },
+      encryptionKey: undefined,
+    });
+    expect(json.slice(0, -1)).toEqual([20, ['acme'], '2024', true, 'no']);
+  });
+});
+
+describe('a new reCAPTCHA Secret Key from deployment values', () => {
+  /** A database whose stored secret is `stored` and where reCAPTCHA is on. */
+  function recaptchaSql(stored: string): { sql: ApplyConfigSettingsSql; statements: string[] } {
+    const statements: string[] = [];
+    const query = ((strings: TemplateStringsArray) => {
+      const text = strings.join('?').replace(/\s+/g, ' ').trim();
+      statements.push(text);
+      return Promise.resolve(
+        text.startsWith('SELECT value') ? [{ value: stored }] : [{ key: 'k' }],
+      );
+    }) as unknown as ApplyConfigSettingsSql;
+    const sql = Object.assign(query, {
+      begin: (fn: (tx: ApplyConfigSettingsSql) => Promise<unknown>) => fn(sql),
+      json: (value: unknown) => value,
+    });
+    return { sql, statements };
+  }
+  const KEY = 'test-encryption-key-0123456789';
+  const settings = { 'security.recaptcha.secretKeyEnc': 'new-secret' };
+
+  it('switches reCAPTCHA off, since nobody checked the pair', async () => {
+    const { sql, statements } = recaptchaSql(encryptString('old-secret', KEY));
+    const result = await applyConfigSettings(sql, { settings, encryptionKey: KEY });
+    expect(result.recaptchaSwitchedOff).toBe(true);
+    expect(statements.some((s) => s.includes("'security.recaptcha.enabled'"))).toBe(true);
+  });
+
+  it('leaves it alone when the same key comes again', async () => {
+    const { sql } = recaptchaSql(encryptString('new-secret', KEY));
+    const result = await applyConfigSettings(sql, { settings, encryptionKey: KEY });
+    expect(result.recaptchaSwitchedOff).toBe(false);
   });
 });

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -28,6 +28,7 @@ vi.mock('@evtivity/database', () => {
   return {
     client: { name: 'client' },
     users: table('users'),
+    drivers: table('drivers'),
     fleets: table('fleets'),
     userFleetAssignments: table('userFleetAssignments'),
     userPermissions: table('userPermissions'),
@@ -97,7 +98,7 @@ describe('notifyFleetInvitationInviter', () => {
   it('sends the outcome to the sender in its language', async () => {
     await notifyFleetInvitationInviter(
       'fleet.InvitationAccepted',
-      { ...invitation, driverName: 'Ana Lee' },
+      { ...invitation, driverName: 'Ana Lee', driverId: 'drv_1' },
       log,
     );
     expect(fleetEnabledMock).toHaveBeenCalledWith({ failClosed: true });
@@ -110,6 +111,7 @@ describe('notifyFleetInvitationInviter', () => {
         lastName: undefined,
         language: 'de',
         userId: 'usr_000000000001',
+        aboutDriverId: 'drv_1',
       },
       {
         firstName: 'Olga',
@@ -119,6 +121,17 @@ describe('notifyFleetInvitationInviter', () => {
         driverName: 'Ana Lee',
       },
       ['templates'],
+    );
+  });
+
+  it('links a notice nobody answered to the driver who confirmed the address, if any', async () => {
+    state.rows['drivers'] = [{ id: 'drv_2' }];
+    await notifyFleetInvitationInviter('fleet.InvitationExpired', invitation, log);
+    expect(dispatchMock.mock.calls[0]?.[2]).toMatchObject({ aboutDriverId: 'drv_2' });
+    state.rows['drivers'] = [];
+    await notifyFleetInvitationInviter('fleet.InvitationExpired', invitation, log);
+    expect((dispatchMock.mock.calls[1]?.[2] as Record<string, unknown>)['aboutDriverId']).toBe(
+      undefined,
     );
   });
 

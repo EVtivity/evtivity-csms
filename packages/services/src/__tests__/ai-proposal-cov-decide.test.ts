@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Insight actions after creation (`ai-proposal.service.ts`): reads, the
@@ -216,7 +216,9 @@ describe('finishAiProposal', () => {
     expect(await sqlParams(opArgs(h.fake.calls[0], 'where')?.[0])).toContain('usr_1');
     expect(h.audits[0]).toMatchObject({
       action: 'executed',
-      before: { status: 'pending', decidedBy: 'usr_1' },
+      before: { status: 'pending' },
+      after: { status: 'executed' },
+      facts: { decidedBy: 'usr_1' },
     });
     expect(h.closed[0]!.slice(0, 3)).toEqual([
       'ain_1',

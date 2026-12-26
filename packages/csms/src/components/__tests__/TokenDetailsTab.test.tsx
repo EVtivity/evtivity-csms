@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -29,7 +29,10 @@ vi.mock('@/hooks/use-company-currency', () => ({
 }));
 vi.mock('@/components/driver-combobox', () => ({ DriverCombobox: () => null }));
 vi.mock('@/components/token/TokenFleetSelect', () => ({ TokenFleetSelect: () => null }));
-vi.mock('@/lib/timezone', () => ({ formatDateTime: (value: string) => value }));
+vi.mock('@/lib/timezone', () => ({
+  useUserTimezone: () => 'UTC',
+  formatDateTime: (value: string) => value,
+}));
 const access = vi.hoisted(() => ({ fleetCardsWrite: true, tokensWrite: true, allSites: true }));
 vi.mock('@/lib/auth', async () => {
   const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
@@ -238,7 +241,23 @@ describe('TokenDetailsTab expiry and deactivation', () => {
     expect(screen.getByText('Lost card')).toBeTruthy();
   });
 
-  // The owner report: Expires is the shared date field and hour and minute
+  it('marks an inactive token as lost, without turning it on', async () => {
+    patchMock.mockResolvedValue({});
+    renderTab(null, { isActive: false, revokedReason: 'Driver deactivated' });
+    fireEvent.click(screen.getByText('common.edit'));
+    const reason = screen.getByLabelText<HTMLInputElement>('tokens.deactivationReason');
+    expect(reason.value).toBe('Driver deactivated');
+    fireEvent.change(reason, { target: { value: 'Lost' } });
+    fireEvent.submit(reason.closest('form') as HTMLFormElement);
+    await waitFor(() => {
+      expect(patchMock).toHaveBeenCalledWith(
+        expect.stringContaining('/v1/tokens/'),
+        expect.objectContaining({ isActive: false, revokedReason: 'Lost' }),
+      );
+    });
+  });
+
+  // Expires is the shared date field and hour and minute
   // selects, never the browser's datetime-local picker.
   it('edits the expiry with the shared date and time controls', async () => {
     patchMock.mockResolvedValue({});
@@ -256,7 +275,7 @@ describe('TokenDetailsTab expiry and deactivation', () => {
     await waitFor(() => {
       expect(patchMock).toHaveBeenCalledWith(
         '/v1/tokens/dtk_1',
-        expect.objectContaining({ expiresAt: new Date('2031-03-04T17:45').toISOString() }),
+        expect.objectContaining({ expiresAt: '2031-03-04T17:45:00.000Z' }),
       );
     });
   });

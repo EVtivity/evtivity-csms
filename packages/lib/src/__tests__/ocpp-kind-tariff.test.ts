@@ -1,7 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-// The OCPP 2.1 tariff for AC and DC tariffs (owner decision D-D): evseKind
+// The OCPP 2.1 tariff for AC and DC tariffs: evseKind
 // elements at Authorize, and the scoped fallback within a session's kind.
 
 import { describe, expect, it } from 'vitest';

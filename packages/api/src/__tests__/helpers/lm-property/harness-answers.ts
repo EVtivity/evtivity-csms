@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import {
@@ -82,8 +82,8 @@ function recordClearAnswer(
   if (h.forgottenIds.has(command.commandId ?? '')) return;
   if (result.resolved) {
     h.refusals.delete(key);
-    // An accepted credit clear keeps the credit profile's refusal backoff (R6,
-    // review L2); a later answer to an earlier send of the credit profile
+    // An accepted credit clear keeps the credit profile's refusal backoff (R6); a later answer to
+    // an earlier send of the credit profile
     // answers no awaited send.
     if (key.endsWith('|creditClear')) forgetCreditSends(h, command.stationId);
     return;
@@ -298,7 +298,7 @@ export function limitEventOf(
 }
 
 /**
- * Review L1: a station limit or connector default cut that the station never
+ * A station limit or connector default cut that the station never
  * answers, on firmware that drops the profile it held when the new one fails:
  * the profile it drops once the call timed out (the CSMS cannot know before),
  * so the station may draw above its old limit, a later send queued behind the

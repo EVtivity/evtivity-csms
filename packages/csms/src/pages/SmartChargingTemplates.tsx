@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { ListPageHeader } from '@/components/ui/list-page-header';
@@ -159,17 +159,15 @@ export function SmartChargingTemplates({
                         </TableCell>
                         <TableCell>
                           <Badge variant="secondary">
-                            {(t as (key: string, opts?: Record<string, unknown>) => string)(
-                              `smartCharging.purposes.${template.profilePurpose}`,
-                              { defaultValue: template.profilePurpose },
-                            )}
+                            {t(`smartCharging.purposes.${template.profilePurpose}`, {
+                              defaultValue: template.profilePurpose,
+                            })}
                           </Badge>
                         </TableCell>
                         <TableCell className="text-xs">
-                          {(t as (key: string, opts?: Record<string, unknown>) => string)(
-                            `smartCharging.kinds.${template.profileKind}`,
-                            { defaultValue: template.profileKind },
-                          )}
+                          {t(`smartCharging.kinds.${template.profileKind}`, {
+                            defaultValue: template.profileKind,
+                          })}
                         </TableCell>
                         <TableCell className="text-xs">{template.chargingRateUnit}</TableCell>
                         <TableCell className="text-xs">OCPP {template.ocppVersion}</TableCell>

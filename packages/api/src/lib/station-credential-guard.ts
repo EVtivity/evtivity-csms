@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
@@ -109,7 +109,7 @@ export function assertNoCredentialVariables(
 ): void {
   if (variables.some((v) => isCredentialName(v.variable.trim()))) refuse();
   // LocalController variables belong to the Local Controller page and its boot
-  // sync, never to a configuration template or push (security review AF-L1).
+  // sync, never to a configuration template or push.
   if (variables.some((v) => normalizeName(v.component ?? '') === 'localcontroller')) {
     throw new AppError(LOCAL_CONTROLLER_VARIABLES_MESSAGE, 400, ERROR_CODES.VALIDATION_ERROR);
   }

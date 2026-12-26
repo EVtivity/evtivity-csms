@@ -1,8 +1,9 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type postgres from 'postgres';
 import { cardMonthlyRemainingCents } from '@evtivity/lib';
+import { countsForMonth } from './limit-month.js';
 import { getCompanyCurrency, getSystemTimezone } from './system-settings.js';
 import type { FleetCreditTransaction } from './fleet-credit-limit.js';
 
@@ -12,15 +13,10 @@ type Sql = postgres.Sql | postgres.TransactionSql;
 export interface CardMonthlyLimitCheck {
   tokenId: string;
   limitCents: number;
-  /** The card's sessions of the month: ended at their final cost, running at what they reserve. */
+  /** What the card's sessions of the month cost: ended ones, and running ones so far. */
   spentCents: number;
-  /** What the card may still spend this month, never below 0. */
+  /** What the limit really leaves this month, never below 0. */
   remainingCents: number;
-  /**
-   * The cost ceiling of the session the check reserved for, as stored, else
-   * null (no reservation asked, or the session is not the card's).
-   */
-  ceilingCents: number | null;
 }
 
 interface SpendOptions {
@@ -30,9 +26,9 @@ interface SpendOptions {
 
 /**
  * The card's spend of the current calendar month in the system timezone, in
- * cents of the company currency: sessions started this month, ended ones at
- * their final cost and active ones at their cost ceiling, else their running
- * cost (what they may still take). Sessions in another currency are left out.
+ * cents of the company currency (`countsForMonth`): sessions ended this month at
+ * their final cost and running ones at their cost so far. Sessions in another
+ * currency are left out.
  */
 async function queryCardMonthSpend(
   sql: Sql,
@@ -45,12 +41,12 @@ async function queryCardMonthSpend(
   const excludeTransactionId = options.excludeTransaction?.transactionId ?? null;
   const rows = await sql<Array<{ spent: string | null }>>`
     SELECT SUM(CASE WHEN cs.status = 'active'
-                    THEN COALESCE(cs.cost_ceiling_cents, GREATEST(COALESCE(cs.current_cost_cents, 0), 0))
+                    THEN GREATEST(COALESCE(cs.current_cost_cents, 0), 0)
                     ELSE GREATEST(COALESCE(cs.final_cost_cents, 0), 0) END) AS spent
     FROM charging_sessions cs
     WHERE cs.token_id = ${tokenId}
       AND upper(cs.currency) = ${currency}
-      AND cs.started_at >= (date_trunc('month', now() AT TIME ZONE ${timezone}) AT TIME ZONE ${timezone})
+      AND ${countsForMonth(sql, timezone)}
       AND (${excludeSessionId}::text IS NULL OR cs.id <> ${excludeSessionId}::text)
       AND (${excludeStationId}::text IS NULL OR NOT EXISTS (
         SELECT 1 FROM charging_stations st
@@ -83,80 +79,7 @@ export async function readCardMonthlyLimit(
     limitCents,
     spentCents,
     remainingCents: cardMonthlyRemainingCents(limitCents, spentCents),
-    ceilingCents: null,
   };
-}
-
-/**
- * The monthly limit check of a card's session at its start (the payment
- * gate). Under the row lock of the card's fleet, the one the fleet credit
- * check takes, so starts of the fleet's cards are decided one after the
- * other. With `reserveForSessionId` the session is left out of the spend and
- * its cost ceiling becomes the smaller of the ceiling it has (a fleet credit
- * reservation) and what the card may still spend, so concurrent sessions of
- * the card never spend more than its limit. Null when the card has no limit.
- * Errors propagate: the gate runs again (the limit check is critical).
- */
-export async function checkCardMonthlyLimit(
-  sql: postgres.Sql,
-  tokenId: string,
-  options: { reserveForSessionId?: string | undefined } = {},
-): Promise<CardMonthlyLimitCheck | null> {
-  // Most cards have no limit: decided before any transaction or lock.
-  const [token] = await sql<Array<{ monthly_limit_cents: number | null }>>`
-    SELECT monthly_limit_cents FROM driver_tokens WHERE id = ${tokenId}
-  `;
-  if (token?.monthly_limit_cents == null) return null;
-  return sql.begin(async (tx) => {
-    await tx`
-      SELECT f.id FROM fleets f
-      JOIN driver_tokens dt ON dt.fleet_id = f.id
-      WHERE dt.id = ${tokenId}
-      FOR UPDATE OF f
-    `;
-    const reserveFor = options.reserveForSessionId ?? null;
-    const check = await readCardMonthlyLimit(tx, tokenId, { excludeSessionId: reserveFor });
-    if (check == null) return null;
-    if (reserveFor == null) return check;
-    const [row] = await tx<Array<{ cost_ceiling_cents: number | string | null }>>`
-      UPDATE charging_sessions
-      SET cost_ceiling_cents = LEAST(COALESCE(cost_ceiling_cents, ${check.remainingCents}::int),
-                                     ${check.remainingCents}::int),
-          updated_at = now()
-      WHERE id = ${reserveFor} AND token_id = ${tokenId}
-      RETURNING cost_ceiling_cents
-    `;
-    const result: CardMonthlyLimitCheck = {
-      ...check,
-      ceilingCents: row?.cost_ceiling_cents != null ? Number(row.cost_ceiling_cents) : null,
-    };
-    return result;
-  });
-}
-
-/**
- * Whether a session's cost ceiling is its card's monthly limit: the card has
- * a limit and what it may still spend (this session left out) is not above
- * the ceiling. A stop at the ceiling then names the card limit, not the fleet
- * credit. False without a ceiling or a limit.
- */
-export async function cardLimitBindsSession(
-  sql: Sql,
-  sessionId: string,
-  ceilingCents: number | null = null,
-): Promise<boolean> {
-  const [session] = await sql<
-    Array<{ token_id: string | null; cost_ceiling_cents: number | string | null }>
-  >`
-    SELECT token_id, cost_ceiling_cents FROM charging_sessions WHERE id = ${sessionId}
-  `;
-  if (session?.token_id == null) return false;
-  const ceiling =
-    ceilingCents ??
-    (session.cost_ceiling_cents != null ? Number(session.cost_ceiling_cents) : null);
-  if (ceiling == null) return false;
-  const check = await readCardMonthlyLimit(sql, session.token_id, { excludeSessionId: sessionId });
-  return check != null && check.remainingCents <= ceiling;
 }
 
 /** What the member notice of a fleet card at its monthly limit names. */
@@ -240,7 +163,7 @@ export async function cardsMonthSpend(sql: Sql, tokenIds: string[]): Promise<Map
     FROM charging_sessions cs
     WHERE cs.token_id = ANY(${tokenIds}::text[])
       AND upper(cs.currency) = ${currency}
-      AND cs.started_at >= (date_trunc('month', now() AT TIME ZONE ${timezone}) AT TIME ZONE ${timezone})
+      AND ${countsForMonth(sql, timezone)}
     GROUP BY cs.token_id
   `;
   for (const row of rows) spent.set(row.token_id, Number(row.spent ?? 0));

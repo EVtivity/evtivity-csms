@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -50,6 +50,6 @@ describe('vehicle AC phases helpers', () => {
   it('labels a stored value and shows n/a when not known', () => {
     expect(vehicleAcPhasesLabel(1, t)).toBe('vehicles.acPhasesSingle');
     expect(vehicleAcPhasesLabel(3, t)).toBe('vehicles.acPhasesThree');
-    expect(vehicleAcPhasesLabel(null, t)).toBe('n/a');
+    expect(vehicleAcPhasesLabel(null, t)).toBe('-');
   });
 });

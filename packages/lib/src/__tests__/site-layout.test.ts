@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect } from 'vitest';
@@ -13,7 +13,6 @@ import {
   firstFreeSlot,
   fitPositionsToGrid,
   freeSlotsFor,
-  gridBoardExtent,
   layoutCapacity,
   layoutRowLengths,
   showsBatteries,
@@ -22,13 +21,9 @@ import {
   chargerMountingOf,
   withSiteType,
   STANDARD_DIMENSIONS,
-  layoutGridOf,
   lotExtentM,
   nearestFreeBay,
   positionToBay,
-  resolveCardDrop,
-  sameLayoutGrid,
-  sameLayoutSettings,
   showsSolar,
   showsTransformers,
   siteTypeOf,
@@ -36,11 +31,9 @@ import {
   energyAssetsOf,
   placeEnergyAsset,
   placePowerEquipment,
-  placeEnergyAssetPositions,
   layoutEquipmentPoint,
   layoutPositionsOf,
   newBatteryPoint,
-  newTransformerPoint,
   NO_POWER_EQUIPMENT,
   type LayoutBattery,
   type LayoutPowerEquipment,
@@ -49,7 +42,7 @@ import {
   type SiteLayoutSettings,
   snapTransformerToGrass,
   FREE_LAYOUT,
-  firstFreePlacement,
+  freePlacer,
   freeFootprint,
   freeFootprintsOverlap,
   fitFreePlacementsInReach,
@@ -59,7 +52,6 @@ import {
   freeStationsBox,
   freeToSite,
   normalizeRotationDeg,
-  overlappingFreeStations,
   resolveFreeOverlaps,
   snapFreePlacement,
   solarCanopySize,
@@ -89,6 +81,16 @@ import {
 import { ENERGY_ASSET_TYPES } from '@evtivity/load-rules/energy-supply';
 import type { FreePlacement, LayoutPoint } from '../site-layout.js';
 import { freePlacementSchema, siteLayoutSettingsSchema } from '../site-layout-schema.js';
+import { siteDimensions } from '../site-region.js';
+
+/** The keys of the stations whose spots overlap another's. */
+function overlappingFreeStations(
+  stations: ReadonlyArray<{ key: string | number; placement: FreePlacement; spots: number }>,
+): Array<string | number> {
+  return stations
+    .filter((a) => stations.some((b) => a.key !== b.key && freeFootprintsOverlap(a, b)))
+    .map((s) => s.key);
+}
 
 describe('site layout grid', () => {
   it('maps a slot to px and back', () => {
@@ -167,22 +169,6 @@ describe('site layout grid', () => {
     expect(fit.unfit).toEqual(['c']);
     expect(bayInLayout({ col: 1, row: 0 }, grid)).toBe(true);
     expect(bayInLayout({ col: 2, row: 0 }, grid)).toBe(false);
-    expect(gridBoardExtent(grid)).toEqual({ width: 380, height: 140 });
-  });
-
-  it('compares settings field by field, transformer positions included', () => {
-    const a = { ...effectiveLayoutSettings(null), transformers: [{ id: 'tfm_a', x: 30, z: 2 }] };
-    expect(sameLayoutSettings(a, { ...a, transformers: [...a.transformers] })).toBe(true);
-    expect(sameLayoutSettings(a, { ...a, facingDeg: 90 })).toBe(false);
-    expect(sameLayoutSettings(a, { ...a, transformers: [] })).toBe(false);
-    expect(sameLayoutSettings(a, { ...a, transformers: [{ id: 'tfm_a', x: 30, z: 3 }] })).toBe(
-      false,
-    );
-    expect(sameLayoutSettings(a, { ...a, transformers: [{ id: 'tfm_b', x: 30, z: 2 }] })).toBe(
-      false,
-    );
-    expect(sameLayoutSettings(a, { ...a, siteType: 'office_retail' })).toBe(false);
-    expect(sameLayoutGrid(layoutGridOf(a), DEFAULT_LAYOUT_GRID)).toBe(true);
   });
 
   it('reads settings without a site type as a parking lot, and keeps a stored one', () => {
@@ -194,8 +180,6 @@ describe('site layout grid', () => {
     delete legacy.siteType;
     expect(siteTypeOf(legacy)).toBe('parking_lot');
     expect(effectiveLayoutSettings(legacy).siteType).toBe('parking_lot');
-    // Stored before the site type existed and the same settings with the default compare equal.
-    expect(sameLayoutSettings(legacy, { ...legacy, siteType: 'parking_lot' })).toBe(true);
     const office = effectiveLayoutSettings({ ...legacy, siteType: 'office_retail' });
     expect(office.siteType).toBe('office_retail');
     // The transformers stay in the settings, hidden on an office or retail site.
@@ -381,35 +365,6 @@ describe('site layout grid', () => {
     ]);
   });
 
-  it('snaps a 2D drop to the 20 px grid inside the board', () => {
-    const bounds = { width: 800, height: 700 };
-    expect(resolveCardDrop({ x: 47, y: 31 }, [], bounds, { x: 0, y: 0 })).toEqual({ x: 40, y: 40 });
-    // Right and bottom edges clamp so the card ends inside the board.
-    expect(resolveCardDrop({ x: 2000, y: 2000 }, [], bounds, { x: 0, y: 0 })).toEqual({
-      x: 640,
-      y: 580,
-    });
-    expect(resolveCardDrop({ x: -50, y: -50 }, [], bounds, { x: 0, y: 0 })).toEqual({ x: 0, y: 0 });
-  });
-
-  it('moves a 2D drop off another card to the nearest free grid point', () => {
-    const bounds = { width: 800, height: 700 };
-    const drop = resolveCardDrop({ x: 40, y: 40 }, [{ x: 20, y: 20 }], bounds, { x: 400, y: 400 });
-    expect(cardsOverlap(drop, { x: 20, y: 20 })).toBe(false);
-    expect(drop.x % 20).toBe(0);
-    expect(drop.y % 20).toBe(0);
-    // The nearest free point is just below or right of the other card.
-    expect(Math.hypot(drop.x - 40, drop.y - 40)).toBeLessThanOrEqual(120);
-  });
-
-  it('keeps the card where it was when the board has no free point', () => {
-    const bounds = { width: 160, height: 120 };
-    expect(resolveCardDrop({ x: 0, y: 0 }, [{ x: 0, y: 0 }], bounds, { x: 5, y: 5 })).toEqual({
-      x: 5,
-      y: 5,
-    });
-  });
-
   it('gives each station its own bay in 3D, the later one moving to the nearest free bay', () => {
     const bays = assignBays(
       [
@@ -494,7 +449,7 @@ describe('site layout settings schema', () => {
     expect(siteLayoutSettingsSchema.safeParse({ ...valid, ...patch }).success).toBe(false);
   });
 
-  it('refuses duplicate transformer ids, a point out of reach and more than 10 transformers', () => {
+  it('refuses duplicate transformer ids, a point out of reach and more than 60 transformers', () => {
     const t = { id: 'a', x: 40, z: 0 };
     expect(siteLayoutSettingsSchema.safeParse({ ...valid, transformers: [t, t] }).success).toBe(
       false,
@@ -505,7 +460,7 @@ describe('site layout settings schema', () => {
     expect(
       siteLayoutSettingsSchema.safeParse({ ...valid, transformers: [{ ...t, id: 'a b' }] }).success,
     ).toBe(false);
-    const many = Array.from({ length: 11 }, (_, i) => ({ ...t, id: `t${String(i)}` }));
+    const many = Array.from({ length: 61 }, (_, i) => ({ ...t, id: `t${String(i)}` }));
     expect(siteLayoutSettingsSchema.safeParse({ ...valid, transformers: many }).success).toBe(
       false,
     );
@@ -532,7 +487,6 @@ describe('site layout energy assets', () => {
     delete legacy.energyAssets;
     expect(energyAssetsOf(legacy)).toEqual([]);
     expect(effectiveLayoutSettings(legacy).energyAssets).toEqual([]);
-    expect(sameLayoutSettings(legacy, base)).toBe(true);
   });
 
   it('clamps a stored solar row into the lot and leaves the rest of a position as stored', () => {
@@ -582,23 +536,6 @@ describe('site layout energy assets', () => {
     expect(two.energyAssets.map((a) => a.type === 'solar' && a.row)).toEqual([0, 1]);
   });
 
-  it('places stored positions by the table type without filling in defaults', () => {
-    const types = new Map([
-      ['ena_battery', 'battery' as const],
-      ['ena_solar', 'solar' as const],
-    ]);
-    const placed = placeEnergyAssetPositions(
-      { ...base, energyAssets: [batteryAt, solarAt, { id: 'ena_unknown', x: 2, z: 2 }] },
-      types,
-    );
-    expect(placed.energyAssets).toEqual([
-      { id: 'ena_battery', ...snapTransformerToGrass(batteryAt.x, batteryAt.z, base) },
-      { id: 'ena_solar', row: base.rows - 1 },
-      { id: 'ena_unknown', x: 2, z: 2 },
-    ]);
-    expect(placeEnergyAssetPositions(base, types)).toEqual(base);
-  });
-
   it('leaves out a stored position whose equipment is gone', () => {
     const placed = placePowerEquipment(
       { ...base, energyAssets: [{ id: 'ena_gone', x: 1, z: 1 }, batteryAt] },
@@ -611,19 +548,9 @@ describe('site layout energy assets', () => {
     ]);
   });
 
-  it('shows solar only on a parking lot and compares energy asset positions field by field', () => {
+  it('shows solar only on a parking lot', () => {
     expect(showsSolar(base)).toBe(true);
     expect(showsSolar({ ...base, siteType: 'office_retail' })).toBe(false);
-    const a = { ...base, energyAssets: [batteryAt, solarAt] };
-    expect(sameLayoutSettings(a, { ...base, energyAssets: [batteryAt, solarAt] })).toBe(true);
-    expect(sameLayoutSettings(a, { ...base, energyAssets: [solarAt, batteryAt] })).toBe(false);
-    expect(
-      sameLayoutSettings(a, { ...base, energyAssets: [batteryAt, { ...solarAt, row: 0 }] }),
-    ).toBe(false);
-    expect(
-      sameLayoutSettings(a, { ...base, energyAssets: [{ ...batteryAt, x: 6 }, solarAt] }),
-    ).toBe(false);
-    expect(sameLayoutSettings(a, base)).toBe(false);
   });
 
   it('accepts positions by id in the schema and refuses a type, a name, a capacity or a half point', () => {
@@ -667,13 +594,12 @@ describe('site layout power equipment', () => {
       energyAssets: [],
     });
     expect(placed.transformers).toEqual([
-      { ...service('tfm_a', 'Main'), ...newTransformerPoint(settings, 0) },
+      { ...service('tfm_a', 'Main'), x: 28.5, z: 2.8 },
       { ...service('tfm_b', 'Second'), x: 40, z: 3 },
     ]);
     // The first default point is where the equipment stands without one.
-    expect(newTransformerPoint(base, 0)).toEqual(layoutEquipmentPoint(base));
     expect(layoutPositionsOf(placed).transformers).toEqual([
-      { id: 'tfm_a', ...newTransformerPoint(settings, 0) },
+      { id: 'tfm_a', x: 28.5, z: 2.8 },
       { id: 'tfm_b', x: 40, z: 3 },
     ]);
   });
@@ -709,8 +635,6 @@ describe('site types', () => {
     expect(bayInLayout({ col: 4, row: 0 }, street)).toBe(false);
     expect(bayInLayout({ col: 5, row: 1 }, street)).toBe(true);
     expect(bayInLayout({ col: 0, row: 2 }, street)).toBe(false);
-    // The 2D board takes the longest curb and both rows.
-    expect(gridBoardExtent(street)).toEqual({ width: 1180, height: 280 });
   });
 
   it('fills office and curbside fields from the station count', () => {
@@ -771,15 +695,6 @@ describe('site types', () => {
     const back = withSiteType({ ...office, mounting: 'stall' }, 'parking_lot', 4);
     expect(back).toMatchObject({ siteType: 'parking_lot', chargers: 4, mounting: 'stall' });
     expect(layoutRowLengths(back)).toEqual([10, 10]);
-  });
-
-  it('compares the type fields', () => {
-    const office = effectiveLayoutSettings({ ...lot, siteType: 'office_retail' }, [], 2);
-    expect(sameLayoutSettings(office, { ...office })).toBe(true);
-    expect(sameLayoutSettings(office, { ...office, chargers: 3 })).toBe(false);
-    expect(sameLayoutSettings(office, { ...office, mounting: 'stall' })).toBe(false);
-    expect(sameLayoutSettings(office, { ...office, chargersLeft: 1 })).toBe(false);
-    expect(sameLayoutSettings(office, { ...office, chargersRight: 1 })).toBe(false);
   });
 
   it('shows transformers, energy assets and panels and turns by the facing on a parking lot only', () => {
@@ -963,6 +878,37 @@ describe('custom site free positions', () => {
     });
   });
 
+  it('converts a slot of a German lot with its stall and aisle', () => {
+    const lot = { ...custom, siteType: 'parking_lot' as const, rows: 2 };
+    const de = siteDimensions('de');
+    // 2.65 m stalls: the third spot's middle at 6.63 m.
+    expect(freePlacementFromSlot({ col: 2, row: 0 }, lot, de)).toEqual({
+      x: 6.63,
+      z: -0.58,
+      rotationDeg: 0,
+    });
+    // Row 1 behind the 6.00 m aisle, its chargers past its 5.20 m back edge.
+    expect(freePlacementFromSlot({ col: 1, row: 1 }, lot, de)).toEqual({
+      x: 3.97,
+      z: 16.98,
+      rotationDeg: 180,
+    });
+  });
+
+  it('keeps a stored transformer on the grass of the lot it is measured with', () => {
+    const stored = {
+      ...DEFAULT_LAYOUT_GRID,
+      spotsPerRow: 2,
+      rows: 1,
+      transformers: [{ id: 'a', x: 5.25, z: 2 }],
+    };
+    // US lot 5.20 m wide: 2.5 m past its right edge. German lot 5.30 m wide: past that edge.
+    expect(effectiveLayoutSettings(stored).transformers[0]).toEqual({ id: 'a', x: 7.7, z: 2 });
+    expect(
+      effectiveLayoutSettings(stored, [], undefined, siteDimensions('de')).transformers[0],
+    ).toEqual({ id: 'a', x: 7.8, z: 2 });
+  });
+
   it('slides overlapping converted stations along their row until they are free', () => {
     const lot = { ...custom, siteType: 'parking_lot' as const };
     const stations = [0, 1, 2].map((col) => ({
@@ -1076,12 +1022,12 @@ describe('custom site free positions', () => {
   });
 
   it('places a new station right of the others, on no spot', () => {
-    expect(firstFreePlacement([])).toEqual({ x: 0, z: 0, rotationDeg: 0 });
+    expect(freePlacer([])()).toEqual({ x: 0, z: 0, rotationDeg: 0 });
     const placed = [
       { placement: { x: 0, z: 0, rotationDeg: 0 }, spots: 2 },
       { placement: { x: 6, z: 3, rotationDeg: 90 }, spots: 1 },
     ];
-    const next = firstFreePlacement(placed, 2);
+    const next = freePlacer(placed)(2);
     expect(next.rotationDeg).toBe(0);
     expect(placed.some((p) => freeFootprintsOverlap(p, { placement: next, spots: 2 }))).toBe(false);
     expect(freeStationsBox(placed)!.maxX).toBeLessThan(next.x);
@@ -1226,7 +1172,7 @@ describe('spot types', () => {
       rotationDeg: 0,
     });
     const placed = [{ placement: { x: 0, z: 0, rotationDeg: 0 }, spots: 2 }];
-    const next = firstFreePlacement(placed, 1);
+    const next = freePlacer(placed)(1);
     expect(next.spotType).toBeUndefined();
     expect(freeFootprintsOverlap({ placement: next, spots: 1 }, placed[0]!)).toBe(false);
   });
@@ -1553,11 +1499,5 @@ describe('depot site', () => {
       false,
     );
     expect(siteLayoutSettingsSchema.safeParse(depot({ busBays: 101 })).success).toBe(false);
-    expect(
-      sameLayoutSettings(
-        depot({ busBays: 2, truckLanes: 1 }),
-        depot({ busBays: 2, truckLanes: 2 }),
-      ),
-    ).toBe(false);
   });
 });

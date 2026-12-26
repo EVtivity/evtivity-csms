@@ -1,25 +1,46 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useParams, useNavigate } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { Zap, Clock, DollarSign, AlertCircle, Check, Pause, ArrowLeft } from 'lucide-react';
+import {
+  AlertCircle,
+  AlertTriangle,
+  ArrowLeft,
+  Check,
+  Clock,
+  Info,
+  Pause,
+  ReceiptText,
+  Zap,
+} from 'lucide-react';
 import { useState, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { ErrorCard } from '@/components/ui/error-card';
+import { ErrorState } from '@/components/ui/content-state';
+import { CostLines, type SessionCostLine } from '@/components/CostLines';
+import { SessionNotes } from '@/components/SessionNotes';
+import { StatTile } from '@/components/StatTile';
+import {
+  GuestReceiptEmail,
+  guestPaymentText,
+  useTimeLeft,
+  type GuestPayment,
+} from '@/components/GuestSessionPayment';
 import { useToast } from '@/components/ui/toast';
 import { AuthBranding, AuthFooter, useAuthBranding } from '@/components/AuthBranding';
 import { SessionCharts } from '@/components/SessionCharts';
-import { api } from '@/lib/api';
+import { api, ApiError } from '@/lib/api';
+import { getErrorMessage } from '@/lib/error-message';
+import { readStartKey } from '@/lib/guest-start-key';
 import { costContainsTax } from '@evtivity/lib/price-display';
 import { formatCents, formatEnergy, formatDate } from '@/lib/utils';
 import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
 import { StopButton } from '@/components/stop-button';
-import { FieldError } from '@/components/ui/field-error';
+import type { SessionEndReason } from '@evtivity/lib/session-end-reason';
 
 interface GuestSessionStatus {
   status: string;
@@ -32,16 +53,32 @@ interface GuestSessionStatus {
   currentCostCents?: number | null;
   finalCostCents?: number | null;
   taxCents?: number | null;
+  costLines?: SessionCostLine[] | null;
   currency?: string;
-  failureReason?: string | null;
+  /** Free vend: the session costs nothing. */
+  isFree?: boolean;
+  /** Why the session ended or never started. */
+  endReason?: SessionEndReason | null;
+  /** Until when the cable must be plugged in, while the start waits for it. */
+  startExpiresAt?: string | null;
+  stationOnline?: boolean;
+  payment?: GuestPayment | null;
+  /** Where the receipt goes, the name part shortened. */
+  receiptEmail?: string | null;
   /** True when the charging session ended faulted (unbilled). */
   faulted?: boolean;
   startedAt?: string | null;
   endedAt?: string | null;
   idleStartedAt?: string | null;
+  /** Who paused a running session, null while it charges. */
+  pausedBy?: 'vehicle' | 'charger' | null;
+  idleFeeStartsAt?: string | null;
   /** Transaction limit the station reported reaching (cost: the hold amount). */
   limitReached?: 'cost' | 'energy' | 'time' | null;
 }
+
+/** Ends the guest did not ask for and that call for a look at the car or charger. */
+const ENDED_BY_FAULT = new Set<string>(['fault', 'emergency_stop', 'power_loss', 'charger']);
 
 function statusLabel(status: string, t: (key: string) => string): string {
   switch (status) {
@@ -100,6 +137,10 @@ function formatStaticDuration(
   return `${String(minutes)}m`;
 }
 
+function isNotFound(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 404;
+}
+
 export function GuestSession(): React.JSX.Element {
   const { t } = useTranslation();
   const { sessionToken } = useParams<{ sessionToken: string }>();
@@ -114,14 +155,19 @@ export function GuestSession(): React.JSX.Element {
     data: session,
     isLoading,
     isError,
+    error,
+    refetch,
   } = useQuery({
     queryKey: ['guest-session', sessionToken],
     queryFn: () => api.get<GuestSessionStatus>(`/v1/portal/guest/status/${sessionToken ?? ''}`),
     enabled: sessionToken != null,
     refetchInterval: (query) => {
-      const status = query.state.data?.status;
+      if (isNotFound(query.state.error)) return false;
+      const last = query.state.data;
+      const status = last?.status;
       if (status === 'completed' || status === 'failed' || status === 'expired') {
-        return false;
+        // The session ended before its payment is final: ask on until it is.
+        return last?.payment?.state === 'settling' ? 5000 : false;
       }
       return 5000;
     },
@@ -160,6 +206,7 @@ export function GuestSession(): React.JSX.Element {
   const isCharging = session?.status === 'charging';
   const isActive = isCharging || session?.status === 'payment_authorized';
   const elapsed = useElapsedTime(session?.startedAt ?? null, isActive);
+  const timeLeft = useTimeLeft(isActive && !isCharging ? session.startExpiresAt : null);
 
   async function handleStop(): Promise<boolean> {
     if (sessionToken == null) return false;
@@ -172,6 +219,7 @@ export function GuestSession(): React.JSX.Element {
       // try again. If the OCPP RequestStopTransaction was actually dispatched
       // the polling effect below will still flip the status when it completes.
       setStopping(false);
+      toast({ variant: 'destructive', title: getErrorMessage(err, t, 'guestSession.stopFailed') });
       return true;
     }
     // Keep the confirm dialog open with the spinner until the session
@@ -217,23 +265,24 @@ export function GuestSession(): React.JSX.Element {
     );
   }
 
-  if (isError) {
+  // A failed refresh keeps the values and Stop; the note below says they are old. A link that
+  // stopped working (the guest corrected the email address) shows nothing any more.
+  const missing = isNotFound(error);
+  if (session == null || missing) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center p-4">
         <AuthBranding companyName={companyName} companyLogo={companyLogo} />
-        <ErrorCard message={t('guestSession.sessionError')} />
-        <AuthFooter companyName={companyName} branding={branding} />
-      </div>
-    );
-  }
-
-  if (session == null) {
-    return (
-      <div className="flex min-h-screen flex-col items-center justify-center p-4">
-        <AuthBranding companyName={companyName} companyLogo={companyLogo} />
-        <Card className="w-full max-w-sm text-center">
+        <Card className="w-full max-w-sm">
           <CardContent className="p-6">
-            <FieldError>{t('guestSession.notFound')}</FieldError>
+            {missing ? (
+              <ErrorState className="py-0" message={t('guestSession.notFound')} />
+            ) : (
+              <ErrorState
+                className="py-0"
+                message={getErrorMessage(error, t, 'guestSession.sessionError')}
+                onRetry={() => void refetch()}
+              />
+            )}
           </CardContent>
         </Card>
         <AuthFooter companyName={companyName} branding={branding} />
@@ -243,7 +292,7 @@ export function GuestSession(): React.JSX.Element {
 
   const isDone = session.status === 'completed';
   const isFailed = session.status === 'failed' || session.status === 'expired';
-  const isIdle = isCharging && session.idleStartedAt != null;
+  const isIdle = isCharging && (session.idleStartedAt != null || session.pausedBy != null);
 
   const statusClass = isIdle
     ? 'bg-warning text-warning-foreground'
@@ -271,10 +320,12 @@ export function GuestSession(): React.JSX.Element {
         {/* Status badge */}
         <div className="text-center space-y-2">
           <div
-            className={`inline-flex items-center gap-2 rounded-full px-6 py-2.5 text-xl font-bold capitalize ${statusClass}${isCharging ? ' animate-status-pulse' : isFailed ? ' animate-flash' : ''}`}
+            className={`inline-flex items-center gap-2 rounded-full px-6 py-2.5 text-xl font-bold ${statusClass}${isCharging ? ' animate-status-pulse' : isFailed ? ' animate-flash' : ''}`}
           >
             <StatusIcon className="h-5 w-5" />
-            {isIdle ? t('sessionDetail.idle') : statusLabel(session.status, t)}
+            {isIdle
+              ? t(session.pausedBy === 'charger' ? 'status.suspended_evse' : 'sessionDetail.idle')
+              : statusLabel(session.status, t)}
           </div>
           {session.unitName != null && (
             <p className="text-sm font-medium" data-testid="guest-unit-name">
@@ -284,69 +335,85 @@ export function GuestSession(): React.JSX.Element {
           <p className="text-sm text-muted-foreground">
             {t('guest.stationPort', { stationId: session.stationOcppId, evseId: session.evseId })}
           </p>
-          {session.limitReached != null && (
-            <p role="status" className="text-sm text-muted-foreground">
-              {t(`sessionDetail.limitReached.${session.limitReached}`)}
-            </p>
-          )}
+          <SessionNotes
+            active={isActive}
+            pausedBy={session.pausedBy}
+            limitReached={session.limitReached}
+            idleFeeStartsAt={session.idleFeeStartsAt}
+          />
         </div>
 
-        {/* Faulted charging session: ended unbilled */}
-        {isFailed && session.faulted === true && (
-          <Alert variant="destructive" role="status" className="items-start">
-            <AlertCircle className="mt-0.5 h-4 w-4" />
-            <AlertDescription>{t('guestSession.faultedNotice')}</AlertDescription>
+        {isError && (
+          <Alert variant="warning" role="status" data-testid="guest-connection-lost">
+            <AlertTriangle className="h-4 w-4" />
+            <AlertDescription>{t('guestSession.connectionLost')}</AlertDescription>
+          </Alert>
+        )}
+        {isActive && session.stationOnline === false && (
+          <Alert variant="warning" role="status" data-testid="guest-station-offline">
+            <AlertTriangle className="h-4 w-4" />
+            <AlertDescription>{t('guestSession.stationOffline')}</AlertDescription>
           </Alert>
         )}
 
-        {/* Failure reason */}
-        {isFailed && session.failureReason != null && (
-          <Alert variant="destructive" className="items-start">
-            <AlertCircle className="mt-0.5 h-4 w-4" />
-            <AlertDescription>{session.failureReason}</AlertDescription>
+        {/* Why it ended, or why it never started */}
+        {(isDone || isFailed) && (session.endReason != null || session.faulted === true) && (
+          <Alert
+            variant={isFailed || ENDED_BY_FAULT.has(session.endReason ?? '') ? 'warning' : 'info'}
+            role="status"
+            className="items-start"
+            data-testid="guest-end-reason"
+          >
+            <Info className="mt-0.5 h-4 w-4" />
+            <AlertDescription>
+              {session.endReason != null && <p>{t(`sessionEndReason.${session.endReason}`)}</p>}
+              {session.faulted === true && <p>{t('guestSession.faultedNotice')}</p>}
+            </AlertDescription>
           </Alert>
         )}
 
         {/* Stats grid */}
         <div className="grid grid-cols-3 gap-3">
-          <Card>
-            <CardContent className="p-3 text-center">
-              <Clock className="mx-auto h-5 w-5 text-muted-foreground mb-1" />
-              <p className="text-xs text-muted-foreground h-8 flex items-center justify-center">
-                {t('guestSession.duration')}
-              </p>
-              <p className="text-base font-bold">
-                {isActive ? elapsed : formatStaticDuration(session.startedAt, session.endedAt)}
-              </p>
-            </CardContent>
-          </Card>
-          <Card>
-            <CardContent className="p-3 text-center">
-              <DollarSign className="mx-auto h-5 w-5 text-muted-foreground mb-1" />
-              <p className="text-xs text-muted-foreground h-8 flex items-center justify-center">
-                {costContainsTax(costCents, session.taxCents)
-                  ? t(
-                      isDone
-                        ? 'guestSession.totalCostInclTax'
-                        : 'guestSession.estimatedCostInclTax',
-                    )
-                  : t(isDone ? 'guestSession.totalCost' : 'guestSession.estimatedCost')}
-              </p>
-              <p className="text-base font-bold">
-                {session.currency != null ? formatCents(costCents, session.currency) : 'n/a'}
-              </p>
-            </CardContent>
-          </Card>
-          <Card>
-            <CardContent className="p-3 text-center">
-              <Zap className="mx-auto h-5 w-5 text-muted-foreground mb-1" />
-              <p className="text-xs text-muted-foreground h-8 flex items-center justify-center">
-                {t('guestSession.energyDelivered')}
-              </p>
-              <p className="text-base font-bold">{formatEnergy(session.energyDeliveredWh)}</p>
-            </CardContent>
-          </Card>
+          <StatTile
+            icon={Clock}
+            label={t('guestSession.duration')}
+            value={isActive ? elapsed : formatStaticDuration(session.startedAt, session.endedAt)}
+          />
+          <StatTile
+            icon={ReceiptText}
+            testId="guest-cost"
+            label={
+              costContainsTax(costCents, session.taxCents)
+                ? t(isDone ? 'guestSession.totalCostInclTax' : 'guestSession.estimatedCostInclTax')
+                : t(isDone ? 'guestSession.totalCost' : 'guestSession.estimatedCost')
+            }
+            value={
+              session.isFree === true
+                ? t('sessionDetail.free')
+                : session.currency != null
+                  ? formatCents(costCents, session.currency)
+                  : 'n/a'
+            }
+          />
+          <StatTile
+            icon={Zap}
+            label={t('guestSession.energyDelivered')}
+            value={formatEnergy(session.energyDeliveredWh)}
+          />
         </div>
+
+        {session.payment != null && (
+          <p className="text-center text-sm" role="status" data-testid="guest-payment">
+            {guestPaymentText(session.payment, t)}
+          </p>
+        )}
+        {isActive && session.receiptEmail != null && sessionToken != null && (
+          <GuestReceiptEmail
+            sessionToken={sessionToken}
+            startKey={readStartKey(session.stationOcppId, session.evseId)}
+            address={session.receiptEmail}
+          />
+        )}
 
         {/* Charts */}
         {(isActive || isDone) && (
@@ -371,6 +438,9 @@ export function GuestSession(): React.JSX.Element {
                   <DescriptionItem label={t('guestSession.ended')}>
                     {formatDate(session.endedAt)}
                   </DescriptionItem>
+                )}
+                {session.currency != null && (
+                  <CostLines lines={session.costLines} currency={session.currency} />
                 )}
               </DescriptionList>
             </CardContent>
@@ -428,23 +498,30 @@ export function GuestSession(): React.JSX.Element {
             onOpenChange={setShowReceiptDialog}
             title={t('status.completed')}
             description={
-              (session.finalCostCents ?? 0) > 0
-                ? t('guestSession.receiptMessage')
+              session.payment != null
+                ? guestPaymentText(session.payment, t)
                 : t('guestSession.receiptMessageFree')
             }
             confirmLabel={t('common.ok')}
-            onConfirm={() => {
-              void navigate(`/charge/${session.stationOcppId}/${String(session.evseId)}`);
-            }}
+            // The page behind keeps the cost, the energy and the reason.
+            onConfirm={() => undefined}
             hideCancel
           />
         )}
 
         {isActive && !isCharging && (
           <Card>
-            <CardContent className="p-6">
-              <p className="text-center text-sm text-muted-foreground animate-pulse">
-                {t('guestSession.waitingForCharger')}
+            <CardContent className="space-y-1 p-6 text-center" data-testid="guest-plug-in">
+              <p className="text-sm font-medium">{t('guestSession.plugIn')}</p>
+              <p className="text-sm text-muted-foreground">
+                {timeLeft != null
+                  ? t(
+                      session.payment != null
+                        ? 'guestSession.plugInTimeLeft'
+                        : 'guestSession.plugInTimeLeftFree',
+                      { time: timeLeft },
+                    )
+                  : t('guestSession.waitingForCharger')}
               </p>
             </CardContent>
           </Card>

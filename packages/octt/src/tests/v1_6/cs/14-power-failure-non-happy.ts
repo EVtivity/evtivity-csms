@@ -1,9 +1,13 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { CsTestCase, StepResult } from '../../../cs-types.js';
 import type { OcppTestServer } from '../../../cs-server.js';
-import { drainMessages, waitForMatchingMessage } from '../../../cs-test-helpers.js';
+import {
+  waitForConnectorStatus,
+  drainMessages,
+  waitForMatchingMessage,
+} from '../../../cs-test-helpers.js';
 
 /** StatusNotifications after the boot, keyed by connectorId, until every connector reported. */
 async function collectConnectorStatuses(
@@ -70,13 +74,13 @@ export const TC_032_1_CS: CsTestCase = {
     });
 
     // Step 3: StatusNotification Finishing (sent before going down)
-    const finishing = await ctx.server.waitForMessage('StatusNotification', 10_000);
+    const finishingStatus = await waitForConnectorStatus(ctx.server, 'Finishing');
     steps.push({
       step: 3,
       description: 'StatusNotification Finishing before going down',
-      status: (finishing['status'] as string) === 'Finishing' ? 'passed' : 'failed',
+      status: finishingStatus === 'Finishing' ? 'passed' : 'failed',
       expected: 'status = Finishing',
-      actual: `status = ${String(finishing['status'])}`,
+      actual: `status = ${String(finishingStatus)}`,
     });
 
     // Step 5: BootNotification after power restore (the reboot reconnects at once)
@@ -249,13 +253,13 @@ export const TC_034_CS: CsTestCase = {
       actual: `status = ${String(caResp['status'])}`,
     });
 
-    const sn1 = await ctx.server.waitForMessage('StatusNotification', 10_000);
+    const sn1Status = await waitForConnectorStatus(ctx.server, 'Unavailable');
     steps.push({
       step: 3,
       description: 'StatusNotification Unavailable',
-      status: (sn1['status'] as string) === 'Unavailable' ? 'passed' : 'failed',
+      status: sn1Status === 'Unavailable' ? 'passed' : 'failed',
       expected: 'status = Unavailable',
-      actual: `status = ${String(sn1['status'])}`,
+      actual: `status = ${String(sn1Status)}`,
     });
 
     // The other connector's Unavailable notification belongs to step 3 as well

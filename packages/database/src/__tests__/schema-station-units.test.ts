@@ -1,9 +1,9 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it } from 'vitest';
 import { getTableConfig } from 'drizzle-orm/pg-core';
-import { evses, stationUnitBoardPositions, stationUnits } from '../schema/assets.js';
+import { evses, stationUnits } from '../schema/assets.js';
 import { driverFavoriteStations, stationWatches } from '../schema/drivers.js';
 import { stationAuditActionEnum } from '../schema/audit.js';
 
@@ -62,8 +62,7 @@ describe('station units schema', () => {
     }
   });
 
-  it('declares the unit board positions and the audit action', () => {
-    expect(getTableConfig(stationUnitBoardPositions).name).toBe('station_unit_board_positions');
+  it('declares the audit action', () => {
     expect(stationAuditActionEnum.enumValues).toContain('unit_changed');
   });
 });

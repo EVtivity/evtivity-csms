@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { and, asc, count, eq, gte } from 'drizzle-orm';
@@ -54,8 +54,9 @@ export async function isPhoneRegistrationLimited(
 export async function verificationResendRetryAfter(
   driverId: string,
   now = new Date(),
+  executor: Pick<typeof db, 'select'> = db,
 ): Promise<number | null> {
-  const rows = await db
+  const rows = await executor
     .select({ createdAt: userTokens.createdAt })
     .from(userTokens)
     .where(

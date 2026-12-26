@@ -1,8 +1,9 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { createServer } from 'node:http';
 import type { OcppTestServer } from './cs-server.js';
+import type { CsTestContext } from './cs-types.js';
 import type { StepResult } from './types.js';
 import { PICS_V2_1 } from './pics/v2_1.js';
 
@@ -125,6 +126,30 @@ export async function waitForMatchingMessage(
     if (matches(msg)) return msg;
   }
   return null;
+}
+
+/**
+ * OCPP 1.6: waits until a connector reports a status and returns it. A station may report others
+ * first, such as SuspendedEV until the car draws energy, or connector 0 after a start. On timeout it
+ * returns the last status seen, undefined without any.
+ */
+export async function waitForConnectorStatus(
+  server: OcppTestServer,
+  wanted: string | string[],
+  timeoutMs: number = 10_000,
+): Promise<string | undefined> {
+  let last: string | undefined;
+  await waitForMatchingMessage(
+    server,
+    'StatusNotification',
+    (sn) => {
+      if (sn['connectorId'] === 0) return false;
+      last = sn['status'] as string | undefined;
+      return last !== undefined && [wanted].flat().includes(last);
+    },
+    timeoutMs,
+  );
+  return last;
 }
 
 /** An HTTP server for one file, such as a firmware image a test serves to the station. */
@@ -295,4 +320,31 @@ export async function noTransactionAtTimeoutStep(
         ? 'No TransactionEventRequest'
         : `TransactionEventRequest ${events.map((e) => `${String(e['eventType'])}/${String(e['triggerReason'])}`).join(', ')}`,
   };
+}
+
+/** The state Unavailable before a test: the station, the EVSE or the connector is Inoperative. */
+export async function makeUnavailable(
+  server: OcppTestServer,
+  evse?: { id: number; connectorId?: number },
+): Promise<void> {
+  await server.sendCommand('ChangeAvailability', {
+    operationalStatus: 'Inoperative',
+    ...(evse ? { evse } : {}),
+  });
+  await server.waitForMessageOrNull('StatusNotification', 5000);
+}
+
+export interface MonitoredVariable {
+  component: { name: string; evse?: { id: number } };
+  variable: { name: string };
+}
+
+/** A custom Delta monitor on each variable, the Before state of several monitoring tests. */
+export async function monitorChanges(
+  ctx: CsTestContext,
+  variables: MonitoredVariable[],
+): Promise<void> {
+  await ctx.server.sendCommand('SetVariableMonitoring', {
+    setMonitoringData: variables.map((item) => ({ ...item, value: 1, type: 'Delta', severity: 8 })),
+  });
 }

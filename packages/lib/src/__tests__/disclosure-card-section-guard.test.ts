@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // One disclosure and one inset section in the CSMS and the portal (owner
@@ -24,6 +24,14 @@ const EXPANDED_ALLOWED: Record<string, string> = {
   'csms/src/components/load-management/PanelTree.tsx': 'tree row expanders',
   'csms/src/components/load-management/CircuitStationTable.tsx': 'tree row expanders',
   'csms/src/components/layout/SiteLayout3D.tsx': 'the keyboard keys panel toggle on the 3D canvas',
+  'csms/src/components/layout/designer/DesignerBrowser.tsx':
+    'tree row expanders of the layout designer Browser',
+  'csms/src/components/layout/designer/FoldingBar.tsx':
+    'the button a folded designer bar opens with, not a disclosure',
+  'csms/src/components/layout/designer/RibbonGroup.tsx':
+    'a menu button of the layout designer ribbon, not a disclosure',
+  'csms/src/components/layout/designer/SurfaceLookMenu.tsx':
+    'a popover button on the layout designer toolbar, not a disclosure',
 };
 
 /** Files that may draw a bordered block or card by hand, with the reason. */
@@ -32,6 +40,12 @@ const BOX_ALLOWED: Record<string, string> = {
   'csms/src/components/layout/SessionLayoutPopup.tsx': 'a floating popup on the layout canvas',
   'csms/src/components/layout/LayoutLoadWindow.tsx': 'a floating window on the layout canvas',
   'csms/src/components/layout/ScreenMessageZoom.tsx': 'a floating zoom on the layout canvas',
+  'csms/src/components/layout/designer/PdfPagePicker.tsx':
+    'a floating page picker on the layout designer canvas',
+  'csms/src/components/layout/designer/RibbonGroup.tsx':
+    'a floating menu under the layout designer ribbon',
+  'csms/src/components/layout/designer/SurfaceLookMenu.tsx':
+    'a floating popover on the layout designer toolbar',
   'csms/src/components/dashboard/LoadManagementWidget.tsx': 'a load tile with a tone top border',
   'portal/src/components/account/AccountHomeCards.tsx': 'draggable rows of the home card order',
 };

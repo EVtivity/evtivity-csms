@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -103,6 +103,7 @@ export function PricingAssignmentTab({
   });
 
   const removePricingGroupMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: (pricingGroupId: string) =>
       api.delete(`/v1/${plural}/${resourceId}/pricing-groups/${pricingGroupId}`),
     onSuccess: () => {

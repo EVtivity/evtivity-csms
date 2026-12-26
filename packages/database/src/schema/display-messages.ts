@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import {
@@ -9,10 +9,10 @@ import {
   varchar,
   text,
   timestamp,
-  jsonb,
   index,
   unique,
 } from 'drizzle-orm/pg-core';
+import { jsonb } from './jsonb.js';
 import { chargingStations } from './assets.js';
 
 export const displayMessagePriorityEnum = pgEnum('display_message_priority', [

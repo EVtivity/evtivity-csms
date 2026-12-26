@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { notificationMoney, notificationTaxRate, TaxLinesValue } from './notification-values.js';
@@ -96,6 +96,39 @@ const RECEIPT_LINES: readonly [string, CostDimension][] = [
   ['idleCostFormatted', 'idleFeeCents'],
   ['reservationFeeFormatted', 'reservationHoldingFeeCents'],
 ];
+
+/** A billed part of a session, tax included. */
+export interface SessionCostLine {
+  part: 'energy' | 'time' | 'session' | 'idle' | 'reservation';
+  grossCents: number;
+}
+
+const COST_PARTS: readonly [SessionCostLine['part'], CostDimension][] = [
+  ['energy', 'energyCostCents'],
+  ['time', 'timeCostCents'],
+  ['session', 'sessionFeeCents'],
+  ['idle', 'idleFeeCents'],
+  ['reservation', 'reservationHoldingFeeCents'],
+];
+
+/**
+ * What a session's cost is made of, from the stored breakdown (never recomputed): the
+ * billed parts with their tax, which add up to the cost. Null when only the total is
+ * known. The portal session pages and the receipt show the same amounts.
+ */
+export function sessionCostLines(session: {
+  costCents: number | null;
+  costBreakdown: unknown;
+}): SessionCostLine[] | null {
+  const breakdown = storedCostBreakdown(session);
+  if (breakdown == null) return null;
+  const dimensions = dimensionGrossCents(pricedSessionFromBreakdown(breakdown));
+  if (dimensions == null) return null;
+  return COST_PARTS.map(([part, dimension]) => ({
+    part,
+    grossCents: dimensions[dimension],
+  })).filter((line) => line.grossCents > 0);
+}
 
 /**
  * The tariff and tax lines of a receipt from the stored breakdown, through

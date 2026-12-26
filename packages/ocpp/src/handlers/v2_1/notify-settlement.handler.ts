@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { HandlerContext } from '../../server/middleware/pipeline.js';
@@ -25,21 +25,26 @@ export async function handleNotifySettlement(
     'NotifySettlement received',
   );
 
-  await ctx.eventBus.publish({
-    eventType: 'ocpp.NotifySettlement',
-    aggregateType: 'ChargingStation',
-    aggregateId: ctx.stationId,
-    payload: {
-      stationId: ctx.stationId,
-      stationDbId: ctx.stationDbId,
-      transactionId: request.transactionId,
-      pspRef: request.pspRef,
-      status: request.status,
-      statusInfo: request.statusInfo,
-      settlementAmount: request.settlementAmount,
-      settlementTime: request.settlementTime,
+  // Answered only once stored, as a transaction message: the station deletes its
+  // copy on the answer, and the payment would be missing (finding F17).
+  await ctx.eventBus.publish(
+    {
+      eventType: 'ocpp.NotifySettlement',
+      aggregateType: 'ChargingStation',
+      aggregateId: ctx.stationId,
+      payload: {
+        stationId: ctx.stationId,
+        stationDbId: ctx.stationDbId,
+        transactionId: request.transactionId,
+        pspRef: request.pspRef,
+        status: request.status,
+        statusInfo: request.statusInfo,
+        settlementAmount: request.settlementAmount,
+        settlementTime: request.settlementTime,
+      },
     },
-  });
+    { requirePersisted: true },
+  );
 
   // OCPP 2.1 NotifySettlementResponse.receiptUrl is optional. It is only
   // useful when the CSMS actually generates a receipt page that the station

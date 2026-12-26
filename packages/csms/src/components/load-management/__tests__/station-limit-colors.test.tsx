@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // One color per station limit state everywhere: the tree icon, the pane badge
@@ -45,6 +45,7 @@ import { stationLimitTone } from '../station-limit-colors';
 /** The tone each state must read as: the owner's three colors. */
 const EXPECTED: Record<StationLimitState, 'waiting' | 'wrong'> = {
   over_limit: 'wrong',
+  above_limit: 'wrong',
   refused_retrying: 'wrong',
   no_reply_retrying: 'wrong',
   session_stop_refused: 'wrong',

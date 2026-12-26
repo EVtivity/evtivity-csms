@@ -1,5 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
+
+import { siteWebPaymentsKey } from '@/lib/list-query-keys';
 
 export interface CsmsEvent {
   eventType: string;
@@ -32,8 +34,8 @@ export const IMMEDIATE_EVENT_TYPES: ReadonlySet<string> = new Set([
 // Maps an SSE event to the TanStack Query keys to invalidate. Pure so it can be
 // unit-tested without the EventSource machinery.
 //
-// Notice-only events change no list and map to no key (owner decision
-// 2026-12-18, D4): `station.profileMismatch` and `config.driftDetected` (worker
+// Notice-only events change no list and map to no key:
+// `station.profileMismatch` and `config.driftDetected` (worker
 // checks that only read) and `localController.certificateExpiring` (writes a
 // field no route returns).
 export function getQueryKeysForEvent(event: CsmsEvent): string[][] {
@@ -58,6 +60,7 @@ export function getQueryKeysForEvent(event: CsmsEvent): string[][] {
       if (siteId != null) {
         keys.push(['sites', siteId, 'metrics']);
         keys.push(['sites', siteId, 'stations']);
+        keys.push(siteWebPaymentsKey(siteId));
         keys.push(['sites', siteId, 'layout']);
       }
       break;
@@ -224,6 +227,14 @@ export function getQueryKeysForEvent(event: CsmsEvent): string[][] {
 
     case 'station.configurations':
       if (stationId != null) keys.push(['stations', stationId, 'configurations']);
+      // A device model report tells whether the station supports dynamic QR codes.
+      if (siteId != null) keys.push(siteWebPaymentsKey(siteId));
+      break;
+
+    // Dynamic QR codes were turned on or off, or a site batch moved on.
+    case 'station.webPayments':
+      if (stationId != null) keys.push(['stations', stationId, 'web-payments']);
+      if (siteId != null) keys.push(siteWebPaymentsKey(siteId));
       break;
 
     case 'station.monitoringRules':

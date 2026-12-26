@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it } from 'vitest';
@@ -81,12 +81,14 @@ describe('OCPP 2.0.1 command list', () => {
   });
 });
 
+const ZONE = 'America/New_York';
+
 describe.each(commands)('Advanced Command %s %s', (version, action) => {
   const def = commandDef(version, action);
   const fields = resolveFields(def);
 
   it('shows the schema minimal payload in advanced mode while the form is empty', () => {
-    expect(JSON.parse(formToPayloadJson({}, def, now))).toEqual(def.example);
+    expect(JSON.parse(formToPayloadJson({}, def, ZONE, now))).toEqual(def.example);
   });
 
   it('accepts the minimal payload once the operator fills its empty strings', () => {
@@ -97,8 +99,8 @@ describe.each(commands)('Advanced Command %s %s', (version, action) => {
 
   it('keeps the form and advanced mode in sync both ways', () => {
     const payload = fill(def.fields, def.example);
-    const values = payloadToFormValues(payload, fields);
-    expect(formValuesToPayload(values, fields)).toEqual(payload);
-    expect(JSON.parse(formToPayloadJson(values, def, now))).toEqual(payload);
+    const values = payloadToFormValues(payload, fields, ZONE);
+    expect(formValuesToPayload(values, fields, ZONE)).toEqual(payload);
+    expect(JSON.parse(formToPayloadJson(values, def, ZONE, now))).toEqual(payload);
   });
 });

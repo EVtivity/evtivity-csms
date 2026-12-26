@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 /** SQLSTATE unique_violation. */
@@ -89,4 +89,21 @@ export function pgConnectionErrorKind(err: unknown): PgConnectionErrorKind | nul
   if (NOT_SENT_CODES.has(code)) return 'not-sent';
   if (INTERRUPTED_CODES.has(code)) return 'interrupted';
   return null;
+}
+
+/**
+ * A pool closed by `sql.end()` (the process is stopping), a statement cancelled by
+ * a timeout (57014), and the errors of a pooler that has no server connection
+ * (PgBouncer answers with 08P01).
+ */
+const UNAVAILABLE_CODES = new Set(['CONNECTION_ENDED', 'CONNECTION_DESTROYED', '57014', '08P01']);
+
+/**
+ * True when the database could not answer: a connection failure, a pool closed at
+ * shutdown, a timeout. False for a statement the server refused (bad data, a
+ * constraint, a bug).
+ */
+export function isPgUnreachable(err: unknown): boolean {
+  const code = pgErrorCode(err);
+  return pgConnectionErrorKind(err) != null || (code != null && UNAVAILABLE_CODES.has(code));
 }

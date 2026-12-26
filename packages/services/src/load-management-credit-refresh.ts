@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { LoadAllocationHeader } from '@evtivity/database';
@@ -11,9 +11,9 @@ import type {
   AllocationResult,
   HierarchyNode,
   StationPowerInfo,
-  ChargingRateUnit,
 } from '@evtivity/load-rules/load-management-model';
 import { type CreditLimit, prepareAllocationSend, runLimitSend } from './load-management-send.js';
+import { swappableRejectedUnits } from '@evtivity/load-rules/load-management-rate-units';
 import { stationRates } from '@evtivity/load-rules/load-management-allocate';
 import { LOAD_MANAGEMENT_CREDIT_RESEND_MS } from '@evtivity/load-rules/load-management-profiles';
 
@@ -56,10 +56,8 @@ export async function refreshCreditProfiles(
     }
   }
   if (due.size === 0) return;
-  const rejected = new Map<string, readonly ChargingRateUnit[]>();
-  for (const a of applied) {
-    if (a.rejectedUnits != null) rejected.set(a.stationDbId, a.rejectedUnits);
-  }
+  // As for the station limit: a unit the station proved is not swapped.
+  const rejected = swappableRejectedUnits(applied, logContext.stations);
   const previousKw = mightMap(applied, previousById, storedLimits, nowMs);
   const send = prepareAllocationSend(
     allocations.filter((a) => due.has(a.stationDbId)),

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi } from 'vitest';
@@ -97,6 +97,18 @@ describe('StationSimulator OCPP 1.6 Local Authorization List limits', () => {
     expect(await command(sim, 'GetLocalListVersion', {})).toEqual({ listVersion: 0 });
     await command(sim, 'ChangeConfiguration', { key: 'LocalAuthListEnabled', value: 'false' });
     expect(await command(sim, 'GetLocalListVersion', {})).toEqual({ listVersion: -1 });
+  });
+
+  it('reports listVersion 0 for a list that was emptied', async () => {
+    const { sim } = makeSimulator();
+    await command(sim, 'SendLocalList', {
+      listVersion: 3,
+      updateType: 'Full',
+      localAuthorizationList: [entry('TAG-1')],
+    });
+    expect(await command(sim, 'GetLocalListVersion', {})).toEqual({ listVersion: 3 });
+    await command(sim, 'SendLocalList', { listVersion: 4, updateType: 'Full' });
+    expect(await command(sim, 'GetLocalListVersion', {})).toEqual({ listVersion: 0 });
   });
 
   it('refuses SendLocalList without the LocalAuthListManagement feature profile', async () => {

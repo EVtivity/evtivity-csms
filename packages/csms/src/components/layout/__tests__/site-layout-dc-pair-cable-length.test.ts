@@ -1,9 +1,9 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // A two-EVSE DC dispenser on the line between its two stalls carries the 6 m
-// dual-outlet cable (`DC_PAIRED_CABLE_M`, owner decision 2026-11-10, layout
-// review H2): its plugged cable reaches every port of every body in either
+// dual-outlet cable (`DC_PAIRED_CABLE_M`): its plugged cable reaches every port of every body in
+// either
 // stall, parked nose in or backed in, keeps to its own stall and is never
 // drawn longer than its length. With the 3.6 m median cable 78 of 150 such
 // routes fell short and were drawn up to 32 percent long.
@@ -18,7 +18,7 @@ import * as surfM from '../site-layout-cable-surface';
 import * as ground from '../site-layout-ground';
 import * as grid from '../site-layout-grid';
 import * as boll from '../site-layout-dc-bollards';
-import * as gland from '../site-layout-model-cable-gland';
+import * as gland from '../regions/generic/site-layout-model-cable-gland';
 import * as links from '../site-layout-links';
 import * as lib from '@evtivity/lib/site-layout';
 

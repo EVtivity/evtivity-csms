@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect } from 'vitest';
@@ -14,7 +14,6 @@ import {
   PANELBOARD_SPACES,
   V208,
   V480,
-  groupTransformerPoints,
   planSitePower,
   plannedAcCircuit,
   plannedDcCircuit,
@@ -154,14 +153,6 @@ describe('demo site power plan', () => {
       const prevMax = Math.max(...groups[g - 1]!.stationIds.map((id) => zOf.get(id)!));
       const min = Math.min(...groups[g]!.stationIds.map((id) => zOf.get(id)!));
       expect(min).toBeGreaterThanOrEqual(prevMax);
-    }
-    // One transformer per group at the lot edge, level with its group, apart from the next.
-    const spots = new Map(stations.map((s) => [s.id, s.spot]));
-    const points = groupTransformerPoints(groups, spots, { width: 27, depth: 104 }, 2.5);
-    expect(points).toHaveLength(groups.length);
-    for (let i = 1; i < points.length; i++) {
-      expect(points[i]!.z - points[i - 1]!.z).toBeGreaterThanOrEqual(6);
-      expect(points[i]!.x).toBe(29.5);
     }
   });
 

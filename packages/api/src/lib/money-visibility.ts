@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyRequest } from 'fastify';
@@ -17,6 +17,9 @@ export const METRICS_MONEY_FIELDS = [
   'totalTaxCents',
   'totalProfitCents',
   'costMissingRevenueCents',
+  'uncollectedCents',
+  'billedOnAccountCents',
+  'billedOnAccountElectricityCostCents',
 ] as const;
 
 /** The money field of a revenue history day. */

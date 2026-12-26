@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance } from 'fastify';
@@ -58,6 +58,7 @@ import { siteInScope } from '../lib/site-scope.js';
 import { localAuthEntryListSort } from '../lib/sorts/local-auth-entry-list-sort.js';
 import { authorize } from '../middleware/rbac.js';
 import { containsPattern } from '../lib/like-pattern.js';
+import { fullNameMatches } from '../lib/person-search.js';
 
 const stationIdParams = z.object({
   stationId: ID_PARAMS.stationId.describe('Charging station ID'),
@@ -543,6 +544,7 @@ export function localAuthListRoutes(app: FastifyInstance): void {
           ilike(driverTokens.idToken, searchPattern),
           ilike(drivers.firstName, searchPattern),
           ilike(drivers.lastName, searchPattern),
+          fullNameMatches(drivers.firstName, drivers.lastName, searchPattern),
         );
         if (searchCondition != null) {
           conditions.push(searchCondition);

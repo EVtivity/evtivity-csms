@@ -195,6 +195,10 @@
   [role='button']:not(:disabled) {
     cursor: pointer;
   }
+  /* "Saved" of an earlier save never stands beside the error of a new value. */
+  :is(form, [data-slot='card']):has([data-slot='field-error']) .saved-message {
+    display: none;
+  }
   body {
     @apply bg-background text-foreground;
     font-feature-settings:

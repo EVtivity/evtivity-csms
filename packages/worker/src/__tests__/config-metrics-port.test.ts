@@ -1,7 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-// WORKER_METRICS_PORT (platform review PL-L4): the worker's /metrics endpoint
+// WORKER_METRICS_PORT: the worker's /metrics endpoint
 // listens only while the port is set (monitoring on), never by default.
 
 import { describe, it, expect, vi, afterEach } from 'vitest';

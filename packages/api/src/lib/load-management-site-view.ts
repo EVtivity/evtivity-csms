@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { z } from 'zod';
@@ -21,7 +21,11 @@ import {
   STATION_LIMIT_STATES,
 } from '@evtivity/load-rules/station-limit-status';
 import { loadManagementDefaultProfileId } from '@evtivity/load-rules/charging-profile-ids';
-import { nodeCapacityKw, ownFixedKw } from '@evtivity/load-rules/load-management-rules';
+import {
+  measuredPhaseLoad,
+  nodeCapacityKw,
+  ownFixedKw,
+} from '@evtivity/load-rules/load-management-rules';
 import { evseDefaultViews, type UnboundLimitReason } from '@evtivity/load-rules/load-limit-views';
 import { parseAppliedAllocations } from '@evtivity/load-rules/load-limit-records';
 import { type AppliedAllocation } from '@evtivity/load-rules/load-limit-records';
@@ -210,7 +214,7 @@ const stationLimitIssueItem = z
     state: z
       .enum(STATION_LIMIT_STATES)
       .describe(
-        'over_limit (the station is in the recorded breach), refused_retrying, no_reply_retrying, session_stop_refused, other_limit_found (a charging profile set outside load management), offline_power_kept, waiting_for_reply, waiting_for_reading (a lowered EVSE limit no meter reading proves yet), raise_waiting (a higher limit waits for a reading from other stations) or held_for_limit_check',
+        'over_limit (the station is in the recorded breach), above_limit (the station accepted its limit but its measured draw stays above it), refused_retrying, no_reply_retrying, session_stop_refused, other_limit_found (a charging profile set outside load management), offline_power_kept, waiting_for_reply, waiting_for_reading (a lowered EVSE limit no meter reading proves yet), raise_waiting (a higher limit waits for a reading from other stations) or held_for_limit_check',
       ),
     severity: z.enum(STATION_LIMIT_SEVERITIES).describe('error, warning or neutral'),
     stations: z
@@ -220,7 +224,9 @@ const stationLimitIssueItem = z
     evseNumbers: z
       .array(z.number().int())
       .optional()
-      .describe('waiting_for_reading: the EVSEs whose lowered limit no reading proves yet'),
+      .describe(
+        'waiting_for_reading: the EVSEs whose lowered limit no reading proves yet; above_limit: the EVSEs that draw above their own limit (absent: the station draws above the station limit)',
+      ),
     cause: z
       .enum(['limit_reset'])
       .optional()
@@ -243,6 +249,12 @@ const liveSessionItem = z
     paused: z
       .boolean()
       .describe('Load management holds the session at 0 A (0 W on DC) because the cars do not fit'),
+    pauseHeldUntil: z
+      .string()
+      .nullable()
+      .describe(
+        'Until when the pause holds even when there is room again (15 minutes from its start, ISO 8601), sooner when another session on the same supply ends; null when it lifts as soon as the car fits, and for a session that is not paused',
+      ),
     tariff: z
       .object({
         id: z.string().describe('Tariff id'),
@@ -649,7 +661,7 @@ export function unboundBreachView(
       nodeType: n.nodeType,
       stationIds: n.stationDbIds.map((id) => ocppIds.get(id) ?? id),
     })),
-    // Only stations the site status knows: never an internal id (review L3).
+    // Only stations the site status knows: never an internal id.
     stations: stationDbIds.flatMap((id) => {
       const stationId = ocppIds.get(id);
       return stationId == null ? [] : [{ stationId, limits: limitReasons(id) }];
@@ -895,7 +907,8 @@ export function annotateHierarchy(
       voltageV: node.voltageV,
       oversubscriptionRatio: node.oversubscriptionRatio,
       phaseConnections: node.phaseConnections,
-      phaseLoad: node.phaseLoad,
+      // The node's own phaseLoad spreads a circuit evenly (it feeds the phase choice only).
+      phaseLoad: node.phaseLoad == null ? null : measuredPhaseLoad(node),
       perPhaseCapacityKw: node.perPhaseCapacityKw,
       ...(node.transformerKind != null ? { transformerKind: node.transformerKind } : {}),
       supplyCreditKw: node.supplyCreditKw ?? 0,

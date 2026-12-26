@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -173,7 +173,9 @@ export function EnergyAssetsCard({
                       ) : (
                         asset.supply.state !== 'fresh' && (
                           <p className="text-xs text-muted-foreground">
-                            {t('loadManagement.supplyStaleBody')}
+                            {asset.telemetry === 'simulated' && asset.type === 'solar'
+                              ? t('loadManagement.supplySimulatedSolarNeeds')
+                              : t('loadManagement.supplyStaleBody')}
                           </p>
                         )
                       )}
@@ -199,7 +201,11 @@ export function EnergyAssetsCard({
                         </p>
                       </div>
                     ) : (
-                      <span className="text-muted-foreground">{t('loadManagement.noReading')}</span>
+                      <span className="text-muted-foreground">
+                        {asset.telemetry === 'simulated' && asset.supply.state === 'fresh'
+                          ? t('loadManagement.simulatedReading')
+                          : t('loadManagement.noReading')}
+                      </span>
                     )}
                   </TableCell>
                   <TableCell>
@@ -212,6 +218,11 @@ export function EnergyAssetsCard({
                           {formatNumber(asset.supply.creditKw, 1)} kW
                         </FormulaFigure>
                       </p>
+                      {asset.supply.creditKw > 0 && asset.supply.creditApplied === false && (
+                        <InfoNote tone="warning">
+                          {t('loadManagement.creditCountsNowhere')}
+                        </InfoNote>
+                      )}
                       {asset.supply.loadKw > 0 && (
                         <p className="text-xs text-muted-foreground">
                           <FormulaFigure

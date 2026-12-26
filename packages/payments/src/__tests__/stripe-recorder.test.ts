@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeEach } from 'vitest';
@@ -266,6 +266,8 @@ describe('stripe recorder fake', () => {
         amount: 1000,
         payment_intent: 'pi_r',
         status: 'succeeded',
+        metadata: {},
+        created: expect.any(Number) as unknown,
       });
       await expect(s.refunds.create({ payment_intent: 'pi_r' })).resolves.toMatchObject({
         id: 're_nokey',

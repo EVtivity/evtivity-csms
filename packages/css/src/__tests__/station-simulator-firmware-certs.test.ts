@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import 'reflect-metadata';
@@ -828,7 +828,10 @@ describe('OCPP 2.1 certificate signing (A02)', () => {
         certificateType: 'V2G20Certificate',
         requestId: id,
       });
-    expect(await answer((requestId as number) + 1)).toEqual({ status: 'Rejected' });
+    expect(await answer((requestId as number) + 1)).toEqual({
+      status: 'Rejected',
+      statusInfo: { reasonCode: 'UnknownRequest' },
+    });
     expect(await answer(requestId as number)).toEqual({ status: 'Accepted' });
   });
 
@@ -870,6 +873,10 @@ describe('OCPP 2.1 certificate signing (A02)', () => {
     const stray = await leaf(root, 'CN=SN');
     expect(await h.invoke('CertificateSigned', { certificateChain: stray.pem })).toEqual({
       status: 'Rejected',
+      statusInfo: {
+        reasonCode: 'InvalidCertificate',
+        additionalInfo: 'The certificate does not carry the key of the request',
+      },
     });
     await vi.advanceTimersByTimeAsync(0);
     expect(h.sent('SecurityEventNotification').map((p) => p['type'])).toContain(
@@ -886,6 +893,10 @@ describe('OCPP 2.1 certificate signing (A02)', () => {
     });
     expect(await h.invoke('CertificateSigned', { certificateChain: 'garbage' })).toEqual({
       status: 'Rejected',
+      statusInfo: {
+        reasonCode: 'InvalidCertificate',
+        additionalInfo: 'The certificate chain does not parse',
+      },
     });
     await vi.advanceTimersByTimeAsync(0);
     expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('link down'));

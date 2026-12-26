@@ -1,6 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { stateText } from '@/lib/state-text';
 import { useNavigate } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -120,7 +121,7 @@ export function ConfigTemplatePushesTab({ templateId }: Props): React.JSX.Elemen
                   </TableCell>
                   <TableCell>
                     <Badge variant={PUSH_STATUS_VARIANT[push.status] ?? 'outline'}>
-                      {push.status}
+                      {stateText(t, push.status)}
                     </Badge>
                   </TableCell>
                   <TableCell>{push.stationCount}</TableCell>

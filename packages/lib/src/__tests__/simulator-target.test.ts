@@ -1,8 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-// The station simulator connects only to the OCPP server (security review
-// 2026-10-22 AZ-L8): a ws or wss URL on the origin of one of its configured
+// The station simulator connects only to the OCPP server: a ws or wss URL on the origin of one of
+// its configured
 // OCPP URLs, never another host with the station password or certificate.
 
 import { describe, expect, it } from 'vitest';

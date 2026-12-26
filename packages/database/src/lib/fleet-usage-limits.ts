@@ -1,11 +1,13 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type postgres from 'postgres';
 import { firstReachedLimit, usageRemaining } from '@evtivity/lib/fleet-usage-limits';
+import { countsForMonth } from './limit-month.js';
+import type { MoneyLimitKind } from './limit-room.js';
 import type { UsageLimitKind, UsageLimitState } from '@evtivity/lib/fleet-usage-limits';
 import { getCompanyCurrency, getSystemTimezone } from './system-settings.js';
-import { getFleetCreditReservationCents } from './fleet-credit-settings.js';
+import { standingPaymentSql } from './standing-payment.js';
 import type { FleetCreditTransaction } from './fleet-credit-limit.js';
 
 type Sql = postgres.Sql | postgres.TransactionSql;
@@ -35,8 +37,6 @@ export interface UsageLimitsCheck {
   reached: UsageLimitState | null;
   /** The fleet's alert percent, null without a fleet. */
   alertPercent: number | null;
-  /** The cost ceiling of the reserved session as stored, else null. */
-  ceilingCents: number | null;
   /** The energy the reserved session may take (Wh), else null. */
   energyLimitWh: number | null;
 }
@@ -88,17 +88,25 @@ function exclusion(options: UsageOptions): {
 /**
  * The use of one subject: sessions started today, sessions running now,
  * energy of the month (Wh) and spend of the month (cents of the company
- * currency). `where` selects the sessions.
+ * currency, `countsForMonth`): ended sessions at their final cost, running ones at their cost so
+ * far. `where` selects the sessions.
  */
-async function queryUse(
+export async function queryUse(
   sql: Sql,
   p: Periods,
   options: UsageOptions,
   where: postgres.PendingQuery<postgres.Row[]>,
-): Promise<{ daily: number; concurrent: number; energyWh: number; spendCents: number }> {
+): Promise<{
+  daily: number;
+  concurrent: number;
+  energyWh: number;
+  spendCents: number;
+}> {
   const ex = exclusion(options);
   const tz = p.timezone;
   const pendingSeconds = USAGE_PENDING_WINDOW_MS / 1000;
+  const month = countsForMonth(sql, tz);
+  const today = sql`(date_trunc('day', now() AT TIME ZONE ${tz}) AT TIME ZONE ${tz})`;
   const [row] = await sql<
     Array<{
       daily: string | null;
@@ -115,7 +123,7 @@ async function queryUse(
       -- waiting for its gate holds no slot yet: of two starts racing for the
       -- last slot, the first under the fleet lock wins.
       COUNT(*) FILTER (
-        WHERE cs.started_at >= (date_trunc('day', now() AT TIME ZONE ${tz}) AT TIME ZONE ${tz})
+        WHERE cs.started_at >= ${today}
           AND NOT (cs.status = 'faulted'
                    AND ((COALESCE(cs.energy_delivered_wh, 0) <= 0
                          AND COALESCE(cs.final_cost_cents, 0) <= 0)
@@ -127,18 +135,16 @@ async function queryUse(
         WHERE cs.status = 'active' AND NOT ${pendingGate(sql, pendingSeconds)}
       ) AS concurrent,
       SUM(GREATEST(COALESCE(cs.energy_delivered_wh, 0), 0)) FILTER (
-        WHERE cs.started_at >= (date_trunc('month', now() AT TIME ZONE ${tz}) AT TIME ZONE ${tz})
+        WHERE ${month}
       ) AS energy,
-      SUM(CASE WHEN cs.status = 'active'
-               THEN COALESCE(cs.cost_ceiling_cents, GREATEST(COALESCE(cs.current_cost_cents, 0), 0))
+      SUM(CASE WHEN cs.status = 'active' THEN GREATEST(COALESCE(cs.current_cost_cents, 0), 0)
                ELSE GREATEST(COALESCE(cs.final_cost_cents, 0), 0) END) FILTER (
-        WHERE cs.started_at >= (date_trunc('month', now() AT TIME ZONE ${tz}) AT TIME ZONE ${tz})
+        WHERE ${month}
           AND upper(cs.currency) = ${p.currency}
       ) AS spend
     FROM charging_sessions cs
     WHERE ${where}
-      AND (cs.status = 'active'
-           OR cs.started_at >= (date_trunc('month', now() AT TIME ZONE ${tz}) AT TIME ZONE ${tz}))
+      AND (${month} OR cs.started_at >= ${today})
       AND (${ex.sessionId}::text IS NULL OR cs.id <> ${ex.sessionId}::text)
       AND (${ex.stationId}::text IS NULL OR NOT EXISTS (
         SELECT 1 FROM charging_stations st
@@ -216,12 +222,12 @@ async function loadFleet(sql: Sql, fleetId: string | null): Promise<FleetLimitRo
 }
 
 /**
- * The account sessions billed to a fleet: stamped `account` for it and
- * without a payment record (card-paid sessions are not the fleet's).
+ * The account sessions billed to a fleet: stamped `account` for it and not
+ * paid another way (`standingPaymentSql`, as its invoice).
  */
-function fleetSessions(sql: Sql, fleetId: string): postgres.PendingQuery<postgres.Row[]> {
+export function fleetSessions(sql: Sql, fleetId: string): postgres.PendingQuery<postgres.Row[]> {
   return sql`cs.billing_mode = 'account' AND cs.billing_fleet_id = ${fleetId}
-    AND NOT EXISTS (SELECT 1 FROM payment_records pr WHERE pr.session_id = cs.id)`;
+    AND NOT EXISTS (SELECT 1 FROM payment_records pr WHERE pr.session_id = cs.id AND ${sql.unsafe(standingPaymentSql('pr'))})`;
 }
 
 /**
@@ -328,16 +334,8 @@ export async function readUsageLimits(
     states,
     reached: firstReachedLimit(states),
     alertPercent: fleet?.usage_alert_percent ?? null,
-    ceilingCents: null,
     energyLimitWh: null,
   };
-}
-
-/** What the session may still spend under the pool and member limits, null for no limit. */
-export function spendLeftCents(check: UsageLimitsCheck): number | null {
-  const spend = check.states.filter((s) => s.kind === 'pool_spend' || s.kind === 'member_spend');
-  if (spend.length === 0) return null;
-  return Math.min(...spend.map(usageRemaining));
 }
 
 /** What the session may still take under the card and fleet energy limits (Wh), null for none. */
@@ -352,10 +350,9 @@ export function energyLeftWh(check: UsageLimitsCheck): number | null {
  * the row lock of the billing fleet and of the card's fleet (in id order, the
  * locks the credit and card checks take), so starts of one fleet are decided
  * one after the other and each counts the ones before it. With
- * `reserveForSessionId`, when nothing is reached, the session's cost ceiling
- * becomes the smaller of its ceiling (else one reservation slice) and the
- * pool and member spend left, and its energy_limit_wh the energy left. Null
- * when no limit applies. Errors propagate: the gate runs again.
+ * `reserveForSessionId`, when nothing is reached, the session gets its usage
+ * slot and its energy_limit_wh the energy left (its cost ceiling comes from
+ * startUnderLimits). Null when no limit applies. Errors propagate: the gate runs again.
  */
 export async function checkUsageLimits(
   sql: postgres.Sql,
@@ -369,7 +366,6 @@ export async function checkUsageLimits(
     if (options.reserveForSessionId != null) await stampUsageSlot(sql, options.reserveForSessionId);
     return null;
   }
-  const sliceCents = await getFleetCreditReservationCents();
   return sql.begin(async (tx) => {
     const lockIds = [
       ...new Set([subject.fleetId, probe.cardFleetId].filter((id): id is string => id != null)),
@@ -383,29 +379,20 @@ export async function checkUsageLimits(
       if (check == null && reserveFor != null) await stampUsageSlot(tx, reserveFor);
       return check;
     }
-    const spendLeft = spendLeftCents(check);
     const energyLeft = energyLeftWh(check);
-    const [row] = await tx<
-      Array<{ cost_ceiling_cents: number | string | null; energy_limit_wh: number | string | null }>
-    >`
+    const [row] = await tx<Array<{ energy_limit_wh: number | string | null }>>`
       UPDATE charging_sessions
-      SET cost_ceiling_cents = CASE
-            WHEN ${spendLeft}::int IS NULL THEN cost_ceiling_cents
-            ELSE LEAST(COALESCE(cost_ceiling_cents, ${Math.min(spendLeft ?? 0, sliceCents)}::int),
-                       ${spendLeft}::int)
-          END,
-          energy_limit_wh = CASE
+      SET energy_limit_wh = CASE
             WHEN ${energyLeft}::bigint IS NULL THEN energy_limit_wh
             ELSE LEAST(COALESCE(energy_limit_wh, ${energyLeft}::bigint), ${energyLeft}::bigint)
           END,
           usage_slot_at = COALESCE(usage_slot_at, now()),
           updated_at = now()
       WHERE id = ${reserveFor}
-      RETURNING cost_ceiling_cents, energy_limit_wh
+      RETURNING energy_limit_wh
     `;
     const result: UsageLimitsCheck = {
       ...check,
-      ceilingCents: row?.cost_ceiling_cents != null ? Number(row.cost_ceiling_cents) : null,
       energyLimitWh: row?.energy_limit_wh != null ? Number(row.energy_limit_wh) : null,
     };
     return result;
@@ -427,22 +414,6 @@ async function readUsageLimitsConfigured(
   };
 }
 
-/**
- * What a running session may still spend under the pool and member limits,
- * this session left out (read in the caller's transaction, under the fleet
- * lock of the ceiling growth). Null when no spend limit applies.
- */
-export async function sessionSpendLeftCents(sql: Sql, sessionId: string): Promise<number | null> {
-  const subject = await sessionSubject(sql, sessionId);
-  if (subject == null || subject.fleetId == null) return null;
-  const check = await readUsageLimits(
-    sql,
-    { tokenId: null, fleetId: subject.fleetId, driverId: subject.driverId },
-    { excludeSessionId: sessionId },
-  );
-  return check == null ? null : spendLeftCents(check);
-}
-
 async function sessionSubject(sql: Sql, sessionId: string): Promise<UsageSubject | null> {
   const [row] = await sql<
     Array<{ token_id: string | null; billing_fleet_id: string | null; driver_id: string | null }>
@@ -451,20 +422,6 @@ async function sessionSubject(sql: Sql, sessionId: string): Promise<UsageSubject
   `;
   if (row == null) return null;
   return { tokenId: row.token_id, fleetId: row.billing_fleet_id, driverId: row.driver_id };
-}
-
-/**
- * Whether a running session's cost ceiling is a pool or member spend limit:
- * what is left there (this session left out) is not above the ceiling. A stop
- * at the ceiling then names the usage limit.
- */
-export async function usageSpendBindsSession(
-  sql: Sql,
-  sessionId: string,
-  ceilingCents: number,
-): Promise<boolean> {
-  const left = await sessionSpendLeftCents(sql, sessionId);
-  return left != null && left <= ceilingCents;
 }
 
 /**
@@ -486,8 +443,9 @@ export interface UsageLimitNoticeClaim {
   fleetId: string;
   /** `fleet`, `member:<driverId>` or `card:<tokenId>`. */
   subject: string;
-  kind: UsageLimitKind;
-  level: 'warning' | 'reached';
+  kind: UsageLimitKind | MoneyLimitKind;
+  /** `too_low`: a start was refused because too little is left for another car. */
+  level: 'warning' | 'reached' | 'too_low';
   /** The limit as the check read it (sessions, Wh or cents). */
   limitValue: number;
 }

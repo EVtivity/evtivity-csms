@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useEffect, useId, useRef, useState } from 'react';
@@ -178,6 +178,8 @@ function LiveOcppRow({
 }
 
 interface LiveOcppWindowProps {
+  /** Placement classes over the default top left place (the site layout designer moves it). */
+  placementClassName?: string | undefined;
   siteId: string;
   /** The station picked in the 3D view: the window filters to it. */
   focusStation: StationSelection | null;
@@ -193,6 +195,7 @@ export function LiveOcppWindow({
   siteId,
   focusStation,
   onClose,
+  placementClassName,
 }: LiveOcppWindowProps): React.JSX.Element {
   const { t } = useTranslation();
   const timezone = useUserTimezone();
@@ -286,7 +289,10 @@ export function LiveOcppWindow({
     <section
       aria-labelledby={titleId}
       data-testid="live-ocpp-window"
-      className="dark pointer-events-auto absolute left-3 right-3 top-[5.5rem] z-[890] flex h-72 max-h-[calc(100%-6.5rem)] min-h-48 flex-col overflow-hidden rounded-lg border bg-background text-foreground shadow-lg sm:right-auto sm:h-80 sm:w-[38rem] sm:max-w-[calc(100%-1.5rem)] sm:resize"
+      className={cn(
+        'dark pointer-events-auto absolute left-3 right-3 top-[5.5rem] z-[890] flex h-72 max-h-[calc(100%-6.5rem)] min-h-48 flex-col overflow-hidden rounded-lg border bg-background text-foreground shadow-lg sm:right-auto sm:h-80 sm:w-[38rem] sm:max-w-[calc(100%-1.5rem)] sm:resize',
+        placementClassName,
+      )}
     >
       <div className="flex items-center justify-between gap-2 border-b px-3 py-1.5">
         <h2 id={titleId} className="flex items-center gap-2 text-sm font-semibold">

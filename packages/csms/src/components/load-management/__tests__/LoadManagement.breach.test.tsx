@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -63,6 +63,41 @@ const station = (id: string) => ({
   limitReserved: true,
   isOnline: true,
   hasActiveSession: true,
+});
+
+describe('LoadManagement stations above their limit', () => {
+  const reply = (stations: unknown[], isEnabled = true) => ({
+    config: { strategy: 'equal_share', isEnabled },
+    hierarchy: [],
+    stations,
+    unboundBreach: null,
+  });
+  const above = (id: string) => ({
+    ...station(id),
+    limitStatus: [
+      { state: 'waiting_for_reply', severity: 'neutral' },
+      { state: 'above_limit', severity: 'error' },
+    ],
+  });
+
+  it('names each station that draws more than the limit it accepted, in natural order', async () => {
+    apiMock.get.mockResolvedValue(reply([above('cs-10'), station('cs-1'), above('cs-2')]));
+    renderTab();
+    const notice = await screen.findByTestId('above-limit');
+    expect(notice.textContent).toContain('loadManagement.aboveLimitTitle');
+    expect(
+      within(notice)
+        .getAllByRole('listitem')
+        .map((li) => li.textContent),
+    ).toEqual(['CS-2', 'CS-10']);
+  });
+
+  it('shows nothing while every station holds its limit or load management is off', async () => {
+    apiMock.get.mockResolvedValue(reply([station('cs-1')]));
+    renderTab();
+    await screen.findAllByText('loadManagement.electricalInfrastructure');
+    expect(screen.queryByTestId('above-limit')).toBeNull();
+  });
 });
 
 describe('LoadManagement unavoidable breach (I1)', () => {

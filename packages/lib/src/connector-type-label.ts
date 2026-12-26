@@ -1,8 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-// The name drivers and operators see for a connector type (owner decision
-// 2026-11-13). Display only: stored values, the API, OCPP messages and filter
+// The name drivers and operators see for a connector type.
+// Display only: stored values, the API, OCPP messages and filter
 // values keep the station's spelling. Covers the CSMS spellings
 // (`CONNECTOR_TYPES`) and every OCPP 2.1 ConnectorEnumType value (OCPP 2.1
 // Part 2, appendix ConnectorEnumType). The standard names are the same in

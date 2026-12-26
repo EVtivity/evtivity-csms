@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -15,12 +15,19 @@ const h = vi.hoisted(() => {
     dispatchDriverNotification: vi.fn(),
     dispatchSessionReceiptIfDue: vi.fn(),
     sendGuestReceiptForSession: vi.fn(),
+    claimPaidAndInvoiced: vi.fn().mockResolvedValue([]),
+    notifyPaymentAttention: vi.fn(),
   };
 });
 
 vi.mock('../session-receipt-notice.js', () => ({
   dispatchSessionReceiptIfDue: h.dispatchSessionReceiptIfDue,
 }));
+vi.mock('../payment-attention-notice.js', () => ({
+  notifyPaymentAttention: h.notifyPaymentAttention,
+}));
+vi.mock('../payment-watch.js', () => ({ claimPaidAndInvoiced: h.claimPaidAndInvoiced }));
+vi.mock('../payment-settlement.js', () => ({ NOTHING_TO_TELL: { unknown: [], left: [] } }));
 vi.mock('../guest-payments.js', () => ({
   sendGuestReceiptForSession: h.sendGuestReceiptForSession,
 }));
@@ -76,7 +83,12 @@ function rec(overrides: Partial<PaymentRecord> = {}): PaymentRecord {
   } as PaymentRecord;
 }
 
-const deps = { templatesDirs: ['/t'], pubsub: pubsub as never, logger };
+const deps = {
+  templatesDirs: ['/t'],
+  csmsUrl: 'https://csms.test',
+  pubsub: pubsub as never,
+  logger,
+};
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -116,6 +128,40 @@ describe('dispatchPaymentWebhookNotices', () => {
         change: 'capture_failed',
       }),
     );
+  });
+
+  it('tells operators, not the driver, about a refusal of what was recorded as taken', async () => {
+    h.sessions.push([SESSION]);
+    await dispatchPaymentWebhookNotices([{ kind: 'taken_refused', record: rec() }], deps);
+    expect(h.notifyPaymentAttention).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ failed: [9] }),
+      deps,
+    );
+    expect(h.dispatchDriverNotification).not.toHaveBeenCalled();
+    expect(publish).toHaveBeenCalledOnce();
+  });
+
+  it('names the cost when the hold was never captured', async () => {
+    h.sessions.push([{ ...SESSION, finalCostCents: 2500 }]);
+    await dispatchPaymentWebhookNotices(
+      [{ kind: 'capture_failed', record: rec({ capturedAmountCents: null }), reason: 'no' }],
+      deps,
+    );
+    expect(h.dispatchDriverNotification.mock.calls[0]?.[3]).toMatchObject({
+      amountFormatted: { cents: 2500 },
+    });
+  });
+
+  it('names what was not collected when only the top-up was', async () => {
+    h.sessions.push([SESSION]);
+    const record = rec({ capturedAmountCents: 2000 });
+    await dispatchPaymentWebhookNotices(
+      [{ kind: 'capture_failed', record, reason: 'no', amountCents: 5000 }],
+      deps,
+    );
+    expect(h.dispatchDriverNotification.mock.calls[0]?.[3]).toMatchObject({
+      amountFormatted: { cents: 5000 },
+    });
   });
 
   it('tells the driver about a confirmed refund', async () => {
@@ -280,6 +326,16 @@ describe('dispatchPaymentWebhookNotices', () => {
     );
     expect(h.dispatchDriverNotification).not.toHaveBeenCalled();
     expect(h.select).not.toHaveBeenCalled();
+  });
+
+  it('tells operators, not the driver, about a refund of a payment without an answer', async () => {
+    h.sessions.push([SESSION]);
+    await dispatchPaymentWebhookNotices([{ kind: 'unknown_refund', record: rec() }], deps);
+    expect(h.notifyPaymentAttention).toHaveBeenCalledWith(
+      { unknown: [9], left: [], differences: 0 },
+      deps,
+    );
+    expect(h.dispatchDriverNotification).not.toHaveBeenCalled();
   });
 
   it('fails open and continues with the next notice', async () => {

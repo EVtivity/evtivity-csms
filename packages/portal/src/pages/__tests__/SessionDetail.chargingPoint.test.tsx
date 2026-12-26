@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -127,5 +127,45 @@ describe('SessionDetail charging point', () => {
     });
     const line = await screen.findByTestId('session-charging-point');
     expect(line.textContent).toBe('sessionDetail.unknownStation');
+  });
+});
+
+describe('SessionDetail state and refund', () => {
+  const active = { ...SESSION, status: 'active', endedAt: null, currentCostCents: 0 };
+
+  it.each([
+    [{ pausedBy: 'charger' }, 'status.suspended_evse', 'sessionDetail.pausedByCharger'],
+    [
+      { pausedBy: 'charger', limitReached: 'cost' },
+      'status.suspended_evse',
+      'sessionDetail.limitReached.cost',
+    ],
+    [{ pausedBy: 'vehicle', idleStartedAt: '2026-11-01T10:30:00Z' }, 'sessionDetail.idle', null],
+    // The limit was raised and the car charges again.
+    [{ pausedBy: null, limitReached: 'cost' }, 'sessionDetail.charging', null],
+  ])('shows a paused session as paused: %j', async (state, label, note) => {
+    renderPage({ ...active, ...state });
+    expect(await screen.findByText(label)).toBeTruthy();
+    const notes = ['sessionDetail.pausedByCharger', 'sessionDetail.limitReached.cost'].filter(
+      (text) => screen.queryByText(text) != null,
+    );
+    expect(notes).toEqual(note != null ? [note] : []);
+  });
+
+  it('names the refunded amount, and nothing without a refund', async () => {
+    const payment = {
+      status: 'partially_refunded',
+      preAuthAmountCents: 5000,
+      capturedAmountCents: 963,
+      currency: 'EUR',
+    };
+    renderPage({ ...SESSION, payment: { ...payment, refundedAmountCents: 300 } });
+    expect((await screen.findByText('sessionDetail.refunded')).nextSibling?.textContent).toBe(
+      '€3.00',
+    );
+    cleanup();
+    renderPage({ ...SESSION, payment: { ...payment, refundedAmountCents: 0 } });
+    await screen.findByText('sessionDetail.captured');
+    expect(screen.queryByText('sessionDetail.refunded')).toBeNull();
   });
 });

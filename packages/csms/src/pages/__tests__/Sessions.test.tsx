@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -6,7 +6,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { BrowserRouter, Route, Routes, useLocation } from 'react-router';
 
-const { apiMock } = vi.hoisted(() => {
+const { apiMock, downloadMock } = vi.hoisted(() => {
   // The theme store reads matchMedia when the app modules load; jsdom has none.
   vi.stubGlobal('matchMedia', (query: string) => ({
     matches: false,
@@ -16,7 +16,7 @@ const { apiMock } = vi.hoisted(() => {
     addListener: () => undefined,
     removeListener: () => undefined,
   }));
-  return { apiMock: { get: vi.fn() } };
+  return { apiMock: { get: vi.fn() }, downloadMock: vi.fn(() => Promise.resolve(new Headers())) };
 });
 
 vi.mock('react-i18next', () => ({
@@ -42,7 +42,11 @@ vi.mock('@/components/ElectricityCostNotices', () => ({
   RecalculateElectricityCostAction: () => null,
 }));
 
+vi.mock('@/lib/csv-download', () => ({ downloadApiFile: downloadMock }));
+
 import { Sessions } from '@/pages/Sessions';
+import { SESSIONS_COLUMNS } from '@/components/SessionsTable';
+import { STATIONS_COLUMNS } from '@/components/StationsTable';
 import { formatCents } from '@/lib/formatting';
 import { useAuth } from '@/lib/auth';
 import { FINANCE_DEFAULTS } from '@evtivity/lib/permissions';
@@ -127,6 +131,20 @@ describe('Sessions list', () => {
     expect(within(row).getByText('status.faulted')).toBeDefined();
     expect(within(row).getByText(formatCents(0, 'USD'))).toBeDefined();
     expect(within(row).queryByText(formatCents(300, 'USD'))).toBeNull();
+  });
+
+  it('names the currencies the uncollected list leaves out', async () => {
+    apiMock.get.mockImplementation((url: string) =>
+      Promise.resolve(
+        url.startsWith('/v1/sessions?')
+          ? { data: [SESSION], total: 1, otherCurrencies: [{ currency: 'EUR', sessionCount: 2 }] }
+          : { data: [], total: 0 },
+      ),
+    );
+    renderPage('/sessions?status=uncollected');
+    expect((await screen.findByTestId('sessions-other-currencies')).textContent).toBe(
+      'sessions.uncollectedOtherCurrencies',
+    );
   });
 
   it('sorts the list on the server when a header is clicked', async () => {
@@ -246,6 +264,45 @@ describe('Sessions list', () => {
     await waitFor(() => {
       expect(listUrls()).toContain('/v1/sessions?page=1&limit=10&siteId=sit_1');
     });
+  });
+});
+
+describe('Sessions list filters and export', () => {
+  it('lists and exports the sessions of a driver and a start day of the URL', async () => {
+    renderPage('/sessions?driverId=drv_1&from=2026-03-05&to=2026-03-05&search=cs%20955');
+    const wanted = {
+      driverId: 'drv_1',
+      from: '2026-03-05T00:00:00.000Z',
+      to: '2026-03-05T23:59:59.999Z',
+      search: 'cs 955',
+    };
+    await waitFor(() => {
+      const url = apiMock.get.mock.calls
+        .map(([called]) => String(called))
+        .find((called) => called.startsWith('/v1/sessions?'));
+      expect(Object.fromEntries(new URLSearchParams(url?.split('?')[1]))).toMatchObject(wanted);
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'sites.exportCsv' }));
+    const [url, name] = downloadMock.mock.calls[0] as unknown as [string, string];
+    expect(name).toBe('sessions.csv');
+    expect(url).toContain('/v1/sessions/export?');
+    expect(Object.fromEntries(new URLSearchParams(url.split('?')[1]))).toEqual(wanted);
+  });
+
+  it('shows the state of a session and a station first', () => {
+    const first = (columns: { key: string; defaultVisible: boolean }[]) =>
+      columns.filter((c) => c.defaultVisible).map((c) => c.key);
+    expect(first(SESSIONS_COLUMNS)).toEqual([
+      'sessionId',
+      'status',
+      'stationName',
+      'driverName',
+      'energy',
+      'cost',
+      'started',
+      'duration',
+    ]);
+    expect(first(STATIONS_COLUMNS).slice(0, 3)).toEqual(['stationId', 'evseStatus', 'online']);
   });
 });
 

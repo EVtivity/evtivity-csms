@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useParams, useNavigate } from 'react-router';
@@ -25,7 +25,8 @@ import { useListSort } from '@/hooks/use-list-sort';
 import { TokensTable } from '@/components/TokensTable';
 import { VehiclesTable, type Vehicle } from '@/components/VehiclesTable';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
-import { api } from '@/lib/api';
+import { ErrorState } from '@/components/ui/content-state';
+import { api, ApiError } from '@/lib/api';
 import { useFeatureFlags } from '@/hooks/use-feature-flags';
 import { useHasAllSiteAccess, useHasPermission } from '@/lib/auth';
 import { useUserTimezone } from '@/lib/timezone';
@@ -56,6 +57,9 @@ interface Driver {
   createdAt: string;
   updatedAt: string;
   portalAccess?: PortalAccess;
+  mfaEnabled?: boolean;
+  mfaMethod?: string | null;
+  passkeyCount?: number;
   billing?: DriverBilling;
   avatar?: AvatarData | null;
   invoiceTemplateId?: string | null;
@@ -94,7 +98,12 @@ export function DriverDetail(): React.JSX.Element {
     flags: { reservationEnabled },
   } = useFeatureFlags();
 
-  const { data: driver, isLoading } = useQuery({
+  const {
+    data: driver,
+    isLoading,
+    error: driverError,
+    refetch: refetchDriver,
+  } = useQuery({
     queryKey: ['drivers', id],
     queryFn: () => api.get<Driver>(`/v1/drivers/${id ?? ''}`),
     enabled: id != null,
@@ -139,6 +148,20 @@ export function DriverDetail(): React.JSX.Element {
 
   if (isLoading) {
     return <LoadingLogo />;
+  }
+
+  if (
+    driver == null &&
+    driverError != null &&
+    !(driverError instanceof ApiError && driverError.status === 404)
+  ) {
+    return (
+      <ErrorState
+        onRetry={() => {
+          void refetchDriver();
+        }}
+      />
+    );
   }
 
   if (driver == null) {

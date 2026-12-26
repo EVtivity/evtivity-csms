@@ -1,6 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { stateText } from '@/lib/state-text';
 import { useState, useEffect } from 'react';
 import { useParams } from 'react-router';
 import { EntityLink } from '@/components/entity-link';
@@ -17,6 +18,9 @@ import { DetailPage } from '@/components/ui/detail-page';
 import { EntityNavButtons } from '@/components/entity-nav-buttons';
 import { AddIconButton } from '@/components/add-icon-button';
 import { CopyableId } from '@/components/copyable-id';
+import { useToast } from '@/components/ui/toast';
+import { getErrorMessage } from '@/lib/error-message';
+import { UnusableCardConfirm, unusableCardOf } from '@/components/payments/UnusableCardConfirm';
 import { RefundButton } from '@/components/refund-button';
 import { useHasPermission } from '@/lib/auth';
 import { RemoveIconButton } from '@/components/remove-icon-button';
@@ -41,7 +45,7 @@ import { SupportCaseInsights } from '@/components/ai/insights/SupportCaseInsight
 import { EntityHistoryTab } from '@/components/EntityHistoryTab';
 import { parseMajorInputToCents } from '@evtivity/lib/currency';
 import { api } from '@/lib/api';
-import { sessionLabel } from '@/lib/session-label';
+import { sessionLabel, sessionSearchQuery } from '@/lib/session-label';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { formatCents, formatNumber } from '@/lib/formatting';
 import { LoadingLogo } from '@/components/loading-logo';
@@ -72,6 +76,7 @@ interface SessionRef {
   id: string;
   transactionId: string;
   startedAt?: string | null;
+  siteTimezone?: string | null;
   stationName: string | null;
   driverName: string | null;
   status: string | null;
@@ -198,6 +203,7 @@ export function SupportCaseDetail(): React.JSX.Element {
     id: string;
     transactionId: string;
     startedAt?: string | null;
+    siteTimezone?: string | null;
     stationName: string | null;
     driverName: string | null;
     status: string | null;
@@ -206,15 +212,16 @@ export function SupportCaseDetail(): React.JSX.Element {
   }
 
   const { data: sessionSearchResults } = useQuery({
-    queryKey: ['session-search', sessionSearch],
+    queryKey: ['session-search', sessionSearch, caseDetail?.driverId],
     queryFn: () =>
       api.get<{ data: SessionSearchResult[] }>(
-        `/v1/sessions?search=${encodeURIComponent(sessionSearch)}&limit=5`,
+        `/v1/sessions?${sessionSearchQuery(sessionSearch, caseDetail?.driverId)}`,
       ),
     enabled: sessionSearch.length >= 2,
   });
 
   const addSessionMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: (sessionId: string) =>
       api.patch(`/v1/support-cases/${id ?? ''}`, { addSessionIds: [sessionId] }),
     onSuccess: () => {
@@ -225,6 +232,7 @@ export function SupportCaseDetail(): React.JSX.Element {
   });
 
   const removeSessionMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: (sessionId: string) =>
       api.patch(`/v1/support-cases/${id ?? ''}`, { removeSessionIds: [sessionId] }),
     onSuccess: () => {
@@ -232,14 +240,20 @@ export function SupportCaseDetail(): React.JSX.Element {
     },
   });
 
+  const { toast } = useToast();
   const refundMutation = useMutation({
-    mutationFn: (data: { sessionId: string; amountCents?: number }) =>
+    mutationFn: (data: { sessionId: string; amountCents?: number; acceptUnusableCard?: true }) =>
       api.post(`/v1/support-cases/${id ?? ''}/refund`, data),
     onSuccess: (_data, variables) => {
       void queryClient.invalidateQueries({ queryKey: ['support-cases'] });
       void queryClient.invalidateQueries({ queryKey: ['session-payment', variables.sessionId] });
       setRefundSession(null);
       setRefundAmount('');
+    },
+    onError: (err: unknown) => {
+      // An RFID card that cannot be used asks first (UnusableCardConfirm).
+      if (unusableCardOf(err) != null) return;
+      toast({ variant: 'destructive', title: getErrorMessage(err, t) });
     },
   });
 
@@ -281,8 +295,9 @@ export function SupportCaseDetail(): React.JSX.Element {
       return false;
     }
     setRefundError('');
+    // Closes with the answer (`onSuccess`): a refused refund keeps the amount.
     refundMutation.mutate({ sessionId: refundSession.id, amountCents: cents });
-    return true;
+    return false;
   }
 
   return (
@@ -385,7 +400,7 @@ export function SupportCaseDetail(): React.JSX.Element {
                               startedAt: s.startedAt,
                               transactionId: s.transactionId,
                             },
-                            timezone,
+                            s.siteTimezone ?? timezone,
                           )}
                         </span>
                         <span className="text-xs text-muted-foreground">
@@ -440,16 +455,14 @@ export function SupportCaseDetail(): React.JSX.Element {
                                       startedAt: session.startedAt,
                                       transactionId: session.transactionId,
                                     },
-                                    timezone,
+                                    session.siteTimezone ?? timezone,
                                   )}
                                 </EntityLink>
                               </TableCell>
                               <TableCell className="text-sm">
-                                {session.stationName ?? 'n/a'}
+                                {session.stationName ?? '-'}
                               </TableCell>
-                              <TableCell className="text-sm">
-                                {session.driverName ?? 'n/a'}
-                              </TableCell>
+                              <TableCell className="text-sm">{session.driverName ?? '-'}</TableCell>
                               <TableCell className="text-sm">
                                 {session.status != null ? (
                                   <Badge
@@ -463,16 +476,16 @@ export function SupportCaseDetail(): React.JSX.Element {
                                             : 'warning'
                                     }
                                   >
-                                    {session.status}
+                                    {stateText(t, session.status)}
                                   </Badge>
                                 ) : (
-                                  'n/a'
+                                  '-'
                                 )}
                               </TableCell>
                               <TableCell className="text-sm">
                                 {payment != null && currency != null && captured > 0
                                   ? `${fmt(captured)} ${currency}`
-                                  : 'n/a'}
+                                  : '-'}
                               </TableCell>
                               <TableCell className="text-sm">
                                 {payment != null && currency != null && refunded > 0 ? (
@@ -485,7 +498,7 @@ export function SupportCaseDetail(): React.JSX.Element {
                                     )}
                                   </span>
                                 ) : (
-                                  'n/a'
+                                  '-'
                                 )}
                               </TableCell>
                               <TableCell className="text-right">
@@ -556,8 +569,19 @@ export function SupportCaseDetail(): React.JSX.Element {
         </div>
       </div>
 
+      <UnusableCardConfirm
+        error={refundMutation.error}
+        isPending={refundMutation.isPending}
+        onConfirm={() => {
+          const { variables } = refundMutation;
+          if (variables != null) refundMutation.mutate({ ...variables, acceptUnusableCard: true });
+        }}
+        onCancel={refundMutation.reset}
+      />
+
       <ConfirmDialog
-        open={refundSession != null}
+        open={refundSession != null && unusableCardOf(refundMutation.error) == null}
+        isPending={refundMutation.isPending}
         onOpenChange={(open) => {
           if (!open) {
             setRefundSession(null);

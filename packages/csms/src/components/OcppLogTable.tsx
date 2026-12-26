@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { Fragment, useState } from 'react';
@@ -72,6 +72,7 @@ const MESSAGE_TYPE_LABELS: Record<number, string> = {
   2: 'CALL',
   3: 'RESULT',
   4: 'ERROR',
+  6: 'SEND',
 };
 
 export function OcppLogTable({
@@ -170,7 +171,7 @@ export function OcppLogTable({
                       <TableCell className="whitespace-nowrap" data-testid="row-click-target">
                         {formatDateTime(log.createdAt, timezone)}
                       </TableCell>
-                      {showStationColumn && <TableCell>{log.stationOcppId ?? 'n/a'}</TableCell>}
+                      {showStationColumn && <TableCell>{log.stationOcppId ?? '-'}</TableCell>}
                       <TableCell>
                         <span className="flex items-center gap-1">
                           <span className="font-medium text-link">CSMS</span>
@@ -182,7 +183,7 @@ export function OcppLogTable({
                           <span>Station</span>
                         </span>
                       </TableCell>
-                      <TableCell className="font-medium">{log.action ?? 'n/a'}</TableCell>
+                      <TableCell className="font-medium">{log.action ?? '-'}</TableCell>
                       <TableCell>
                         <Badge
                           variant={log.messageType === 4 ? 'destructive' : 'secondary'}
@@ -204,7 +205,7 @@ export function OcppLogTable({
                       )}
                       {showResponseTimeColumn && (
                         <TableCell className="text-right">
-                          {log.responseTimeMs != null ? `${String(log.responseTimeMs)}ms` : 'n/a'}
+                          {log.responseTimeMs != null ? `${String(log.responseTimeMs)}ms` : '-'}
                         </TableCell>
                       )}
                     </TableRow>

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Local dev seed (npm run db:seed). Adds missing settings, roles, the admin
@@ -8,7 +8,7 @@
 // never overwrites an existing setting, role, or user. The one exception is
 // `--apply-config`, which writes the values of seed.config.json (and
 // REGISTRATION_POLICY) over existing settings on purpose.
-// Demo generation is skipped when sites or stations already exist; for a clean
+// Demo generation is skipped when the demo or a site of the operator exists; for a clean
 // slate, drop and recreate the database (or the docker volume), run
 // db:migrate, then re-run this seed. For production initial setup see
 // seed-admin.ts; for the docker-build dev station fixture see seed-dev-stations.ts.
@@ -20,7 +20,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { db, client } from './config.js';
-import { sql, eq, and, inArray, isNotNull, isNull } from 'drizzle-orm';
+import { sql, eq, and, inArray, isNotNull, isNull, notInArray } from 'drizzle-orm';
 import type { SQL } from 'drizzle-orm';
 import { sessionSiteIdSql } from './lib/session-site.js';
 import { demoVehicleLook } from './seed-demo-vehicles.js';
@@ -119,6 +119,7 @@ import { fleetHistoryCandidates, selectFleetHistory } from './seed-fleet-history
 import {
   demoAcConnectorKw,
   demoStationProtocol,
+  STARTER_SITE_NAMES,
   STATION_MODELS,
   STATION_MODELS_16,
 } from './seed-station-defs.js';
@@ -546,8 +547,6 @@ async function seed(): Promise<void> {
     'ocpp.cellular.clockAlignedInterval': 0,
     'ocpp.cellular.alignedMeasurands': 'Energy.Active.Import.Register',
     'ocpp.cellular.txEndedMeasurands': 'Energy.Active.Import.Register',
-    'ocpp.connectionTimeout': 120,
-    'ocpp.resetRetries': 3,
     'ocpp.offlineCommandTtlHours': 24,
     'ocpp.registrationPolicy': 'approval-required',
     'security.autoDisableOnCritical': true,
@@ -739,6 +738,7 @@ async function seed(): Promise<void> {
     'stationUnits.enabled': false,
     'localController.enabled': false,
     'localController.operatorCaEnc': '',
+    'localController.csmsRootCa': '',
     // Mobile device attestation. When enabled, native portal clients prove
     // themselves with Apple App Attest (iOS) or Google Play Integrity (Android)
     // on the pre-auth endpoints instead of reCAPTCHA. Disabled by default so the
@@ -1130,6 +1130,22 @@ async function seed(): Promise<void> {
     await seedFinanceDemoStep(new Date(), companyCurrency);
     // Seeded invoices get the snapshot an upgraded install's invoices get.
     await backfillInvoiceSnapshots(client);
+    console.log('Seed complete (demo data skipped).');
+    await client.end();
+    return;
+  }
+
+  // The demo belongs in an empty inventory only: 2,000 stations beside real ones cannot be told
+  // apart or removed again. The sites an install starts with do not count.
+  const [ownSite] = await db
+    .select({ name: sites.name })
+    .from(sites)
+    .where(notInArray(sites.name, STARTER_SITE_NAMES))
+    .limit(1);
+  if (ownSite != null) {
+    console.log(
+      `  This database already holds sites (${ownSite.name}): demo data is not added. For the demo, use an empty database.`,
+    );
     console.log('Seed complete (demo data skipped).');
     await client.end();
     return;
@@ -1774,7 +1790,9 @@ async function seed(): Promise<void> {
   console.log(`  ${String(createdFleets.length)} fleets created.`);
 
   // ------ Fleet-Driver assignments (5-15 per fleet) ------
-  const fleetDriverRows: Array<{ fleetId: string; driverId: string }> = [];
+  // Members since before the oldest demo session, so the fleet totals hold their sessions.
+  const memberSince = new Date(Date.now() - 365 * 24 * 60 * 60 * 1000);
+  const fleetDriverRows: Array<{ fleetId: string; driverId: string; createdAt: Date }> = [];
   const assignedPairs = new Set<string>();
   for (const fleet of createdFleets) {
     const count = randomInt(5, 15);
@@ -1783,7 +1801,7 @@ async function seed(): Promise<void> {
       const key = `${fleet.id}-${driver.id}`;
       if (!assignedPairs.has(key)) {
         assignedPairs.add(key);
-        fleetDriverRows.push({ fleetId: fleet.id, driverId: driver.id });
+        fleetDriverRows.push({ fleetId: fleet.id, driverId: driver.id, createdAt: memberSince });
       }
     }
   }

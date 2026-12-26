@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type postgres from 'postgres';
@@ -40,7 +40,7 @@ export async function changeStationLoadLimitMethod(
 /**
  * Apply of a Charging Limit Check: the same writer, which also refuses under its
  * locks a run that is open, a check that is not the newest finished one, and a
- * station whose firmware, protocol or EVSE set changed since the check (review L2).
+ * station whose firmware, protocol or EVSE set changed since the check.
  */
 export async function changeStationLoadLimitMethodForCheck(
   sql: postgres.Sql,

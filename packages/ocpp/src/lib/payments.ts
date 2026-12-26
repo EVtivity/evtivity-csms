@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { createLogger } from '@evtivity/lib';
@@ -6,15 +6,13 @@ import {
   createPaymentRegistry,
   PAYMENT_SYSTEM_ACTOR,
   deferredSimulatedSink,
-  resolveActiveProvider,
-  resolveActivePaymentState,
+  driverPaymentState,
 } from '@evtivity/payments';
 import type {
-  ActivePaymentState,
+  DriverPaymentState,
   PaymentActor,
   PaymentContext,
   PaymentLogger,
-  PaymentProvider,
   SimulatedEventSink,
 } from '@evtivity/payments';
 import { config } from './config.js';
@@ -47,21 +45,14 @@ export function paymentContext(logger: PaymentLogger, actor: PaymentActor): Paym
 }
 
 /**
- * The provider for new payments in this process, or null when payments are off
- * or the selected provider is not usable here (resolveActiveProvider).
+ * Whether a driver session that has to be paid can be, in this process
+ * (`driverPaymentState`). A read: it writes nothing.
  */
-export function activePaymentProvider(logger: PaymentLogger): Promise<PaymentProvider | null> {
-  // A read: resolving the provider writes nothing.
-  return resolveActiveProvider(paymentContext(logger, PAYMENT_SYSTEM_ACTOR));
-}
-
-/**
- * Whether new payments are off, active, or selected but unusable in this
- * process (resolveActivePaymentState). A session start that would charge is
- * refused while `unavailable`.
- */
-export function activePaymentState(logger: PaymentLogger): Promise<ActivePaymentState> {
-  return resolveActivePaymentState(paymentContext(logger, PAYMENT_SYSTEM_ACTOR));
+export function driverPayment(
+  driverId: string,
+  logger: PaymentLogger,
+): Promise<DriverPaymentState> {
+  return driverPaymentState(driverId, paymentContext(logger, PAYMENT_SYSTEM_ACTOR));
 }
 
 /** Connects the simulated provider's events at startup (queueSimulatedSink); null at shutdown. */

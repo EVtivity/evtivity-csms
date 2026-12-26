@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance } from 'fastify';
@@ -45,7 +45,9 @@ const issueItem = z
     evseNumbers: z
       .array(z.number().int())
       .optional()
-      .describe('waiting_for_reading: the EVSEs whose lowered limit no reading proves yet'),
+      .describe(
+        'waiting_for_reading: the EVSEs whose lowered limit no reading proves yet; above_limit: the EVSEs that draw above their own limit (absent: the station draws above the station limit)',
+      ),
     cause: z
       .enum(['limit_reset'])
       .optional()
@@ -194,7 +196,9 @@ export function dashboardLoadManagementReply(rows: readonly SiteRow[]) {
     const tones = stations.map((s) => stationLimitTone(s.limitStatus));
     for (const tone of tones) counts[tone] += 1;
     const issues = stationsWithIssues(stations);
-    const overLimit = stations.some((s) => s.limitStatus.some((i) => i.state === 'over_limit'));
+    const overLimit = stations.some((s) =>
+      s.limitStatus.some((i) => i.state === 'over_limit' || i.state === 'above_limit'),
+    );
     const order: Record<StationLimitTone, number> = { wrong: 0, waiting: 1, in_force: 2 };
     return {
       card: {

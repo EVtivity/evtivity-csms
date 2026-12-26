@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it, vi } from 'vitest';
@@ -30,7 +30,7 @@ const STORED = {
 const PROOF = { kind: 'password', password: 'current' } as const;
 const CONFIGURED = { value: null, configured: true };
 
-// Security review OO-1, case 709: the host and port decide where the SMTP
+// The host and port decide where the SMTP
 // password goes, so a change needs a proof and a stored password never follows
 // it. Case 759: the stored password is never shown, so it goes only when typed
 // or removed.

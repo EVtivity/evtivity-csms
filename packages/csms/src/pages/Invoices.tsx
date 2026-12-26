@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useCallback, useMemo } from 'react';
@@ -50,7 +50,6 @@ export const INVOICES_SORT_KEYS = [
   'status',
   'issuedAt',
   'recipientName',
-  'driverOrFleetName',
   'periodStart',
   'subtotal',
   'tax',
@@ -74,7 +73,22 @@ export interface InvoiceListRow extends DriverInvoice {
   paymentMethod: string | null;
 }
 
-const COLUMN_COUNT = 13;
+const COLUMN_COUNT = 12;
+
+/** Who the invoice names, and under it the driver or fleet when that is somebody else. */
+function InvoiceRecipient({ row }: { row: InvoiceListRow }): React.JSX.Element {
+  const { t } = useTranslation();
+  const account = row.driverName ?? row.fleetName ?? null;
+  const name = row.recipientName ?? account ?? t('common.na');
+  return (
+    <>
+      {name}
+      {account != null && account !== name && (
+        <div className="text-xs text-muted-foreground">{account}</div>
+      )}
+    </>
+  );
+}
 
 /** The label key of each value of a choice filter. */
 function choiceLabelKey(filter: InvoiceChoiceFilter, value: string): string {
@@ -123,8 +137,8 @@ export function Invoices(): React.JSX.Element {
 
   const listSort = useListSort(INVOICES_SORT_KEYS);
   const extraParams = useMemo(
-    () => ({ ...invoiceListApiParams(filters), ...listSort.params }),
-    [filters, listSort.params],
+    () => ({ ...invoiceListApiParams(filters, timezone), ...listSort.params }),
+    [filters, timezone, listSort.params],
   );
   const listSearch = useUrlSearch();
   const {
@@ -308,8 +322,17 @@ export function Invoices(): React.JSX.Element {
                   <SortableTableHead sortKey="recipientName" sort={listSort}>
                     {t('invoices.columns.recipient')}
                   </SortableTableHead>
-                  <SortableTableHead sortKey="driverOrFleetName" sort={listSort}>
-                    {t('invoices.columns.driverOrFleet')}
+                  <SortableTableHead sortKey="total" sort={listSort} className="text-right">
+                    {t('invoices.columns.gross')}
+                  </SortableTableHead>
+                  <SortableTableHead sortKey="outstanding" sort={listSort} className="text-right">
+                    {t('invoices.columns.outstanding')}
+                  </SortableTableHead>
+                  <SortableTableHead sortKey="paymentState" sort={listSort}>
+                    {t('invoices.columns.paymentState')}
+                  </SortableTableHead>
+                  <SortableTableHead sortKey="dueAt" sort={listSort}>
+                    {t('invoices.dueAt')}
                   </SortableTableHead>
                   <SortableTableHead sortKey="periodStart" sort={listSort}>
                     {t('invoices.columns.billingPeriod')}
@@ -320,20 +343,8 @@ export function Invoices(): React.JSX.Element {
                   <SortableTableHead sortKey="tax" sort={listSort} className="text-right">
                     {t('invoices.tax')}
                   </SortableTableHead>
-                  <SortableTableHead sortKey="total" sort={listSort} className="text-right">
-                    {t('invoices.columns.gross')}
-                  </SortableTableHead>
-                  <SortableTableHead sortKey="outstanding" sort={listSort} className="text-right">
-                    {t('invoices.columns.outstanding')}
-                  </SortableTableHead>
-                  <SortableTableHead sortKey="paymentState" sort={listSort}>
-                    {t('invoices.columns.paymentState')}
-                  </SortableTableHead>
                   <SortableTableHead sortKey="paymentMethod" sort={listSort}>
                     {t('invoices.columns.paymentMethod')}
-                  </SortableTableHead>
-                  <SortableTableHead sortKey="dueAt" sort={listSort}>
-                    {t('invoices.dueAt')}
                   </SortableTableHead>
                   <SortableTableHead sortKey="status" sort={listSort}>
                     {t('common.status')}
@@ -381,18 +392,8 @@ export function Invoices(): React.JSX.Element {
                       <TableCell className="whitespace-nowrap">
                         {row.issuedAt != null ? formatDate(row.issuedAt, timezone) : t('common.na')}
                       </TableCell>
-                      <TableCell>{row.recipientName ?? t('common.na')}</TableCell>
-                      <TableCell>{row.driverName ?? row.fleetName ?? t('common.na')}</TableCell>
-                      <TableCell className="whitespace-nowrap">
-                        {row.periodStart != null
-                          ? formatPeriodMonth(row.periodStart, i18n.language)
-                          : t('common.na')}
-                      </TableCell>
-                      <TableCell className="whitespace-nowrap text-right">
-                        {formatCents(row.subtotalCents, row.currency)}
-                      </TableCell>
-                      <TableCell className="whitespace-nowrap text-right">
-                        {formatCents(row.taxCents, row.currency)}
+                      <TableCell>
+                        <InvoiceRecipient row={row} />
                       </TableCell>
                       <TableCell className="whitespace-nowrap text-right">
                         {formatCents(row.totalCents, row.currency)}
@@ -404,12 +405,23 @@ export function Invoices(): React.JSX.Element {
                         <PaymentStateBadge state={row.paymentState} />
                       </TableCell>
                       <TableCell className="whitespace-nowrap">
+                        {row.dueAt != null ? formatDate(row.dueAt, timezone) : t('common.na')}
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap">
+                        {row.periodStart != null
+                          ? formatPeriodMonth(row.periodStart, i18n.language)
+                          : t('common.na')}
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap text-right">
+                        {formatCents(row.subtotalCents, row.currency)}
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap text-right">
+                        {formatCents(row.taxCents, row.currency)}
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap">
                         {row.paymentMethod != null
                           ? paymentMethodLabel(t, row.paymentMethod)
                           : t('common.na')}
-                      </TableCell>
-                      <TableCell className="whitespace-nowrap">
-                        {row.dueAt != null ? formatDate(row.dueAt, timezone) : t('common.na')}
                       </TableCell>
                       <TableCell>
                         <Badge variant={INVOICE_STATUS_VARIANT[row.status]}>

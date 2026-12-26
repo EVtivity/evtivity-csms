@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -75,7 +75,7 @@ describe('FirmwareCampaigns', () => {
     expect(screen.getByText('firmwareCampaigns.version')).toBeTruthy();
     expect(screen.getByText('common.na')).toBeTruthy();
     expect(screen.queryByText('Version')).toBeNull();
-    expect(screen.queryByText('n/a')).toBeNull();
+    expect(screen.queryByText('-')).toBeNull();
   });
 
   it('shows the empty list through a locale key', async () => {

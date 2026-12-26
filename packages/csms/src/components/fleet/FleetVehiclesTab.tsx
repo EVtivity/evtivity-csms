@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -78,6 +78,7 @@ export function FleetVehiclesTab({
   const totalPages = pageCount(response?.total ?? 0);
 
   const removeDriverMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: (driverId: string) => api.delete(`/v1/fleets/${fleetId}/drivers/${driverId}`),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['fleets', fleetId, 'drivers'] });

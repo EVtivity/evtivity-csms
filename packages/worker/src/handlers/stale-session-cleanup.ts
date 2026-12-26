@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { eq, and, lte, isNull, sql } from 'drizzle-orm';
@@ -11,6 +11,7 @@ import {
   writeReservationAudit,
   closeSegmentsAt,
   faultUnbilledSession,
+  recordSessionStopRequested,
   sessionIdleMinutesAt,
   publishOcpiSessionPush,
   writeCsmsSessionAudit,
@@ -39,7 +40,7 @@ export async function staleSessionCleanupHandler(log: Logger): Promise<void> {
   // Find active sessions not updated since the cutoff. A session whose station
   // is online and still reports the transaction (its connector in a
   // transaction status, or a transaction event received after the cutoff) is
-  // not stale (owner decision 2026-10-14): only sessions on an offline or
+  // not stale: only sessions on an offline or
   // silent station are faulted.
   const staleSessions = await db
     .select({
@@ -49,6 +50,9 @@ export async function staleSessionCleanupHandler(log: Logger): Promise<void> {
       transactionId: chargingSessions.transactionId,
       startedAt: chargingSessions.startedAt,
       updatedAt: chargingSessions.updatedAt,
+      lastKnownAt: sql<
+        string | null
+      >`GREATEST(${chargingSessions.judgedAt}, ${chargingSessions.meterLastRegisterAt})`,
       energyDeliveredWh: chargingSessions.energyDeliveredWh,
       tariffId: chargingSessions.tariffId,
       idleStartedAt: chargingSessions.idleStartedAt,
@@ -56,7 +60,6 @@ export async function staleSessionCleanupHandler(log: Logger): Promise<void> {
       reservationId: chargingSessions.reservationId,
       stationIsOnline: chargingStations.isOnline,
       stationOcppId: chargingStations.stationId,
-      ocppProtocol: chargingStations.ocppProtocol,
       stillReported: sql<boolean>`(${chargingStations.isOnline} AND (
         EXISTS (
           SELECT 1 FROM connectors c
@@ -104,11 +107,13 @@ export async function staleSessionCleanupHandler(log: Logger): Promise<void> {
     }
     try {
       // Use the last updated_at as the session end time
-      const endedAt = session.updatedAt;
+      // The last thing the station said about it.
+      const endedAt =
+        session.lastKnownAt != null ? new Date(session.lastKnownAt) : session.updatedAt;
       const energyWh = Number(session.energyDeliveredWh ?? 0);
 
-      // A stale session is faulted and not billed (owner decision, audit
-      // N6): its cost is zeroed with the status, like the payment gate's stop
+      // A stale session is faulted and not billed:
+      // its cost is zeroed with the status, like the payment gate's stop
       // (P4). A session that ended meanwhile keeps its own end and cost (P5).
       // No receipt or completion notification is sent.
       const faulted = await faultUnbilledSession(client, {
@@ -183,11 +188,12 @@ export async function staleSessionCleanupHandler(log: Logger): Promise<void> {
       let stopSent = false;
       if (session.stationIsOnline) {
         try {
+          if (faulted) await recordSessionStopRequested(client, session.id);
+          // No `version`: the OCPP server translates the stop for a 1.6 station.
           await publishOcppCommand(getPubSub(), {
             stationId: session.stationOcppId,
             action: 'RequestStopTransaction',
             payload: { transactionId: session.transactionId },
-            version: session.ocppProtocol,
           });
           stopSent = true;
           log.info(

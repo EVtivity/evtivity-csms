@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import {
@@ -8,14 +8,15 @@ import {
   WEBHOOK_SIGNING_SECRET_KEY,
 } from '@evtivity/lib';
 import { LC_OPERATOR_CA_SETTING_KEY } from '@evtivity/lib/local-controller';
+import { LC_CSMS_ROOT_CA_SETTING_KEY } from '@evtivity/lib/local-controller-setup-code';
 import { config as apiConfig } from './config.js';
 
 /**
  * The `Enc` suffix is a contract: storage is AES-256-GCM ciphertext, writes
  * encrypt before storing, and only server code decrypts (to send mail, call a
  * provider, run a Test Connection). No settings GET returns a stored secret:
- * it returns the secret's field as null and a `Configured` flag (owner
- * decision 2026-12-14, security case 759). These helpers centralize the rule
+ * it returns the secret's field as null and a `Configured` flag (security case 759). These
+ * helpers centralize the rule
  * so every settings route applies it identically. The one exception is by
  * design: `GET /v1/portal/chargers/map-config` serves the Google Maps browser
  * key (`googleMaps.apiKeyEnc`) to every caller, since the map loads it in the
@@ -36,11 +37,13 @@ export function isEncryptedAtRest(key: string): boolean {
  * system.deploymentValues is the record of the last deployment values apply,
  * written by the Helm and CDK settings jobs and shown by GET /v1/system/info;
  * localController.operatorCaEnc holds the Local Controller CA key, written by
- * /v1/settings/local-controller-ca.
+ * /v1/settings/local-controller-ca, and localController.csmsRootCa the CA
+ * certificates controllers trust the CSMS by, written with the same proof.
  */
 const SERVER_MANAGED_SETTING_KEYS = new Set([
   'pnc.local.caEnc',
   LC_OPERATOR_CA_SETTING_KEY,
+  LC_CSMS_ROOT_CA_SETTING_KEY,
   'system.deploymentValues',
   OCTT_PENDING_RESTORE_SETTING_KEY,
   WEBHOOK_SIGNING_SECRET_KEY,
@@ -94,7 +97,7 @@ export function decryptForRead(key: string, value: unknown): unknown {
 
 /**
  * Reads stored settings rows into a GET reply that never holds a stored
- * secret (owner decision 2026-12-14, security case 759): every `*Enc` key is
+ * secret (security case 759): every `*Enc` key is
  * null and gets a `<key without Enc>Configured` flag
  * (`pnc.hubject.clientSecretEnc` -> `pnc.hubject.clientSecretConfigured`),
  * true when a value is stored. Every other key passes through.

@@ -1,7 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { CsTestCase, StepResult } from '../../../../cs-types.js';
+import { waitForMatchingMessage } from '../../../../cs-test-helpers.js';
 
 function setupHandler(ctx: {
   server: {
@@ -39,8 +40,13 @@ export const TC_G_01_CS: CsTestCase = {
     // Execute Reusable State EVConnectedPreSession - plug in cable
     await ctx.station.plugIn(1);
 
-    const statusMsg = await ctx.server.waitForMessage('StatusNotification', 10000);
-    const connectorStatus = (statusMsg as Record<string, unknown>)['connectorStatus'] as string;
+    // Skips the Available that a station repeats after the previous session.
+    const statusMsg = await waitForMatchingMessage(
+      ctx.server,
+      'StatusNotification',
+      (p) => p['connectorStatus'] === 'Occupied',
+    );
+    const connectorStatus = String(statusMsg?.['connectorStatus']);
     steps.push({
       step: 1,
       description: 'StatusNotificationRequest - connectorStatus must be Occupied',
@@ -73,12 +79,22 @@ export const TC_G_02_CS: CsTestCase = {
     await ctx.station.plugIn(1);
     // Drain the plug-in StatusNotification(Occupied) so the post-unplug
     // assertion only sees the transition we are testing.
-    await ctx.server.waitForMessage('StatusNotification', 5000).catch(() => {});
+    await waitForMatchingMessage(
+      ctx.server,
+      'StatusNotification',
+      (msg) => msg['connectorStatus'] === 'Occupied',
+      5000,
+    );
 
     await ctx.station.unplug(1);
 
-    const statusMsg = await ctx.server.waitForMessage('StatusNotification', 10000);
-    const connectorStatus = (statusMsg as Record<string, unknown>)['connectorStatus'] as string;
+    // Skips a status that the station sent before the cable was unplugged.
+    const statusMsg = await waitForMatchingMessage(
+      ctx.server,
+      'StatusNotification',
+      (msg) => msg['connectorStatus'] === 'Available',
+    );
+    const connectorStatus = String(statusMsg?.['connectorStatus']);
     steps.push({
       step: 3,
       description: 'StatusNotificationRequest - connectorStatus must be Available',

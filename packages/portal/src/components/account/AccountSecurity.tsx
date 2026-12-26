@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -28,6 +28,8 @@ import { MFA_STATUS_KEY, PASSKEYS_KEY, type PortalMfaStatus } from '@/lib/mfa-st
 import { AccountRecoveryCodes } from './AccountRecoveryCodes';
 import { AccountPasskeys } from './AccountPasskeys';
 import { RecoveryCodesDisplay } from './RecoveryCodesDisplay';
+import { LiveStatus } from '@/components/LiveStatus';
+import { CancelButton } from '@/components/cancel-button';
 import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
 import { SectionHeading } from '@/components/ui/section-heading';
 import { StatusMessage } from '@/components/saved-message';
@@ -80,7 +82,13 @@ export function AccountSecurity(): React.JSX.Element {
     qrDataUri?: string;
     secret?: string;
     challengeId?: string;
+    /** Where the code went, masked. */
+    sentTo?: string;
   } | null>(null);
+  const [codeResent, setCodeResent] = useState(false);
+  // The confirm step asks for the proof again when the first one was refused or is used up.
+  const [setupRejection, setSetupRejection] = useState<ProofRejection | null>(null);
+  const [reproof, setReproof] = useState(false);
   const [mfaCode, setMfaCode] = useState('');
   const [mfaMsg, setMfaMsg] = useState('');
   const [mfaLoading, setMfaLoading] = useState(false);
@@ -108,6 +116,7 @@ export function AccountSecurity(): React.JSX.Element {
     const errors: Record<string, string> = {};
     if (currentPassword === '') errors.currentPassword = t('validation.required');
     if (newPassword === '') errors.newPassword = t('validation.required');
+    else if (newPassword === currentPassword) errors.newPassword = t('profile.passwordUnchanged');
     else {
       const rulesError = passwordRulesMessage(
         newPassword,
@@ -164,13 +173,21 @@ export function AccountSecurity(): React.JSX.Element {
       setProofAsked(true);
       return;
     }
+    await sendMfaSetup();
+  }
+
+  /** Shows the QR code or sends a code by email or SMS; again while the setup is open (Resend). */
+  async function sendMfaSetup(): Promise<void> {
     setMfaMsg('');
+    setCodeResent(false);
     setMfaLoading(true);
     try {
-      const data = await api.post<{ qrDataUri?: string; secret?: string; challengeId?: string }>(
-        '/v1/portal/driver/mfa/setup',
-        { method: selectedMfaMethod },
-      );
+      const data = await api.post<NonNullable<typeof mfaSetupData>>('/v1/portal/driver/mfa/setup', {
+        method: selectedMfaMethod,
+        // A wrong password shows now, not after the QR code was scanned.
+        ...(setupProof?.kind === 'password' ? { proof: setupProof } : {}),
+      });
+      setCodeResent(mfaSetupData != null);
       setMfaSetupData(data);
     } catch (err) {
       setMfaMsg(getErrorMessage(err, t, 'profile.mfaSetupFailed'));
@@ -184,6 +201,10 @@ export function AccountSecurity(): React.JSX.Element {
     e.preventDefault();
     setHasSubmittedMfa(true);
     if (Object.keys(mfaErrors).length > 0) return;
+    if (reproof && setupProof == null) {
+      setProofAsked(true);
+      return;
+    }
     setMfaMsg('');
     setMfaLoading(true);
     try {
@@ -201,22 +222,36 @@ export function AccountSecurity(): React.JSX.Element {
       } else {
         refreshStatus();
       }
-      setMfaSetupData(null);
-      setMfaCode('');
-      setSetupProof(null);
-      setProofAsked(false);
-      setHasSubmittedMfa(false);
+      resetMfaSetup();
     } catch (err) {
       setMfaMsg(getErrorMessage(err, t, 'profile.mfaVerifyFailed'));
-      // Each proof works once: the driver starts the setup again with a fresh one.
-      if (proofKinds.length > 0) {
+      setMfaCode('');
+      setHasSubmittedMfa(false);
+      const rejection = proofRejection(err);
+      // The setup stays open for the next code. A password that was accepted is good again;
+      // any other proof works once, so this step asks for a fresh one.
+      const passwordStillGood =
+        setupProof?.kind === 'password' && rejection.code === 'MFA_CODE_INVALID';
+      if (proofKinds.length > 0 && !passwordStillGood) {
         setSetupProof(null);
-        setMfaSetupData(null);
-        setMfaCode('');
+        setSetupRejection(rejection);
+        setProofAsked(false);
+        setReproof(true);
       }
     } finally {
       setMfaLoading(false);
     }
+  }
+
+  function resetMfaSetup(): void {
+    setMfaSetupData(null);
+    setCodeResent(false);
+    setMfaCode('');
+    setSetupProof(null);
+    setProofAsked(false);
+    setReproof(false);
+    setSetupRejection(null);
+    setHasSubmittedMfa(false);
   }
 
   async function handleMfaDisable(): Promise<void> {
@@ -479,12 +514,26 @@ export function AccountSecurity(): React.JSX.Element {
                   )}
                 </div>
               )}
+              {selectedMfaMethod !== 'totp' && (
+                <LiveStatus
+                  message={
+                    mfaSetupData.sentTo != null
+                      ? t(codeResent ? 'auth.mfaCodeResentTo' : 'auth.mfaCodeSent', {
+                          sentTo: mfaSetupData.sentTo,
+                        })
+                      : codeResent
+                        ? t('auth.mfaCodeResent')
+                        : null
+                  }
+                />
+              )}
               <FormField id="secMfaCode" label={t('profile.mfaEnterCode')} as="custom">
                 <Input
                   id="secMfaCode"
                   value={mfaCode}
                   onChange={(e) => {
-                    setMfaCode(e.target.value);
+                    // A code typed as "123 456" is the same code.
+                    setMfaCode(e.target.value.replace(/\D/g, '').slice(0, 6));
                   }}
                   inputMode="numeric"
                   autoComplete="one-time-code"
@@ -498,11 +547,41 @@ export function AccountSecurity(): React.JSX.Element {
                   <FieldError id="sec-mfa-code-error">{mfaErrors.mfaCode}</FieldError>
                 )}
               </FormField>
+              {reproof && (
+                <FactorProofField
+                  idPrefix="mfa-confirm-proof"
+                  kinds={proofKinds}
+                  codeMethod={mfaMethod}
+                  description={t('profile.mfaProofAgain')}
+                  onChange={setSetupProof}
+                  rejection={setupRejection}
+                  showMissing={proofAsked}
+                />
+              )}
               <Button type="submit" className="relative w-full" disabled={mfaLoading}>
                 <ButtonPendingLabel pending={mfaLoading}>
                   {t('profile.mfaVerify')}
                 </ButtonPendingLabel>
               </Button>
+              {selectedMfaMethod !== 'totp' && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="w-full"
+                  disabled={mfaLoading}
+                  onClick={() => void sendMfaSetup()}
+                >
+                  {t('auth.mfaResend')}
+                </Button>
+              )}
+              <CancelButton
+                className="w-full"
+                disabled={mfaLoading}
+                onClick={() => {
+                  resetMfaSetup();
+                  setMfaMsg('');
+                }}
+              />
             </form>
           )}
         </div>

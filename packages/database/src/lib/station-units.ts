@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The one writer of `station_units` and `evses.unit_id`. A unit is a physical
@@ -412,7 +412,7 @@ export async function updateStationUnit(
 /**
  * Deletes a unit. Its EVSEs leave the unit first in the same transaction (the
  * foreign key refuses a delete while an EVSE still names the unit); its
- * favorites, watches and 2D board position go with it (cascade).
+ * favorites and watches go with it (cascade).
  */
 export async function deleteStationUnit(
   stationUuid: string,

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Query key prefixes of lists that the SSE stream refreshes. Each one starts
@@ -44,6 +44,11 @@ export function driverInvoicesKey(driverId: string): string[] {
 /** The invoice list of a fleet. */
 export function fleetInvoicesKey(fleetId: string): string[] {
   return ['invoices', 'fleet', fleetId];
+}
+
+/** The dynamic QR code status of the stations of a site (its QR Codes tab). */
+export function siteWebPaymentsKey(siteId: string): string[] {
+  return ['sites', siteId, 'web-payments'];
 }
 
 /** The Payments page (Finance). */

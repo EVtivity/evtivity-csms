@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect } from 'vitest';
@@ -318,8 +318,9 @@ describe('connector mapping', () => {
       standard: 'IEC_62196_T2',
       format: 'CABLE',
       power_type: 'AC_3_PHASE',
-      max_voltage: 400,
-      max_amperage: 55,
+      // Line to neutral, and the current per phase.
+      max_voltage: 230,
+      max_amperage: 32,
     });
     expect(connector(null)?.max_electric_power).toBeUndefined();
     expect(connector('SomethingElse')).toMatchObject({
@@ -335,7 +336,7 @@ describe('connector mapping', () => {
     ['CHAdeMO', 'CHADEMO'],
     ['GBT', 'GBT_DC'],
     ['Tesla', 'TESLA_S'],
-    ['NACS', 'IEC_62196_T1_COMBO'],
+    ['NACS', 'SAE_J3400'],
   ])('maps DC connector %s to %s with a cable at 400 V', (type, standard) => {
     expect(connector(type, '150')).toMatchObject({
       standard,
@@ -347,14 +348,29 @@ describe('connector mapping', () => {
     });
   });
 
-  it('maps AC Type 1 to a socket', () => {
+  it('maps AC Type 1 to a cable at 240 V', () => {
     expect(connector('Type1', '7.4')).toMatchObject({
       standard: 'IEC_62196_T1',
-      format: 'SOCKET',
-      power_type: 'AC_3_PHASE',
-      max_amperage: 19,
+      format: 'CABLE',
+      power_type: 'AC_1_PHASE',
+      max_voltage: 240,
+      max_amperage: 31,
       max_electric_power: 7400,
     });
+  });
+
+  it('leaves an MCS connector out of 2.2.1, and an EVSE with nothing else', () => {
+    const row = withConnectors(['available', 'available'], 'cMCS');
+    const at = (version: '2.2.1' | '2.3.0', evses = [row]) =>
+      transformLocation(
+        { site, evses, ocpiLocationId: 'L', countryCode: 'DE', partyId: 'EVT' },
+        version,
+      ).evses?.map((e) => e.connectors.length);
+    expect(at('2.3.0')).toEqual([2]);
+    expect(at('2.2.1')).toEqual([]);
+    const second = row.connectors[1];
+    if (second != null) second.connectorType = 'CCS2';
+    expect(at('2.2.1')).toEqual([1]);
   });
 
   it('publishes a decimal current rounded down and a decimal power in whole watts', () => {

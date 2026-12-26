@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The details of a station on the site Layout tab, the same in the 2D and the
@@ -32,7 +32,8 @@ import {
 import { CloseIconButton } from '@/components/close-icon-button';
 import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
 
-function maxPowerKw(station: Pick<LayoutStation, 'evses'>): number | null {
+/** The top connector power of a station in kW (null: no connector states one). */
+export function stationMaxPowerKw(station: Pick<LayoutStation, 'evses'>): number | null {
   let max: number | null = null;
   for (const evse of station.evses) {
     for (const conn of evse.connectors) {
@@ -68,7 +69,7 @@ export function stationKind(
   station: Pick<LayoutStation, 'chargingKind' | 'evses'>,
 ): keyof typeof KIND_LABEL_KEYS {
   if (station.chargingKind === 'dc') return 'dcFast';
-  const max = maxPowerKw(station);
+  const max = stationMaxPowerKw(station);
   if (max != null && max >= 7) return 'level2';
   if (max != null && max > 0) return 'level1';
   return 'ac';
@@ -131,7 +132,7 @@ export const StationLayoutPopup = forwardRef<HTMLDivElement, StationLayoutPopupP
     }, [station.id]);
 
     const state = stationDisplayState(station);
-    const max = maxPowerKw(station);
+    const max = stationMaxPowerKw(station);
     const energy = sessionEnergyWh(station);
     const reason =
       station.statusReason != null && (state === 'faulted' || state === 'unavailable')
@@ -182,7 +183,7 @@ export const StationLayoutPopup = forwardRef<HTMLDivElement, StationLayoutPopupP
               />
             </div>
             <DescriptionList layout="rows" className="my-3">
-              {/* The station status: the badge of the Stations list (owner rule 2026-11-02). */}
+              {/* The station status: the badge of the Stations list. */}
               <DescriptionItem
                 label={t('sites.layoutView.status')}
                 align="end"

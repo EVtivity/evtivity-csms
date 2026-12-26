@@ -1,8 +1,12 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { stateText } from '@/lib/state-text';
 import { useState, useMemo, Fragment } from 'react';
-import { useTranslation } from 'react-i18next';
+import { Trans, useTranslation } from 'react-i18next';
+import { EntityLink } from '@/components/entity-link';
+import { PlainName } from '@/components/ui/plain-name';
+import { accessLogActionName } from '@/lib/plain-names';
 import { ListPageHeader } from '@/components/ui/list-page-header';
 import { useTab } from '@/hooks/use-tab';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
@@ -204,6 +208,22 @@ function useUrlFilter(param: string, allowed: readonly string[]): [string, (v: s
   return [allowed.includes(state.value) ? state.value : '', state.set];
 }
 
+/** Sign-ins that failed are no action of a user: the Audit page has them. */
+function FailedSignInsNote(): React.JSX.Element {
+  return (
+    <p className="text-sm text-muted-foreground">
+      <Trans
+        i18nKey="logs.failedSignInsNote"
+        components={{
+          auditLink: (
+            <EntityLink to="/audit?action=login_failed" className="text-link hover:underline" />
+          ),
+        }}
+      />
+    </p>
+  );
+}
+
 function BrowserLogTab(): React.JSX.Element {
   const timezone = useUserTimezone();
   const { t } = useTranslation();
@@ -243,6 +263,7 @@ function BrowserLogTab(): React.JSX.Element {
           setPage(1);
         }}
       />
+      <FailedSignInsNote />
 
       <Card>
         <CardContent className="overflow-x-auto p-0">
@@ -284,7 +305,9 @@ function BrowserLogTab(): React.JSX.Element {
                       {formatDateTime(log.createdAt, timezone)}
                     </TableCell>
                     <TableCell>{userName(log)}</TableCell>
-                    <TableCell>{log.action}</TableCell>
+                    <TableCell>
+                      <PlainName name={accessLogActionName(t, log.action, log)} code={log.action} />
+                    </TableCell>
                     <TableCell>{log.remoteAddress ?? '-'}</TableCell>
                   </TableRow>
                   {expandedId === log.id && <DetailRow log={log} colSpan={4} />}
@@ -344,6 +367,7 @@ function PortalLogTab(): React.JSX.Element {
           setPage(1);
         }}
       />
+      <FailedSignInsNote />
 
       <Card>
         <CardContent className="overflow-x-auto p-0">
@@ -385,7 +409,9 @@ function PortalLogTab(): React.JSX.Element {
                       {formatDateTime(log.createdAt, timezone)}
                     </TableCell>
                     <TableCell>{userName(log)}</TableCell>
-                    <TableCell>{log.action}</TableCell>
+                    <TableCell>
+                      <PlainName name={accessLogActionName(t, log.action, log)} code={log.action} />
+                    </TableCell>
                     <TableCell>{log.remoteAddress ?? '-'}</TableCell>
                   </TableRow>
                   {expandedId === log.id && <DetailRow log={log} colSpan={4} />}
@@ -548,7 +574,7 @@ function ApiLogTab(): React.JSX.Element {
                     <TableCell className="whitespace-nowrap" data-testid="row-click-target">
                       {formatDateTime(log.createdAt, timezone)}
                     </TableCell>
-                    <TableCell>{log.apiKeyName ?? 'n/a'}</TableCell>
+                    <TableCell>{log.apiKeyName ?? '-'}</TableCell>
                     <TableCell>{userName(log)}</TableCell>
                     <TableCell>
                       {log.method != null && (
@@ -731,7 +757,9 @@ function WorkerLogTab(): React.JSX.Element {
                     <TableCell>{log.jobName}</TableCell>
                     <TableCell>{log.queue}</TableCell>
                     <TableCell>
-                      <Badge variant={workerStatusVariant(log.status)}>{log.status}</Badge>
+                      <Badge variant={workerStatusVariant(log.status)}>
+                        {stateText(t, log.status)}
+                      </Badge>
                     </TableCell>
                     <TableCell className="whitespace-nowrap">
                       {log.durationMs != null

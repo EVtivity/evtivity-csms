@@ -1,7 +1,10 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { ISO3166_ALPHA2_TO_ALPHA3, toIso3166Alpha3 } from './country.js';
+
+/** The lowest current an AC session charges with, A (IEC 61851-1). */
+export const AC_MIN_CURRENT_A = 6;
 
 // Load management allocation strategies: the single list for the database enum
 // (`load_allocation_strategy`), the API validation, the allocation service and the

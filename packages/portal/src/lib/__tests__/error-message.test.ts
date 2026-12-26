@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll } from 'vitest';
@@ -22,6 +22,13 @@ beforeAll(async () => {
             OVERSUBSCRIPTION_EXCEEDED:
               'Total connected capacity ({{connectedKw}} kW) exceeds panel effective capacity ({{allowedKw}} kW)',
           },
+          paymentProviders: {
+            refused: {
+              insufficient_funds: 'Insufficient funds.',
+              card_declined: 'Your card was declined.',
+              default: 'The card was refused.',
+            },
+          },
           favorites: { removeFailed: 'Could not remove favorite' },
         },
       },
@@ -40,6 +47,20 @@ describe('getErrorMessage', () => {
     expect(getErrorMessage(err, t)).toBe(
       'Total connected capacity (45 kW) exceeds panel effective capacity (19.2 kW)',
     );
+  });
+
+  it.each([
+    ['insufficient_funds', 'Insufficient funds.'],
+    ['card_declined', 'Your card was declined.'],
+    ['generic_decline', 'Your card was declined.'],
+    ['do_not_honor', 'The card was refused.'],
+  ])('says why a card was declined (%s)', (reason, text) => {
+    const err = new ApiError(400, {
+      error: 'Your card has insufficient funds.',
+      code: 'PAYMENT_FAILED',
+      details: { reason, holdReleased: true },
+    });
+    expect(getErrorMessage(err, t)).toBe(text);
   });
 
   it('returns the translation for a known error code', () => {

@@ -1,8 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useMemo } from 'react';
-import ReactApexChart from 'react-apexcharts';
+import { ApexChart } from '@/components/ui/apex-chart';
 import type { ApexOptions } from 'apexcharts';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '@/lib/auth';
@@ -113,7 +113,7 @@ export function SessionActivityChart({
       actions={actions}
     >
       <ChartBody state={state} isEmpty={isEmpty} emptyText={emptyText}>
-        <ReactApexChart options={options} series={series} type="line" height={300} />
+        <ApexChart label={title} options={options} series={series} type="line" height={300} />
       </ChartBody>
     </ChartCard>
   );

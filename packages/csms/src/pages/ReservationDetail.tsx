@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useParams } from 'react-router';
@@ -24,6 +24,7 @@ import { RecordInsightsTab } from '@/components/ai/insights/RecordInsightsTab';
 import { useInsights } from '@/components/ai/insights/insight-api';
 import { useTab } from '@/hooks/use-tab';
 import { useFeatureFlags } from '@/hooks/use-feature-flags';
+import { SiteTimeZone } from '@/lib/site-timezone';
 import { api } from '@/lib/api';
 import type { ReservationCancellationFee } from '@/lib/reservation-fee';
 import { useHasPermission } from '@/lib/auth';
@@ -39,6 +40,8 @@ interface ReservationDetail {
   stationOcppId: string;
   siteId: string | null;
   siteName: string | null;
+  /** IANA time zone of the site. */
+  siteTimezone?: string | null;
   evseId: string | null;
   evseOcppId: number | null;
   connectorType: string | null;
@@ -89,7 +92,7 @@ function getStatusLabel(status: string, t: (key: string) => string): string {
 
 export function ReservationDetail(): React.JSX.Element {
   const { t } = useTranslation();
-  const timezone = useUserTimezone();
+  const userTimezone = useUserTimezone();
   const canReadAudit = useHasPermission('audit:read');
   const { id } = useParams<{ id: string }>();
 
@@ -102,7 +105,7 @@ export function ReservationDetail(): React.JSX.Element {
   });
   // The same queries the fee list and the insight card read (cached once).
   const feePayments = useReservationFeePayments(id ?? '');
-  // Reservation insights and Explain exist only while reservations are on (owner rule v0.1.45).
+  // Reservation insights and Explain exist only while reservations are on.
   const { flags, isLoaded: flagsLoaded } = useFeatureFlags();
   const aiOn = id != null && flagsLoaded && flags.reservationEnabled;
   const canReadInsights = useHasPermission('aiInsights:read');
@@ -120,6 +123,7 @@ export function ReservationDetail(): React.JSX.Element {
   const hasSession =
     reservation.sessionId != null &&
     (reservation.status === 'in_use' || reservation.status === 'used');
+  const timezone = reservation.siteTimezone ?? userTimezone;
   const explainContext = {
     kind: 'reservation' as const,
     id: reservation.id,
@@ -127,79 +131,83 @@ export function ReservationDetail(): React.JSX.Element {
   };
 
   return (
-    <DetailPage
-      backTo="/reservations"
-      title={
-        <>
-          {t('reservations.detail')} #{reservation.reservationId}
-        </>
-      }
-      subtitle={<CopyableId id={reservation.id} />}
-      badges={
-        <>
-          <Badge variant={reservationStatusVariant(reservation.status)}>
-            {getStatusLabel(reservation.status, t as (key: string) => string)}
-          </Badge>
-          {aiOn && reservationExplainable(reservation, feePayments, insights) && (
-            <ExplainButton context={explainContext} />
-          )}
-        </>
-      }
-      nav={<EntityNavButtons resource="reservations" basePath="/reservations" currentId={id} />}
-    >
-      {showInsightsTab && (
-        <RecordInsight
-          filter={{ reservationId: id }}
-          onOpen={() => {
-            setTab('ai-insights');
-          }}
-        />
-      )}
-
-      <Tabs value={tab} onValueChange={setTab}>
-        <TabsList>
-          <TabsTrigger value="details">{t('reservations.detailsTab')}</TabsTrigger>
-          {hasSession && <TabsTrigger value="session">{t('reservations.sessionTab')}</TabsTrigger>}
-          {canReadAudit && (
-            <TabsTrigger value="history">{t('reservations.historyTab')}</TabsTrigger>
-          )}
-          <TabsTrigger value="commands">{t('reservations.commands')}</TabsTrigger>
-          {showInsightsTab && (
-            <TabsTrigger value="ai-insights">{t('aiInsights.list.title')}</TabsTrigger>
-          )}
-        </TabsList>
-
-        <TabsContent value="details">
-          <ReservationDetailsTab reservation={reservation} timezone={timezone} />
-          <ReservationFeePayments reservationId={reservation.id} timezone={timezone} />
-        </TabsContent>
-
-        {hasSession && (
-          <TabsContent value="session">
-            <ReservationSessionTab
-              sessionId={reservation.sessionId ?? ''}
-              sessionStatus={reservation.sessionStatus}
-              sessionEnergyWh={reservation.sessionEnergyWh}
-              sessionCostCents={reservation.sessionCostCents}
-              sessionStartedAt={reservation.sessionStartedAt}
-              sessionEndedAt={reservation.sessionEndedAt}
-            />
-          </TabsContent>
-        )}
-
+    <SiteTimeZone timezone={reservation.siteTimezone ?? null}>
+      <DetailPage
+        backTo="/reservations"
+        title={
+          <>
+            {t('reservations.detail')} #{reservation.reservationId}
+          </>
+        }
+        subtitle={<CopyableId id={reservation.id} />}
+        badges={
+          <>
+            <Badge variant={reservationStatusVariant(reservation.status)}>
+              {getStatusLabel(reservation.status, t as (key: string) => string)}
+            </Badge>
+            {aiOn && reservationExplainable(reservation, feePayments, insights) && (
+              <ExplainButton context={explainContext} />
+            )}
+          </>
+        }
+        nav={<EntityNavButtons resource="reservations" basePath="/reservations" currentId={id} />}
+      >
         {showInsightsTab && (
-          <TabsContent value="ai-insights">
-            <RecordInsightsTab filter={{ reservationId: id }} />
-          </TabsContent>
+          <RecordInsight
+            filter={{ reservationId: id }}
+            onOpen={() => {
+              setTab('ai-insights');
+            }}
+          />
         )}
-        <TabsContent value="history">
-          <EntityHistoryTab entityType="reservation" entityId={id ?? ''} />
-        </TabsContent>
 
-        <TabsContent value="commands">
-          <ReservationCommandsTab reservationId={id ?? ''} timezone={timezone} />
-        </TabsContent>
-      </Tabs>
-    </DetailPage>
+        <Tabs value={tab} onValueChange={setTab}>
+          <TabsList>
+            <TabsTrigger value="details">{t('reservations.detailsTab')}</TabsTrigger>
+            {hasSession && (
+              <TabsTrigger value="session">{t('reservations.sessionTab')}</TabsTrigger>
+            )}
+            {canReadAudit && (
+              <TabsTrigger value="history">{t('reservations.historyTab')}</TabsTrigger>
+            )}
+            <TabsTrigger value="commands">{t('reservations.commands')}</TabsTrigger>
+            {showInsightsTab && (
+              <TabsTrigger value="ai-insights">{t('aiInsights.list.title')}</TabsTrigger>
+            )}
+          </TabsList>
+
+          <TabsContent value="details">
+            <ReservationDetailsTab reservation={reservation} timezone={timezone} />
+            <ReservationFeePayments reservationId={reservation.id} timezone={timezone} />
+          </TabsContent>
+
+          {hasSession && (
+            <TabsContent value="session">
+              <ReservationSessionTab
+                sessionId={reservation.sessionId ?? ''}
+                sessionStatus={reservation.sessionStatus}
+                sessionEnergyWh={reservation.sessionEnergyWh}
+                sessionCostCents={reservation.sessionCostCents}
+                sessionStartedAt={reservation.sessionStartedAt}
+                sessionEndedAt={reservation.sessionEndedAt}
+              />
+            </TabsContent>
+          )}
+
+          {showInsightsTab && (
+            <TabsContent value="ai-insights">
+              <RecordInsightsTab filter={{ reservationId: id }} />
+            </TabsContent>
+          )}
+          <TabsContent value="history">
+            <EntityHistoryTab entityType="reservation" entityId={id ?? ''} />
+          </TabsContent>
+
+          <TabsContent value="commands">
+            <ReservationCommandsTab reservationId={id ?? ''} timezone={timezone} />
+          </TabsContent>
+        </Tabs>
+      </DetailPage>
+    </SiteTimeZone>
   );
 }

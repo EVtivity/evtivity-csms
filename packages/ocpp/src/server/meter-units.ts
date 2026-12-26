@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
@@ -6,6 +6,12 @@
  * and OCPP 2.1 (Part 2, SampledValueType) both define this default.
  */
 export const DEFAULT_MEASURAND = 'Energy.Active.Import.Register';
+
+/** The number of a SampledValue `value` (1.6 sends text). NaN when it is none: an empty text is not 0. */
+export function sampledNumber(value: unknown): number {
+  if (typeof value === 'number') return value;
+  return typeof value === 'string' && value.trim() !== '' ? Number(value) : Number.NaN;
+}
 
 /**
  * Applies the OCPP 2.1 `unitOfMeasure.multiplier`, the power of ten the value
@@ -100,37 +106,87 @@ export function overallValue(samples: PhaseSample[]): number | null {
 /** Location of a SampledValue without one (OCPP 1.6 and 2.1 default). */
 export const DEFAULT_LOCATION = 'Outlet';
 
+/** An energy register sample with the context the station gave it. */
+export interface RegisterSample extends PhaseSample {
+  context: string | null;
+}
+
+/** An energy register value in Wh: at the start or the end of the transaction, else a reading. */
+export interface RegisterValue {
+  registerWh: number;
+  context?: 'begin' | 'end';
+}
+
+const CONTEXTS: Record<string, 'begin' | 'end'> = {
+  'Transaction.Begin': 'begin',
+  'Transaction.End': 'end',
+};
+
 /**
- * The energy register reading in Wh of an OCPP 2.1 MeterValue list (the
- * meterValue of a TransactionEvent), from the samples that update session
- * energy: Energy.Active.Import.Register (the default measurand) at location
- * Outlet (the default location), multiplier applied, Wh or kWh, one overall
- * value per MeterValue. The register is cumulative, so the highest reading is
- * returned. Null when there is no usable reading.
+ * The register values of one MeterValue from its Outlet energy samples (Wh), lowest
+ * first. A station may put the values of the begin and the end in one MeterValue
+ * with one timestamp: each context is one value (`overallValue`).
  */
-export function energyRegisterWh(meterValues: unknown): number | null {
-  if (!Array.isArray(meterValues)) return null;
-  let highest: number | null = null;
+export function registerEntry(samples: readonly RegisterSample[]): RegisterValue[] {
+  const byContext = new Map<string, RegisterSample[]>();
+  for (const sample of samples) {
+    const key = sample.context ?? 'Sample.Periodic';
+    byContext.set(key, [...(byContext.get(key) ?? []), sample]);
+  }
+  const values: RegisterValue[] = [];
+  for (const [key, group] of byContext) {
+    const registerWh = overallValue(group);
+    const context = CONTEXTS[key];
+    if (registerWh != null) values.push({ registerWh, ...(context != null ? { context } : {}) });
+  }
+  return values.sort((x, y) =>
+    Number.isNaN(x.registerWh) ? -1 : Number.isNaN(y.registerWh) ? 1 : x.registerWh - y.registerWh,
+  );
+}
+
+/** A register value at the time the station gave it. */
+export interface TimedRegister extends RegisterValue {
+  stationAt: string;
+}
+
+/**
+ * The register values of a `meterValue` list (a 2.x TransactionEvent, 1.6
+ * transactionData), in the order the
+ * station sent them: Energy.Active.Import.Register (the default measurand) at
+ * location Outlet (the default location), multiplier applied, Wh or kWh.
+ */
+export function eventRegisters(meterValues: unknown): TimedRegister[] {
+  const registers: TimedRegister[] = [];
+  if (!Array.isArray(meterValues)) return registers;
   for (const meterValue of meterValues as Array<Record<string, unknown>>) {
     const sampledValues = meterValue.sampledValue;
     if (!Array.isArray(sampledValues)) continue;
-    const samples: PhaseSample[] = [];
+    const samples: RegisterSample[] = [];
     for (const sv of sampledValues as Array<Record<string, unknown>>) {
       const measurand = typeof sv.measurand === 'string' ? sv.measurand : DEFAULT_MEASURAND;
       const location = typeof sv.location === 'string' ? sv.location : DEFAULT_LOCATION;
       if (measurand !== DEFAULT_MEASURAND || location !== DEFAULT_LOCATION) continue;
       const unitOfMeasure = sv.unitOfMeasure as Record<string, unknown> | undefined;
-      const unit = typeof unitOfMeasure?.unit === 'string' ? unitOfMeasure.unit : null;
+      // 2.x: unitOfMeasure.unit, 1.6: unit.
+      const named = unitOfMeasure?.unit ?? sv.unit;
+      const unit = typeof named === 'string' ? named : null;
       const multiplier =
         typeof unitOfMeasure?.multiplier === 'number' ? unitOfMeasure.multiplier : 0;
-      const wh = energyToWh(applyMultiplier(Number(sv.value), multiplier), unit);
+      const value = applyMultiplier(sampledNumber(sv.value), multiplier);
+      // A value that is no number stays NaN: the end of the session marks it.
+      const wh = Number.isFinite(value) ? energyToWh(value, unit) : Number.NaN;
       if (wh == null) continue;
-      samples.push({ value: wh, phase: typeof sv.phase === 'string' ? sv.phase : null });
+      samples.push({
+        value: wh,
+        phase: typeof sv.phase === 'string' ? sv.phase : null,
+        context: typeof sv.context === 'string' ? sv.context : null,
+      });
     }
-    const value = overallValue(samples);
-    if (value != null && (highest == null || value > highest)) highest = value;
+    for (const value of registerEntry(samples)) {
+      registers.push({ ...value, stationAt: meterValue.timestamp as string });
+    }
   }
-  return highest;
+  return registers;
 }
 
 /**
@@ -183,7 +239,7 @@ export function readingSummary(sampledValues: unknown): {
           ? sv.unit
           : null;
     const multiplier = typeof unitOfMeasure?.multiplier === 'number' ? unitOfMeasure.multiplier : 0;
-    const value = applyMultiplier(Number(sv.value), multiplier);
+    const value = applyMultiplier(sampledNumber(sv.value), multiplier);
     if (measurand === 'SoC') {
       soc ??= socPercent(value, unit);
       continue;
@@ -220,7 +276,7 @@ export function phaseCurrentReadings(sampledValues: unknown): { phase: string; a
           : null;
     if (unit != null && unit !== 'A') continue;
     const multiplier = typeof unitOfMeasure?.multiplier === 'number' ? unitOfMeasure.multiplier : 0;
-    const amps = applyMultiplier(Number(sv.value), multiplier);
+    const amps = applyMultiplier(sampledNumber(sv.value), multiplier);
     if (Number.isFinite(amps)) out.push({ phase: sv.phase, amps });
   }
   return out;

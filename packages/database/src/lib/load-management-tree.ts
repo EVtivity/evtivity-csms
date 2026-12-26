@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The one writer of a site's load management tree: the `panels`,
@@ -69,6 +69,7 @@ import {
   assertStationPlacement,
   assertTreeDeleteKeepsDelegation,
 } from './local-controller-placement.js';
+import type { AuditChange } from './audit.js';
 
 export type PanelRow = typeof panels.$inferSelect;
 
@@ -143,12 +144,12 @@ export function changedFields(before: Row, after: Row): { before: Row; after: Ro
 }
 
 /** The site `load_management_changed` audit row; shared with the energy asset writer. */
-export async function writeTreeAudit(
+export async function writeTreeAudit<B, A>(
   siteId: string,
   ctx: LoadTreeWriteContext,
-  change: { before: unknown; after: unknown; notes: string },
+  change: AuditChange<B, A> & { notes: string },
 ): Promise<void> {
-  await writeAudit(
+  await writeAudit<unknown, unknown>(
     { table: siteAuditLog, idColumn: 'site_id' },
     {
       entityId: siteId,
@@ -161,6 +162,7 @@ export async function writeTreeAudit(
       actorLabel: ctx.actorLabel ?? null,
       before: change.before,
       after: change.after,
+      facts: change.facts,
       notes: ctx.notes ?? change.notes,
     },
     db,
@@ -191,6 +193,23 @@ export function assertContinuousLoadPercent(percent: number | null | undefined):
       'continuousLoadPercent',
     );
   }
+}
+
+/**
+ * Refuses a safety margin that leaves nothing of the capacity: every station
+ * below the node would be held at 0 kW. A node without a capacity (an unrated
+ * transformer) is not checked.
+ */
+function assertSafetyMargin(
+  marginKw: string | null | undefined,
+  capacityKw: string | null | undefined,
+): void {
+  const margin = Number(marginKw ?? 0);
+  if (margin <= 0 || capacityKw == null || margin < Number(capacityKw)) return;
+  throw new LoadTreeValidationError(
+    `The safety margin of ${String(margin)} kW must be below the capacity of ${Number(capacityKw).toFixed(1)} kW: nothing would be left for charging`,
+    'safetyMarginKw',
+  );
 }
 
 /** The country of a site as stored (a code or an English name), null when unset or missing. */
@@ -366,8 +385,8 @@ export async function recomputeSiteContinuousCapacity(
           country,
           continuousLoadDefaultPercent: defaultAfter,
           maxContinuousKw: after,
-          unitBudgetsAtDefault: unitIds,
         },
+        facts: { unitBudgetsAtDefault: unitIds },
         notes: ctx.notes ?? 'capacity recomputed for the site country',
       },
       executor,
@@ -403,6 +422,7 @@ export async function createPanel(
     },
     await readSiteCountry(values.siteId),
   );
+  assertSafetyMargin(values.safetyMarginKw, maxContinuousKw);
   const insert = db.insert(panels).values({ ...values, maxContinuousKw });
   const rows =
     options.ifMissing === true
@@ -463,6 +483,13 @@ export async function updatePanel(
   assertContinuousLoadPercent(input.set.continuousLoadPercent);
   const country = await readSiteCountry(siteId);
   const maxContinuousKw = panelCapacityKw(withChanges(existing, input.set), country);
+  // A stored margin that is too large never blocks another change of the panel.
+  if (
+    input.set.safetyMarginKw != null ||
+    Number(maxContinuousKw) < Number(existing.maxContinuousKw)
+  ) {
+    assertSafetyMargin(input.set.safetyMarginKw ?? existing.safetyMarginKw, maxContinuousKw);
+  }
   const rows = await db
     .update(panels)
     .set({ ...input.set, maxContinuousKw, updatedAt: input.set.updatedAt ?? new Date() })
@@ -795,9 +822,9 @@ export async function createTransformer(
   options: { ifMissing?: boolean } = {},
 ): Promise<TransformerRow | null> {
   await assertTransformerFeed(values.siteId, values.kind, values.fedFromPanelId ?? null, true);
-  const insert = db
-    .insert(transformers)
-    .values({ ...values, maxContinuousKw: transformerCapacity(values) });
+  const maxContinuousKw = transformerCapacity(values);
+  assertSafetyMargin(values.safetyMarginKw, maxContinuousKw);
+  const insert = db.insert(transformers).values({ ...values, maxContinuousKw });
   const rows =
     options.ifMissing === true
       ? await insert.onConflictDoNothing({ target: transformers.id }).returning()
@@ -869,11 +896,18 @@ export async function updateTransformer(
     }
   }
 
+  const maxContinuousKw = transformerCapacity(merged);
+  if (
+    input.set.safetyMarginKw != null ||
+    Number(maxContinuousKw) < Number(existing.maxContinuousKw ?? Infinity)
+  ) {
+    assertSafetyMargin(merged.safetyMarginKw, maxContinuousKw);
+  }
   const rows = await db
     .update(transformers)
     .set({
       ...input.set,
-      maxContinuousKw: transformerCapacity(merged),
+      maxContinuousKw,
       updatedAt: input.set.updatedAt ?? new Date(),
     })
     .where(

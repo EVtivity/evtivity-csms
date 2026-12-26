@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Payment terminals (`/v1/payment-terminals`, features/payment-terminals.md):
@@ -63,6 +63,7 @@ import { getAuditActor } from '../lib/audit-actor.js';
 import { getUserSiteIds } from '../lib/site-access.js';
 import { siteInScope } from '../lib/site-scope.js';
 import { paymentContext, terminalRegistry } from '../lib/payments.js';
+import { config as apiConfig } from '../lib/config.js';
 import { deploymentPortalUrl } from '../lib/portal-url.js';
 import type { JwtPayload } from '../plugins/auth.js';
 
@@ -423,6 +424,12 @@ const PROVIDER_ERROR_MESSAGES: Readonly<Record<string, string>> = {
 };
 
 async function sendProviderError(reply: FastifyReply, err: TerminalProviderError): Promise<void> {
+  if (err.kind === 'device_offline') {
+    await reply
+      .status(409)
+      .send({ error: PROVIDER_ERROR_MESSAGES[err.kind], code: 'PAYMENT_TERMINAL_OFFLINE' });
+    return;
+  }
   await reply.status(502).send({
     error: PROVIDER_ERROR_MESSAGES[err.kind] ?? 'The terminal provider request failed',
     code: 'PAYMENT_TERMINAL_PROVIDER_ERROR',
@@ -1114,6 +1121,7 @@ export function paymentTerminalRoutes(app: FastifyInstance): void {
             ERROR_CODES.PAYMENT_TERMINAL_INACTIVE,
             ERROR_CODES.PAYMENT_TERMINAL_NOT_PAIRED,
             ERROR_CODES.PAYMENT_TERMINAL_BUSY,
+            ERROR_CODES.PAYMENT_TERMINAL_OFFLINE,
           ]),
           502: errorWith(
             'Provider request failed',
@@ -1137,6 +1145,7 @@ export function paymentTerminalRoutes(app: FastifyInstance): void {
           payments: paymentContext(request.log, getAuditActor(request)),
           logger: request.log,
           deploymentPortalUrl,
+          csmsUrl: apiConfig.CSMS_URL,
         },
       );
       if (

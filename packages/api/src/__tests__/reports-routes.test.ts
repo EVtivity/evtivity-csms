@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi, beforeEach } from 'vitest';
@@ -1195,6 +1195,13 @@ describe('Report schedule routes', () => {
     expect(vi.mocked(queueReport).mock.calls[0]?.[0]).toMatchObject({
       filters: { siteId: 'sit_1', dateFrom: '2026-10-01', dateTo: '2026-10-31' },
     });
+    // This schedule has no recipients, so the worker is told no email.
+    mockPublish.mockClear();
+    await vi.mocked(queueReport).mock.calls[0]?.[1]('rpt_1');
+    expect(mockPublish).toHaveBeenCalledWith(
+      'report_generate',
+      JSON.stringify({ reportId: 'rpt_1' }),
+    );
   });
 
   it('PATCH /v1/report-schedules/:id returns 404 when not found', async () => {

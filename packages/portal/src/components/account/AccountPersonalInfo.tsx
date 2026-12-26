@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useCallback, useState } from 'react';
@@ -37,6 +37,9 @@ const THEME_KEY: Record<UiTheme, 'Default' | 'Soft' | 'HighContrast'> = {
   soft: 'Soft',
   'high-contrast': 'HighContrast',
 };
+
+/** The longest name the API takes. */
+const NAME_MAX_LENGTH = 100;
 
 /** A phone number as the API compares it: trimmed, empty is none. */
 function comparablePhone(phone: string | null | undefined): string | null {
@@ -93,13 +96,21 @@ export function AccountPersonalInfo(): React.JSX.Element {
     comparablePhone(phone.toSend) !== comparablePhone(driver?.phone) &&
     phoneChangeNeedsProof(mfaStatus);
 
+  const nameError = (name: string): string | undefined =>
+    name.trim() === ''
+      ? t('validation.required')
+      : name.length > NAME_MAX_LENGTH
+        ? t('validation.maxLength', { max: NAME_MAX_LENGTH })
+        : undefined;
+  const nameErrors = { first: nameError(firstName), last: nameError(lastName) };
+
   // eslint-disable-next-line @typescript-eslint/no-deprecated
   async function handleProfileUpdate(e: React.FormEvent): Promise<void> {
     e.preventDefault();
     setProfileMsg('');
     setProfileSaved(false);
     setHasSubmitted(true);
-    if (phone.invalid) return;
+    if (phone.invalid || nameErrors.first != null || nameErrors.last != null) return;
     if (phoneNeedsProof && phoneExtras == null) return;
     const extras = phoneNeedsProof && phoneExtras != null ? phoneExtras : {};
     setProfileLoading(true);
@@ -168,7 +179,11 @@ export function AccountPersonalInfo(): React.JSX.Element {
         <Input id="acctEmail" value={driver?.email ?? ''} disabled />
       </FormField>
       <div className="grid grid-cols-2 gap-3 items-start">
-        <FormField id="acctFirst" label={t('profile.firstName')}>
+        <FormField
+          id="acctFirst"
+          label={t('profile.firstName')}
+          error={hasSubmitted ? nameErrors.first : undefined}
+        >
           <Input
             id="acctFirst"
             value={firstName}
@@ -177,7 +192,11 @@ export function AccountPersonalInfo(): React.JSX.Element {
             }}
           />
         </FormField>
-        <FormField id="acctLast" label={t('profile.lastName')}>
+        <FormField
+          id="acctLast"
+          label={t('profile.lastName')}
+          error={hasSubmitted ? nameErrors.last : undefined}
+        >
           <Input
             id="acctLast"
             value={lastName}

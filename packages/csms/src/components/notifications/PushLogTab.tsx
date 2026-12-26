@@ -1,6 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { stateText } from '@/lib/state-text';
 import { useState, useMemo, Fragment } from 'react';
 import { useTranslation } from 'react-i18next';
 import { tryParseJson } from '@evtivity/lib/safe-json';
@@ -27,6 +28,8 @@ import {
 } from './shared';
 import { LoadingLogo } from '@/components/loading-logo';
 import { useUserTimezone } from '@/lib/timezone';
+import { PlainName } from '@/components/ui/plain-name';
+import { eventName } from '@/lib/plain-names';
 import { EmptyState, TableStateRow } from '@/components/ui/content-state';
 
 const EVENT_CATEGORIES: Record<string, readonly string[]> = {
@@ -120,7 +123,7 @@ export function PushLogTab(): React.JSX.Element {
                 <option value="">{t('notifications.allEvents')}</option>
                 {eventNames.map((et) => (
                   <option key={et} value={et}>
-                    {et}
+                    {eventName(t, et)}
                   </option>
                 ))}
               </Select>
@@ -134,8 +137,8 @@ export function PushLogTab(): React.JSX.Element {
               className="w-auto"
             >
               <option value="">{t('notifications.allStatuses')}</option>
-              <option value="sent">Sent</option>
-              <option value="failed">Failed</option>
+              <option value="sent">{t('notifications.statusSent')}</option>
+              <option value="failed">{t('status.failed')}</option>
             </Select>
           </>
         }
@@ -183,9 +186,17 @@ export function PushLogTab(): React.JSX.Element {
                       {formatTimestamp(msg.sentAt, msg.createdAt, timezone)}
                     </TableCell>
                     <TableCell>{msg.recipient}</TableCell>
-                    <TableCell>{msg.eventType ?? '-'}</TableCell>
                     <TableCell>
-                      <Badge className={statusBadgeClass(msg.status)}>{msg.status}</Badge>
+                      {msg.eventType != null ? (
+                        <PlainName name={eventName(t, msg.eventType)} code={msg.eventType} />
+                      ) : (
+                        '-'
+                      )}
+                    </TableCell>
+                    <TableCell>
+                      <Badge className={statusBadgeClass(msg.status)}>
+                        {stateText(t, msg.status)}
+                      </Badge>
                     </TableCell>
                   </TableRow>
                   {expandedId === msg.id && (

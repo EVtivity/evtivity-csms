@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -67,5 +67,27 @@ describe('Home recent sessions', () => {
     const link = await screen.findByTestId('home-sessions-view-all');
     expect(link.getAttribute('href')).toBe('/activity');
     expect(link.textContent).toBe('home.viewAllSessions');
+  });
+});
+
+describe('Home running session', () => {
+  afterEach(() => {
+    cleanup();
+    getMock.mockReset();
+  });
+
+  it('shows what it costs so far', async () => {
+    serve([]);
+    const answer = getMock.getMockImplementation() as (url: string) => Promise<unknown>;
+    getMock.mockImplementation((url: string) =>
+      url === '/v1/portal/chargers/sessions/active'
+        ? Promise.resolve({
+            data: [{ id: 'ses-9', stationName: 'CS-1', currentCostCents: 321, currency: 'USD' }],
+          })
+        : answer(url),
+    );
+    renderHome();
+    const card = (await screen.findByText('home.activeSession')).closest('a');
+    expect(card?.textContent).toContain('$3.21');
   });
 });

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it } from 'vitest';
@@ -33,7 +33,7 @@ const ALLOWED: Record<string, string> = {
     'the shared column menu (frontend/ui.md), a list of shared Checkbox controls',
   '../../pages/Dashboard.tsx':
     'the Historical range panel, which holds the shared DateRangeControl date fields',
-  '../../components/layout/SiteLayout3D.tsx':
+  '../../components/layout/SceneLabels.tsx':
     'the station hover tooltip of the 3D layout (name and state), not a form control',
 };
 

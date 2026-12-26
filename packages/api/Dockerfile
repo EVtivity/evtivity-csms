@@ -87,6 +87,10 @@ COPY --from=build /app/dist/api.mjs.map dist/api.mjs.map
 COPY packages/api/src/templates/ templates/api/
 COPY packages/ocpp/src/templates/ templates/ocpp/
 
+# The licences of what the image carries, libvips (LGPL-3.0) among them.
+COPY LICENSE.md THIRD_PARTY_NOTICES.md ./
+COPY licenses/ licenses/
+
 LABEL org.opencontainers.image.source="https://github.com/EVtivity/evtivity-csms"
 LABEL org.opencontainers.image.licenses="BUSL-1.1"
 LABEL org.opencontainers.image.vendor="EVtivity"

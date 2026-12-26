@@ -1,8 +1,9 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState, useEffect, forwardRef, useImperativeHandle } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Card, CardContent } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
@@ -39,6 +40,8 @@ interface TemplateEditPanelProps {
   /** Reports whether the subject or body differ from the loaded (or last saved) template. */
   onDirtyChange?: ((dirty: boolean) => void) | undefined;
   onStatusChange?: (status: { success: string; error: string }) => void;
+  /** Reports when a call starts and ends, also when it fails. */
+  onPendingChange?: ((pending: TemplatePanelPending) => void) | undefined;
   disabled?: boolean;
 }
 
@@ -46,9 +49,31 @@ export interface TemplateEditPanelHandle {
   save: () => void;
   reset: () => void;
   preview: () => void;
-  isSaving: boolean;
-  isPending: boolean;
-  isPreviewPending: boolean;
+}
+
+/** The running calls of the panel, which disable the buttons of the page around it. */
+export interface TemplatePanelPending {
+  /** A save or a reset runs. */
+  write: boolean;
+  preview: boolean;
+}
+
+/**
+ * Why the API refused a template, in the message line: the server's reason per
+ * part (a Handlebars mistake with its line), else the translated error.
+ */
+function templateErrorText(err: unknown, t: TFunction): string {
+  const labels: Record<string, string> = {
+    subject: t('notifications.subject'),
+    bodyHtml: t('notifications.templateBody'),
+  };
+  const reasons = Object.entries(getApiErrorFieldDetails(err)).map(([part, reason]) => {
+    const label = labels[part];
+    return label == null ? reason : `${label}: ${reason}`;
+  });
+  return reasons.length > 0
+    ? `${t('notifications.templatePreviewInvalid')} ${reasons.join(' ')}`
+    : getErrorMessage(err, t, 'notifications.templateSaveFailed');
 }
 
 export const TemplateEditPanel = forwardRef<TemplateEditPanelHandle, TemplateEditPanelProps>(
@@ -61,6 +86,7 @@ export const TemplateEditPanel = forwardRef<TemplateEditPanelHandle, TemplateEdi
       onSave,
       onDirtyChange,
       onStatusChange,
+      onPendingChange,
       disabled = false,
     },
     ref,
@@ -139,8 +165,7 @@ export const TemplateEditPanel = forwardRef<TemplateEditPanelHandle, TemplateEdi
         });
       },
       onError: (err: unknown) => {
-        const msg = err instanceof Error ? err.message : t('notifications.templateSaveFailed');
-        onStatusChange?.({ success: '', error: msg });
+        onStatusChange?.({ success: '', error: templateErrorText(err, t) });
       },
     });
 
@@ -157,8 +182,8 @@ export const TemplateEditPanel = forwardRef<TemplateEditPanelHandle, TemplateEdi
         setLoadedKey('');
         onStatusChange?.({ success: t('notifications.templateReset'), error: '' });
       },
-      onError: () => {
-        onStatusChange?.({ success: '', error: t('notifications.templateSaveFailed') });
+      onError: (err: unknown) => {
+        onStatusChange?.({ success: '', error: templateErrorText(err, t) });
       },
     });
 
@@ -175,18 +200,17 @@ export const TemplateEditPanel = forwardRef<TemplateEditPanelHandle, TemplateEdi
         setPreviewOpen(true);
       },
       onError: (err: unknown) => {
-        const details = Object.values(getApiErrorFieldDetails(err));
-        onStatusChange?.({
-          success: '',
-          error:
-            details.length > 0
-              ? `${t('notifications.templatePreviewInvalid')} ${details.join(' ')}`
-              : getErrorMessage(err, t),
-        });
+        onStatusChange?.({ success: '', error: templateErrorText(err, t) });
       },
     });
 
-    const isPending = saveMutation.isPending || resetMutation.isPending;
+    // Reported as state: a page that read these from the ref kept the value of its last
+    // render, so a refused save left Save and Reset disabled for good.
+    const write = saveMutation.isPending || resetMutation.isPending;
+    const preview = previewMutation.isPending;
+    useEffect(() => {
+      onPendingChange?.({ write, preview });
+    }, [write, preview, onPendingChange]);
 
     useImperativeHandle(
       ref,
@@ -200,17 +224,8 @@ export const TemplateEditPanel = forwardRef<TemplateEditPanelHandle, TemplateEdi
         preview() {
           previewMutation.mutate();
         },
-        get isSaving() {
-          return saveMutation.isPending;
-        },
-        get isPending() {
-          return isPending;
-        },
-        get isPreviewPending() {
-          return previewMutation.isPending;
-        },
       }),
-      [saveMutation, previewMutation, isPending],
+      [saveMutation, previewMutation],
     );
 
     if (isLoading) {

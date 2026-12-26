@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useEffect, useState } from 'react';
@@ -210,6 +210,7 @@ export function PersonalAiConfigCard({ surface }: PersonalAiConfigCardProps): Re
   });
 
   const remove = useMutation({
+    meta: { errorToast: true },
     mutationFn: () => api.delete(endpoint),
     onSuccess: () => {
       setRemoveOpen(false);

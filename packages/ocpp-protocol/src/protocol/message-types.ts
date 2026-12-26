@@ -1,9 +1,11 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 export const MESSAGE_TYPE_CALL = 2;
 export const MESSAGE_TYPE_CALLRESULT = 3;
 export const MESSAGE_TYPE_CALLERROR = 4;
+/** OCPP 2.1 SEND: an unconfirmed message, never answered (part 4, 4.2.4). */
+export const MESSAGE_TYPE_SEND = 6;
 
 export type Call = [typeof MESSAGE_TYPE_CALL, string, string, Record<string, unknown>];
 

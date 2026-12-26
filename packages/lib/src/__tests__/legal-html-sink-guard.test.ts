@@ -1,9 +1,9 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Guard: the CSMS and the portal render raw HTML only through their
-// safeLegalHtml helper (the legal HTML policy of `@evtivity/lib/legal-html`,
-// security review AF-M1), and only that helper imports DOMPurify.
+// safeLegalHtml helper (the legal HTML policy of `@evtivity/lib/legal-html`), and only that helper
+// imports DOMPurify.
 
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -63,7 +63,7 @@ describe('raw HTML sinks', () => {
       unsafeSinks(`const safeHtml = data != null ? safeLegalHtml(data.html) : '';
 <div dangerouslySetInnerHTML={{ __html: safeHtml }} />`),
     ).toEqual([]);
-    // A second, raw sink in a file that also calls safeLegalHtml (review AF-L1).
+    // A second, raw sink in a file that also calls safeLegalHtml.
     expect(
       unsafeSinks(`const html = safeLegalHtml(text);
 <div dangerouslySetInnerHTML={{ __html: html }} />

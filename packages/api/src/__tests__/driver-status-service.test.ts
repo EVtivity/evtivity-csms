@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -28,6 +28,7 @@ vi.mock('@evtivity/database', () => ({
   },
   driverTokens: { id: 'id', driverId: 'driver_id', isActive: 'is_active' },
   userTokens: { driverId: 'driver_id', type: 'type', revokedAt: 'revoked_at' },
+  drivers: {},
 }));
 
 vi.mock('drizzle-orm', () => ({
@@ -48,9 +49,12 @@ const { bulkSetActiveMock, releaseCardsMock, endSessionsMock, deleteCredentialsM
 vi.mock('../services/mfa-factor.service.js', () => ({
   deleteWebauthnCredentials: deleteCredentialsMock,
 }));
+const { revokedWithDriverMock } = vi.hoisted(() => ({ revokedWithDriverMock: vi.fn() }));
 vi.mock('../services/token.service.js', () => ({
   bulkSetActive: bulkSetActiveMock,
   releaseMemberFleetCards: releaseCardsMock,
+  tokensRevokedWithDriver: revokedWithDriverMock,
+  DRIVER_DEACTIVATION_REASON: 'Driver deactivated',
 }));
 // endDriverSessions raises the session version, revokes the refresh tokens
 // and ends the open streams (refresh-token-service.test.ts).
@@ -59,11 +63,11 @@ vi.mock('../services/refresh-token.service.js', () => ({
 }));
 
 import { inArray } from 'drizzle-orm';
+import { applyDriverDeactivation } from '../services/driver-status.service.js';
 import {
-  applyDriverDeactivation,
-  revokeDriverEmailLinks,
   DRIVER_EMAIL_LINK_TYPES,
-} from '../services/driver-status.service.js';
+  revokeDriverEmailLinks,
+} from '../services/driver-email.service.js';
 import type { AuditActorInfo } from '../lib/audit-actor.js';
 
 const DRIVER_ID = 'drv_000000000001';
@@ -128,6 +132,7 @@ describe('driver-status.service', () => {
         ['dtk_000000000001', 'dtk_000000000002'],
         false,
         { type: 'operator', userId: 'usr_000000000001' },
+        { revokedReason: 'Driver deactivated' },
       );
       expect(result).toEqual({ tokensDeactivated: 2 });
     });
@@ -168,10 +173,12 @@ describe('driver-status.service', () => {
         actor: { ...operator, actor: 'api_key', actorApiKeyId: 'key_1' },
         log,
       });
-      expect(bulkSetActiveMock).toHaveBeenLastCalledWith(['dtk_000000000001'], false, {
-        type: 'operator',
-        userId: 'usr_000000000001',
-      });
+      expect(bulkSetActiveMock).toHaveBeenLastCalledWith(
+        ['dtk_000000000001'],
+        false,
+        { type: 'operator', userId: 'usr_000000000001' },
+        { revokedReason: 'Driver deactivated' },
+      );
 
       dbResults = [[], [{ id: 'dtk_000000000001' }]];
       dbCallIndex = 0;
@@ -179,9 +186,12 @@ describe('driver-status.service', () => {
         actor: { ...operator, actor: 'system', actorUserId: null },
         log,
       });
-      expect(bulkSetActiveMock).toHaveBeenLastCalledWith(['dtk_000000000001'], false, {
-        type: 'system',
-      });
+      expect(bulkSetActiveMock).toHaveBeenLastCalledWith(
+        ['dtk_000000000001'],
+        false,
+        { type: 'system' },
+        { revokedReason: 'Driver deactivated' },
+      );
     });
 
     it('still deactivates the tokens when revoking the sessions fails (fail-open)', async () => {

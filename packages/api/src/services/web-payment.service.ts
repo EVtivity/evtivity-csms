@@ -1,14 +1,15 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import crypto from 'node:crypto';
-import { and, eq, gte, isNull } from 'drizzle-orm';
+import { and, eq, gte, inArray, isNull } from 'drizzle-orm';
 import {
   AppError,
   TOTP_VERSION_V1,
   decryptString,
   encryptString,
   matchTotpV1Interval,
+  createLogger,
 } from '@evtivity/lib';
 import {
   db,
@@ -24,6 +25,17 @@ import { sendOcppCommandAndWait } from '@evtivity/services/ocpp-command';
 import type { AuditActorInfo } from '../lib/audit-actor.js';
 import { config } from '../lib/config.js';
 import { resetWebPaymentHoldCodes } from './web-payment-hold.service.js';
+import {
+  changeInProgress,
+  claimChange,
+  finishChange,
+  readChanges,
+  renewClaim,
+  withHeldClaim,
+  type ChangeClaim,
+  type WebPaymentChangeAction,
+  type WebPaymentChangeReason,
+} from './web-payment-change.service.js';
 import { portalUrl } from '../lib/portal-url.js';
 import { qrCheckableStation } from '../lib/public-station.js';
 import { isOcpp21 } from '@evtivity/lib/ocpp-version';
@@ -37,6 +49,8 @@ import type { QrCodeQuality } from '@evtivity/lib/web-payment-settings';
 
 /** Path of the portal page a dynamic QR code opens (C25.FR.50 placeholders). */
 export const QR_PATH_TEMPLATE = '/qr/{chargingstationid}/{evse}/{totp}/{version}';
+
+const logger = createLogger('web-payment');
 
 const COMPONENT = 'WebPaymentsCtrlr';
 
@@ -111,6 +125,8 @@ export interface WebPaymentConfigView {
   urlTemplate: string | null;
   /** The URLTemplate Enable or Rotate would send now, from the resolved portal URL. */
   currentUrlTemplate: string;
+  /** The station may hold another secret than the CSMS: an Enable or Rotate ended without a clear answer. */
+  unconfirmed: boolean;
   /** Whether the resolved portal URL is localhost or a loopback address phones cannot open. */
   portalUrlLoopback: boolean;
   /** WebPaymentsCtrlr.QRCodeQuality the station accepted, null when none. */
@@ -165,8 +181,12 @@ async function loadStation(stationDbId: string) {
   return station;
 }
 
+function stationOffline(): AppError {
+  return new AppError('Station is offline', 409, 'STATION_OFFLINE');
+}
+
 function assertReachable(station: { isOnline: boolean; ocppProtocol: string | null }): void {
-  if (!station.isOnline) throw new AppError('Station is offline', 409, 'STATION_OFFLINE');
+  if (!station.isOnline) throw stationOffline();
   if (!isOcpp21(station.ocppProtocol)) {
     throw new AppError(
       'Dynamic QR codes need a station that uses OCPP 2.1',
@@ -199,24 +219,139 @@ interface SetVariablesOptions {
   onPartialChange?: () => Promise<string>;
 }
 
+/** No reply came back from the station: whether it took the change is not known. */
+class StationNoAnswerError extends AppError {}
+
+/** Why a change failed, in the terms the change result keeps. */
+export function changeFailureReason(err: unknown): WebPaymentChangeReason {
+  if (err instanceof StationNoAnswerError) return 'no_answer';
+  switch (err instanceof AppError ? err.code : null) {
+    case 'STATION_OFFLINE':
+      return 'offline';
+    case 'OCPP_VERSION_MISMATCH':
+      return 'ocpp_version';
+    case 'WEB_PAYMENTS_NOT_SUPPORTED':
+      return 'not_supported';
+    case 'STATION_SECURITY_CHANGE_REJECTED':
+      return 'refused';
+    default:
+      return 'error';
+  }
+}
+
+/**
+ * A change the station refused or did not answer may have changed the station,
+ * so the station history names it and who asked for it. Never the secret.
+ */
+async function auditFailure<T>(
+  stationDbId: string,
+  action: WebPaymentChangeAction,
+  ctx: WebPaymentContext,
+  change: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await change();
+  } catch (err: unknown) {
+    const reason = changeFailureReason(err);
+    if (reason === 'no_answer' || reason === 'refused') {
+      await audit(
+        stationDbId,
+        `Dynamic QR codes: ${action} failed, ${
+          reason === 'refused'
+            ? 'the station did not accept the settings'
+            : 'the station did not answer and may have taken the change'
+        }`,
+        ctx,
+      );
+    }
+    throw err;
+  }
+}
+
+/**
+ * Runs one change of a station under its claim: the caller's (a site batch,
+ * which records the result itself), else a new one, 409 while another change
+ * of the station runs.
+ */
+async function underClaim<T>(
+  stationDbId: string,
+  action: WebPaymentChangeAction,
+  ctx: WebPaymentContext,
+  held: ChangeClaim | undefined,
+  change: (claim: ChangeClaim) => Promise<T>,
+): Promise<T> {
+  if (held != null) return auditFailure(stationDbId, action, ctx, () => change(held));
+  const claim = await claimChange(stationDbId, action);
+  if (claim == null) throw changeInProgress();
+  try {
+    const result = await auditFailure(stationDbId, action, ctx, () => change(claim));
+    await finishChange(claim, 'done', null);
+    return result;
+  } catch (err: unknown) {
+    await finishChange(claim, 'failed', changeFailureReason(err));
+    throw err;
+  }
+}
+
+/**
+ * The Configurations tab shows the values last read from the station. A value
+ * the station just accepted is that value, so it replaces the one read before;
+ * the secret is not kept there. Fail-open: the station has the setting.
+ */
+async function storeAcceptedValues(
+  stationDbId: string,
+  values: Array<[string, string]>,
+): Promise<void> {
+  try {
+    for (const [variable, value] of values) {
+      if (variable === 'SharedSecret') continue;
+      await db
+        .update(stationConfigurations)
+        .set({ value, updatedAt: new Date() })
+        .where(
+          and(
+            eq(stationConfigurations.stationId, stationDbId),
+            eq(stationConfigurations.component, COMPONENT),
+            eq(stationConfigurations.variable, variable),
+            eq(stationConfigurations.attributeType, 'Actual'),
+            isNull(stationConfigurations.instance),
+            isNull(stationConfigurations.evseId),
+          ),
+        );
+    }
+  } catch (err: unknown) {
+    logger.warn({ err, stationDbId }, 'Accepted dynamic QR settings not shown on the station page');
+  }
+}
+
 async function setWebPaymentVariables(
+  claim: ChangeClaim,
   stationOcppId: string,
   values: Array<[string, string]>,
   options: SetVariablesOptions = { refuseUnsupported: false },
 ): Promise<ReadonlyMap<string, string | undefined>> {
-  const result = await sendOcppCommandAndWait(stationOcppId, 'SetVariables', {
-    setVariableData: values.map(([variable, attributeValue]) => ({
-      component: { name: COMPONENT },
-      variable: { name: variable },
-      attributeValue,
-    })),
-  });
+  await renewClaim(claim);
+  // Never queued for a reconnect: a secret the station takes later is one the
+  // CSMS did not store.
+  const result = await sendOcppCommandAndWait(
+    stationOcppId,
+    'SetVariables',
+    {
+      setVariableData: values.map(([variable, attributeValue]) => ({
+        component: { name: COMPONENT },
+        variable: { name: variable },
+        attributeValue,
+      })),
+    },
+    undefined,
+    { noQueue: true },
+  );
+  if (result.offline === true) throw stationOffline();
   if (result.error != null) {
-    throw new AppError(
-      `SetVariables ${COMPONENT} failed: ${result.error}`,
-      502,
-      'OCPP_COMMAND_FAILED',
-    );
+    const message = `SetVariables ${COMPONENT} failed: ${result.error}`;
+    throw result.timedOut === true || result.replyLost === true
+      ? new StationNoAnswerError(message, 502, 'OCPP_COMMAND_FAILED')
+      : new AppError(message, 502, 'OCPP_COMMAND_FAILED');
   }
   const results =
     (result.response?.['setVariableResult'] as
@@ -231,6 +366,10 @@ async function setWebPaymentVariables(
     results.find((r) => r.variable?.name === variable)?.attributeStatus;
   const requiredValues = values.filter(([variable]) => !OPTIONAL_VARIABLES.has(variable));
   const refused = requiredValues.filter(([variable]) => !isAccepted(statusOf(variable)));
+  await storeAcceptedValues(
+    claim.stationDbId,
+    values.filter(([variable]) => statusOf(variable) === 'Accepted'),
+  );
   if (refused.length === 0) {
     return new Map(values.map(([variable]) => [variable, statusOf(variable)]));
   }
@@ -256,6 +395,16 @@ async function setWebPaymentVariables(
   );
 }
 
+/** Removes the stored secret, so every QR code the station still shows is refused. */
+async function removeConfig(claim: ChangeClaim): Promise<{ stationId: string }[]> {
+  return withHeldClaim(claim, (tx) =>
+    tx
+      .delete(stationWebPaymentConfigs)
+      .where(eq(stationWebPaymentConfigs.stationId, claim.stationDbId))
+      .returning({ stationId: stationWebPaymentConfigs.stationId }),
+  );
+}
+
 type StoredConfig = typeof stationWebPaymentConfigs.$inferSelect;
 
 /**
@@ -266,13 +415,14 @@ type StoredConfig = typeof stationWebPaymentConfigs.$inferSelect;
  * refused until the operator enables again).
  */
 async function restoreAfterPartialChange(
+  claim: ChangeClaim,
   station: { id: string; stationId: string },
   previous: StoredConfig | null,
   ctx: WebPaymentContext,
 ): Promise<string> {
   try {
     if (previous != null) {
-      const restored = await setWebPaymentVariables(station.stationId, [
+      const restored = await setWebPaymentVariables(claim, station.stationId, [
         ['URLTemplate', previous.urlTemplate],
         ['TOTPVersion', previous.totpVersion],
         ['ValidityTime', String(previous.validitySeconds)],
@@ -288,15 +438,12 @@ async function restoreAfterPartialChange(
         return '; the earlier dynamic QR code settings were sent back';
       }
     }
-    await setWebPaymentVariables(station.stationId, [['Enabled', 'false']]).catch(
+    await setWebPaymentVariables(claim, station.stationId, [['Enabled', 'false']]).catch(
       (err: unknown) => {
         ctx.log.warn({ err, stationId: station.stationId }, 'Turning WebPaymentsCtrlr off failed');
       },
     );
-    const removed = await db
-      .delete(stationWebPaymentConfigs)
-      .where(eq(stationWebPaymentConfigs.stationId, station.id))
-      .returning({ stationId: stationWebPaymentConfigs.stationId });
+    const removed = await removeConfig(claim);
     if (removed.length > 0 || previous == null) {
       await audit(
         station.id,
@@ -342,10 +489,7 @@ async function audit(stationDbId: string, notes: string, ctx: WebPaymentContext)
   );
 }
 
-/**
- * Whether the CSMS configured dynamic QR codes on the station. A guest start
- * there needs the scan token of a valid QR code URL (C25.FR.20).
- */
+/** Whether the CSMS configured dynamic QR codes on the station. */
 export async function stationHasDynamicQr(stationDbId: string): Promise<boolean> {
   const [row] = await db
     .select({ stationId: stationWebPaymentConfigs.stationId })
@@ -356,13 +500,14 @@ export async function stationHasDynamicQr(stationDbId: string): Promise<boolean>
 
 export async function getWebPaymentConfig(stationDbId: string): Promise<WebPaymentConfigView> {
   await loadStation(stationDbId);
-  const [[row], resolvedPortalUrl, settings] = await Promise.all([
+  const [[row], resolvedPortalUrl, settings, changes] = await Promise.all([
     db
       .select()
       .from(stationWebPaymentConfigs)
       .where(eq(stationWebPaymentConfigs.stationId, stationDbId)),
     portalUrl(),
     getWebPaymentSettings(),
+    readChanges([stationDbId]),
   ]);
   const portal = {
     currentUrlTemplate: `${resolvedPortalUrl}${QR_PATH_TEMPLATE}`,
@@ -376,6 +521,7 @@ export async function getWebPaymentConfig(stationDbId: string): Promise<WebPayme
   if (row == null) {
     return {
       enabled: false,
+      unconfirmed: false,
       validitySeconds: null,
       totpLength: null,
       totpVersion: null,
@@ -386,6 +532,7 @@ export async function getWebPaymentConfig(stationDbId: string): Promise<WebPayme
   }
   return {
     enabled: true,
+    unconfirmed: changes.get(stationDbId)?.unconfirmed ?? false,
     validitySeconds: row.validitySeconds,
     totpLength: row.totpLength,
     totpVersion: row.totpVersion,
@@ -398,12 +545,15 @@ export async function getWebPaymentConfig(stationDbId: string): Promise<WebPayme
 /**
  * Configures dynamic QR codes on an online OCPP 2.1 station with a fresh shared
  * secret. The secret is stored only after the station accepts every variable,
- * so the CSMS never validates against a secret the station does not use.
+ * so the CSMS never validates against a secret the station does not use. One
+ * change per station runs at a time (`web-payment-change.service.ts`); a site
+ * batch passes the claim it already holds.
  */
 export async function enableWebPayments(
   stationDbId: string,
   settings: WebPaymentSettings,
   ctx: WebPaymentContext,
+  held?: ChangeClaim,
 ): Promise<WebPaymentConfigView> {
   const station = await loadStation(stationDbId);
   assertReachable(station);
@@ -419,80 +569,97 @@ export async function enableWebPayments(
   const quality =
     settings.qrCodeQuality === undefined ? defaults.qrCodeQuality : settings.qrCodeQuality;
 
-  const [previous] = await db
-    .select()
-    .from(stationWebPaymentConfigs)
-    .where(eq(stationWebPaymentConfigs.stationId, station.id));
-  const sharedSecret = crypto.randomBytes(24).toString('base64url');
-  const urlTemplate = await qrUrlTemplate();
-  const variables: Array<[string, string]> = [
-    ['URLTemplate', urlTemplate],
-    ['TOTPVersion', TOTP_VERSION_V1],
-    ['ValidityTime', String(validitySeconds)],
-    ['Length', String(totpLength)],
-    ['SharedSecret', sharedSecret],
-    ['Enabled', 'true'],
-  ];
-  if (quality != null) variables.push(['QRCodeQuality', quality]);
-  const statuses = await setWebPaymentVariables(station.stationId, variables, {
-    refuseUnsupported: true,
-    onPartialChange: () => restoreAfterPartialChange(station, previous ?? null, ctx),
-  });
-  const qrCodeQualityStatus = qualityStatus(quality != null, statuses.get('QRCodeQuality'));
-  if (qrCodeQualityStatus === 'not_supported' || qrCodeQualityStatus === 'rejected') {
-    ctx.log.warn(
-      { stationId: station.stationId, status: statuses.get('QRCodeQuality') },
-      'Station did not take WebPaymentsCtrlr.QRCodeQuality, dynamic QR codes enabled without it',
-    );
-  }
+  return underClaim(station.id, 'enable', ctx, held, async (claim) => {
+    const [previous] = await db
+      .select()
+      .from(stationWebPaymentConfigs)
+      .where(eq(stationWebPaymentConfigs.stationId, station.id));
+    const sharedSecret = crypto.randomBytes(24).toString('base64url');
+    const urlTemplate = await qrUrlTemplate();
+    const variables: Array<[string, string]> = [
+      ['URLTemplate', urlTemplate],
+      ['TOTPVersion', TOTP_VERSION_V1],
+      ['ValidityTime', String(validitySeconds)],
+      ['Length', String(totpLength)],
+      ['SharedSecret', sharedSecret],
+      ['Enabled', 'true'],
+    ];
+    if (quality != null) variables.push(['QRCodeQuality', quality]);
+    const statuses = await setWebPaymentVariables(claim, station.stationId, variables, {
+      refuseUnsupported: true,
+      onPartialChange: () => restoreAfterPartialChange(claim, station, previous ?? null, ctx),
+    });
+    const qrCodeQualityStatus = qualityStatus(quality != null, statuses.get('QRCodeQuality'));
+    if (qrCodeQualityStatus === 'not_supported' || qrCodeQualityStatus === 'rejected') {
+      ctx.log.warn(
+        { stationId: station.stationId, status: statuses.get('QRCodeQuality') },
+        'Station did not take WebPaymentsCtrlr.QRCodeQuality, dynamic QR codes enabled without it',
+      );
+    }
 
-  const values = {
-    sharedSecretEnc: encryptString(sharedSecret, encryptionKey()),
-    validitySeconds,
-    totpLength,
-    totpVersion: TOTP_VERSION_V1,
-    urlTemplate,
-    // Not sent or not taken: the station keeps the quality it held before,
-    // known only when an earlier change set it (else null, shown as not known).
-    qrCodeQuality: qrCodeQualityStatus === 'accepted' ? quality : (previous?.qrCodeQuality ?? null),
-    updatedAt: new Date(),
-  };
-  await db
-    .insert(stationWebPaymentConfigs)
-    .values({ stationId: station.id, ...values })
-    .onConflictDoUpdate({ target: stationWebPaymentConfigs.stationId, set: values });
-  // A new secret or ValidityTime restarts the code intervals: holds must not
-  // wait for a code newer than one of the old setup.
-  await resetWebPaymentHoldCodes(station.id);
-  await audit(
-    station.id,
-    `Dynamic QR code payments enabled (ValidityTime ${String(validitySeconds)}s, Length ${String(totpLength)}, QRCodeQuality ${values.qrCodeQuality ?? 'not known'})`,
-    ctx,
-  );
-  return { ...(await getWebPaymentConfig(station.id)), qrCodeQualityStatus };
+    const values = {
+      sharedSecretEnc: encryptString(sharedSecret, encryptionKey()),
+      validitySeconds,
+      totpLength,
+      totpVersion: TOTP_VERSION_V1,
+      urlTemplate,
+      // Not sent or not taken: the station keeps the quality it held before,
+      // known only when an earlier change set it (else null, shown as not known).
+      qrCodeQuality:
+        qrCodeQualityStatus === 'accepted' ? quality : (previous?.qrCodeQuality ?? null),
+      updatedAt: new Date(),
+    };
+    await withHeldClaim(claim, (tx) =>
+      tx
+        .insert(stationWebPaymentConfigs)
+        .values({ stationId: station.id, ...values })
+        .onConflictDoUpdate({ target: stationWebPaymentConfigs.stationId, set: values }),
+    );
+    // A new secret or ValidityTime restarts the code intervals: holds must not
+    // wait for a code newer than one of the old setup.
+    await resetWebPaymentHoldCodes(station.id);
+    await audit(
+      station.id,
+      `Dynamic QR code payments enabled (ValidityTime ${String(validitySeconds)}s, Length ${String(totpLength)}, QRCodeQuality ${values.qrCodeQuality ?? 'not known'})`,
+      ctx,
+    );
+    // The station just accepted this secret; the result row is written after this.
+    return {
+      ...(await getWebPaymentConfig(station.id)),
+      unconfirmed: false,
+      qrCodeQualityStatus,
+    };
+  });
 }
 
 /**
  * Turns dynamic QR codes off. An online station gets WebPaymentsCtrlr.Enabled =
- * false first; the stored secret is removed either way, so a QR code the
- * station still shows is no longer accepted (fails closed).
+ * false first, and the stored secret is removed only when the station accepts:
+ * a station that refuses or does not answer stays on in the CSMS, so the codes
+ * it may still show keep working. An offline station, or one that turns out not
+ * to be connected, is not asked: the secret is removed and its codes are refused.
  */
 export async function disableWebPayments(
   stationDbId: string,
   ctx: WebPaymentContext,
+  held?: ChangeClaim,
 ): Promise<WebPaymentConfigView> {
   const station = await loadStation(stationDbId);
-  if (station.isOnline && isOcpp21(station.ocppProtocol)) {
-    await setWebPaymentVariables(station.stationId, [['Enabled', 'false']]);
-  }
-  const removed = await db
-    .delete(stationWebPaymentConfigs)
-    .where(eq(stationWebPaymentConfigs.stationId, station.id))
-    .returning({ stationId: stationWebPaymentConfigs.stationId });
-  if (removed.length > 0) {
-    await audit(station.id, 'Dynamic QR code payments disabled', ctx);
-  }
-  return getWebPaymentConfig(station.id);
+  return underClaim(station.id, 'disable', ctx, held, async (claim) => {
+    if (station.isOnline && isOcpp21(station.ocppProtocol)) {
+      await setWebPaymentVariables(claim, station.stationId, [['Enabled', 'false']]).catch(
+        (err: unknown) => {
+          // It went offline since: handled like any offline station.
+          if (changeFailureReason(err) !== 'offline') throw err;
+        },
+      );
+    }
+    const removed = await removeConfig(claim);
+    if (removed.length > 0) {
+      await audit(station.id, 'Dynamic QR code payments disabled', ctx);
+    }
+    return getWebPaymentConfig(station.id);
+  });
 }
 
 // WebPaymentsCtrlr (OCPP 2.1 part 2, 2.4.2) has no Available variable of its
@@ -558,12 +725,21 @@ function supportFromStored(rows: ReportedVariable[]): WebPaymentSupportView | nu
   };
 }
 
-async function storedSupport(
-  stationDbId: string,
+export interface StoredSupport {
+  view: WebPaymentSupportView;
+  /** When the station last reported Enabled, null when it did not. */
+  enabledReportedAt: Date | null;
+}
+
+/** The stored device model answer of each station that reported the component lately, in one query. */
+export async function storedSupportOf(
+  stationDbIds: string[],
   nowMs: number,
-): Promise<WebPaymentSupportView | null> {
+): Promise<Map<string, StoredSupport>> {
+  if (stationDbIds.length === 0) return new Map();
   const rows = await db
     .select({
+      stationId: stationConfigurations.stationId,
       variable: stationConfigurations.variable,
       value: stationConfigurations.value,
       updatedAt: stationConfigurations.updatedAt,
@@ -571,7 +747,7 @@ async function storedSupport(
     .from(stationConfigurations)
     .where(
       and(
-        eq(stationConfigurations.stationId, stationDbId),
+        inArray(stationConfigurations.stationId, stationDbIds),
         eq(stationConfigurations.component, COMPONENT),
         isNull(stationConfigurations.instance),
         isNull(stationConfigurations.evseId),
@@ -579,7 +755,27 @@ async function storedSupport(
         gte(stationConfigurations.updatedAt, new Date(nowMs - STORED_SUPPORT_MAX_AGE_MS)),
       ),
     );
-  return supportFromStored(rows);
+  const byStation = new Map<string, ReportedVariable[]>();
+  for (const row of rows) {
+    const reported = byStation.get(row.stationId);
+    if (reported == null) byStation.set(row.stationId, [row]);
+    else reported.push(row);
+  }
+  const support = new Map<string, StoredSupport>();
+  for (const [stationDbId, reported] of byStation) {
+    const view = supportFromStored(reported);
+    if (view == null) continue;
+    const enabled = reported.find((r) => r.variable === 'Enabled');
+    support.set(stationDbId, { view, enabledReportedAt: enabled?.updatedAt ?? null });
+  }
+  return support;
+}
+
+async function storedSupport(
+  stationDbId: string,
+  nowMs: number,
+): Promise<WebPaymentSupportView | null> {
+  return (await storedSupportOf([stationDbId], nowMs)).get(stationDbId)?.view ?? null;
 }
 
 function unchecked(

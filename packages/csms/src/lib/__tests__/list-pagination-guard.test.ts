@@ -1,12 +1,12 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it } from 'vitest';
 
 /**
  * Lists and tables page with the shared `Pagination` (Prev, Next, "Page N of
- * M"), never with a "Load More" button or infinite scroll (owner rule
- * 2026-10-27, `frontend/ui.md`). This scans every CSMS and portal source file
+ * M"), never with a "Load More" button or infinite scroll (`frontend/ui.md`). This scans every
+ * CSMS and portal source file
  * and the English locales for the infinite paging hooks and a load more
  * control.
  */
@@ -34,6 +34,9 @@ const LOCALES = import.meta.glob<string>(
 const ALLOWED: Record<string, string> = {
   '../../components/dashboard/SiteLayoutWidget.tsx':
     'IntersectionObserver pauses the 3D scene of the dashboard Site Layout widget while it is off screen; it pages no list',
+  '../../components/ui/apex-chart.tsx':
+    'IntersectionObserver builds the table of a chart for screen readers once the chart comes into view; it pages no list',
+  '../../../../portal/src/components/ui/apex-chart.tsx': 'the same component in the portal',
 };
 
 const FORBIDDEN: Array<{ name: string; pattern: RegExp }> = [

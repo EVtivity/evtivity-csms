@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -17,7 +17,8 @@ import {
   TokenSessionsAtOnceField,
   parseSessionsAtOnceInput,
 } from '@/components/token/TokenSessionsAtOnceField';
-import { api, getApiErrorFieldDetails } from '@/lib/api';
+import { useFormErrors } from '@/hooks/use-form-errors';
+import { api } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
 import { useCreatedToast } from '@/components/saved-message';
 import { OCPP_ID_TOKEN_TYPES } from '@evtivity/lib/id-token-types';
@@ -71,12 +72,20 @@ export function TokenCreate(): React.JSX.Element {
     return errors;
   }
 
-  const errors = { ...getValidationErrors(), ...getApiErrorFieldDetails(createMutation.error) };
+  const clientErrors = getValidationErrors();
+  const { errors, saveError } = useFormErrors(createMutation, clientErrors, {
+    idToken,
+    tokenType,
+    label,
+    driverId: selectedDriver?.id,
+    fleetId,
+    concurrentSessionLimit: sessionsAtOnce,
+  });
 
   function handleSubmit(e: React.SyntheticEvent): void {
     e.preventDefault();
     setHasSubmitted(true);
-    if (Object.keys(errors).length > 0) return;
+    if (Object.keys(clientErrors).length > 0) return;
     const sessionsValue = parseSessionsAtOnceInput(sessionsAtOnce);
     createMutation.mutate({
       idToken,
@@ -106,7 +115,12 @@ export function TokenCreate(): React.JSX.Element {
                 }}
               />
             </FormField>
-            <FormField id="label" label={t('tokens.label')} as="custom">
+            <FormField
+              id="label"
+              label={t('tokens.label')}
+              as="custom"
+              error={hasSubmitted && errors.label}
+            >
               <Input
                 id="label"
                 value={label}
@@ -117,7 +131,11 @@ export function TokenCreate(): React.JSX.Element {
               />
               <p className="text-sm text-muted-foreground">{t('tokens.labelHint')}</p>
             </FormField>
-            <FormField id="tokenType" label={t('tokens.type')}>
+            <FormField
+              id="tokenType"
+              label={t('tokens.type')}
+              error={hasSubmitted && errors.tokenType}
+            >
               <Select
                 id="tokenType"
                 value={tokenType}
@@ -151,7 +169,7 @@ export function TokenCreate(): React.JSX.Element {
               onChange={setSessionsAtOnce}
               error={hasSubmitted ? errors.sessionsAtOnce : undefined}
             />
-            {createMutation.isError && <SaveError error={createMutation.error} />}
+            {createMutation.isError && <SaveError error={saveError} />}
             <div className="flex justify-end gap-2">
               <CancelButton
                 onClick={() => {

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest';
@@ -316,6 +316,34 @@ describe('dispatchOcppNotification', () => {
 
     expect(mockSendEmail).toHaveBeenCalled();
     expect(mockSendWebhook).toHaveBeenCalled();
+  });
+
+  it('never renders a token number; the data of a webhook keeps it', async () => {
+    const { dispatchOcppNotification } = notificationDispatcherModule;
+    setupSqlResults([
+      {
+        event_type: 'ocpp.Authorize',
+        recipient: 'https://hook.test.com',
+        channel: 'webhook',
+        template_html: null,
+        language: 'en',
+      },
+    ]);
+    mockGetNotificationSettings.mockResolvedValue({
+      smtp: null,
+      twilio: null,
+      emailWrapperTemplate: null,
+    });
+    mockResolveRecipients.mockReturnValue([{ address: 'https://hook.test.com', language: 'en' }]);
+    mockRenderTemplate.mockResolvedValue({ subject: 'Test', body: 'Body' });
+    mockSendWebhook.mockResolvedValue('ok');
+    const event = makeEvent('ocpp.Authorize');
+    await dispatchOcppNotification(createSqlMock() as never, {
+      ...event,
+      payload: { ...event.payload, idToken: '04A2B3C4D5E680' },
+    });
+    expect(mockRenderTemplate.mock.lastCall?.[3]).toMatchObject({ idToken: '••••E680' });
+    expect(mockSendWebhook.mock.lastCall?.[3]).toMatchObject({ idToken: '04A2B3C4D5E680' });
   });
 
   it('serves the second dispatch from the in-memory settings cache', async () => {

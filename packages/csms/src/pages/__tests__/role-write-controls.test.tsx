@@ -1,9 +1,9 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Renders the main pages and every station and site tab as each limited role
 // (the role's permission set as the code defines it) and fails when a write
-// control the role cannot use is on screen (owner request 2026-12-12: no
+// control the role cannot use is on screen (no
 // create, edit, delete, command, assign or upload control without the write
 // permission its API route checks).
 
@@ -34,7 +34,7 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
   Trans: ({ i18nKey }: { i18nKey: string }) => i18nKey,
 }));
-vi.mock('react-apexcharts', () => ({ default: () => null }));
+vi.mock('@/components/ui/apex-chart', () => ({ ApexChart: () => null }));
 vi.mock('@/lib/version', () => ({ APP_VERSION: '0.0.0-test' }));
 // WebGL and the map need a browser; their write controls are covered by their own tests.
 vi.mock('@/components/layout/SiteLayout', () => ({ SiteLayout: () => null }));
@@ -475,7 +475,7 @@ const COMPANY_WIDE_PAGES = ['/pricing', '/pricing/holidays', '/settings/invoice-
  * the checks hide nothing an admin can use.
  */
 const ADMIN_CONTROLS: Record<string, string[]> = {
-  '/stations/st1?tab=info': ['common.edit', 'common.remove', 'stations.disableStation'],
+  '/stations/st1?tab=info': ['common.edit', 'stations.blockStation', 'stations.disableStation'],
   '/stations/st1?tab=images': ['stations.disableStation', 'stations.uploadImages'],
   '/stations/st1?tab=connectors': ['stations.addEvse', 'stations.disableStation'],
   '/stations/st1?tab=commands': [
@@ -483,8 +483,8 @@ const ADMIN_CONTROLS: Record<string, string[]> = {
     'commands.clearCache',
     'commands.reset',
     'commands.setVariables',
-    'commands.startTransaction',
-    'commands.stopTransaction',
+    'commands.startSession',
+    'commands.stopSession',
     'commands.triggerMessage',
     'commands.updateFirmware',
     'stations.disableStation',
@@ -638,7 +638,9 @@ describe('no write control a role cannot use', () => {
     };
     signIn(viewer, 'operator');
     await renderPage(pageAt('/stations/st1?tab=info'));
-    expect(writeControls()).toEqual(expect.arrayContaining(['common.edit', 'common.remove']));
+    expect(writeControls()).toEqual(
+      expect.arrayContaining(['common.edit', 'stations.blockStation']),
+    );
     cleanup();
     await renderPage(pageAt('/stations/st1?tab=connectors'));
     expect(writeControls()).toContain('stations.addEvse');

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -407,5 +407,127 @@ describe('Alert', () => {
     const alert = screen.getByTestId('alert');
     expect(alert.className).toContain('[&>div]:min-w-0');
     expect(alert.className).toContain('break-words');
+  });
+});
+
+describe('Dialog focus', () => {
+  function Page({
+    children,
+    modal,
+  }: {
+    children: React.ReactNode;
+    modal?: boolean;
+  }): React.JSX.Element {
+    const [open, setOpen] = useState(false);
+    return (
+      <>
+        <button
+          type="button"
+          onClick={() => {
+            setOpen(true);
+          }}
+        >
+          Open
+        </button>
+        <button type="button">Behind</button>
+        <Dialog
+          open={open}
+          onOpenChange={setOpen}
+          {...(modal === false ? { variant: 'sheet' as const, modal } : {})}
+        >
+          <DialogContent>
+            <DialogTitle>Erase</DialogTitle>
+            {children}
+          </DialogContent>
+        </Dialog>
+      </>
+    );
+  }
+  function open(): HTMLElement {
+    const opener = screen.getByRole('button', { name: 'Open' });
+    opener.focus();
+    fireEvent.click(opener);
+    return screen.getByRole('dialog');
+  }
+  /** Presses Tab; returns true when the browser moves focus itself. */
+  const tab = (shiftKey = false): boolean =>
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Tab', shiftKey });
+
+  it('puts focus into the first field, so typing goes into the dialog', () => {
+    render(
+      <Page>
+        <input aria-label="Driver ID" />
+        <button type="button">Erase now</button>
+      </Page>,
+    );
+    open();
+    expect(document.activeElement).toBe(screen.getByLabelText('Driver ID'));
+  });
+
+  it('focuses the dialog itself without a field, for a field that opens a list and on touch', () => {
+    render(<Page>{null}</Page>);
+    expect(open()).toBe(document.activeElement);
+    cleanup();
+    render(
+      <Page>
+        <input role="combobox" aria-expanded="false" aria-controls="x" aria-label="Station" />
+      </Page>,
+    );
+    expect(open()).toBe(document.activeElement);
+    cleanup();
+    vi.stubGlobal('matchMedia', () => ({ matches: true }));
+    render(
+      <Page>
+        <input aria-label="Driver ID" />
+      </Page>,
+    );
+    expect(open()).toBe(document.activeElement);
+    vi.unstubAllGlobals();
+  });
+
+  it('keeps Tab and Shift+Tab inside, also after a click left the page focused', () => {
+    render(
+      <Page>
+        <input aria-label="Driver ID" />
+        <button type="button">Erase now</button>
+      </Page>,
+    );
+    const dialog = open();
+    const close = screen.getByRole('button', { name: 'common.close' });
+    const last = screen.getByRole('button', { name: 'Erase now' });
+    last.focus();
+    expect(tab()).toBe(false);
+    expect(document.activeElement).toBe(close);
+    expect(tab(true)).toBe(false);
+    expect(document.activeElement).toBe(last);
+    // Between two controls the browser moves focus.
+    screen.getByLabelText('Driver ID').focus();
+    expect(tab()).toBe(true);
+    (document.activeElement as HTMLElement).blur();
+    expect(document.activeElement).toBe(document.body);
+    expect(tab()).toBe(false);
+    expect(dialog.contains(document.activeElement)).toBe(true);
+  });
+
+  it('leaves the page around a non-modal sheet reachable', () => {
+    render(
+      <Page modal={false}>
+        <input aria-label="Driver ID" />
+      </Page>,
+    );
+    open();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Open' }));
+    expect(tab()).toBe(true);
+  });
+
+  it('returns focus to the opener on close', () => {
+    render(
+      <Page>
+        <input aria-label="Driver ID" />
+      </Page>,
+    );
+    open();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Open' }));
   });
 });

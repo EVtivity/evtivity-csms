@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -33,6 +33,7 @@ async function buildApp(): Promise<{ app: FastifyInstance; warn: ReturnType<type
   app.get('/v1/things', async () => ({ ok: true }));
   app.post('/v1/things', async () => ({ ok: true }));
   app.get('/v1/health', async () => ({ ok: true }));
+  app.post('/v1/portal/guest/receipt-email/:sessionToken', async () => ({ ok: true }));
   await app.ready();
   return { app, warn };
 }
@@ -72,6 +73,24 @@ describe('API access log', () => {
         metadata: { name: 'a' },
       }),
     );
+  });
+
+  it('stores neither the session token nor the email address of a guest', async () => {
+    const token = '0123456789abcdef0123';
+    await app.inject({
+      method: 'POST',
+      url: `/v1/portal/guest/receipt-email/${token}`,
+      payload: { email: 'walt@example.com' },
+    });
+    await flush();
+    expect(insertValues).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'POST /v1/portal/guest/receipt-email/:sessionToken',
+        path: '/v1/portal/guest/receipt-email/:sessionToken',
+        metadata: { email: 'w***@example.com' },
+      }),
+    );
+    expect(JSON.stringify(insertValues.mock.calls)).not.toContain(token);
   });
 
   it('records an API key request as api_key with its name', async () => {

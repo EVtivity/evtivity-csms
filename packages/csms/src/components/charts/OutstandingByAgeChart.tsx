@@ -1,8 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useMemo } from 'react';
-import ReactApexChart from 'react-apexcharts';
+import { ApexChart } from '@/components/ui/apex-chart';
 import type { ApexOptions } from 'apexcharts';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
@@ -23,6 +23,14 @@ export interface OutstandingByAgeData {
   buckets: Array<{ bucket: AgeBucket; cents: number; count: number }>;
   totalCents: number;
   totalCount: number;
+  /** Who owes the most, every open invoice of a customer added up. */
+  customers: Array<{
+    driverId: string | null;
+    fleetId: string | null;
+    name: string | null;
+    cents: number;
+    count: number;
+  }>;
 }
 
 interface OutstandingByAgeChartProps {
@@ -110,7 +118,13 @@ export function OutstandingByAgeChart({
         isEmpty={(data?.totalCount ?? 0) === 0}
         emptyText={t('dashboard.finance.noOpenInvoices')}
       >
-        <ReactApexChart options={options} series={series} type="bar" height={CHART_HEIGHT} />
+        <ApexChart
+          label={t('dashboard.finance.outstandingByAge')}
+          options={options}
+          series={series}
+          type="bar"
+          height={CHART_HEIGHT}
+        />
         {data != null && (
           <p className="flex flex-wrap justify-between gap-2 text-sm" data-testid="age-total">
             <span className="font-medium">{t('dashboard.finance.outstanding')}</span>
@@ -121,6 +135,34 @@ export function OutstandingByAgeChart({
               })}
             </span>
           </p>
+        )}
+        {data != null && data.customers.length > 0 && (
+          <div className="mt-4 space-y-1 text-sm" data-testid="outstanding-customers">
+            <p className="font-medium">{t('dashboard.finance.mostOwedBy')}</p>
+            {data.customers.map((customer) => (
+              <p
+                key={customer.fleetId ?? customer.driverId ?? ''}
+                className="flex justify-between gap-2"
+              >
+                {customer.name == null ? (
+                  <span>{t('common.na')}</span>
+                ) : (
+                  <Link
+                    to={`${viewAllTo}&search=${encodeURIComponent(customer.name)}`}
+                    className="min-w-0 truncate text-link hover:underline"
+                  >
+                    {customer.name}
+                  </Link>
+                )}
+                <span className="shrink-0 tabular-nums">
+                  {t('dashboard.finance.ageTotal', {
+                    amount: formatCents(customer.cents, data.currency),
+                    count: customer.count,
+                  })}
+                </span>
+              </p>
+            ))}
+          </div>
         )}
       </ChartBody>
     </ChartCard>

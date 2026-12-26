@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import crypto from 'node:crypto';
@@ -16,7 +16,7 @@ import {
   OCPP_COMMAND_RESULTS_CHANNEL,
   publishOcppCommand,
 } from '@evtivity/lib';
-import { eq, and, isNull } from 'drizzle-orm';
+import { eq, and, desc, gte, isNull, sql } from 'drizzle-orm';
 import {
   db,
   stationConfigurations,
@@ -24,6 +24,7 @@ import {
   localAuthListAuditLog,
   writeAudit,
   isLocalControllerEnabled,
+  authorizeAttempts,
 } from '@evtivity/database';
 import { zodSchema } from '../lib/zod-schema.js';
 import { itemResponse, errorResponse } from '../lib/response-schemas.js';
@@ -42,6 +43,7 @@ import {
 } from '../lib/charging-profile-id.js';
 import { loadManagementProfileConflict } from '../lib/load-management-profile-conflict.js';
 import { claimRawLocalListSend } from '../lib/local-list-sync.js';
+import { remoteStartPaymentProblem } from '../lib/remote-start-payment.js';
 
 // --- v21 type imports ---
 import {
@@ -123,6 +125,21 @@ const ocppCommandSuccess = z
       .record(z.string(), z.unknown())
       .optional()
       .describe('Raw OCPP response payload from the station'),
+    refusedReason: z
+      .string()
+      .optional()
+      .describe(
+        'Set when the CSMS refused the authorization of a remote start, which the station then rejected: the reason of the Authorize Log, for example account_credit_limit',
+      ),
+    start: z
+      .object({
+        idToken: z.string().describe('The RFID card or ID the start was sent with'),
+        requestedAt: z.string().describe('When it was sent, ISO 8601'),
+      })
+      .optional()
+      .describe(
+        'Set for a remote start the station accepted. A station may authorize the ID afterwards: GET /v1/authorize-attempts with stationId, idToken and from has the decision',
+      ),
   })
   .loose();
 
@@ -248,7 +265,11 @@ async function dispatchCommandRaw(
   action: string,
   payload: Record<string, unknown>,
   ocppVersion?: 'ocpp1.6' | 'ocpp2.1',
-  options?: { skipValidation?: boolean; skipSiteAccess?: boolean },
+  options?: {
+    skipValidation?: boolean;
+    skipSiteAccess?: boolean;
+    readsTokens?: () => Promise<boolean>;
+  },
 ): Promise<DispatchResult> {
   const pubsub = getPubSub();
 
@@ -293,8 +314,7 @@ async function dispatchCommandRaw(
         body: { error: 'Station not found', code: 'STATION_NOT_FOUND' },
       };
     }
-    // While Local Controllers are off, no command reaches a controller row
-    // (security review AZ-I3).
+    // While Local Controllers are off, no command reaches a controller row.
     if (station.kind === 'local_controller' && !(await isLocalControllerEnabled())) {
       return {
         code: 400,
@@ -389,9 +409,34 @@ async function dispatchCommandRaw(
     }
   }
 
+  const paymentProblem =
+    action === 'RequestStartTransaction' || action === 'RemoteStartTransaction'
+      ? await remoteStartPaymentProblem(stationId, payload, app.log)
+      : null;
+  if (paymentProblem === 'provider_unavailable') {
+    return {
+      code: 409,
+      body: {
+        error: 'The selected payment provider cannot be used, so nobody can pay for this start',
+        code: 'PAYMENT_PROVIDER_UNAVAILABLE',
+        action,
+      },
+    };
+  }
+  if (paymentProblem === 'no_payment_method') {
+    return {
+      code: 400,
+      body: {
+        error: 'The driver has no payment method and charging here is not free',
+        code: 'PAYMENT_METHOD_REQUIRED',
+        action,
+      },
+    };
+  }
+
   // A list the push did not build: the next push cannot trust the stored list.
   // It takes the push lease while it goes out, so a push cannot build a
-  // Differential on a list read before this one landed (CSMS review L4).
+  // Differential on a list read before this one landed.
   let releaseLocalList: (() => Promise<void>) | null = null;
   if (action === 'SendLocalList') {
     const claim = await claimRawLocalListSend(stationId);
@@ -409,6 +454,8 @@ async function dispatchCommandRaw(
   }
 
   const commandId = crypto.randomUUID();
+  // A little earlier: the database has a clock of its own.
+  const requestedAt = new Date(Date.now() - 2000);
   app.log.info({ commandId, stationId, action }, 'OCPP command requested');
 
   try {
@@ -455,7 +502,7 @@ async function dispatchCommandRaw(
       void recordCommandAudit(app, actor, stationInternalId, action, payload, 'offline, not sent');
       return {
         code: 409,
-        body: { error: 'Station is offline, the profile was not sent', code: 'STATION_OFFLINE' },
+        body: { error: 'Station is offline, the command was not sent', code: 'STATION_OFFLINE' },
       };
     }
 
@@ -507,7 +554,16 @@ async function dispatchCommandRaw(
     );
     return {
       code: 200,
-      body: { status: 'accepted', stationId, action, response: result.response },
+      body: {
+        status: 'accepted',
+        stationId,
+        action,
+        response: result.response,
+        ...(await startFacts(app, stationId, payload, result.response, {
+          since: requestedAt,
+          readsTokens: options?.readsTokens,
+        })),
+      },
     };
   } catch (err: unknown) {
     app.log.error({ commandId, error: err }, 'Command listener error');
@@ -523,6 +579,48 @@ async function dispatchCommandRaw(
     };
   } finally {
     if (releaseLocalList != null) await releaseLocalList();
+  }
+}
+
+/**
+ * What the CSMS knows about a remote start. A station that authorizes the RFID card first rejects
+ * the command with a code only (NoCredit); the Authorize Log has the reason. One that accepts it
+ * may authorize later, when the cable is plugged in: the reply says what to look for.
+ * `stationId` is the OCPP identity, as the Authorize Log keeps it. For a caller with `tokens:read`,
+ * the permission of that log.
+ */
+async function startFacts(
+  app: FastifyInstance,
+  stationId: string,
+  payload: Record<string, unknown>,
+  response: unknown,
+  { since, readsTokens }: { since: Date; readsTokens: (() => Promise<boolean>) | undefined },
+): Promise<{ refusedReason?: string; start?: { idToken: string; requestedAt: string } }> {
+  const status = (response as { status?: unknown } | null | undefined)?.status;
+  const idToken =
+    (payload['idToken'] as { idToken?: unknown } | undefined)?.idToken ?? payload['idTag'];
+  if (typeof idToken !== 'string' || (await readsTokens?.()) !== true) return {};
+  if (status === 'Accepted') return { start: { idToken, requestedAt: since.toISOString() } };
+  if (status !== 'Rejected') return {};
+  try {
+    const [attempt] = await db
+      .select({ outcome: authorizeAttempts.outcome, reason: authorizeAttempts.reason })
+      .from(authorizeAttempts)
+      .where(
+        and(
+          eq(authorizeAttempts.stationId, stationId),
+          // A station may present the ID in other letters than it was sent.
+          sql`lower(${authorizeAttempts.idToken}) = lower(${idToken})`,
+          gte(authorizeAttempts.createdAt, since),
+        ),
+      )
+      .orderBy(desc(authorizeAttempts.id))
+      .limit(1);
+    if (attempt == null || attempt.outcome === 'accepted' || attempt.reason == null) return {};
+    return { refusedReason: attempt.reason };
+  } catch (err) {
+    app.log.warn({ err, stationId }, 'Reason of a refused remote start not read');
+    return {};
   }
 }
 
@@ -551,6 +649,7 @@ async function dispatchCommand(
     action,
     payload,
     ocppVersion,
+    { readsTokens: () => requestHasPermission(request, 'tokens:read') },
   );
   return reply.status(result.code).send(result.body);
 }
@@ -1448,7 +1547,7 @@ export function ocppCommandRoutes(app: FastifyInstance): void {
       const getVariableData = payload.getVariableData;
 
       // The site check comes first, before any read of the station's
-      // settings (security review AZ-I8): a station outside the caller's
+      // settings: a station outside the caller's
       // sites answers like an unknown one.
       const station = await findCommandStation(userId, stationId);
       if (station == null) {

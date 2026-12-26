@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { readFileSync, readdirSync } from 'node:fs';
@@ -15,6 +15,7 @@ import {
   checkPlanInvariants,
   mulberry32,
   randomPlanInput,
+  windowHoursOf,
 } from './helpers/charging-plan-random.js';
 
 interface FixtureExpectation {
@@ -545,9 +546,87 @@ describe('planDepotCharging repair', () => {
   });
 });
 
+describe('planDepotCharging departures that cannot be met', () => {
+  const now = Date.parse('2026-12-24T23:30:00Z');
+  const bus = (over: Partial<PlanVehicleInput>): PlanVehicleInput => ({
+    departureId: 'bus',
+    departureMs: now + 40 * 60_000,
+    priority: 5,
+    neededKwh: 10,
+    maxKw: 22,
+    minKw: 4.14,
+    availableFromMs: now,
+    path: [{ nodeId: 'root', weight: 1 }],
+    ...over,
+  });
+  const plan = (vehicles: PlanVehicleInput[], rootKw: number, bufferMinutes = 0) => {
+    const slots = buildPlanSlots(now, Math.max(...vehicles.map((v) => v.departureMs)));
+    const input: PlanInput = {
+      nowMs: now,
+      bufferMinutes,
+      slots,
+      pricePerKwh: slots.map(() => 0.2),
+      nodeCapacityKw: { root: slots.map(() => rootKw) },
+      rootNodeId: 'root',
+      vehicles,
+    };
+    const result = planDepotCharging(input);
+    expect(checkPlanInvariants(input, result)).toEqual([]);
+    return result;
+  };
+
+  it('charges the last 0.2 kWh of a bus before a bus that cannot make it', () => {
+    const result = plan(
+      [
+        bus({ departureId: 'hopeless', neededKwh: 50 }),
+        bus({ departureId: 'small', neededKwh: 0.2 }),
+      ],
+      8.1,
+      30,
+    );
+    const small = entryOf(result, 'small');
+    expect(small.shortfallKwh).toBe(0);
+    // Below its minimum for a quarter hour: charged at the minimum, now.
+    expect(small.powerKw[0]).toBeCloseTo(4.14);
+    const hopeless = entryOf(result, 'hopeless');
+    expect(hopeless.state).toBe('cannot_meet');
+    // It still gets what is left.
+    expect(hopeless.powerKw[1]).toBeCloseTo(8.1);
+  });
+
+  it('meets a small need even when nobody competes for the power', () => {
+    expect(entryOf(plan([bus({ neededKwh: 0.2 })], 50), 'bus').shortfallKwh).toBe(0);
+  });
+
+  it('puts a departure that cannot be met last also when it leaves first', () => {
+    const result = plan(
+      [
+        bus({ departureId: 'hopeless', neededKwh: 50, departureMs: now + 30 * 60_000 }),
+        bus({ departureId: 'later', neededKwh: 5 }),
+      ],
+      8.1,
+    );
+    expect(entryOf(result, 'later').shortfallKwh).toBe(0);
+  });
+
+  it('keeps the priority the operator set, also for a departure that cannot be met', () => {
+    const result = plan(
+      [
+        bus({ departureId: 'hopeless', neededKwh: 50, priority: 9 }),
+        bus({ departureId: 'small', neededKwh: 2 }),
+      ],
+      8.1,
+    );
+    expect(entryOf(result, 'hopeless').powerKw.every((kw) => Math.abs(kw - 8.1) < 1e-6)).toBe(true);
+    expect(entryOf(result, 'small').plannedKwh).toBe(0);
+  });
+});
+
 describe('isBetterClassScore', () => {
-  it('prefers less shortfall, then less energy in the buffer, then lower cost', () => {
-    const base = { shortfall: 10, bufferKwh: 5, cost: 3 };
+  it('prefers fewer missed departures, then less shortfall, then less energy in the buffer, then lower cost', () => {
+    const base = { missed: 1, shortfall: 10, bufferKwh: 5, cost: 3 };
+    expect(isBetterClassScore({ ...base, missed: 0, shortfall: 50 }, base)).toBe(true);
+    expect(isBetterClassScore({ ...base, missed: 2, shortfall: 1 }, base)).toBe(false);
     expect(isBetterClassScore({ ...base, shortfall: 9 }, base)).toBe(true);
     expect(isBetterClassScore({ ...base, shortfall: 9, bufferKwh: 50 }, base)).toBe(true);
     expect(isBetterClassScore({ ...base, bufferKwh: 4, cost: 30 }, base)).toBe(true);
@@ -565,5 +644,138 @@ describe('planDepotCharging properties', () => {
       const problems = checkPlanInvariants(input, planDepotCharging(input));
       expect(problems, `case ${String(i)}`).toEqual([]);
     }
+  });
+
+  it('never breaks a limit on 3000 random inputs with every kind of vehicle', () => {
+    const rand = mulberry32(20261225);
+    for (let i = 0; i < 3000; i += 1) {
+      const input = randomPlanInput(rand, {
+        everything: true,
+        vehicles: 2 + Math.floor(rand() * 20),
+      });
+      if (i % 2 === 0) for (const v of input.vehicles) v.priority = 5;
+      expect(checkPlanInvariants(input, planDepotCharging(input)), `case ${String(i)}`).toEqual([]);
+    }
+  }, 60_000);
+
+  // Whether the needs of vehicles on one shared node all fit: a flow from the vehicles
+  // through their slots, independent of the planner.
+  function needsFit(input: PlanInput, vehicles: PlanVehicleInput[]): boolean {
+    const n = input.slots.length;
+    const cap = input.slots.map((slot, s) => input.nodeCapacityKw['root']![s]! * slot.hours);
+    const own = vehicles.map((v) =>
+      input.slots.map((_, s) => v.maxKw * windowHoursOf(input, v, s)),
+    );
+    const flow = vehicles.map(() => new Array<number>(n).fill(0));
+    const used = new Array<number>(n).fill(0);
+    for (const [start, v] of vehicles.entries()) {
+      let short = v.neededKwh;
+      while (short > 1e-7) {
+        // Breadth first over vehicles: a full slot leads on to who uses it.
+        const via = new Map<number, { slot: number; from: number } | null>([[start, null]]);
+        const queue = [start];
+        let end: { vehicle: number; slot: number } | null = null;
+        const seen = new Set<number>();
+        while (queue.length > 0 && end == null) {
+          const x = queue.shift()!;
+          for (let s = 0; s < n && end == null; s += 1) {
+            if (seen.has(s) || own[x]![s]! - flow[x]![s]! <= 1e-9) continue;
+            seen.add(s);
+            if (cap[s]! - used[s]! > 1e-9) end = { vehicle: x, slot: s };
+            else
+              for (let y = 0; y < vehicles.length; y += 1)
+                if (!via.has(y) && flow[y]![s]! > 1e-9) {
+                  via.set(y, { slot: s, from: x });
+                  queue.push(y);
+                }
+          }
+        }
+        if (end == null) return false;
+        let amount = Math.min(short, cap[end.slot]! - used[end.slot]!);
+        const steps: { vehicle: number; add: number; take: number | null }[] = [];
+        for (let x = end.vehicle, add = end.slot; ; ) {
+          const back = via.get(x) ?? null;
+          steps.push({ vehicle: x, add, take: back?.slot ?? null });
+          amount = Math.min(amount, own[x]![add]! - flow[x]![add]!);
+          if (back == null) break;
+          amount = Math.min(amount, flow[x]![back.slot]!);
+          add = back.slot;
+          x = back.from;
+        }
+        for (const step of steps) {
+          flow[step.vehicle]![step.add]! += amount;
+          if (step.take != null) flow[step.vehicle]![step.take]! -= amount;
+        }
+        used[end.slot]! += amount;
+        short -= amount;
+      }
+    }
+    return true;
+  }
+
+  it('misses a departure only when the others that are met leave it no room (exact check)', () => {
+    const rand = mulberry32(20261224);
+    let missed = 0;
+    let wouldFit = 0;
+    for (let i = 0; i < 400; i += 1) {
+      const nowMs = Date.parse('2026-11-02T00:00:00Z') + Math.floor(rand() * 60) * 60_000;
+      const slots = buildPlanSlots(nowMs, nowMs + (1 + rand() * 5) * 3_600_000);
+      const vehicles = Array.from({ length: 2 + Math.floor(rand() * 6) }, (_, v) => ({
+        departureId: `d${String(v)}`,
+        departureMs: slots[Math.floor((0.1 + rand() * 0.9) * slots.length)]!.endMs,
+        priority: 5,
+        neededKwh: rand() < 0.3 ? rand() * 2 : 2 + rand() * 60,
+        maxKw: 5 + rand() * 45,
+        minKw: 0,
+        availableFromMs:
+          rand() < 0.8 ? nowMs : slots[Math.floor(rand() * 0.5 * slots.length)]!.startMs,
+        path: [{ nodeId: 'root', weight: 1 }],
+      }));
+      const input: PlanInput = {
+        nowMs,
+        bufferMinutes: rand() < 0.5 ? 0 : 30,
+        slots,
+        pricePerKwh: slots.map(() => (rand() < 0.5 ? 0.1 : 0.3)),
+        nodeCapacityKw: { root: slots.map(() => 15 + rand() * 30) },
+        rootNodeId: 'root',
+        vehicles,
+      };
+      const result = planDepotCharging(input);
+      expect(checkPlanInvariants(input, result), `case ${String(i)}`).toEqual([]);
+      const met = vehicles.filter((_, v) => result.entries[v]!.shortfallKwh === 0);
+      for (const lost of vehicles.filter((v) => !met.includes(v))) {
+        missed += 1;
+        if (needsFit(input, [...met, lost])) wouldFit += 1;
+      }
+    }
+    expect(missed).toBeGreaterThan(200);
+    // The repair moves one vehicle at a time, never a chain of them: a rare tight case stays.
+    expect(wouldFit / missed).toBeLessThan(0.005);
+  });
+
+  it('never makes a departure miss for one that cannot be met (equal priority)', () => {
+    const rand = mulberry32(20261225);
+    let missed = 0;
+    for (let i = 0; i < 200; i += 1) {
+      const random = randomPlanInput(rand);
+      const input = { ...random, vehicles: random.vehicles.map((v) => ({ ...v, priority: 5 })) };
+      const result = planDepotCharging(input);
+      const isMet = (r: PlanResult, id: string) => entryOf(r, id).shortfallKwh === 0;
+      const lost = input.vehicles.filter((v) => {
+        const entry = entryOf(result, v.departureId);
+        return !entry.departed && !entry.beyondHorizon && entry.shortfallKwh > 0;
+      });
+      const others = input.vehicles.filter((v) => !lost.includes(v));
+      for (const v of lost) {
+        missed += 1;
+        // Without the departures that miss, this one misses all the same and the rest is met.
+        const alone = planDepotCharging({ ...input, vehicles: [...others, v] });
+        const bothMet =
+          isMet(alone, v.departureId) &&
+          others.every((o) => isMet(alone, o.departureId) || !isMet(result, o.departureId));
+        expect(bothMet, `case ${String(i)} ${v.departureId}`).toBe(false);
+      }
+    }
+    expect(missed).toBeGreaterThan(200);
   });
 });

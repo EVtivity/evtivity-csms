@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it } from 'vitest';
@@ -58,12 +58,11 @@ describe('periodChange', () => {
 
 describe('overdueDays', () => {
   const due = '2026-12-01T00:00:00.000Z';
-  it('counts days as the age buckets do', () => {
-    expect(overdueDays(due, new Date('2026-12-01T00:00:00.000Z'))).toBe(0);
-    expect(overdueDays(due, new Date('2026-12-01T00:00:00.001Z'))).toBe(1);
+  it('counts whole days as the Outstanding Invoices report does (E7)', () => {
+    expect(overdueDays(due, new Date('2026-11-30T00:00:00.000Z'))).toBe(0);
+    expect(overdueDays(due, new Date('2026-12-01T00:00:00.001Z'))).toBe(0);
     expect(overdueDays(due, new Date('2026-12-02T00:00:00.000Z'))).toBe(1);
-    expect(overdueDays(due, new Date('2026-12-31T00:00:00.000Z'))).toBe(30);
-    expect(overdueDays(due, new Date('2026-12-31T00:00:00.001Z'))).toBe(31);
+    expect(overdueDays(due, new Date('2026-12-31T00:00:00.001Z'))).toBe(30);
   });
 });
 

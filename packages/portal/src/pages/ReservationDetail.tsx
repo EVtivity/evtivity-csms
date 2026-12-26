@@ -1,30 +1,33 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { Info } from 'lucide-react';
+import type { ReservationCancelCause } from '@evtivity/lib/reservation-cancel-cause';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { PageHeader } from '@/components/PageHeader';
-import { useState } from 'react';
-import { useParams } from 'react-router';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link, useParams } from 'react-router';
+import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { ChevronRight } from 'lucide-react';
 import { CopyableId } from '@/components/copyable-id';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { LinkCard } from '@/components/ui/link-card';
 import { Badge } from '@/components/ui/badge';
-import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { ErrorCard } from '@/components/ui/error-card';
 import { api } from '@/lib/api';
 import { usePortalFeatures } from '@/hooks/use-portal-features';
+import { useReservationCancel } from '@/hooks/use-reservation-cancel';
 import { DEFAULT_CURRENCY } from '@evtivity/lib/currency';
-import { formatDate } from '@/lib/utils';
-import {
-  cancellationFeeApplies,
-  reservationFeeLabel,
-  cancellationFeeWarning,
-  noShowFeeNote,
-} from '@/lib/reservation-fee';
+import { localTimeText } from '@/lib/local-time-text';
+import { cn, formatCents, formatDate } from '@/lib/utils';
+import { reservationFeeLabel, formatWindow, noShowFeeNote } from '@/lib/reservation-fee';
 import type { ReservationFee } from '@/lib/reservation-fee';
+import {
+  reservationChargeAmount,
+  reservationChargeLabel,
+  type ReservationCharge,
+} from '@/lib/reservation-charges';
 import { useDriverTimezone } from '@/lib/timezone';
 import { LoadingLogo } from '@/components/loading-logo';
 import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
@@ -33,6 +36,8 @@ interface ReservationDetailData {
   id: string;
   reservationId: number;
   stationOcppId: string;
+  /** The times of the reservation count at the site. */
+  siteTimezone?: string | null;
   siteName: string | null;
   siteAddress: string | null;
   siteCity: string | null;
@@ -45,9 +50,16 @@ interface ReservationDetailData {
   updatedAt: string;
   sessionId: string | null;
   /** Null when the reservation is not open or has no cancellation fee. */
+  /** Why it was cancelled, null when the driver did it or it was not cancelled. */
+  cancelCause?: ReservationCancelCause | null;
   cancellationFee: ReservationFee | null;
   /** Null when the reservation is not open or has no holding fee. */
   noShowFee?: ReservationFee | null;
+  /** Absent from an API of the release before. */
+  charges?: ReservationCharge[];
+  /** The reservation fee inside the cost of the session, null without one. */
+  sessionFeeCents?: number | null;
+  sessionCurrency?: string | null;
 }
 
 function statusVariant(
@@ -57,6 +69,8 @@ function statusVariant(
     case 'scheduled':
       return 'info';
     case 'active':
+      return 'default';
+    case 'in_use':
       return 'default';
     case 'used':
       return 'secondary';
@@ -73,8 +87,6 @@ export function ReservationDetail(): React.JSX.Element {
   const { t } = useTranslation();
   const { id } = useParams<{ id: string }>();
   const timezone = useDriverTimezone();
-  const queryClient = useQueryClient();
-  const [showCancelConfirm, setShowCancelConfirm] = useState(false);
 
   const { data: reservation, isLoading } = useQuery({
     queryKey: ['portal-reservation', id],
@@ -84,14 +96,7 @@ export function ReservationDetail(): React.JSX.Element {
 
   const { data: features } = usePortalFeatures();
 
-  const cancelMutation = useMutation({
-    mutationFn: () => api.delete(`/v1/portal/reservations/${id ?? ''}`),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['portal-reservation', id] });
-      void queryClient.invalidateQueries({ queryKey: ['portal-reservations'] });
-      setShowCancelConfirm(false);
-    },
-  });
+  const cancel = useReservationCancel(timezone);
 
   if (isLoading) {
     return <LoadingLogo />;
@@ -105,23 +110,12 @@ export function ReservationDetail(): React.JSX.Element {
     .filter(Boolean)
     .join(', ');
 
+  // Every time of the page in one time zone, the one the reservation counts in.
+  const pageTimezone = reservation.siteTimezone ?? timezone;
+  const charges = reservation.charges ?? [];
   const canCancel = reservation.status === 'active' || reservation.status === 'scheduled';
 
-  // Cancellation fee preview: the gross amount the server charges (priced on
-  // the terms snapshotted when the reservation was made) and the server's
-  // window gate, so the driver sees the number charged if they confirm. The
-  // fee is charged in the currency the features endpoint reports.
   const policyWindowMinutes = features?.reservationCancellationWindowMinutes ?? 0;
-  const cancelFeeWillApply =
-    features != null && canCancel && cancellationFeeApplies(reservation, policyWindowMinutes);
-  const cancelFeeText =
-    cancelFeeWillApply && reservation.cancellationFee != null
-      ? cancellationFeeWarning(
-          t,
-          reservation.cancellationFee,
-          features.currency ?? DEFAULT_CURRENCY,
-        )
-      : '';
 
   return (
     <div className="space-y-4">
@@ -133,6 +127,15 @@ export function ReservationDetail(): React.JSX.Element {
           {t(`reservations.${reservation.status}`)}
         </Badge>
       </PageHeader>
+
+      {reservation.status === 'cancelled' && reservation.cancelCause != null && (
+        <Alert variant="info" data-testid="reservation-cancel-cause">
+          <Info className="h-4 w-4" />
+          <AlertDescription>
+            {t(`reservations.cancelledBecause.${reservation.cancelCause}`)}
+          </AlertDescription>
+        </Alert>
+      )}
 
       <Card>
         <CardHeader>
@@ -160,16 +163,17 @@ export function ReservationDetail(): React.JSX.Element {
           <DescriptionList>
             {reservation.startsAt != null && (
               <DescriptionItem label={t('reservations.startsAt')}>
-                {formatDate(reservation.startsAt, timezone)}
+                {formatDate(reservation.startsAt, pageTimezone)}
               </DescriptionItem>
             )}
             <DescriptionItem label={t('reservations.expiresAt')}>
-              {formatDate(reservation.expiresAt, timezone)}
+              {formatDate(reservation.expiresAt, pageTimezone)}
             </DescriptionItem>
             <DescriptionItem label={t('reservationDetail.createdAt')}>
-              {formatDate(reservation.createdAt, timezone)}
+              {formatDate(reservation.createdAt, pageTimezone)}
             </DescriptionItem>
           </DescriptionList>
+          <p className="mt-3 text-xs text-muted-foreground">{localTimeText(pageTimezone, t)}</p>
         </CardContent>
       </Card>
 
@@ -189,7 +193,7 @@ export function ReservationDetail(): React.JSX.Element {
                     reservation.cancellationFee,
                     features.currency ?? DEFAULT_CURRENCY,
                   ),
-                  minutes: policyWindowMinutes,
+                  window: formatWindow(t, policyWindowMinutes),
                 })}
               </p>
             </CardContent>
@@ -209,7 +213,39 @@ export function ReservationDetail(): React.JSX.Element {
         </Card>
       )}
 
-      {reservation.status === 'used' && reservation.sessionId != null && (
+      {(charges.length > 0 || reservation.sessionFeeCents != null) && (
+        <Card data-testid="reservation-charges">
+          <CardHeader>
+            <CardTitle className="text-sm">{t('reservationCharges.title')}</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <DescriptionList>
+              {charges.map((charge) => (
+                <DescriptionItem
+                  key={charge.id}
+                  label={
+                    <>
+                      {reservationChargeLabel(charge, t)}
+                      <span className="block text-xs">
+                        {formatDate(charge.chargedAt, pageTimezone)}
+                      </span>
+                    </>
+                  }
+                >
+                  {reservationChargeAmount(charge, t)}
+                </DescriptionItem>
+              ))}
+              {reservation.sessionFeeCents != null && reservation.sessionCurrency != null && (
+                <DescriptionItem label={t('reservationCharges.inSession')}>
+                  {formatCents(reservation.sessionFeeCents, reservation.sessionCurrency)}
+                </DescriptionItem>
+              )}
+            </DescriptionList>
+          </CardContent>
+        </Card>
+      )}
+
+      {reservation.sessionId != null && (
         <LinkCard hover="shadow" to={`/sessions/${reservation.sessionId}`}>
           <CardContent className="flex items-center justify-between p-4">
             <div>
@@ -223,50 +259,30 @@ export function ReservationDetail(): React.JSX.Element {
         </LinkCard>
       )}
 
+      {reservation.status === 'active' && (
+        <Link
+          to={`/start/${encodeURIComponent(reservation.stationOcppId)}${reservation.evseId != null ? `?evse=${String(reservation.evseId)}` : ''}`}
+          className={cn(buttonVariants({ size: 'lg' }), 'w-full')}
+        >
+          {t('stationDetail.startCharging')}
+        </Link>
+      )}
+
       {canCancel && (
         <Button
           variant="destructive"
           className="w-full"
           size="lg"
-          disabled={cancelMutation.isPending}
+          disabled={cancel.isPending}
           onClick={() => {
-            setShowCancelConfirm(true);
+            cancel.ask(reservation.id);
           }}
         >
           {t('reservations.cancel')}
         </Button>
       )}
 
-      <ConfirmDialog
-        open={showCancelConfirm}
-        onOpenChange={(open) => {
-          if (!open) setShowCancelConfirm(false);
-        }}
-        title={t('reservations.confirmCancelTitle')}
-        description={[
-          reservation.status === 'scheduled' && reservation.startsAt != null
-            ? t('reservations.confirmCancelScheduledDescription', {
-                station: reservation.stationOcppId,
-                startsTime: formatDate(reservation.startsAt, timezone),
-                expiresTime: formatDate(reservation.expiresAt, timezone),
-              })
-            : t('reservations.confirmCancelDescription', {
-                station: reservation.stationOcppId,
-                time: formatDate(reservation.expiresAt, timezone),
-              }),
-          cancelFeeText,
-        ]
-          .filter(Boolean)
-          .join(' ')}
-        confirmLabel={t('reservations.cancel')}
-        cancelLabel={t('common.keep')}
-        variant="destructive"
-        isPending={cancelMutation.isPending}
-        onConfirm={() => {
-          cancelMutation.mutate();
-          return false;
-        }}
-      />
+      {cancel.dialog}
     </div>
   );
 }

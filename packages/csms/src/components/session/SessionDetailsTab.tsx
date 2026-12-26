@@ -1,8 +1,11 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { PlainName } from '@/components/ui/plain-name';
+import { stopReasonName, triggerReasonName } from '@/lib/plain-names';
 import { EntityLink } from '@/components/entity-link';
 import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import { Leaf, AlertTriangle } from 'lucide-react';
 import { CopyableId } from '@/components/copyable-id';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
@@ -27,6 +30,7 @@ import {
   type SessionVehicleCapture,
   type SessionVehicleInfo,
 } from '@/components/session/SessionVehicle';
+import { SessionCostCard, type SessionCost } from '@/components/session/SessionCostCard';
 import { useChargingPointPath } from '@/hooks/use-charging-point-path';
 
 interface TransactionEvent {
@@ -61,6 +65,8 @@ interface SessionOverview {
   reservationId: string | null;
   reservationNumber?: number | null;
   freeVend: boolean | null;
+  /** The partner whose driver charges, with roaming:read. */
+  roaming?: { partnerId: string; partnerName: string; tokenUid: string | null } | null;
   co2AvoidedKg: number | null;
   transactionId: string | null;
   token: {
@@ -70,9 +76,19 @@ interface SessionOverview {
     pncContract?: { id: number; pcid: string; status: 'active' | 'revoked' } | null;
   } | null;
   vehicle: SessionVehicleInfo | null;
+  deletedVehicleName?: string | null;
   vehicleCapture?: SessionVehicleCapture | null;
   autocharge?: boolean;
+  cost?: SessionCost | null;
   metadata: Record<string, unknown> | null;
+}
+
+/** The stored event type (`started`) in words; the translations are keyed by the OCPP value. */
+function eventTypeLabel(t: TFunction, eventType: string): string {
+  const key = eventType.charAt(0).toUpperCase() + eventType.slice(1);
+  return t(`transactions.types.${key}` as 'transactions.types.Started', {
+    defaultValue: eventType,
+  });
 }
 
 export interface SessionDetailsTabProps {
@@ -176,11 +192,27 @@ export function SessionDetailsTab({
               t('common.na')
             )}
           </Row>
+          {session.roaming != null && (
+            <Row label={t('sessions.roamingPartner')}>
+              <EntityLink
+                to={`/roaming/partners/${session.roaming.partnerId}`}
+                className="text-link hover:underline"
+              >
+                {session.roaming.partnerName}
+              </EntityLink>
+              {session.roaming.tokenUid != null && (
+                <span className="block text-sm text-muted-foreground">
+                  {t('sessions.roamingToken', { token: session.roaming.tokenUid })}
+                </span>
+              )}
+            </Row>
+          )}
           <Row label={t('vehicles.vehicle')}>
             <SessionVehicle
               sessionId={sessionId}
               driverId={session.driverId}
               vehicle={session.vehicle}
+              deletedVehicleName={session.deletedVehicleName}
               capture={session.vehicleCapture ?? null}
               autocharge={session.autocharge === true}
             />
@@ -219,7 +251,9 @@ export function SessionDetailsTab({
             </Row>
           )}
           <Row label={t('payments.cost')}>
-            {formatCents(sessionDisplayCostCents(session), currency)}
+            {session.freeVend === true
+              ? t('sessions.free')
+              : formatCents(sessionDisplayCostCents(session), currency)}
           </Row>
           {session.token != null && (
             <Row label={t('sessions.token')}>
@@ -242,7 +276,16 @@ export function SessionDetailsTab({
               </Badge>
             </Row>
           )}
-          <Row label={t('sessions.stoppedReason')}>{session.stoppedReason ?? t('common.na')}</Row>
+          <Row label={t('sessions.stoppedReason')}>
+            {session.stoppedReason != null ? (
+              <PlainName
+                name={stopReasonName(t, session.stoppedReason)}
+                code={session.stoppedReason}
+              />
+            ) : (
+              '--'
+            )}
+          </Row>
           {session.reservationId != null && (
             <Row label={t('sessions.reservation')}>
               <EntityLink
@@ -257,6 +300,14 @@ export function SessionDetailsTab({
           )}
         </div>
       </TabPanel>
+
+      {session.cost != null && (
+        <SessionCostCard
+          cost={session.cost}
+          currency={currency}
+          active={session.status === 'active'}
+        />
+      )}
 
       {/* Transaction Events */}
       <TabPanel
@@ -298,10 +349,17 @@ export function SessionDetailsTab({
                 {(txEventData ?? []).map((event) => (
                   <TableRow key={event.id}>
                     <TableCell>
-                      <Badge variant={eventTypeVariant(event.eventType)}>{event.eventType}</Badge>
+                      <Badge variant={eventTypeVariant(event.eventType)}>
+                        {eventTypeLabel(t, event.eventType)}
+                      </Badge>
                     </TableCell>
                     <TableCell>{event.seqNo}</TableCell>
-                    <TableCell>{event.triggerReason}</TableCell>
+                    <TableCell>
+                      <PlainName
+                        name={triggerReasonName(t, event.triggerReason)}
+                        code={event.triggerReason}
+                      />
+                    </TableCell>
                     <TableCell>{formatDateTime(event.timestamp, timezone)}</TableCell>
                     <TableCell>{event.offline ? t('common.yes') : t('common.no')}</TableCell>
                   </TableRow>

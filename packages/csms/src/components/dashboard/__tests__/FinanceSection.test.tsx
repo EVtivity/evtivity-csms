@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The Dashboard finance cards and the four finance panels: values, the change
@@ -33,8 +33,8 @@ vi.mock('react-i18next', () => ({
 }));
 
 const apex = vi.hoisted(() => ({ series: [] as unknown[] }));
-vi.mock('react-apexcharts', () => ({
-  default: (props: { series: unknown }) => {
+vi.mock('@/components/ui/apex-chart', () => ({
+  ApexChart: (props: { series: unknown }) => {
     apex.series.push(props.series);
     return <div data-testid="apex" />;
   },
@@ -77,6 +77,7 @@ vi.stubGlobal(
   },
 );
 
+import { useAuth } from '@/lib/auth';
 import { FinanceSection, type FinanceSummary } from '../FinanceSection';
 import { FinanceRevenueWidget } from '../FinanceRevenueWidget';
 import { FinanceOutstandingByAgeWidget } from '../FinanceOutstandingByAgeWidget';
@@ -88,13 +89,13 @@ import {
   FinancePaymentsToAssignWidget,
   PAYMENTS_TO_ASSIGN_URL,
 } from '../FinancePaymentsToAssignWidget';
-import { sessionRevenueUrl, type FinanceSessionRevenue } from '../FinanceRevenueCards';
+import { openPart, sessionRevenueUrl, type FinanceSessionRevenue } from '../FinanceRevenueCards';
 import { statGridClass } from '@/components/dashboard/StatCard';
 import { presetRange } from '@/lib/date-range';
 import { financeLinks, previousPeriod } from '@/lib/finance-dashboard';
 import { formatCents } from '@/lib/formatting';
 
-const period = presetRange(30);
+const period = presetRange(30, 'America/New_York');
 const before = previousPeriod(period.from, period.to);
 const CURRENT_URL = `/v1/finance/summary?from=${period.from}&to=${period.to}`;
 const PREVIOUS_URL = `/v1/finance/summary?from=${before.from}&to=${before.to}`;
@@ -109,12 +110,17 @@ const SESSION_REVENUE: FinanceSessionRevenue = {
   taxCents: 5_000,
   electricityCostCents: 6_000,
   profitCents: 18_000,
+  uncollectedCents: 440,
+  owedCents: 2016,
+  owedSessionCount: 1,
+  waitingCents: 0,
+  waitingSessionCount: 0,
 };
 
 /** The revenue card keys per row: the money flow, then the result and volume. */
 const REVENUE_CARD_ROWS = [
   ['revenue', 'tax', 'netRevenue', 'electricityCost'],
-  ['profit', 'transactions', 'revenuePerSession'],
+  ['profit', 'transactions', 'revenuePerSession', 'uncollected'],
 ];
 
 function summary(over: Partial<FinanceSummary> = {}): FinanceSummary {
@@ -123,12 +129,13 @@ function summary(over: Partial<FinanceSummary> = {}): FinanceSummary {
     issuedCount: 7,
     invoiced: { grossCents: 12000 },
     creditNotes: { count: 2, grossCents: 2380 },
-    received: { totalCents: 5000 },
+    received: { totalCents: 5000, otherCurrencyCount: 1 },
     outstandingCents: 10250,
     overdue: { cents: 7050, count: 3 },
     unpaidCount: 4,
     partiallyPaid: { count: 1, cents: 3950 },
     refunds: { providerCents: 300, providerCount: 1, recordedCents: 400, recordedCount: 2 },
+    notInvoiced: { cents: 48110, count: 12 },
     ...over,
   };
 }
@@ -166,6 +173,10 @@ const ageReply = {
   ],
   totalCents: 10250,
   totalCount: 5,
+  customers: [
+    { driverId: null, fleetId: 'flt_1', name: 'Fabrikam & Co', cents: 7050, count: 2 },
+    { driverId: 'drv_1', fleetId: null, name: 'Jane Doe', cents: 3200, count: 1 },
+  ],
 };
 
 const toAssignReply = {
@@ -181,6 +192,7 @@ const toAssignReply = {
   ],
   total: 3,
   totalUnassignedCents: 2600,
+  otherCurrencyCount: 1,
 };
 
 /** Every finance route answers; `over` replaces one path's answer. */
@@ -191,7 +203,10 @@ function answerAll(over: Record<string, () => Promise<unknown>> = {}): void {
     if (path === CURRENT_URL) return Promise.resolve(summary());
     if (path === PREVIOUS_URL)
       return Promise.resolve(
-        summary({ invoiced: { grossCents: 10000 }, received: { totalCents: 0 } }),
+        summary({
+          invoiced: { grossCents: 10000 },
+          received: { totalCents: 0, otherCurrencyCount: 0 },
+        }),
       );
     if (path.startsWith('/v1/finance/revenue'))
       return Promise.resolve({
@@ -224,6 +239,7 @@ function renderSection(canReadPayments: boolean): void {
 
 afterEach(() => {
   cleanup();
+  useAuth.setState({ permissions: [] });
   requested.length = 0;
   apex.series.length = 0;
   answer.fn = () => new Promise(() => {});
@@ -327,7 +343,11 @@ describe('FinanceSection', () => {
     renderSection(true);
     const table = await screen.findByTestId('overdue-invoices-table');
     const rows = within(table).getAllByRole('row').slice(1);
-    expect(rows.map((r) => r.querySelector('td')?.textContent)).toEqual(['INV-0001', 'INV-0002']);
+    expect(rows.map((r) => r.querySelector('td')?.textContent.slice(0, 8))).toEqual([
+      'INV-0001',
+      'INV-0002',
+    ]);
+    expect(rows[0]?.textContent).toContain('Northwind');
     expect(rows[0]?.textContent).toContain('dashboard.finance.daysOverdue');
     expect(rows[1]?.textContent).toContain('common.na');
   });
@@ -411,6 +431,35 @@ describe('FinanceSection', () => {
     expect(card?.querySelector('.relative.z-10')).not.toBeNull();
   });
 
+  it('names what a figure leaves out and what is not invoiced yet', async () => {
+    answerAll();
+    renderSection(true);
+    expect((await screen.findByTestId('finance-not-invoiced')).textContent).toContain(
+      `{"amount":"${formatCents(48110, 'EUR')}","count":12}`,
+    );
+    expect(screen.getByTestId('finance-received-other-currency').textContent).toContain(
+      'dashboard.finance.otherCurrencyPayments',
+    );
+    expect((await screen.findByTestId('payments-to-assign-other-currency')).textContent).toContain(
+      'dashboard.finance.otherCurrencyPayments',
+    );
+  });
+
+  it('adds up what each customer owes and links to their open invoices', async () => {
+    answerAll();
+    renderSection(true);
+    const list = await screen.findByTestId('outstanding-customers');
+    expect(list.textContent).toContain(formatCents(7050, 'EUR'));
+    expect(
+      within(list)
+        .getAllByRole('link')
+        .map((link) => link.getAttribute('href')),
+    ).toEqual([
+      '/invoices?status=issued&search=Fabrikam%20%26%20Co',
+      '/invoices?status=issued&search=Jane%20Doe',
+    ]);
+  });
+
   it('draws revenue by month and the age buckets with their total', async () => {
     answerAll();
     renderSection(true);
@@ -433,9 +482,21 @@ describe('FinanceSection', () => {
     answerAll({
       [OVERDUE_INVOICES_URL]: () => Promise.resolve({ data: [], total: 0 }),
       '/v1/finance/outstanding-by-age': () =>
-        Promise.resolve({ currency: 'EUR', buckets: [], totalCents: 0, totalCount: 0 }),
+        Promise.resolve({
+          currency: 'EUR',
+          buckets: [],
+          totalCents: 0,
+          totalCount: 0,
+          customers: [],
+        }),
       [PAYMENTS_TO_ASSIGN_URL]: () =>
-        Promise.resolve({ currency: 'EUR', data: [], total: 0, totalUnassignedCents: 0 }),
+        Promise.resolve({
+          currency: 'EUR',
+          data: [],
+          total: 0,
+          totalUnassignedCents: 0,
+          otherCurrencyCount: 0,
+        }),
       '/v1/finance/revenue?groupBy=month': () => Promise.resolve({ currency: 'EUR', rows: [] }),
     });
     renderSection(true);
@@ -457,13 +518,14 @@ describe('FinanceSection', () => {
     expect(within(controls).getByTestId('date-range-control')).toBeTruthy();
   });
 
-  it('shows the seven session revenue totals in two stat rows above Invoiced', async () => {
+  it('shows the eight session revenue totals in two stat rows above Invoiced', async () => {
     answerAll();
+    useAuth.setState({ permissions: ['sessions:read'] });
     renderSection(true);
     const cards = await screen.findByTestId('finance-revenue-cards');
     expect(sessionRevenueUrl(period.from, period.to)).toBe(SESSION_REVENUE_URL);
     expect(requested).toContain(SESSION_REVENUE_URL);
-    // Two full rows, no stretched card: four money flow cards, then three result cards.
+    // Two full rows, no stretched card: four money flow cards, then four result cards.
     const grids = within(cards).getAllByTestId('stat-grid');
     expect(grids).toHaveLength(REVENUE_CARD_ROWS.length);
     REVENUE_CARD_ROWS.forEach((keys, row) => {
@@ -485,8 +547,30 @@ describe('FinanceSection', () => {
     });
     expect(cards.textContent).toContain(formatCents(25_000, 'EUR'));
     expect(cards.textContent).toContain(formatCents(18_000, 'EUR'));
-    // Session revenue cards lead nowhere: only the invoice and payment cards are links.
-    expect(within(cards).queryAllByRole('link')).toHaveLength(0);
+    // Only Uncollected leads somewhere: to the sessions nobody can be billed for.
+    expect(
+      within(cards)
+        .queryAllByRole('link')
+        .map((link) => link.getAttribute('href')),
+    ).toEqual([`/sessions?status=uncollected&from=${period.from}&to=${period.to}`]);
+    // What drivers still owe stands beside the revenue that holds it (M6).
+    expect(cards.textContent).toContain(
+      `dashboard.finance.sessionRevenue.owed {"amount":"${formatCents(2016, 'EUR')}","count":1}`,
+    );
+  });
+
+  it('names what waits for the payment provider apart from what is owed', () => {
+    const texts = [
+      openPart(((key: string) => key) as never, SESSION_REVENUE),
+      openPart(((key: string) => key) as never, {
+        ...SESSION_REVENUE,
+        waitingCents: 500,
+        waitingSessionCount: 1,
+      }),
+      openPart(((key: string) => key) as never, { ...SESSION_REVENUE, owedCents: 0 }),
+    ];
+    const [owed, waiting] = ['owed', 'waiting'].map((k) => `dashboard.finance.sessionRevenue.${k}`);
+    expect(texts).toEqual([owed, `${owed ?? ''}. ${waiting ?? ''}`, undefined]);
   });
 
   it('shows no session revenue card and asks for none without payments:read', async () => {
@@ -502,7 +586,7 @@ describe('FinanceSection', () => {
     renderSection(true);
     const cards = await screen.findByTestId('finance-revenue-cards');
     await waitFor(() => {
-      expect(within(cards).getAllByText('common.loadError')).toHaveLength(7);
+      expect(within(cards).getAllByText('common.loadError')).toHaveLength(8);
     });
     // The invoice figures answer on their own.
     expect(await screen.findByTestId('finance-invoiced-change')).toBeTruthy();

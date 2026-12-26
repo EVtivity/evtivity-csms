@@ -206,6 +206,10 @@ until docker compose exec -T postgres pg_isready -U evtivity >/dev/null 2>&1; do
   sleep 1
 done
 
+# Processes on the host (npm run dev:*, the tests) reach the database with the
+# generated password: write it into DATABASE_URL of .env.
+"$REPO_ROOT/scripts/compose-secrets-env.sh" --database-url || true
+
 # Migrations are idempotent and safe to run on an existing database, so always
 # apply them. Seeding only runs on a fresh DB to avoid clobbering operator
 # changes.

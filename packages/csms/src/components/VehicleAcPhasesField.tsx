@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
@@ -13,10 +13,10 @@ export function acPhasesOf(value: unknown): VehicleAcPhases | null {
   return value === 1 || value === 3 ? value : null;
 }
 
-/** The label of a stored AC phases value, `n/a` when not known. */
+/** The label of a stored AC phases value, `-` when not known. */
 export function vehicleAcPhasesLabel(value: unknown, t: TFunction): string {
   const phases = acPhasesOf(value);
-  if (phases == null) return 'n/a';
+  if (phases == null) return '-';
   return phases === 1 ? t('vehicles.acPhasesSingle') : t('vehicles.acPhasesThree');
 }
 

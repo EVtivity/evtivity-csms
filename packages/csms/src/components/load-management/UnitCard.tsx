@@ -1,10 +1,11 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { EditButton } from '@/components/edit-button';
+import { InfoNote } from '@/components/ui/info-note';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/content-state';
 import { type CircuitStationStatus } from './CircuitStationTable';
 import { UnitBudgetDialog } from './UnitBudgetDialog';
@@ -93,6 +94,9 @@ export function UnitCard({
         }
       />
       <CardContent className="space-y-3">
+        {unit.budget?.kind === 'ac' && unit.chargingKind === 'dc' && (
+          <InfoNote tone="warning">{t('loadManagement.unitBudgetAcOnDc')}</InfoNote>
+        )}
         <UnitBody unit={unit} />
       </CardContent>
       {editOpen && (

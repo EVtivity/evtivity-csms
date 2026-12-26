@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
@@ -7,6 +7,7 @@ import { Table, TableBody, TableCell, TableHeader, TableRow } from '@/components
 import { Pagination } from '@/components/ui/pagination';
 import { usePaginatedQuery } from '@/hooks/use-paginated-query';
 import { SortableTableHead } from '@/components/ui/sortable-table-head';
+import { EntityLink } from '@/components/entity-link';
 import { useListSort } from '@/hooks/use-list-sort';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { roamingSessionStatusVariant } from '@/lib/status-variants';
@@ -18,6 +19,7 @@ interface RoamingSession {
   id: number;
   partnerId: string;
   ocpiSessionId: string;
+  chargingSessionId: string | null;
   tokenUid: string;
   status: string;
   kwh: string;
@@ -97,10 +99,25 @@ export function RoamingSessions(): React.JSX.Element {
                 sessions.map((session) => (
                   <TableRow key={session.id}>
                     <TableCell className="font-medium">{session.partnerName ?? '-'}</TableCell>
-                    <TableCell className="whitespace-nowrap">{session.tokenUid}</TableCell>
+                    <TableCell className="whitespace-nowrap">
+                      {/* A session of our driver at the partner has none of ours to open. */}
+                      {session.chargingSessionId != null ? (
+                        <EntityLink
+                          to={`/sessions/${session.chargingSessionId}`}
+                          className="text-link hover:underline"
+                        >
+                          {session.tokenUid}
+                        </EntityLink>
+                      ) : (
+                        session.tokenUid
+                      )}
+                    </TableCell>
                     <TableCell>
                       <Badge variant={roamingSessionStatusVariant(session.status)}>
-                        {session.status}
+                        {t(
+                          `roaming.sessionStatuses.${session.status}` as 'roaming.sessionStatuses.ACTIVE',
+                          { defaultValue: session.status },
+                        )}
                       </Badge>
                     </TableCell>
                     <TableCell>{formatNumber(parseFloat(session.kwh), 2)} kWh</TableCell>

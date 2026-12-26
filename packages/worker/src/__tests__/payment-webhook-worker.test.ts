@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -54,6 +54,7 @@ vi.mock('@evtivity/payments', () => ({
 }));
 
 const paymentCtx = { registry: 'registry', logger: mockLog };
+vi.mock('../lib/config.js', () => ({ config: { CSMS_URL: 'https://csms.test' } }));
 vi.mock('../lib/payments.js', () => ({
   PAYMENT_TEMPLATES_DIRS: ['/templates'],
   paymentContext: () => paymentCtx,
@@ -112,6 +113,7 @@ describe('createPaymentWebhookWorker', () => {
     await processor()(job());
     expect(mockDispatchNotices).toHaveBeenCalledWith(notices, {
       templatesDirs: ['/templates'],
+      csmsUrl: 'https://csms.test',
       pubsub,
       logger: mockLog,
     });

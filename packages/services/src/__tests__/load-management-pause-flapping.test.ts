@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Public issue 76, after beta.18, on the reporter's site (discussion 64): one
@@ -63,7 +63,7 @@ const QUEUE_DROP_MS = 30_000;
 const CUT_MAX_WAIT_MS = 15_000;
 /** Cycles a car takes to draw after its default is raised from 0 A (30 to 60 s). */
 const CAR_LAG_CYCLES = 4;
-// Equal Share at 3 s only for now, by owner decision (the model also takes Priority Based and 0.9 or 2 s).
+// Equal Share at 3 s only for now (the model also takes Priority Based and 0.9 or 2 s).
 const STRATEGIES: readonly LoadAllocationStrategy[] = ['equal_share'];
 const DELAYS: readonly number[] = [3_000];
 const PRINT = process.env['LM_TIMELINE'] != null;
@@ -747,7 +747,7 @@ describe('issue 76 reporter scenarios (master model, 115 A, 3 x 32 A boxes)', ()
         }
       });
 
-      // Scenario 1c (owner decision 2026-12-08): the reporter's 15 minutes at 0 A came
+      // Scenario 1c: the reporter's 15 minutes at 0 A came
       // right after an update. That restarts the OCPP server: the master loses its
       // connection for 30 to 60 s and reconnects without a BootNotification, its
       // transactions going on. No car may pause while the floors fit, and every car

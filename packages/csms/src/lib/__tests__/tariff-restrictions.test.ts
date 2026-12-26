@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect } from 'vitest';
@@ -15,7 +15,7 @@ const labels: RestrictionLabels = {
   none: 'None',
   holiday: 'Holiday',
   allDay: 'All day',
-  notAvailable: 'n/a',
+  notAvailable: '-',
   dayNames: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
   energyAbove: (kwh) => `Above ${String(kwh)} kWh`,
 };
@@ -63,7 +63,7 @@ describe('formatRestrictionSummary', () => {
   });
 
   it('falls back to n/a for an empty restrictions object', () => {
-    expect(formatRestrictionSummary({}, labels)).toBe('n/a');
+    expect(formatRestrictionSummary({}, labels)).toBe('-');
   });
 });
 

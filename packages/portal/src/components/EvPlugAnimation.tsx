@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
@@ -11,7 +11,7 @@ import {
 } from '@evtivity/lib/connector-faces';
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
 
-// The plug-in step (owner decision 2026-11-12): a generic charging handle
+// The plug-in step: a generic charging handle
 // with its cable moves to the car's charge port, plugs in, and the port light
 // turns on, in a gentle loop. The inlet shows the measured face of the EVSE's
 // connector type, from the same geometry as the CSMS 2D charger cards

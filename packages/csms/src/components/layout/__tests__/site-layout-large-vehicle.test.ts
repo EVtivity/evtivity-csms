@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it } from 'vitest';
@@ -24,6 +24,7 @@ function materials(color = '#ff0000'): CarMaterials {
   return {
     paint: m('paint', color),
     glass: m('glass'),
+    window: m('window'),
     tire: m('tire'),
     rim: m('rim'),
     trim: m('trim'),

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -49,7 +49,7 @@ describe('printPdf', () => {
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:pdf-1');
   });
 
-  // Security review AF-I1, OE-I1: a response typed text/html never loads as HTML.
+  // A response typed text/html never loads as HTML.
   it('loads the frame as an application/pdf file whatever type it was given', () => {
     printPdf(new Blob(['<script>alert(1)</script>'], { type: 'text/html' }));
     const [file] = vi.mocked(URL.createObjectURL).mock.calls[0] ?? [];
@@ -57,7 +57,7 @@ describe('printPdf', () => {
     expect((file as Blob).type).toBe('application/pdf');
   });
 
-  // Security review AUTH-I2: the CSMS CSP refused the blob: frame, so Print did nothing.
+  // The CSMS CSP refused the blob: frame, so Print did nothing.
   it('prints through a blob: frame the CSMS CSP allows', () => {
     URL.createObjectURL = vi.fn(() => 'blob:https://csms.example/1');
     printPdf(new Blob(['%PDF'], { type: 'application/pdf' }));

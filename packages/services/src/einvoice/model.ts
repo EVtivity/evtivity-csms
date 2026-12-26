@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { toIso3166Alpha2, vatPercentFromFraction } from '@evtivity/lib';
@@ -171,15 +171,14 @@ export interface EInvoiceModelInput {
 
 const VAT_PREFIX = /^[A-Z]{2}[A-Z0-9+*.]{2,13}$/;
 
-/** A calendar date as the PDF prints it (the process time zone). */
-export function einvoiceDate(value: Date | string): string {
+/** A calendar date as the PDF prints it: in the invoice's timezone, UTC without one. */
+export function einvoiceDate(value: Date | string, timeZone: string | null): string {
   const date = typeof value === 'string' ? new Date(value) : value;
-  // The PDF renderer prints every date in UTC: the file states the same day.
   return new Intl.DateTimeFormat('en-CA', {
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
-    timeZone: 'UTC',
+    timeZone: timeZone ?? 'UTC',
   }).format(date);
 }
 
@@ -209,13 +208,16 @@ function lineCategory(rate: number, reverseCharge: boolean): EInvoiceVatCategory
   return reverseCharge ? 'AE' : 'E';
 }
 
-function linePeriod(metadata: unknown): { start: string; end: string } | null {
+function linePeriod(
+  metadata: unknown,
+  timeZone: string | null,
+): { start: string; end: string } | null {
   if (metadata == null || typeof metadata !== 'object') return null;
   const session = (metadata as { session?: unknown }).session;
   if (session == null || typeof session !== 'object') return null;
   const { startedAt, endedAt } = session as { startedAt?: unknown; endedAt?: unknown };
   if (typeof startedAt !== 'string' || typeof endedAt !== 'string') return null;
-  return { start: einvoiceDate(startedAt), end: einvoiceDate(endedAt) };
+  return { start: einvoiceDate(startedAt, timeZone), end: einvoiceDate(endedAt, timeZone) };
 }
 
 function lineEnergyKwh(metadata: unknown): string | null {
@@ -261,7 +263,7 @@ export function buildEInvoiceModel(input: EInvoiceModelInput): EInvoiceModel {
       category: lineCategory(rate, input.reverseCharge),
       ratePercent: vatPercentFromFraction(rate),
       taxCents: sign * line.taxCents,
-      period: linePeriod(line.metadata),
+      period: linePeriod(line.metadata, snapshot.timeZone),
       attributes: kwh != null ? [{ name: 'kWh', value: kwh }] : [],
     };
   });
@@ -298,6 +300,7 @@ export function buildEInvoiceModel(input: EInvoiceModelInput): EInvoiceModel {
   const meansCode = paid || isCredit || iban == null ? '1' : sepa ? '58' : '30';
 
   const seller = snapshot.seller;
+  const { timeZone } = snapshot;
   const billTo = snapshot.billTo;
   const buyerTaxId = compactId(billTo.taxId);
   const buyerVat = buyerTaxId != null && VAT_PREFIX.test(buyerTaxId) ? buyerTaxId : null;
@@ -309,8 +312,8 @@ export function buildEInvoiceModel(input: EInvoiceModelInput): EInvoiceModel {
     kind: isCredit ? 'credit_note' : 'invoice',
     typeCode: isCredit ? '381' : '380',
     number: invoice.invoiceNumber,
-    issueDate: einvoiceDate(invoice.issuedAt ?? invoice.createdAt),
-    dueDate: invoice.dueAt != null ? einvoiceDate(invoice.dueAt) : null,
+    issueDate: einvoiceDate(invoice.issuedAt ?? invoice.createdAt, timeZone),
+    dueDate: invoice.dueAt != null ? einvoiceDate(invoice.dueAt, timeZone) : null,
     currency: invoice.currency.toUpperCase(),
     buyerReference:
       blank(input.buyer.reference) ?? invoice.fleetId ?? invoice.driverId ?? invoice.id,
@@ -320,15 +323,18 @@ export function buildEInvoiceModel(input: EInvoiceModelInput): EInvoiceModel {
             number: detail.creditedInvoice.invoiceNumber,
             issueDate:
               detail.creditedInvoice.issuedAt != null
-                ? einvoiceDate(detail.creditedInvoice.issuedAt)
+                ? einvoiceDate(
+                    detail.creditedInvoice.issuedAt,
+                    detail.creditedInvoice.timeZone ?? null,
+                  )
                 : null,
           }
         : null,
     period:
       snapshot.servicePeriod != null
         ? {
-            start: einvoiceDate(snapshot.servicePeriod.start),
-            end: einvoiceDate(snapshot.servicePeriod.end),
+            start: einvoiceDate(snapshot.servicePeriod.start, timeZone),
+            end: einvoiceDate(snapshot.servicePeriod.end, timeZone),
           }
         : null,
     notes,

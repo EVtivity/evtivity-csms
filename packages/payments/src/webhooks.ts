@@ -1,31 +1,47 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { and, eq } from 'drizzle-orm';
 import { client, db, webhookEvents } from '@evtivity/database';
 import type { PaymentActor, PaymentContext } from './context.js';
-import { PaymentProviderNotConfiguredError, WebhookNotConfiguredError } from './errors.js';
+import {
+  PaymentProviderNotConfiguredError,
+  PaymentProviderUnavailableError,
+  WebhookNotConfiguredError,
+} from './errors.js';
 import { attachGuestAuthorisation, GUEST_REFERENCE_PREFIX } from './guest-payments.js';
 import { cancelKey } from './idempotency-keys.js';
+import { OPEN_CALL_RETRY_AFTER_MS, recordTopUpCharged, topUpDeclinedReason } from './open-calls.js';
 import {
   confirmOperation,
+  correctFailedPayment,
   failPendingCapture,
   findByChargePaymentId,
+  findByOpenCallKey,
+  findByTakenKey,
+  findByTopUpKey,
+  isSessionOnInvoice,
   findByPaymentId,
+  findChargeByKey,
   findRecord,
-  lockRecord,
   markAuthorisationEnded,
   markCaptured,
+  markChargeCaptured,
+  markChargeFailed,
   markHoldFailed,
   markOpenPaymentFailed,
-  markRefunded,
+  markTopUpDeclined,
+  recordLateTopUp,
   matchPendingAdjustment,
-  settleRefund,
+  noteTakenConfirmed,
+  noteTakenRefused,
+  takenAnswers,
 } from './payment-records.js';
-import type { PaymentRecord } from './payment-records.js';
+import type { PaymentRecord, ProviderReport } from './payment-records.js';
+import { succeededCents } from './refund-list.js';
 import { refreshPayoutAccountById } from './payout-accounts.js';
+import { readRefunds, recordReportedRefund, refundNotices } from './refunds.js';
 import { settleAdjustedHold } from './session-payments.js';
-import { paymentCharges, topUpCharges, withTopUpRefunds } from './top-ups.js';
 import type { NormalizedPaymentEvent, PaymentProviderId, WebhookAck } from './types.js';
 
 const PROVIDER_LABELS: Record<string, string> = {
@@ -64,13 +80,25 @@ export type PaymentWebhookNotice =
    */
   | { kind: 'capture_confirmed'; record: PaymentRecord }
   /** A capture the provider accepted failed: the record is `failed`. */
-  | { kind: 'capture_failed'; record: PaymentRecord; reason: string | null }
+  | {
+      kind: 'capture_failed';
+      record: PaymentRecord;
+      reason: string | null;
+      /** What was not collected, when a top-up of the payment was. */
+      amountCents?: number;
+    }
   /** A pending refund the provider confirmed. */
   | { kind: 'refund_succeeded'; record: PaymentRecord; amountCents: number }
   /** A refund the provider could not carry out. */
   | { kind: 'refund_failed'; record: PaymentRecord; amountCents: number; reason: string | null }
   /** Any other change of the record's state (operator UI refresh only). */
   | { kind: 'record_changed'; record: PaymentRecord }
+  /** A payment captured although its session is on an invoice: operators look at both. */
+  | { kind: 'paid_twice'; record: PaymentRecord }
+  /** The provider refused a request an operator had recorded as taken: the operator is asked again. */
+  | { kind: 'taken_refused'; record: PaymentRecord }
+  /** A refund of a payment nobody has an answer for: operators look at the provider. */
+  | { kind: 'unknown_refund'; record: PaymentRecord }
   /** A dispute was opened on a payment of the record. */
   | { kind: 'disputed'; record: PaymentRecord; disputeId: string; reason: string | null };
 
@@ -137,8 +165,8 @@ export async function ingestPaymentWebhook(
         );
       }
       try {
-        const notice = await applyPaymentEvent(providerId, event, ctx);
-        if (notice != null) notices.push(notice);
+        const told = await applyPaymentEvent(providerId, event, ctx);
+        if (told != null) notices.push(...[told].flat());
       } catch (err) {
         // Forget the event id so the provider's retry applies it (the event
         // must not be lost behind its own dedupe row).
@@ -176,7 +204,7 @@ export class WebhookEventBusyError extends Error {
 /**
  * The pool connections one apply can use at once besides its lock: a refund
  * of a record with top-ups holds a transaction and writes its audit row on
- * the pool (`applyChargeRefund`, `auditPayment`), and the platform fee read of
+ * the pool (`recordRefunds`, `auditPayment`), and the platform fee read of
  * a hold settlement runs two queries in parallel (`getPlatformFeePercent`).
  */
 export const WEBHOOK_APPLY_CONNECTIONS = 2;
@@ -252,72 +280,12 @@ export function paymentWebhookActor(providerId: PaymentProviderId): PaymentActor
 }
 
 /**
- * A cumulative refund reported for one charge of a record with top-ups (the
- * hold or a top-up payment). The record is locked, that charge's refunded
- * total is raised to the reported one (never lowered), and the record total
- * is the sum over its charges, so the refund of one charge is never counted
- * against another or twice. Full when the sum reaches the captured total.
- */
-async function applyChargeRefund(
-  recordId: number,
-  chargePaymentId: string,
-  cumulativeRefundedCents: number,
-  ctx: PaymentContext,
-): Promise<void> {
-  await db.transaction(async (tx) => {
-    const locked = await lockRecord(tx, recordId);
-    if (locked == null) return;
-    const charges = paymentCharges(locked);
-    const charge = charges.find((c) => c.paymentId === chargePaymentId);
-    if (charge == null) return;
-    const chargeRefunded = Math.min(
-      charge.capturedCents,
-      Math.max(charge.refundedCents, cumulativeRefundedCents),
-    );
-    if (chargeRefunded === charge.refundedCents) {
-      ctx.logger.info(
-        { paymentId: chargePaymentId, paymentRecordId: recordId },
-        'Refund webhook ignored: charge already refunded this far',
-      );
-      return;
-    }
-    const total = locked.refundedAmountCents + (chargeRefunded - charge.refundedCents);
-    const topUps = withTopUpRefunds(
-      topUpCharges(locked),
-      new Map(charge.kind === 'top_up' ? [[chargePaymentId, chargeRefunded]] : []),
-    );
-    const row = await markRefunded(
-      locked.id,
-      {
-        refundedTotalCents: total,
-        full: total >= (locked.capturedAmountCents ?? 0),
-        topUps,
-        previous: locked,
-      },
-      ctx,
-      tx,
-    );
-    if (row != null) {
-      ctx.logger.info(
-        { paymentId: chargePaymentId, status: row.status, refundedAmount: total },
-        'Payment refund status updated via webhook',
-      );
-    } else {
-      ctx.logger.info(
-        { paymentId: chargePaymentId, status: locked.status },
-        'Refund webhook ignored: record not refundable',
-      );
-    }
-  });
-}
-
-/**
  * Applies one verified, first-seen event to the payment records (P5 guards
  * throughout). Returns what the caller notifies about, or null.
  *
- * Async providers confirm their own operations: a capture, cancel or refund
- * applies only to the record operation with the same provider reference
- * (`pending_operation_ref`, the refund ledger), so a foreign or out-of-order
+ * Async providers confirm their own operations: a capture or cancel applies
+ * only to the record operation with the same provider reference
+ * (`pending_operation_ref`), so a foreign or out-of-order
  * event changes nothing. An event that arrives before the service recorded
  * its own request (a webhook faster than the database write) still moves an
  * open hold to the reported outcome; the service's later write then finds
@@ -352,11 +320,16 @@ export async function applyPaymentEvent(
   providerId: PaymentProviderId,
   event: NormalizedPaymentEvent,
   ctx: PaymentContext,
-): Promise<PaymentWebhookNotice | null> {
+): Promise<PaymentWebhookNotice | PaymentWebhookNotice[] | null> {
   switch (event.type) {
     case 'payment.failed': {
       const record = await findByPaymentId(providerId, event.paymentId);
-      if (record == null) return null;
+      if (record == null) {
+        return (
+          (await refusedByReference(providerId, event, ctx)) ??
+          takenRefused(await findTaken(providerId, event), chargeReport(event), event.reason, ctx)
+        );
+      }
       const reason =
         event.reason != null
           ? `${label(providerId)} webhook: ${event.reason.slice(0, 480)}`
@@ -370,89 +343,93 @@ export async function applyPaymentEvent(
         );
         return changed(record.id);
       }
+      const asked = await takenRefused(record, chargeReport(event), event.reason, ctx);
+      if (asked != null) return asked;
       ctx.logger.info(
         { paymentId: event.paymentId, status: record.status },
         'Payment failure webhook ignored: record is in a terminal state',
       );
       return null;
     }
-    case 'payment.refunded': {
+    case 'payment.refunds_changed': {
       const record = await findByChargePaymentId(providerId, event.paymentId);
-      if (record == null || currencyMismatch(record, event, ctx)) return null;
-      if (event.cumulativeRefundedCents == null) {
-        // One refund (Adyen, simulated async): settled once through the ledger.
-        const refundId = event.operationRef ?? event.refundId;
-        if (refundId == null || event.amountCents == null) {
-          ctx.logger.warn(
-            { paymentId: event.paymentId },
-            'Refund webhook without a refund reference or amount',
-          );
-          return null;
-        }
-        return settleRefundEvent(
-          record.id,
-          { refundId, paymentId: event.paymentId, amountCents: event.amountCents },
-          'succeeded',
-          null,
-          ctx,
-        );
-      }
-      const refunded = event.cumulativeRefundedCents;
-      if (refunded <= 0) {
-        ctx.logger.info({ paymentId: event.paymentId }, 'Refund webhook without a refunded amount');
-        return null;
-      }
-      if (topUpCharges(record).length > 0) {
-        await applyChargeRefund(record.id, event.paymentId, refunded, ctx);
-        return null;
-      }
-      // A partially captured hold refunds at most what was captured.
-      const captured = event.capturedCents ?? record.capturedAmountCents ?? 0;
-      const full = refunded >= captured;
-      // Only a captured or partially refunded record takes a refund, and a
-      // delayed event never lowers the stored total (P5).
-      const row = await markRefunded(
-        record.id,
-        { refundedTotalCents: refunded, full, previous: record },
-        ctx,
-      );
-      if (row != null) {
-        ctx.logger.info(
-          { paymentId: event.paymentId, status: row.status, refundedAmount: refunded },
-          'Payment refund status updated via webhook',
-        );
-      } else {
-        ctx.logger.info(
-          {
-            paymentId: event.paymentId,
-            status: record.status,
-            refundedAmountCents: record.refundedAmountCents,
-            refundedAmount: refunded,
-          },
-          'Refund webhook ignored: record not refundable or already refunded further',
-        );
-      }
-      return null;
-    }
-    case 'payment.refund_failed': {
-      const record = await findByChargePaymentId(providerId, event.paymentId);
-      if (record == null || currencyMismatch(record, event, ctx)) return null;
-      return settleRefundEvent(
-        record.id,
+      if (record == null) return null;
+      // No answer throws: the event id is forgotten and the provider delivers it again.
+      const provider = await ctx.registry.getPaymentProvider(providerId);
+      const read = await readRefunds(record.id, [event.paymentId], provider, ctx);
+      if (read == null) return null;
+      ctx.logger.info(
         {
-          refundId: event.operationRef ?? event.refundId,
           paymentId: event.paymentId,
-          amountCents: event.amountCents,
+          status: read.record.status,
+          refundedAmount: read.record.refundedAmountCents,
+          changed: read.changes.length,
         },
-        'failed',
-        event.reason,
-        ctx,
+        'Refunds read after a webhook',
       );
+      return refundNotices(read, { unasked: false });
+    }
+    case 'payment.refunded':
+    case 'payment.refund_failed': {
+      let record = await findByChargePaymentId(providerId, event.paymentId);
+      let charged: PaymentWebhookNotice[] | null = null;
+      if (record == null) {
+        const named = await refundedByReference(providerId, event, ctx);
+        if (named == null || named.kind === 'unknown_refund') return named;
+        record = named.record;
+        charged = [named];
+      }
+      if (currencyMismatch(record, event, ctx)) return null;
+      const failed = event.type === 'payment.refund_failed';
+      const refund = {
+        refundId: event.operationRef ?? event.refundId,
+        paymentId: event.paymentId,
+        amountCents: event.amountCents,
+        state: failed ? ('failed' as const) : ('succeeded' as const),
+      };
+      const recorded = await recordReportedRefund(record.id, refund, ctx);
+      if (recorded == null) return null;
+      const log = {
+        paymentRecordId: record.id,
+        refundId: refund.refundId,
+        status: recorded.record.status,
+        refundedAmount: recorded.record.refundedAmountCents,
+      };
+      if (recorded.changes.length === 0) {
+        ctx.logger.info(log, 'Refund webhook ignored: the refund is in this state or a later one');
+        return charged;
+      }
+      if (failed) {
+        ctx.logger.warn(
+          { ...log, reason: event.reason },
+          'Refund failed at the provider; the amount stays refundable',
+        );
+      } else if (recorded.record.refundedAmountCents < succeededCents(recorded.record)) {
+        ctx.logger.error(
+          log,
+          'Refund confirmed by the provider for a record that cannot take it; check the payment',
+        );
+        return charged;
+      } else {
+        ctx.logger.info(log, 'Refund confirmed via webhook');
+      }
+      return [
+        ...(charged ?? []),
+        ...refundNotices(recorded, {
+          unasked: true,
+          reason: event.type === 'payment.refund_failed' ? event.reason : null,
+        }),
+      ];
     }
     case 'payment.captured': {
       const record = await findByChargePaymentId(providerId, event.paymentId);
       if (record == null || currencyMismatch(record, event, ctx)) return null;
       const ref = event.operationRef;
+      await takenConfirmed(record, {
+        of: 'capture',
+        paymentId: event.paymentId,
+        ref: ref ?? null,
+      });
       if (ref != null && (await confirmOperation(record.id, 'capture', ref))) {
         ctx.logger.info(
           { paymentRecordId: record.id, operationRef: ref },
@@ -466,7 +443,11 @@ export async function applyPaymentEvent(
         if (
           await markCaptured(
             record.id,
-            { capturedCents: event.amountCents, failureReason: null },
+            {
+              capturedCents: event.amountCents,
+              failureReason: null,
+              confirmedRef: ref ?? null,
+            },
             ctx,
           )
         ) {
@@ -474,7 +455,27 @@ export async function applyPaymentEvent(
             { paymentRecordId: record.id, amountCents: event.amountCents },
             'Hold captured via webhook',
           );
-          return captureConfirmed(record.id);
+          return withInvoiceNotice(await captureConfirmed(record.id));
+        }
+      }
+      const { status } = record;
+      if (
+        (status === 'failed' || status === 'cancelled') &&
+        record.providerPaymentId === event.paymentId
+      ) {
+        // Recorded as failed without an answer of the provider, or released after an operator
+        // said that it was not captured: the money was taken.
+        const corrected = await correctFailedPayment(
+          record.id,
+          { capturedCents: event.amountCents, operationRef: ref ?? null, fromStatus: status },
+          ctx,
+        );
+        if (corrected != null) {
+          ctx.logger.warn(
+            { paymentRecordId: record.id, amountCents: event.amountCents },
+            'A payment recorded as failed was captured at the provider; record corrected',
+          );
+          return withInvoiceNotice({ kind: 'capture_confirmed', record: corrected });
         }
       }
       ctx.logger.info(
@@ -495,17 +496,29 @@ export async function applyPaymentEvent(
             { paymentRecordId: record.id, operationRef: ref, reason: event.reason },
             'Capture failed via webhook; the payment is not collected',
           );
-          return { kind: 'capture_failed', record: failed, reason: event.reason };
+          const amountCents = (record.capturedAmountCents ?? 0) - (failed.capturedAmountCents ?? 0);
+          return {
+            kind: 'capture_failed',
+            record: failed,
+            reason: event.reason,
+            ...(failed.status === 'failed' ? {} : { amountCents }),
+          };
         }
       }
       if (record.status === 'pre_authorized' && record.providerPaymentId === event.paymentId) {
         // The failure came before the capture was recorded.
-        if (await markHoldFailed(record.id, reason, ctx)) {
+        if (await markHoldFailed(record.id, reason, ctx, ref ?? null)) {
           const failed = await findRecord(record.id);
           if (failed != null)
             return { kind: 'capture_failed', record: failed, reason: event.reason };
+        } else {
+          // The capture was recorded at this moment: it is not an open hold any more.
+          return applyPaymentEvent(providerId, event, ctx);
         }
       }
+      const report = { of: 'capture', paymentId: event.paymentId, ref: ref ?? null } as const;
+      const asked = await takenRefused(record, report, event.reason, ctx);
+      if (asked != null) return asked;
       // A failed capture of a refunded record, or of a top-up, needs a person.
       const level = record.status === 'failed' ? 'info' : 'error';
       ctx.logger[level](
@@ -608,67 +621,196 @@ export async function applyPaymentEvent(
   }
 }
 
-/** A refund confirmation or failure through the ledger (`settleRefund`). */
-async function settleRefundEvent(
-  recordId: number,
-  refund: { refundId: string; paymentId: string; amountCents: number },
-  outcome: 'succeeded' | 'failed',
+/** Adds that the session is on an invoice, so its payment is collected twice. */
+async function withInvoiceNotice(
+  notice: PaymentWebhookNotice | null,
+): Promise<PaymentWebhookNotice | PaymentWebhookNotice[] | null> {
+  if (notice == null || !(await isSessionOnInvoice(notice.record.sessionId))) return notice;
+  return [notice, { kind: 'paid_twice', record: notice.record }];
+}
+
+/** An open top-up whose payment the provider names now, matched on its key. */
+async function topUpByReference(
+  providerId: PaymentProviderId,
+  key: string,
+  paymentId: string,
+  ctx: PaymentContext,
+): Promise<PaymentWebhookNotice | 'none' | 'moved_on'> {
+  const open = key === '' ? null : await findByOpenCallKey(providerId, key);
+  if (open?.openCall?.operation !== 'top_up') return 'none';
+  const row = await recordTopUpCharged(open, open.openCall, paymentId, ctx);
+  if (row == null) return 'moved_on';
+  ctx.logger.info({ paymentRecordId: open.id, paymentId }, 'Top-up confirmed via webhook');
+  // The process that just asked tells the driver itself.
+  const asking = Date.now() - new Date(open.openCall.triedAt).getTime() < OPEN_CALL_RETRY_AFTER_MS;
+  // A retry changes the record only: the driver heard about the payment before.
+  return asking || open.openCall.request.askedBy !== 'settlement'
+    ? { kind: 'record_changed', record: row }
+    : { kind: 'session_paid', record: row, amountCents: row.capturedAmountCents ?? 0 };
+}
+
+/** Whether a charge was asked in the last minutes, so its answer can still be on its way. */
+function askedJustNow(at: Date | string | undefined): boolean {
+  return at != null && Date.now() - new Date(at).getTime() < OPEN_CALL_RETRY_AFTER_MS;
+}
+
+/**
+ * A refund of a payment the CSMS does not know, with the reference the payment
+ * was asked with. It proves that the payment was made: an open top-up is
+ * recorded with it. The amount of a fee or re-bill is not in the event. An
+ * event is refused only while its charge was asked in the last minutes: the
+ * provider holds back every other event of the endpoint until it is taken.
+ * Else operators are told. Not ours: ignored (null).
+ */
+async function refundedByReference(
+  providerId: PaymentProviderId,
+  event: Extract<NormalizedPaymentEvent, { type: 'payment.refunded' | 'payment.refund_failed' }>,
+  ctx: PaymentContext,
+): Promise<PaymentWebhookNotice | null> {
+  const { merchantReference: key, paymentId } = event;
+  if (key == null) return null;
+  const topUp = await topUpByReference(providerId, key, paymentId, ctx);
+  if (topUp === 'moved_on') {
+    const open = await findByOpenCallKey(providerId, key);
+    if (askedJustNow(open?.openCall?.triedAt)) {
+      throw new PaymentProviderUnavailableError('The refunded top-up is being recorded');
+    }
+  } else if (topUp !== 'none') return topUp;
+  const waiting = await findChargeByKey(providerId, key);
+  if (waiting?.status === 'pending' && askedJustNow(waiting.updatedAt)) {
+    throw new PaymentProviderUnavailableError('The refunded charge is not confirmed yet');
+  }
+  const record = waiting ?? (await findByTopUpKey(providerId, key));
+  if (record == null) return null;
+  ctx.logger.warn(
+    { paymentRecordId: record.id, paymentId, refundId: event.refundId },
+    'Refund of a payment without an answer; check it at the payment provider',
+  );
+  return { kind: 'unknown_refund', record };
+}
+
+/**
+ * A charge the provider reports with the reference it was asked with: the key
+ * of a top-up, a reservation fee or a session re-bill whose answer was lost.
+ * The answer the CSMS never got (or took for a failure) is recorded now.
+ */
+async function chargedByReference(
+  providerId: PaymentProviderId,
+  event: Extract<NormalizedPaymentEvent, { type: 'payment.authorized' }>,
+  ctx: PaymentContext,
+): Promise<PaymentWebhookNotice | null> {
+  const { merchantReference: key, paymentId, amountCents } = event;
+  const topUp = await topUpByReference(providerId, key, paymentId, ctx);
+  if (topUp !== 'none') return topUp === 'moved_on' ? null : topUp;
+  const waiting = await findChargeByKey(providerId, key);
+  if (waiting == null) {
+    // An operator said that this top-up was not taken; the provider says that it was.
+    const known = await findByTopUpKey(providerId, key);
+    const late =
+      known == null ? null : await recordLateTopUp(known.id, key, { paymentId, amountCents }, ctx);
+    if (late == null) return null;
+    ctx.logger.warn(
+      { paymentRecordId: late.id, paymentId, amountCents },
+      'A top-up an operator closed as not taken was charged at the provider; recorded',
+    );
+    return { kind: 'paid_twice', record: late };
+  }
+  if (waiting.status === 'pending') {
+    if (
+      !(await markChargeCaptured(waiting.id, { provider: providerId, paymentId, amountCents }, ctx))
+    )
+      return null;
+  } else if (
+    (await correctFailedPayment(waiting.id, { capturedCents: amountCents, paymentId }, ctx)) == null
+  ) {
+    return null;
+  }
+  ctx.logger.info({ paymentRecordId: waiting.id, paymentId }, 'Charge confirmed via webhook');
+  return changed(waiting.id);
+}
+
+/** A refusal of a fee or re-bill charge that had no result yet, matched on its key. */
+async function refusedCharge(
+  providerId: PaymentProviderId,
+  key: string,
+  event: Extract<NormalizedPaymentEvent, { type: 'payment.failed' }>,
+  ctx: PaymentContext,
+): Promise<PaymentWebhookNotice | null> {
+  const waiting = await findChargeByKey(providerId, key);
+  if (waiting?.status !== 'pending') return null;
+  const reason = event.reason ?? `${label(providerId)} refused it`;
+  if (!(await markChargeFailed(waiting.id, reason, ctx))) return null;
+  ctx.logger.info({ paymentRecordId: waiting.id }, 'Charge refused via webhook');
+  return changed(waiting.id);
+}
+
+function chargeReport(
+  event: Extract<NormalizedPaymentEvent, { type: 'payment.failed' | 'payment.authorized' }>,
+): ProviderReport {
+  return { of: 'charge', paymentId: event.paymentId, key: event.merchantReference ?? null };
+}
+
+/** The payment a refused charge may be the "taken" one of: by its payment, else by its key. */
+async function findTaken(
+  providerId: PaymentProviderId,
+  event: Extract<NormalizedPaymentEvent, { type: 'payment.failed' }>,
+): Promise<PaymentRecord | null> {
+  const record = await findByChargePaymentId(providerId, event.paymentId);
+  if (record != null || event.merchantReference == null) return record;
+  return findByTakenKey(providerId, event.merchantReference);
+}
+
+/** A refusal of what an operator recorded as taken: the operator is asked again. Else null. */
+async function takenRefused(
+  record: PaymentRecord | null,
+  report: ProviderReport,
   reason: string | null,
   ctx: PaymentContext,
 ): Promise<PaymentWebhookNotice | null> {
-  const result = await settleRefund(recordId, { ...refund, outcome }, ctx);
-  switch (result.status) {
-    case 'applied':
-      if (outcome === 'failed') {
-        ctx.logger.warn(
-          { paymentRecordId: recordId, refundId: refund.refundId, reason },
-          'Refund failed at the provider; the amount stays refundable',
-        );
-        return {
-          kind: 'refund_failed',
-          record: result.record,
-          amountCents: result.entry.amountCents,
-          reason,
-        };
-      }
-      ctx.logger.info(
-        {
-          paymentRecordId: recordId,
-          refundId: refund.refundId,
-          status: result.record.status,
-          refundedAmount: result.record.refundedAmountCents,
-        },
-        'Refund confirmed via webhook',
-      );
-      return {
-        kind: 'refund_succeeded',
-        record: result.record,
-        amountCents: result.entry.amountCents,
-      };
-    case 'already_settled':
-      ctx.logger.info(
-        { paymentRecordId: recordId, refundId: refund.refundId },
-        'Refund webhook ignored: refund already settled',
-      );
-      return null;
-    case 'not_refundable':
-      ctx.logger.error(
-        { paymentRecordId: recordId, refundId: refund.refundId, status: result.recordStatus },
-        'Refund confirmed by the provider for a record that cannot take it; check the payment',
-      );
-      return null;
-    case 'not_found':
-      return null;
-  }
+  if (record == null || takenAnswers(record.metadata).length === 0) return null;
+  const asked = await noteTakenRefused(record.id, report, reason ?? '');
+  if (asked == null) return null;
+  ctx.logger.warn(
+    { paymentRecordId: record.id, paymentId: report.paymentId, reason },
+    'The provider refused a request an operator had recorded as taken; an operator has to look at it',
+  );
+  return { kind: 'taken_refused', record: asked };
+}
+
+/** The success of what an operator recorded as taken: nothing is to ask any more. */
+async function takenConfirmed(record: PaymentRecord, report: ProviderReport): Promise<boolean> {
+  if (takenAnswers(record.metadata).length === 0) return false;
+  return (await noteTakenConfirmed(record.id, report)) != null;
+}
+
+/** A refusal of an open top-up, matched on its key (`chargedByReference`). */
+async function refusedByReference(
+  providerId: PaymentProviderId,
+  event: Extract<NormalizedPaymentEvent, { type: 'payment.failed' }>,
+  ctx: PaymentContext,
+): Promise<PaymentWebhookNotice | null> {
+  const key = event.merchantReference;
+  if (key == null) return null;
+  const open = await findByOpenCallKey(providerId, key);
+  if (open?.openCall?.operation !== 'top_up') return refusedCharge(providerId, key, event, ctx);
+  const row = await markTopUpDeclined(
+    open.id,
+    open.openCall.key,
+    topUpDeclinedReason(open.openCall, event.reason ?? `${label(providerId)} refused it`),
+  );
+  if (row == null) return null;
+  ctx.logger.info({ paymentRecordId: open.id }, 'Top-up refused via webhook');
+  return { kind: 'record_changed', record: row };
 }
 
 /**
  * An authorisation the provider reports. A known payment is already
  * recorded (its own write came first). A guest checkout whose shopper
  * finished 3DS at the issuer but never returned is attached to its waiting
- * session, or cancelled when the session is gone (owner decision O4,
- * key `cancel_<paymentId>`). Other references (session holds, card
- * saves, top-ups, fees) are recorded by the request that made them.
+ * session, or cancelled when the session is gone (key `cancel_<paymentId>`). A top-up, fee or
+ * re-bill charge whose answer was
+ * lost is recorded by its key (`chargedByReference`). Other references
+ * (session holds, card saves) are recorded by the request that made them.
  */
 async function applyAuthorisation(
   providerId: PaymentProviderId,
@@ -676,8 +818,14 @@ async function applyAuthorisation(
   ctx: PaymentContext,
 ): Promise<PaymentWebhookNotice | null> {
   const record = await findByChargePaymentId(providerId, event.paymentId);
+  const answered = record ?? (await findByTakenKey(providerId, event.merchantReference));
+  if (answered != null && (await takenConfirmed(answered, chargeReport(event)))) {
+    return changed(answered.id);
+  }
   if (record != null) return null;
   const reference = event.merchantReference;
+  const charged = await chargedByReference(providerId, event, ctx);
+  if (charged != null) return charged;
   if (!reference.startsWith(GUEST_REFERENCE_PREFIX)) return null;
   const sessionToken = reference.slice(GUEST_REFERENCE_PREFIX.length);
   const attached = await attachGuestAuthorisation({
@@ -689,6 +837,13 @@ async function applyAuthorisation(
     ctx.logger.info(
       { sessionToken, paymentId: event.paymentId },
       'Guest authorisation attached via webhook',
+    );
+    return null;
+  }
+  if (attached === 'other_session') {
+    ctx.logger.error(
+      { sessionToken, paymentId: event.paymentId },
+      'Guest authorisation is on another guest session; not attached, check the payment',
     );
     return null;
   }
@@ -761,13 +916,12 @@ async function applyAdjustment(
   if (now == null) return null;
   switch (outcome.status) {
     case 'captured':
-      return outcome.recorded
-        ? { kind: 'session_paid', record: now, amountCents: outcome.capturedCents }
-        : { kind: 'record_changed', record: now };
+      return { kind: 'session_paid', record: now, amountCents: outcome.capturedCents };
     case 'failed':
       return { kind: 'capture_failed', record: now, reason: outcome.reason };
     case 'cancelled':
     case 'adjusting':
+    case 'unconfirmed':
       return { kind: 'record_changed', record: now };
   }
 }

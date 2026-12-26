@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -13,7 +13,8 @@ import { LanguageSelect } from '@/components/ui/language-select';
 import { DistanceUnitSelect } from '@/components/ui/distance-unit-select';
 import { TimezoneSelect } from '@/components/ui/timezone-select';
 import { Card, CardContent } from '@/components/ui/card';
-import { api, getApiErrorFieldDetails } from '@/lib/api';
+import { useFormErrors } from '@/hooks/use-form-errors';
+import { api } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
 import { PendingAvatarField } from '@/components/avatar/PendingAvatarField';
 import { useToast } from '@/components/ui/toast';
@@ -114,12 +115,21 @@ export function DriverCreate(): React.JSX.Element {
     return errors;
   }
 
-  const errors = { ...getValidationErrors(), ...getApiErrorFieldDetails(createMutation.error) };
+  const clientErrors = getValidationErrors();
+  const { errors, saveError } = useFormErrors(createMutation, clientErrors, {
+    firstName,
+    lastName,
+    email,
+    phone,
+    language,
+    timezone,
+    distanceUnit,
+  });
 
   function handleSubmit(e: React.SyntheticEvent): void {
     e.preventDefault();
     setHasSubmitted(true);
-    if (Object.keys(errors).length > 0) return;
+    if (Object.keys(clientErrors).length > 0) return;
     const body: CreateDriverBody = { firstName, lastName, language, timezone, distanceUnit };
     if (email.trim() !== '') body.email = email;
     if (phone.trim() !== '') body.phone = phone;
@@ -181,7 +191,11 @@ export function DriverCreate(): React.JSX.Element {
                 }}
               />
             </FormField>
-            <FormField id="driver-phone" label={t('drivers.phone')}>
+            <FormField
+              id="driver-phone"
+              label={t('drivers.phone')}
+              error={hasSubmitted && errors.phone}
+            >
               <Input
                 id="driver-phone"
                 value={phone}
@@ -190,12 +204,21 @@ export function DriverCreate(): React.JSX.Element {
                 }}
               />
             </FormField>
-            <FormField id="driver-language" label={t('drivers.language')} as="custom">
+            <FormField
+              id="driver-language"
+              label={t('drivers.language')}
+              as="custom"
+              error={hasSubmitted && errors.language}
+            >
               <LanguageSelect id="driver-language" value={language} onChange={setLanguage} />
               <p className="text-sm text-muted-foreground">{t('drivers.languageHelp')}</p>
             </FormField>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-              <FormField id="driver-timezone" label={t('drivers.timezone')}>
+              <FormField
+                id="driver-timezone"
+                label={t('drivers.timezone')}
+                error={hasSubmitted && errors.timezone}
+              >
                 <TimezoneSelect
                   id="driver-timezone"
                   value={timezone}
@@ -204,7 +227,12 @@ export function DriverCreate(): React.JSX.Element {
                   }}
                 />
               </FormField>
-              <FormField id="driver-distance-unit" label={t('drivers.distanceUnit')} as="custom">
+              <FormField
+                id="driver-distance-unit"
+                label={t('drivers.distanceUnit')}
+                as="custom"
+                error={hasSubmitted && errors.distanceUnit}
+              >
                 <DistanceUnitSelect
                   id="driver-distance-unit"
                   value={distanceUnit}
@@ -215,7 +243,7 @@ export function DriverCreate(): React.JSX.Element {
                 <p className="text-sm text-muted-foreground">{t('drivers.distanceUnitHelp')}</p>
               </FormField>
             </div>
-            {createMutation.isError && <SaveError error={createMutation.error} />}
+            {createMutation.isError && <SaveError error={saveError} />}
             <div className="flex justify-end gap-2">
               <CancelButton
                 onClick={() => {

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -101,6 +101,7 @@ export function InfrastructureDetail({
   const [unmanagedDeleteLoad, setUnmanagedDeleteLoad] = useState<DetailUnmanaged | null>(null);
   const [panelDeleteOpen, setPanelDeleteOpen] = useState(false);
   const panelDelete = useMutation({
+    meta: { errorToast: true },
     mutationFn: () => api.delete(`/v1/sites/${siteId}/panels/${panelId ?? ''}`),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['sites', siteId, 'load-management'] });
@@ -112,6 +113,7 @@ export function InfrastructureDetail({
   const [addCircuitLoadOpen, setAddCircuitLoadOpen] = useState(false);
   const [assignOpen, setAssignOpen] = useState(false);
   const circuitDelete = useMutation({
+    meta: { errorToast: true },
     mutationFn: () =>
       api.delete(`/v1/sites/${siteId}/panels/${panelId ?? ''}/circuits/${circuitId ?? ''}`),
     onSuccess: () => {

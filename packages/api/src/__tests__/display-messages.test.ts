@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
@@ -1162,8 +1162,9 @@ describe('Display message routes', () => {
       expect(mockWriteAudit.mock.calls[0]?.[1]).toMatchObject({
         entityId: VALID_STATION_ID,
         action: 'display_message_cleared',
-        before: { ocppMessageId: 1, status: 'accepted' },
+        before: { status: 'accepted' },
         after: { status: 'cleared' },
+        facts: { ocppMessageId: 1 },
         notes: 'ClearDisplayMessage (Accepted)',
       });
     });

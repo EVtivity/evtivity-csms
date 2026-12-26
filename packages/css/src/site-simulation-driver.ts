@@ -1,7 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-// Drives the per-site automatic simulation runs (owner decisions 2026-12-02)
+// Drives the per-site automatic simulation runs
 // in every simulator mode. It only reads the database: the runs the API writes,
 // the simulator stations and the cards. Every action goes through the
 // `css_commands` channel to simulator stations, as chaos mode does.
@@ -101,7 +101,9 @@ export class SiteSimulationDriver {
             AND NOT EXISTS (
               SELECT 1 FROM charging_stations cs
               WHERE cs.site_id = site_simulation_runs.site_id AND cs.is_simulator = false
-                AND cs.is_conformance = false AND cs.kind = 'station')
+                AND cs.is_conformance = false AND cs.kind = 'station'
+                -- The CSMS refuses a blocked station: no driver charges there.
+                AND cs.onboarding_status <> 'blocked')
             AND NOT EXISTS (
               SELECT 1 FROM ocpi_location_publish p
               WHERE p.site_id = site_simulation_runs.site_id AND p.is_published = true)

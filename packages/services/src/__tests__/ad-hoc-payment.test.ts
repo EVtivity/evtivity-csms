@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Ad hoc payments (OCPP 2.1 C24, C25): the station checks, the idempotent
@@ -214,6 +214,8 @@ describe('start', () => {
     ];
     expect(stationId).toBe('CS-1');
     expect(action).toBe('RequestStartTransaction');
+    // Never kept for a station that is not connected.
+    expect(h.send.mock.calls[0]?.at(-1)).toEqual({ noQueue: true });
     expect(payload['evseId']).toBe(1);
     expect(payload['remoteStartId']).toEqual(expect.any(Number));
     expect(payload['idToken']).toEqual({

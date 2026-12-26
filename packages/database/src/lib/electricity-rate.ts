@@ -1,11 +1,17 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { eq } from 'drizzle-orm';
-import { createLogger } from '@evtivity/lib';
-import type { ElectricityRatePeriod, ElectricityRatePeriodRestrictions } from '@evtivity/lib';
+import type postgres from 'postgres';
+import { computeSessionElectricityCost, createLogger, electricityRateChanges } from '@evtivity/lib';
+import type {
+  ElectricityRatePeriod,
+  ElectricityRatePeriodRestrictions,
+  SessionElectricityCost,
+} from '@evtivity/lib';
 import { db } from '../config.js';
 import { siteElectricityRatePeriods } from '../schema/assets.js';
+import { sessionEnergyReadings } from './session-measurement.js';
 
 const logger = createLogger('electricity-rate');
 
@@ -71,4 +77,48 @@ export async function getElectricityRatePeriodsForSite(
 
 export function clearElectricityRateCache(siteId: string): void {
   cache.delete(siteId);
+}
+
+/**
+ * The electricity cost of an ended session (computeSessionElectricityCost), with
+ * its energy readings read only when the rate changed while it charged.
+ * `readingsSince`, for a cost that replaces a stored one: no cost (`no_readings`)
+ * for a session over a rate change that started before it (part of its readings
+ * may be pruned) or has no reading in between, so a stored cost is never replaced
+ * by a guess. Null: readings are kept forever.
+ */
+export async function sessionElectricityCost(
+  sql: postgres.Sql,
+  session: {
+    id: string;
+    startedAt: Date | null;
+    endedAt: Date;
+    energyWh: number;
+    timezone: string | null | undefined;
+  },
+  periods: ElectricityRatePeriod[],
+  options: { readingsSince?: Date | null } = {},
+): Promise<SessionElectricityCost> {
+  const { startedAt, endedAt, energyWh, timezone } = session;
+  const changes =
+    energyWh > 0 &&
+    startedAt != null &&
+    electricityRateChanges(periods, startedAt, endedAt, timezone);
+  const readings = changes ? await sessionEnergyReadings(sql, session.id) : [];
+  if (
+    changes &&
+    options.readingsSince !== undefined &&
+    ((options.readingsSince != null && startedAt < options.readingsSince) ||
+      !readings.some((r) => r.at > startedAt && r.at < endedAt))
+  ) {
+    return { costCents: null, reason: 'no_readings' };
+  }
+  return computeSessionElectricityCost({
+    periods,
+    startedAt,
+    endedAt,
+    energyWh,
+    timezone,
+    readings,
+  });
 }

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useEffect, useMemo, useState } from 'react';
@@ -114,13 +114,9 @@ export function EnergyAssetForm({
   const [telemetry, setTelemetry] = useState<Telemetry>('none');
   const [ttl, setTtl] = useState(String(ENERGY_ASSET_READING_TTL_RANGE.default));
   const [hasSubmitted, setHasSubmitted] = useState(false);
-  // The lot row a solar carport covers (parking lot, sites:write): stored
-  // as its layout position after the asset is saved.
+  // The lot row a solar carport covers (a parking lot without a saved layout).
   const carport = useSolarCarportRow(siteId, open);
   const [solarRow, setSolarRow] = useState(0);
-  // A new asset already stored by a try whose row save failed: a retry
-  // changes it instead of adding a second one.
-  const [createdId, setCreatedId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -138,7 +134,6 @@ export function EnergyAssetForm({
     setTelemetry(asset?.telemetry ?? 'none');
     setTtl(String(asset?.readingTtlSeconds ?? ENERGY_ASSET_READING_TTL_RANGE.default));
     setHasSubmitted(false);
-    setCreatedId(null);
   }, [open, asset]);
 
   // The canopy's row, once the layout is loaded.
@@ -206,7 +201,7 @@ export function EnergyAssetForm({
     mutationFn: async () => {
       const num = (value: string): number | null => (value.trim() === '' ? null : Number(value));
       const body: Record<string, unknown> = {
-        ...(asset == null && createdId == null ? { type } : {}),
+        ...(asset == null ? { type } : {}),
         name: name.trim(),
         inverterKw: num(inverterKw),
         phases,
@@ -222,16 +217,15 @@ export function EnergyAssetForm({
         body.reservePercent = Number(reservePercent);
       } else {
         body.peakKwp = num(peakKwp);
+        if (showsCarportRow && (asset == null || solarRow !== carport.rowOf(asset.id))) {
+          body.carportRow = solarRow;
+        }
       }
-      let assetId = asset?.id ?? createdId;
-      if (assetId != null) {
-        await api.patch(`/v1/sites/${siteId}/energy-assets/${assetId}`, body);
+      if (asset != null) {
+        await api.patch(`/v1/sites/${siteId}/energy-assets/${asset.id}`, body);
       } else {
-        const created = await api.post<{ id: string }>(`/v1/sites/${siteId}/energy-assets`, body);
-        assetId = created.id;
-        setCreatedId(assetId);
+        await api.post(`/v1/sites/${siteId}/energy-assets`, body);
       }
-      if (showsCarportRow) await carport.save(assetId, solarRow);
     },
     onSuccess: () => {
       savedToast();
@@ -268,13 +262,8 @@ export function EnergyAssetForm({
   ): React.JSX.Element {
     const error = fieldError(field);
     return (
-      <FormField id={id} label={label} as="custom">
+      <FormField id={id} label={label} error={error} help={error == null ? help : undefined}>
         <DecimalInput id={id} value={value} onChange={onChange} invalid={isInvalid(field)} />
-        {error != null ? (
-          <FieldError>{error}</FieldError>
-        ) : (
-          help != null && <p className="text-xs text-muted-foreground">{help}</p>
-        )}
       </FormField>
     );
   }

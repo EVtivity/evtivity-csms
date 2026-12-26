@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { ListPageHeader } from '@/components/ui/list-page-header';
@@ -7,6 +7,10 @@ import { Outlet, useLocation, useNavigate, useOutletContext } from 'react-router
 import { useTranslation } from 'react-i18next';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Card, CardContent } from '@/components/ui/card';
+import { useQuery } from '@tanstack/react-query';
+import { Info } from 'lucide-react';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { api } from '@/lib/api';
 import { useFeatureFlags } from '@/hooks/use-feature-flags';
 import { useHasAllSiteAccess } from '@/lib/auth';
 
@@ -62,6 +66,14 @@ export function RoamingLayout(): React.JSX.Element {
   } = useFeatureFlags();
   const roamingDisabled = isLoaded && !roamingEnabled;
 
+  // A charge a partner sends for one of our drivers is stored, not billed: said where it matters.
+  const { data: driverCharges } = useQuery({
+    queryKey: ['ocpi-cdrs', 'driver-charges'],
+    queryFn: () =>
+      api.get<{ cardsPublished: boolean; chargesReceived: boolean }>('/v1/ocpi/driver-charges'),
+    enabled: isLoaded && roamingEnabled && hasAllSiteAccess,
+  });
+
   const visibleTabs = TABS.filter((tab) => hasAllSiteAccess || tab.allSites !== true);
   const activeTab =
     visibleTabs.find((tab) => location.pathname.startsWith(tab.path))?.value ??
@@ -95,6 +107,12 @@ export function RoamingLayout(): React.JSX.Element {
       <div className="mb-6">
         <ListPageHeader title={t('nav.roaming')} subtitle={t('roaming.subtitle')} />
       </div>
+      {(driverCharges?.cardsPublished === true || driverCharges?.chargesReceived === true) && (
+        <Alert variant="info" className="mb-6 items-start" data-testid="roaming-driver-charges">
+          <Info className="mt-0.5 h-4 w-4" />
+          <AlertDescription>{t('roaming.driverChargesNotBilled')}</AlertDescription>
+        </Alert>
+      )}
       <Tabs
         value={activeTab}
         onValueChange={(value) => {

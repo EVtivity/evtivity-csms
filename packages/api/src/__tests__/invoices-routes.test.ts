@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
@@ -68,6 +68,7 @@ vi.mock('@evtivity/database', () => {
     invoiceStatusEnum: { enumValues: ['draft', 'issued', 'paid', 'void', 'credited'] },
     INVOICE_KINDS: ['invoice', 'credit_note'],
     invoiceAuditLog: { __table: 'invoice_audit_log' },
+    getSystemTimezone: vi.fn(() => Promise.resolve('America/New_York')),
     writeAudit: vi.fn().mockResolvedValue(undefined),
   };
 });
@@ -97,6 +98,7 @@ vi.mock('@evtivity/services/invoice-email-branding', () => ({
   ),
 }));
 vi.mock('@evtivity/services/invoice-audit', () => ({
+  invoiceLastSentAt: vi.fn().mockResolvedValue(null),
   wasInvoiceSent: vi.fn().mockResolvedValue(false),
   writeInvoiceSentAudit: vi.fn().mockResolvedValue(undefined),
 }));
@@ -413,7 +415,8 @@ describe('PATCH /invoices/:id/void', () => {
       expect.objectContaining({
         action: 'voided',
         before,
-        after: { ...after, releasedSessionIds: ['ses_000000000001'], releasedFeeRecordIds: [9] },
+        after,
+        facts: { releasedSessionIds: ['ses_000000000001'], releasedFeeRecordIds: [9] },
       }),
       expect.anything(),
       expect.anything(),
@@ -568,12 +571,12 @@ describe('POST /invoices/:id/credit-note', () => {
         entityId: INVOICE_ID,
         action: 'invoice_credited',
         notes: 'Wrong tariff',
-        after: expect.objectContaining({
-          status: 'credited',
+        after: expect.objectContaining({ status: 'credited' }),
+        facts: {
           creditNoteId: CREDIT_NOTE_ID,
           creditNoteNumber: 'CN-202607-0001',
           releasedSessionIds: ['ses_000000000001'],
-        }),
+        },
       }),
       expect.anything(),
       expect.anything(),

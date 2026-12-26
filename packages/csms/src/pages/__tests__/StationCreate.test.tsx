@@ -1,10 +1,10 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, useLocation } from 'react-router';
 import type { OcppProtocol } from '@evtivity/lib/ocpp-version';
 
 const { getMock, postMock } = vi.hoisted(() => {
@@ -35,6 +35,7 @@ vi.mock('react-i18next', () => ({
 vi.mock('@/lib/api', () => ({
   api: { get: getMock, post: postMock },
   getApiErrorFieldDetails: () => ({}),
+  getApiErrorCode: (err: { body?: { code?: string } }) => err.body?.code ?? null,
 }));
 
 vi.mock('@/components/GoogleMapPicker', () => ({ GoogleMapPicker: () => null }));
@@ -46,7 +47,16 @@ import { useAuth } from '@/lib/auth';
 // Every list permission, so the shared pickers render (they check the source list).
 useAuth.setState({ permissions: permissionCatalog.all(), hasAllSiteAccess: true });
 
-function renderCreate(features: { stationUnitsEnabled?: boolean } = {}): void {
+/** Where the page went. */
+function Where(): React.JSX.Element {
+  const { pathname, search } = useLocation();
+  return <p data-testid="where">{pathname + search}</p>;
+}
+
+function renderCreate(
+  features: { stationUnitsEnabled?: boolean } = {},
+  path = '/stations/new',
+): void {
   getMock.mockImplementation((url: string) =>
     Promise.resolve(
       url === '/v1/portal/features'
@@ -57,8 +67,9 @@ function renderCreate(features: { stationUnitsEnabled?: boolean } = {}): void {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[path]}>
         <StationCreate />
+        <Where />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -193,6 +204,48 @@ describe('StationCreate Uses Station Units checkbox', () => {
         '/v1/stations',
         expect.objectContaining({ usesUnits: true }),
       );
+    });
+  });
+
+  it('keeps the form for the next station with Save and Create Another', async () => {
+    postMock.mockResolvedValue({ id: 'sta_1', stationId: 'CS-1' });
+    renderCreate();
+    await fillRequired('ocpp1.6', 'a-long-password-1');
+    const station = screen.getByLabelText<HTMLInputElement>('stations.stationId');
+    fireEvent.click(screen.getByRole('button', { name: 'common.createAnother' }));
+    await waitFor(() => {
+      expect(station.value).toBe('');
+    });
+    expect(postMock).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(station);
+    expect(screen.getByLabelText<HTMLInputElement>('stations.password').value).toBe(
+      'a-long-password-1',
+    );
+    fireEvent.change(station, { target: { value: 'CS-2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'common.createAnother' }));
+    await waitFor(() => {
+      expect(postMock).toHaveBeenCalledTimes(2);
+    });
+    expect(postMock.mock.calls[1]?.[1]).toMatchObject({ stationId: 'CS-2', siteId: 'sit_1' });
+  });
+
+  it('goes back to the layout it was started from, and to the name when it is taken', async () => {
+    postMock.mockRejectedValueOnce({ body: { code: 'STATION_ID_EXISTS' } });
+    renderCreate({}, '/stations/new?siteId=sit_1&from=layout');
+    const station = screen.getByLabelText<HTMLInputElement>('stations.stationId');
+    fireEvent.change(station, { target: { value: 'CS-1' } });
+    fireEvent.change(screen.getByLabelText('stations.password'), {
+      target: { value: 'a-long-password-1' },
+    });
+    submit();
+    expect(await screen.findByText('errors.STATION_ID_EXISTS')).toBeTruthy();
+    expect(document.activeElement).toBe(station);
+    expect([station.selectionStart, station.selectionEnd]).toEqual([0, 4]);
+    postMock.mockResolvedValue({ id: 'sta_1', stationId: 'CS-2' });
+    fireEvent.change(station, { target: { value: 'CS-2' } });
+    submit();
+    await waitFor(() => {
+      expect(screen.getByTestId('where').textContent).toBe('/sites/sit_1?tab=layout');
     });
   });
 });

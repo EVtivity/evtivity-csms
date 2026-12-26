@@ -1,5 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
+
+import { connectorSummaryStatus } from '@evtivity/lib/evse-status';
 
 /** A unit (physical charger box) of a station, as `GET /v1/stations/:id/units` returns it. */
 export interface StationUnit {
@@ -59,24 +61,11 @@ const STATION_LEVEL_REASONS = new Set([
   'station_unavailable',
 ]);
 
-// Connector statuses that show a charger as charging (a plug in use), as the
-// station's derived status does.
-const IN_USE = new Set([
-  'occupied',
-  'charging',
-  'preparing',
-  'ev_connected',
-  'suspended_ev',
-  'suspended_evse',
-  'idle',
-  'discharging',
-]);
-
 /**
  * The status a unit shows: the station's own status while a station-level
  * state holds (a disable, a firmware install, a station fault), else the plug
- * summary of the unit's in-service connectors with the station rule: charging,
- * reserved, faulted, unknown (no connectors), available, unavailable.
+ * summary of the unit's in-service connectors with the station rule
+ * (`connectorSummaryStatus`).
  */
 export function unitStatus(
   connectorStatuses: readonly string[],
@@ -85,10 +74,5 @@ export function unitStatus(
   if (station.statusReason != null && STATION_LEVEL_REASONS.has(station.statusReason)) {
     return station.status;
   }
-  if (connectorStatuses.some((s) => IN_USE.has(s))) return 'charging';
-  if (connectorStatuses.includes('reserved')) return 'reserved';
-  if (connectorStatuses.includes('faulted')) return 'faulted';
-  if (connectorStatuses.length === 0) return 'unknown';
-  if (connectorStatuses.every((s) => s === 'available')) return 'available';
-  return 'unavailable';
+  return connectorSummaryStatus(connectorStatuses);
 }

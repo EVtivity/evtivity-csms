@@ -1,27 +1,29 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The types and constants the 3D site scene modules share.
 
+import type { StageInsets } from './site-layout-scene-camera';
+import type { DesignerSceneApi } from './designer/scene-api';
+import type { DesignElement } from '@evtivity/lib/site-layout-design';
+import type { PriceDisplayTexts } from './regions/eu/site-layout-model-price-display';
 import { type FreePlacement, type LayoutBay } from '@evtivity/lib/site-layout';
+import { type RoadSignSet, type SiteRegion } from '@evtivity/lib/site-region';
 import * as THREE from 'three';
-import { type Point3 } from './site-layout-cable';
 import { type SceneCar } from './site-layout-car';
 import type { CurbSpot } from './site-layout-curb-cable';
 import { SCENE_COLORS } from './site-layout-colors';
 import { type ConnectorKind } from './site-layout-connectors';
 import type { FreeChargerModel } from './site-layout-free';
-import {
-  type AlignmentGuide,
-  type Lot,
-  type Point,
-  type StationProp,
-  type VirtualSign,
-} from './site-layout-grid';
+import type { ChargerStyleId, ControllerStyleId } from './site-layout-charger-styles';
+import { type Lot, type StationProp, type VirtualSign } from './site-layout-grid';
 import { type CameraNudge } from './site-layout-keyboard-nav';
 import type { LinkKind, LoadLinks } from './site-layout-links';
-import { type SignTexts, type StationSigns } from './site-layout-signs';
-import type { AccessibleSpaceBoxes, Stall } from './site-layout-stalls';
+import { type StationSigns } from './site-layout-signs';
+import { type SignTexts } from './regions/us/site-layout-sign-faces';
+import type { AccessibleSpaceBoxes, Stall } from '@evtivity/lib/site-layout-generate';
+import type { DcGuardPart } from './site-layout-dc-guards';
+import type { SurfaceLook } from './site-layout-surface';
 
 export type Point3Tuple = readonly [number, number, number];
 
@@ -32,6 +34,8 @@ export interface SceneTerminal {
   id: string;
   /** -1 left connector, 1 right connector, 0 the whole station. */
   side: -1 | 0 | 1;
+  /** The EVSE number it is paired to (null: the whole station); a split system's reader stands on that EVSE's satellite. */
+  evse?: number | null | undefined;
   /** The model has its own screen (a VP7200 has none). */
   hasDisplay: boolean;
   online: boolean | null;
@@ -52,6 +56,8 @@ export interface SceneStation {
    * in `lightColor`, pulsing gently (steady with reduced motion).
    */
   glow: boolean;
+  /** Where the site layout designer moved it: it stands here, turned by `turn` (about y), not at its spot. */
+  pose?: { x: number; z: number; turn: number } | undefined;
   /** An AC wall box on the building facade (office or retail with wall mounting), not a pedestal. */
   wall: boolean;
   /** What stands in the spot (`stationProp`): a car on a cable or a cone. */
@@ -62,6 +68,8 @@ export interface SceneStation {
   car?: SceneCar | undefined;
   /** Payment terminals paired to the station. */
   terminals: readonly SceneTerminal[];
+  /** The highest connector power the station reports, in kW (null or absent: unknown). */
+  maxPowerKw?: number | null | undefined;
   /**
    * A faulted station: its own status light (in the destructive red state
    * color) blinks, steady with reduced motion. Real chargers carry no beacon.
@@ -81,8 +89,16 @@ export interface SceneStation {
   propSpot?: number | undefined;
   /** Custom site: the charger model (`freeChargerModel`): a pantograph mast, a bus or truck dispenser, else the standard charger. */
   charger?: FreeChargerModel | undefined;
+  /** The charger style the site layout designer picked (absent: the automatic model). */
+  style?: ChargerStyleId | undefined;
   /** The active display message, shown on the lit charger screen (null: none). */
   message?: string | null | undefined;
+  /**
+   * What the price display shows (`priceDisplayTexts`): the price per kWh and
+   * per minute formatted in the viewer's language, null for a price the
+   * station has not (the row shows dashes); absent: no tariff.
+   */
+  priceTexts?: PriceDisplayTexts | undefined;
   /**
    * Parking lot or office or retail row: the stalls the station serves, in
    * its own frame (`stationStalls`): two for a dual-port AC pedestal on the
@@ -114,6 +130,12 @@ export interface SceneStation {
    * (`dispenserHolsters`). Absent: two.
    */
   cables?: readonly number[] | undefined;
+  /**
+   * A split system: the side wall of each one-cable satellite's holster, EVSE
+   * order (null or absent: the left, `dispenserHolsters`); a charging car's
+   * holster faces its port (`withNearestSatelliteHolsters`).
+   */
+  satelliteSides?: ReadonlyArray<-1 | 1 | null> | undefined;
   /**
    * One charger unit (not a split system): the connectors drawn on each of
    * its EVSEs, EVSE order, up to `CHARGER_PORT_LIMITS` (`drawnConnectorCounts`):
@@ -169,8 +191,6 @@ export interface ScenePanel {
   model: 'switchboard' | 'panelboard' | 'wall' | 'cabinet' | 'dry_transformer';
   /** A step-down transformer: its kVA rating (sizes the dry-type model). */
   kva?: number | null | undefined;
-  /** A switchboard in the row at a service transformer: dragging it drags that transformer. */
-  atTransformerId?: string | undefined;
   /** The turn about the vertical axis, in radians (0: the front faces +z; a row end rack faces the lot edge). */
   turn: number;
 }
@@ -216,6 +236,12 @@ export interface SceneSolar {
   free?: (FreePlacement & { lengthM: number; depthM: number }) | undefined;
 }
 
+/** A Local Controller of the site and its style (the scene places it, `site-layout-scene-controllers.ts`). */
+export interface SceneController {
+  id: string;
+  style: ControllerStyleId;
+}
+
 export interface SceneLayout {
   lot: Lot;
   stations: readonly SceneStation[];
@@ -228,10 +254,27 @@ export interface SceneLayout {
   /** Load management switchboards (parking lot only). */
   panels: readonly ScenePanel[];
   links: LoadLinks;
-  /** The site is in California: its stalls add the Vehicle Code 22511 tow-away sign (`site-layout-signs.ts`). */
+  /** The region of the site's country (`siteRegion`): its regulations decide the site assets. */
+  region: SiteRegion;
+  /** Whose road signs the designer's sign elements draw (`regions/road-signs.ts`; the region's when absent). */
+  roadSigns?: RoadSignSet;
+  /** The site is in California (region us): its stalls add the Vehicle Code 22511 tow-away sign (`site-layout-signs.ts`). */
   california?: boolean;
   /** The accessible charging space: its vehicle space and striped access aisle, in lot meters (null: none). */
   accessible?: AccessibleSpaceBoxes | null;
+  /** The site's Local Controllers and the style of each. */
+  controllers?: readonly SceneController[];
+  /**
+   * The floor of the site's layout: its elements are the ground, and its
+   * spaces replace the custom site aprons under free stations.
+   */
+  designed?: {
+    elements: readonly DesignElement[];
+    /** The spaces that hold an EVSE and their station view id: they take the region's charging stall marking. */
+    chargingSpaces?: readonly { spaceId: string; stationId: string }[];
+    /** The turn of each transformer by id, in degrees clockwise from above (absent: unturned). */
+    turns?: Readonly<Record<string, number>>;
+  } | null;
 }
 
 export interface SceneTheme {
@@ -266,29 +309,6 @@ export interface ScreenPoint {
 export interface SceneCallbacks {
   /** A click or tap on a station (null on the ground). */
   onPick: (stationId: string | null) => void;
-  /** A drag in edit mode ended over this spot. */
-  onDrop: (stationId: string, bay: LayoutBay) => void;
-  /** Whether another station holds the spot. */
-  isBayTaken: (bay: LayoutBay, exceptId: string) => boolean;
-  /** Where a transformer dragged to a lot point may stand (on the grass). */
-  snapTransformer: (p: Point) => Point;
-  /** A transformer drag in edit mode ended at this lot point (already snapped). */
-  onTransformerDrop: (transformerId: string, p: Point) => void;
-  /** A battery drag in edit mode ended at this lot point (on the grass, like a transformer). */
-  onBatteryDrop: (batteryId: string, p: Point) => void;
-  /** Custom site: a dragged or turned position, snapped (`freeRotation`: Shift, any angle). */
-  snapFree?: (p: FreePlacement, freeRotation: boolean) => FreePlacement;
-  /** Custom site: whether a station there would stand on another's spots, and the alignment guides to draw. */
-  freeDropState?: (
-    stationId: string,
-    p: FreePlacement,
-  ) => { blocked: boolean; guides: AlignmentGuide[] };
-  /** Custom site: a station drag or turn ended here (the caller refuses a blocked one). */
-  onFreeDrop?: (stationId: string, p: FreePlacement) => void;
-  /** Custom site: a solar canopy drag ended at this point (snapped). */
-  onSolarDrop?: (solarId: string, p: Point) => void;
-  /** Custom site in edit mode: a click on a solar canopy selects it (null: none). */
-  onSolarPick?: (solarId: string | null) => void;
   /** A mouse or pen pointer over a station (null when it leaves): the station tooltip. Never on touch. */
   onHover?: (stationId: string | null) => void;
   /**
@@ -308,10 +328,7 @@ export interface SceneCallbacks {
 export interface SiteScene {
   setLayout: (layout: SceneLayout) => void;
   setTheme: (theme: SceneTheme) => void;
-  setEditing: (editing: boolean) => void;
   setSelected: (stationId: string | null) => void;
-  /** Custom site in edit mode: the selected solar canopy (outlined), or null. */
-  setSelectedSolar: (solarId: string | null) => void;
   /** The company logo (a data or http(s) URL) for the back panels; null for plain panels. */
   setLogo: (url: string | null) => void;
   /**
@@ -325,8 +342,10 @@ export interface SiteScene {
   stats: () => { calls: number; triangles: number };
   /** How far the camera stands from the point it looks at, in meters. */
   viewDistance: () => number;
-  /** Turns the view to a station (keeps the camera's angle and distance). */
-  focus: (stationId: string) => void;
+  /** Turns the view to a station, easing in to frame `sizeM` meters round it (absent: the distance stays). */
+  focus: (stationId: string, sizeM?: number | null) => void;
+  /** The space panels take at each edge of the stage, in px: Fit to View and a focus use the rest. */
+  setFreeArea: (insets: StageInsets) => void;
   /**
    * Where a driver avatar floats: above the car of a charging station, else
    * above the charger; with `stall`, above that stall's vehicle (null without one).
@@ -362,10 +381,31 @@ export interface SiteScene {
   evsePlatePoint: (stationId: string, index: number) => ScreenPoint | null;
   /** Where the label of a unit charger's box number plate goes (null: no plate). */
   unitPlatePoint: (stationId: string) => ScreenPoint | null;
+  /** Draws through the straight-down plan camera (the designer's 2D view) or the orbit camera. */
+  setPlanView: (on: boolean) => void;
+  /** What a left drag does outside the plan view: orbit (default) or pan. */
+  setLeftDrag: (mode: 'orbit' | 'pan') => void;
+  /** The orbit camera's direction: azimuth round the up axis (0: from +z) and angle from straight down, in degrees. */
+  orbitAngles: () => { azimuthDeg: number; polarDeg: number };
+  /** Turns the orbit camera to a direction (the polar angle kept inside the orbit limits). */
+  setOrbit: (azimuthDeg: number, polarDeg: number) => void;
+  /** Where the orbit center (the point every orbit turns around) is on screen, in px of the container; null behind the camera. */
+  pivotPoint: () => { x: number; y: number } | null;
+  /** Makes a ground point in the site's own frame, or the layout's center (null), the point orbits turn around; the view does not move. Fit to View clears it. */
+  setPivot: (at: { x: number; z: number } | null) => void;
+  /** The floor points, picking and camera hold of the site layout designer. */
+  designer: DesignerSceneApi;
+  /** Where the meaning label of a station's hovered German charging sign goes (null: none hovered). */
+  parkingSignPoint: (stationId: string) => ScreenPoint | null;
   dispose: () => void;
 }
 
 export type Disposable = { dispose: () => void };
+
+/** The options of a scene material (`scn.M`): the three.js ones and its fine surface. */
+export type MaterialOptions = THREE.MeshStandardMaterialParameters & {
+  surface?: SurfaceLook | undefined;
+};
 
 export interface StationObject {
   group: THREE.Group;
@@ -385,8 +425,6 @@ export interface StationObject {
   stallAvatarAnchors: (THREE.Vector3 | null)[];
   /** The virtual status sign (a sprite facing the camera), or null. */
   virtualSign: THREE.Sprite | null;
-  /** Custom site: the rotation handle in front of the spots (shown on the selected station in Edit Layout). */
-  handle: THREE.Group | null;
   station: SceneStation;
 }
 
@@ -462,7 +500,8 @@ export interface Templates {
       connector?: ConnectorKind;
       side?: -1 | 1;
       backM?: number;
-      mouth?: Point3;
+      /** A split system satellite's x across the station: the cable leaves that satellite. */
+      satelliteX?: number;
       /** An AC pedestal's gland x under the head (`acGlandX`). */
       glandX?: number;
       /** A dual-port pedestal's stall: the x range its cable keeps to (`plugRoute` bounds). */
@@ -473,6 +512,10 @@ export interface Templates {
       lengthM?: number;
       /** A two-port curb post: the spot of the car this cable reaches (`CurbSpot`). */
       curbSpot?: CurbSpot;
+      /** The guards the cable keeps clear of (default: a DC dispenser's stall bollards, `dcGuardParts`). */
+      guards?: readonly DcGuardPart[];
+      /** A socket pedestal's port: the driver's loose cable from that socket (`socketChargingCable`). */
+      socket?: { ports: 1 | 2; evse: number };
     },
   ) => THREE.Group;
   /** A precast concrete wheel stop (WHEEL_STOP), centered on the origin, across x. */
@@ -499,4 +542,4 @@ export interface StationMaterials {
   light: THREE.Material;
   accent: THREE.Material;
 }
-export type PickKind = 'station' | 'transformer' | 'battery' | 'solar' | 'handle';
+export type PickKind = 'station' | 'transformer' | 'battery' | 'solar';

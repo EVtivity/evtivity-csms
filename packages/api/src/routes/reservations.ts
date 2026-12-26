@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance, FastifyReply } from 'fastify';
@@ -24,7 +24,7 @@ import {
   users,
 } from '@evtivity/database';
 import { notificationMoney } from '@evtivity/lib';
-import { zodSchema } from '../lib/zod-schema.js';
+import { zodSchema, rejectUnknownBodyKeys } from '../lib/zod-schema.js';
 import { ocppPayloadRedaction, redactOcppPayload } from '../lib/ocpp-log-redaction.js';
 import { ID_PARAMS } from '../lib/id-validation.js';
 import { paginationQuery } from '../lib/pagination.js';
@@ -44,10 +44,13 @@ import {
   updateReservation,
 } from '@evtivity/services/reservation.service';
 import type { ReservationRow } from '@evtivity/services/reservation.service';
+import { isReservationCancelled } from '@evtivity/services/reservation-cancel';
 import { notifyReservationDriver } from '@evtivity/services/reservation-notify';
 import { authorize } from '../middleware/rbac.js';
 import { getAuditActor } from '../lib/audit-actor.js';
 import { containsPattern } from '../lib/like-pattern.js';
+import { stationIdMatches } from '../lib/station-id-search.js';
+import { fullNameMatches } from '../lib/person-search.js';
 
 const reservationListItem = z
   .object({
@@ -56,6 +59,11 @@ const reservationListItem = z
     stationId: z.string().describe('Station internal ID'),
     stationOcppId: z.string().describe('Station OCPP identity'),
     siteName: z.string().nullable().describe('Site name where the station is located'),
+    siteTimezone: z
+      .string()
+      .nullable()
+      .optional()
+      .describe('IANA time zone of the site; the times of this row are shown in it'),
     evseOcppId: z
       .number()
       .nullable()
@@ -255,7 +263,9 @@ const reservationCommandItem = z
   .object({
     id: z.number().describe('Internal OCPP message log ID'),
     direction: z.string().describe('Message direction (inbound or outbound relative to the CSMS)'),
-    messageType: z.number().describe('OCPP message type (2 = CALL, 3 = CALLRESULT, 4 = CALLERROR)'),
+    messageType: z
+      .number()
+      .describe('OCPP message type (2 = CALL, 3 = CALLRESULT, 4 = CALLERROR, 6 = SEND)'),
     messageId: z.string().describe('OCPP message correlation ID linking CALL to RESULT/ERROR'),
     action: z
       .string()
@@ -359,6 +369,13 @@ const updateReservationBody = z.object({
     .nullable()
     .optional()
     .describe('EVSE ID on the station'),
+  startsAt: z.iso
+    .datetime()
+    .nullable()
+    .optional()
+    .describe(
+      'ISO 8601 start date-time. Only a scheduled reservation can move its start; the current value and null are no change.',
+    ),
   expiresAt: z.iso.datetime().optional().describe('ISO 8601 expiration date-time'),
   tokenId: ID_PARAMS.driverTokenId
     .nullable()
@@ -413,9 +430,10 @@ export function reservationRoutes(app: FastifyInstance): void {
         conditions.push(
           or(
             ilike(reservations.id, pattern),
-            ilike(chargingStations.stationId, pattern),
+            stationIdMatches(chargingStations.stationId, query.search),
             ilike(drivers.firstName, pattern),
             ilike(drivers.lastName, pattern),
+            fullNameMatches(drivers.firstName, drivers.lastName, pattern),
           ),
         );
       }
@@ -444,6 +462,7 @@ export function reservationRoutes(app: FastifyInstance): void {
             stationId: reservations.stationId,
             stationOcppId: chargingStations.stationId,
             siteName: sites.name,
+            siteTimezone: sites.timezone,
             evseOcppId: evses.evseId,
             driverId: reservations.driverId,
             driverFirstName: drivers.firstName,
@@ -508,6 +527,7 @@ export function reservationRoutes(app: FastifyInstance): void {
           stationOcppId: chargingStations.stationId,
           siteId: chargingStations.siteId,
           siteName: sites.name,
+          siteTimezone: sites.timezone,
           evseId: reservations.evseId,
           evseOcppId: evses.evseId,
           connectorType: connectors.connectorType,
@@ -994,11 +1014,13 @@ export function reservationRoutes(app: FastifyInstance): void {
     '/reservations/:id',
     {
       onRequest: [authorize('reservations:write')],
+      // A field this route does not know is refused, never dropped without a word.
+      preValidation: [rejectUnknownBodyKeys(updateReservationBody)],
       schema: {
         tags: ['Reservations'],
         summary: 'Update an active reservation',
         description:
-          'Updates the driver, token, EVSE, or expiration of an active or scheduled reservation. A new expiration follows the create rules. The overlap check (scheduled and station-wide reservations included) and the update run under a per-station lock with a status guard. An edit of an active reservation that changes what the station holds re-sends ReserveNow with the same id; when the station refuses (502 RESERVATION_REJECTED) or does not answer (504 RESERVATION_TIMEOUT) the reservation keeps its previous values. Returns 409 RESERVATION_CONFLICT when the new window overlaps another reservation and 409 RESERVATION_NOT_ACTIVE when the reservation ended meanwhile.',
+          'Updates the driver, token, EVSE, start, or expiration of an active or scheduled reservation. A new start or expiration follows the create rules. The start moves only while the reservation is scheduled, with the create checks (reservation switches, maintenance, busy EVSE, station online for a start that is due), and the driver gets the confirmation with the new times; once the station holds the reservation a new start answers 409 RESERVATION_START_FIXED, because OCPP ReserveNow has no start time. The overlap check (scheduled and station-wide reservations included) and the update run under a per-station lock with a status guard. An edit of an active reservation that changes what the station holds re-sends ReserveNow with the same id; when the station refuses (502 RESERVATION_REJECTED) or does not answer (504 RESERVATION_TIMEOUT) the reservation keeps its previous values. Returns 409 RESERVATION_CONFLICT when the new window overlaps another reservation and 409 RESERVATION_NOT_ACTIVE when the reservation ended meanwhile.',
         operationId: 'updateReservation',
         security: [{ bearerAuth: [] }],
         params: zodSchema(reservationIdParams),
@@ -1010,17 +1032,24 @@ export function reservationRoutes(app: FastifyInstance): void {
             ERROR_CODES.PAYMENT_METHOD_REQUIRED,
             ERROR_CODES.RESERVATION_EXPIRES_TOO_SOON,
             ERROR_CODES.RESERVATION_NOT_ACTIVE,
+            ERROR_CODES.RESERVATION_STARTS_IN_PAST,
             ERROR_CODES.RESERVATION_TOO_LONG,
             ERROR_CODES.RESERVATION_WINDOW_TOO_SHORT,
+            ERROR_CODES.STATION_OFFLINE,
             ERROR_CODES.VALIDATION_ERROR,
           ]),
+          403: errorWith('Forbidden', [ERROR_CODES.FORBIDDEN, ERROR_CODES.RESERVATION_DISABLED]),
           404: errorWith('Resource not found', [
             ERROR_CODES.RESERVATION_NOT_FOUND,
             ERROR_CODES.EVSE_NOT_FOUND,
           ]),
           409: errorWith('Conflict', [
+            ERROR_CODES.EVSE_IN_USE,
             ERROR_CODES.RESERVATION_CONFLICT,
+            ERROR_CODES.RESERVATION_DURING_MAINTENANCE,
             ERROR_CODES.RESERVATION_NOT_ACTIVE,
+            ERROR_CODES.RESERVATION_START_FIXED,
+            ERROR_CODES.STATION_UNAVAILABLE,
           ]),
           502: errorWith('Station rejected the re-sent ReserveNow', [
             ERROR_CODES.RESERVATION_REJECTED,
@@ -1058,6 +1087,7 @@ export function reservationRoutes(app: FastifyInstance): void {
         changes: {
           driverId: body.driverId,
           evseOcppId: body.evseId,
+          startsAt: body.startsAt != null ? new Date(body.startsAt) : undefined,
           expiresAt: body.expiresAt != null ? new Date(body.expiresAt) : undefined,
           tokenId: body.tokenId,
         },
@@ -1081,6 +1111,7 @@ export function reservationRoutes(app: FastifyInstance): void {
           tokenIdToken: driverTokens.idToken,
           tokenType: driverTokens.tokenType,
           status: reservations.status,
+          startsAt: reservations.startsAt,
           expiresAt: reservations.expiresAt,
           createdAt: reservations.createdAt,
           updatedAt: reservations.updatedAt,
@@ -1223,8 +1254,6 @@ export function reservationRoutes(app: FastifyInstance): void {
         reservationDbId: reservation.id,
         siteId: reservation.siteId,
         driverId: reservation.driverId,
-        startsAt: reservation.startsAt ?? reservation.createdAt,
-        createdAt: reservation.createdAt,
         actor: 'operator',
         actorUserId: userId,
         reason: 'operator_manual',
@@ -1260,6 +1289,12 @@ export function reservationRoutes(app: FastifyInstance): void {
           },
           { logger: request.log },
         );
+      } else if (!(await isReservationCancelled(reservation.id))) {
+        // Charging just started, or the reservation expired: it stays as it is.
+        await reply
+          .status(400)
+          .send({ error: 'Reservation is not active', code: 'RESERVATION_NOT_ACTIVE' });
+        return;
       }
 
       return {

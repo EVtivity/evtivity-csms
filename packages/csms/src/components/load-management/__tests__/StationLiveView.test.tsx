@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest';
@@ -161,5 +161,35 @@ describe('StationLiveView', () => {
     cleanup();
     renderView([charging], 'priority_based');
     expect(screen.getByText(/loadManagement\.live\.stationPriority/)).toBeTruthy();
+  });
+
+  it('says why a car is paused and until when', () => {
+    const withHold = (pauseHeldUntil: string | null): LiveStation => ({
+      ...charging,
+      sessions: (charging.sessions ?? []).map((s) => (s.paused ? { ...s, pauseHeldUntil } : s)),
+    });
+    renderView([withHold('2026-12-02T10:20:00.000Z')], 'priority_based');
+    expect(screen.getByTestId('live-pause-ses_b').textContent).toContain(
+      'loadManagement.live.pausedUntil',
+    );
+    expect(screen.queryByTestId('live-pause-ses_a')).toBeNull();
+    // Its own line below the table: a cell would cut it.
+    expect(screen.getByTestId('live-pause-ses_b').closest('table')).toBeNull();
+    cleanup();
+    renderView([withHold(null)], 'priority_based');
+    expect(screen.getByTestId('live-pause-ses_b').textContent).toContain(
+      'loadManagement.live.pausedForRoom',
+    );
+  });
+
+  it('says that a station has no limit instead of a limit of 0', () => {
+    render(
+      <MemoryRouter>
+        <StationLiveView stations={[{ ...charging, allocatedLimitKw: null }]} strategy={null} />
+      </MemoryRouter>,
+    );
+    const figures = screen.getByTestId('power-bar-figures');
+    expect(figures.textContent).toContain('loadManagement.barLimitNone');
+    expect(figures.textContent).not.toContain('0.0 kW');
   });
 });

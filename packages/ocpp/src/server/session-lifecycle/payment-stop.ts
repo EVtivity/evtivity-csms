@@ -1,13 +1,17 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import type { CsmsStopReason } from '@evtivity/lib/session-end-reason';
 import type postgres from 'postgres';
 import {
-  cardLimitBindsSession,
+  claimSessionStopRepeat,
   faultUnbilledSession,
+  raiseUnderLimits,
+  recordSessionStopRequested,
   writeCsmsSessionAudit,
 } from '@evtivity/database';
 import { notificationMoney, publishOcppCommand } from '@evtivity/lib';
+import type { MoneyLimitKind } from '@evtivity/database';
 import type { StationMessageState } from '@evtivity/lib';
 import {
   enqueueRefusedStartStop,
@@ -31,7 +35,8 @@ interface CeilingStopRow {
 
 export type StopTarget = PaymentStopTarget;
 
-export type PaymentStopReason =
+export type PaymentStopReason = Extract<
+  CsmsStopReason,
   | 'PaymentFailed'
   | 'MissingPaymentMethod'
   | 'GuestPaymentNotAuthorized'
@@ -41,7 +46,8 @@ export type PaymentStopReason =
   | 'AccountCreditLimit'
   | 'CardMonthlyLimit'
   | 'CardChargeScope'
-  | 'UsageLimit';
+  | 'UsageLimit'
+>;
 
 /** The station message of a refused start whose stop waits for the station. */
 const REFUSED_START_MESSAGE: Partial<Record<PaymentStopReason, RefusedStartMessage>> = {
@@ -74,13 +80,11 @@ export type CeilingStopReason =
 export function ceilingStopReason(session: {
   billingMode: string | null;
   tokenId: string | null;
-  /** The ceiling is what the session's fleet card may still spend this month. */
-  cardLimitBound?: boolean;
-  /** The ceiling is what the fleet's pool or member spending limit leaves. */
-  usageLimitBound?: boolean;
+  /** The money limit the session stops for (R2), null for none. */
+  limit?: MoneyLimitKind | null;
 }): CeilingStopReason {
-  if (session.cardLimitBound === true) return 'CardMonthlyLimit';
-  if (session.usageLimitBound === true) return 'UsageLimit';
+  if (session.limit === 'card_spend') return 'CardMonthlyLimit';
+  if (session.limit === 'fleet_spend' || session.limit === 'member_spend') return 'UsageLimit';
   if (session.billingMode === 'account') return 'AccountCreditLimit';
   return session.tokenId != null ? 'PrepaidCreditExhausted' : 'GuestHoldExhausted';
 }
@@ -244,6 +248,12 @@ export async function stopSessionForPayment(
   let stopSent = false;
   if (options.transactionEnded !== true && !stopDeferred) {
     try {
+      await recordSessionStopRequested(sql, sessionId);
+    } catch (err) {
+      // fail-open: the stop itself still goes out, only its repeat is lost.
+      logger.error({ err, sessionId }, 'Stop request not recorded; it will not be repeated');
+    }
+    try {
       await publishOcppCommand(pubsub, {
         stationId: ocppStationId,
         action: 'RequestStopTransaction',
@@ -309,28 +319,37 @@ export async function stopSessionForPayment(
 }
 
 /**
- * Sends RequestStopTransaction again for a running session already claimed
- * at a usage limit (stopped_reason UsageLimit): the first stop may have been
- * lost, refused or sent to an unreachable station. Only the stop goes out;
- * the claim, the audit row and the station message stay with the first call.
- * The caller throttles it (once a minute per session). A failed publish is
- * logged at warn and the next due reading sends it again.
+ * The station still reports a session the CSMS asked it to stop: asks again
+ * when the last request is old enough (`claimSessionStopRepeat`). The one
+ * repeat of every stop the CSMS decides on its own, whatever its reason. Only
+ * the stop goes out: the claim, the audit row and the station message stay
+ * with the first request. Fail-open: the next report tries again.
  */
-export async function resendUsageLimitStop(
-  deps: ProjectionDeps,
-  target: StopTarget,
+export async function repeatSessionStop(
+  deps: Pick<ProjectionDeps, 'sql' | 'pubsub' | 'logger'>,
+  ocppStationId: string,
+  sessionId: string,
+  afterSeconds?: number,
 ): Promise<boolean> {
   try {
+    const due = await claimSessionStopRepeat(deps.sql, sessionId, afterSeconds);
+    if (due == null) return false;
+    deps.logger.warn(
+      { stationId: ocppStationId, sessionId, transactionId: due.transactionId },
+      'Station still reports a transaction the CSMS stopped; asking it again to stop',
+    );
     await publishOcppCommand(deps.pubsub, {
-      stationId: target.ocppStationId,
+      stationId: ocppStationId,
       action: 'RequestStopTransaction',
-      payload: { transactionId: target.transactionId },
+      payload: { transactionId: due.transactionId },
+      // The next report asks again: nothing to hold for a station that dropped.
+      noQueue: true,
     });
     return true;
   } catch (err) {
     deps.logger.warn(
-      { err, sessionId: target.sessionId },
-      'Usage limit stop resend not published; the next reading sends it again',
+      { err, sessionId },
+      'Repeated stop not sent; the next report of the transaction tries again',
     );
     return false;
   }
@@ -443,26 +462,33 @@ async function sendAccountCreditLimitNotice(
 
 /**
  * A 2.1 station reported reaching the cost limit (TransactionEvent
- * triggerReason CostLimitReached, E16.FR.05) of a session with a prepaid
- * token's credit (C17.FR.03) or an account session's reserved fleet credit
- * (plan S8) as its ceiling: the station suspended it, so the CSMS does not
- * stop it. Claims the session with the same stopped_reason claim as
- * `stopSessionForPayment` (PrepaidCreditExhausted, else AccountCreditLimit),
- * so the station message and the driver notice go out once per session,
- * whichever comes first, and a later CSMS stop finds the session claimed and
- * sends nothing. A guest session (no token, no account) is left alone.
- * `accountCeilingRaised` (the TransactionEvent handler raised an account
- * session's ceiling above the limit the station reached, and the response
- * sent it so the station resumes) leaves the account session unclaimed: it
- * is claimed only when its ceiling cannot grow. Returns true when it claimed.
- * A failed claim throws (the caller decides the retry); the notices are
- * fail-open.
+ * triggerReason CostLimitReached, E16.FR.05) and suspended the session.
+ *
+ * A prepaid token's credit (C17.FR.03) is used up: the session is claimed
+ * PrepaidCreditExhausted for its message and notice, and the driver ends it.
+ *
+ * Under a limit of its fleet or RFID card the session either goes on or ends,
+ * so no port stays taken by a session that cannot continue: with
+ * `accountCeilingRaised` (the TransactionEvent handler raised the ceiling and
+ * the response sent it) the station resumes and nothing happens here. Else the
+ * limit decides again (R2): used up, the CSMS stops the transaction like a 1.6
+ * one (stopSessionForPayment, once per session by its stopped_reason claim),
+ * not when the station ended it itself (`transactionEnded`); with room left
+ * (the raise had failed) its new ceiling goes out with the next answer.
+ *
+ * A guest session is left alone. A failed claim of a prepaid session throws
+ * (the caller decides the retry); the notices are fail-open.
  */
 export async function noteCostLimitReached(
   deps: ProjectionDeps,
   target: StopTarget,
-  options: { accountCeilingRaised?: boolean } = {},
-): Promise<boolean> {
+  options: {
+    accountCeilingRaised?: boolean;
+    transactionEnded?: boolean;
+    /** The cost at the report, null when it is not known. */
+    costCents?: number | null;
+  } = {},
+): Promise<void> {
   const prepaid = await claimCeilingStop(
     deps.sql,
     target.sessionId,
@@ -471,51 +497,48 @@ export async function noteCostLimitReached(
   );
   if (prepaid != null) {
     await sendPrepaidExhaustedNotices(deps, target, prepaid);
-    return true;
+    return;
   }
-  // A fleet card whose ceiling is its monthly limit stops for the card, not
-  // the fleet credit, and its ceiling never grows past the card.
-  if (await cardLimitBindsSession(deps.sql, target.sessionId)) {
-    const card = await claimCeilingStop(deps.sql, target.sessionId, 'CardMonthlyLimit', 'any');
-    if (card == null) return false;
-    await showPaymentStopMessage(deps, target, 'card_monthly_limit');
-    trackCardMonthlyLimitNotice(deps, target);
-    return true;
-  }
-  if (options.accountCeilingRaised === true) return false;
-  const account = await claimCeilingStop(
-    deps.sql,
-    target.sessionId,
-    'AccountCreditLimit',
-    'account',
+  if (options.accountCeilingRaised === true) return;
+  const [session] = await deps.sql<Array<{ billing_mode: string | null }>>`
+    SELECT billing_mode FROM charging_sessions WHERE id = ${target.sessionId}
+  `;
+  if (session?.billing_mode == null) return;
+  const decided = await raiseUnderLimits(deps.sql, target.sessionId, options.costCents ?? null);
+  const limit = decided?.stopFor ?? null;
+  if (limit == null) return;
+  await stopSessionForPayment(
+    deps,
+    target,
+    ceilingStopReason({ billingMode: session.billing_mode, tokenId: null, limit }),
+    { atCeiling: true, transactionEnded: options.transactionEnded === true },
   );
-  if (account == null) return false;
-  await sendAccountCeilingNotices(deps, target);
-  return true;
 }
 
 /**
  * Records the ceiling stop on an active session that has none yet and returns
  * what the driver's prepaid notice needs, or null when another call claimed
  * it. `prepaid` also requires a token and a ceiling and no account stamp (a
- * prepaid session); `account` requires the account stamp and a ceiling.
+ * prepaid session) and only notes the limit. `any` is a stop: its request is
+ * recorded with the claim, so one that is lost on its way is repeated
+ * (repeatSessionStop).
  */
 async function claimCeilingStop(
   sql: postgres.Sql,
   sessionId: string,
   reason: CeilingStopReason,
-  only: 'any' | 'prepaid' | 'account',
+  only: 'any' | 'prepaid',
 ): Promise<CeilingStopRow | null> {
   const claimed = await sql<CeilingStopRow[]>`
     WITH claimed AS (
       UPDATE charging_sessions
-      SET stopped_reason = ${reason}, updated_at = now()
+      SET stopped_reason = ${reason}, updated_at = now(),
+          stop_requested_at = CASE WHEN ${only} = 'any' THEN now() ELSE stop_requested_at END
       WHERE id = ${sessionId} AND status = 'active' AND stopped_reason IS NULL
         AND (${only} <> 'prepaid' OR (token_id IS NOT NULL AND cost_ceiling_cents IS NOT NULL
              AND billing_mode IS DISTINCT FROM 'account'
              AND NOT EXISTS (SELECT 1 FROM driver_tokens fc
                              WHERE fc.id = token_id AND fc.fleet_id IS NOT NULL)))
-        AND (${only} <> 'account' OR (billing_mode = 'account' AND cost_ceiling_cents IS NOT NULL))
       RETURNING id, driver_id, token_id, station_id, cost_ceiling_cents, currency
     )
     SELECT COALESCE(claimed.driver_id, dt.driver_id) AS driver_id,

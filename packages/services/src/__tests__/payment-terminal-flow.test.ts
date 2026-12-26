@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The payment terminal flow (features/payment-terminals.md): the start
@@ -23,6 +23,7 @@ const h = vi.hoisted(() => ({
   ingestTerminalWebhook: vi.fn(),
   reconcileTerminalTransactions: vi.fn(),
   handleGuestSessionEvent: vi.fn(),
+  notifyPaymentAttention: vi.fn(),
   settleTerminalSession: vi.fn(),
   startAdHocPayment: vi.fn(),
   syncPaymentTerminalDevice: vi.fn(),
@@ -58,6 +59,8 @@ vi.mock('@evtivity/lib/pubsub-instance', () => ({ getPubSub: () => ({ marker: 'p
 vi.mock('@evtivity/payments', () => ({
   claimTerminalStart: h.claimTerminalStart,
   handleGuestSessionEvent: h.handleGuestSessionEvent,
+  NOTHING_TO_TELL: { unknown: [], terminals: [] },
+  notifyPaymentAttention: h.notifyPaymentAttention,
   ingestTerminalWebhook: h.ingestTerminalWebhook,
   reconcileTerminalTransactions: h.reconcileTerminalTransactions,
   linkTerminalGuestSession: h.linkTerminalGuestSession,
@@ -85,6 +88,7 @@ const deps = {
   payments: { marker: 'payments' } as never,
   logger: { warn, info: vi.fn(), error: vi.fn(), debug: vi.fn() } as never,
   deploymentPortalUrl: () => Promise.resolve('https://portal.example//'),
+  csmsUrl: 'https://csms.test',
 };
 
 function terminal(over: Record<string, unknown> = {}): Record<string, unknown> {
@@ -490,6 +494,21 @@ describe('handleTerminalResult(s)', () => {
           userId: null,
         },
       }),
+    );
+  });
+
+  it('tells operators of a refund whose payment has no answer', async () => {
+    const unknownRefund = {
+      transactionId: 'ptx_1',
+      sessionId: 's1',
+      amountCents: 1000,
+      currency: 'EUR',
+    };
+    const events = [{ eventId: 'e1', kind: 'refund', unknownRefund }] as never;
+    await flow.handleTerminalResults(events, 'simulated', deps);
+    expect(h.notifyPaymentAttention).toHaveBeenCalledWith(
+      { unknown: [], terminals: [unknownRefund], differences: 0 },
+      expect.objectContaining({ logger: deps.logger }),
     );
   });
 

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -16,7 +16,8 @@ import { DecimalInput } from '@/components/ui/decimal-input';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { Card, CardContent } from '@/components/ui/card';
-import { api, getApiErrorFieldDetails } from '@/lib/api';
+import { useFormErrors } from '@/hooks/use-form-errors';
+import { api } from '@/lib/api';
 import { useCreatedToast } from '@/components/saved-message';
 import { TIMEZONE_OPTIONS } from '@/lib/timezone';
 import { CheckboxField } from '@/components/ui/checkbox-field';
@@ -76,12 +77,30 @@ export function SiteCreate(): React.JSX.Element {
   // Merge client-side checks with any field-level errors the API returned on
   // the last submission so server-rejected inputs surface next to the input
   // they came from (rather than as a generic "Validation error" banner).
-  const errors = { ...getValidationErrors(), ...getApiErrorFieldDetails(createMutation.error) };
+  const clientErrors = getValidationErrors();
+  const { errors, saveError } = useFormErrors(createMutation, clientErrors, {
+    name,
+    address,
+    city,
+    state,
+    postalCode,
+    country,
+    latitude,
+    longitude,
+    timezone,
+    siteType,
+    chargerPlacement: placement,
+    contactName,
+    contactEmail,
+    contactPhone,
+    contactIsPublic,
+    hoursOfOperation,
+  });
 
   function handleSubmit(e: React.SyntheticEvent): void {
     e.preventDefault();
     setHasSubmitted(true);
-    if (Object.keys(errors).length > 0) return;
+    if (Object.keys(clientErrors).length > 0) return;
     const body: Record<string, string> = { name };
     if (address.trim() !== '') body['address'] = address;
     if (city.trim() !== '') body['city'] = city;
@@ -115,7 +134,11 @@ export function SiteCreate(): React.JSX.Element {
                 }}
               />
             </FormField>
-            <FormField id="site-address" label={t('sites.address')}>
+            <FormField
+              id="site-address"
+              label={t('sites.address')}
+              error={hasSubmitted && errors.address}
+            >
               <Input
                 id="site-address"
                 value={address}
@@ -125,7 +148,7 @@ export function SiteCreate(): React.JSX.Element {
               />
             </FormField>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-              <FormField id="site-city" label={t('sites.city')}>
+              <FormField id="site-city" label={t('sites.city')} error={hasSubmitted && errors.city}>
                 <Input
                   id="site-city"
                   value={city}
@@ -134,7 +157,11 @@ export function SiteCreate(): React.JSX.Element {
                   }}
                 />
               </FormField>
-              <FormField id="site-state" label={t('sites.state')}>
+              <FormField
+                id="site-state"
+                label={t('sites.state')}
+                error={hasSubmitted && errors.state}
+              >
                 <Input
                   id="site-state"
                   value={state}
@@ -145,7 +172,11 @@ export function SiteCreate(): React.JSX.Element {
               </FormField>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-              <FormField id="site-postal" label={t('sites.postalCode')}>
+              <FormField
+                id="site-postal"
+                label={t('sites.postalCode')}
+                error={hasSubmitted && errors.postalCode}
+              >
                 <Input
                   id="site-postal"
                   value={postalCode}
@@ -154,7 +185,11 @@ export function SiteCreate(): React.JSX.Element {
                   }}
                 />
               </FormField>
-              <FormField id="site-country" label={t('sites.country')}>
+              <FormField
+                id="site-country"
+                label={t('sites.country')}
+                error={hasSubmitted && errors.country}
+              >
                 <Input
                   id="site-country"
                   value={country}
@@ -165,18 +200,28 @@ export function SiteCreate(): React.JSX.Element {
               </FormField>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-              <FormField id="site-latitude" label={t('sites.latitude')}>
+              <FormField
+                id="site-latitude"
+                label={t('sites.latitude')}
+                error={hasSubmitted && errors.latitude}
+              >
                 <DecimalInput
                   id="site-latitude"
+                  grouping={false}
                   placeholder="e.g. 40.7128"
                   value={latitude}
                   onChange={setLatitude}
                   allowNegative
                 />
               </FormField>
-              <FormField id="site-longitude" label={t('sites.longitude')}>
+              <FormField
+                id="site-longitude"
+                label={t('sites.longitude')}
+                error={hasSubmitted && errors.longitude}
+              >
                 <DecimalInput
                   id="site-longitude"
+                  grouping={false}
                   placeholder="e.g. -74.0060"
                   value={longitude}
                   onChange={setLongitude}
@@ -192,7 +237,11 @@ export function SiteCreate(): React.JSX.Element {
                 setLongitude(lng);
               }}
             />
-            <FormField id="site-timezone" label={t('sites.timezone')}>
+            <FormField
+              id="site-timezone"
+              label={t('sites.timezone')}
+              error={hasSubmitted && errors.timezone}
+            >
               <Select
                 id="site-timezone"
                 value={timezone}
@@ -224,7 +273,11 @@ export function SiteCreate(): React.JSX.Element {
                 <p className="text-sm font-medium">{t('sites.contact')}</p>
                 <p className="text-xs text-muted-foreground">{t('sites.contactPublicNote')}</p>
               </div>
-              <FormField id="site-contact-name" label={t('sites.contactName')}>
+              <FormField
+                id="site-contact-name"
+                label={t('sites.contactName')}
+                error={hasSubmitted && errors.contactName}
+              >
                 <Input
                   id="site-contact-name"
                   value={contactName}
@@ -234,7 +287,11 @@ export function SiteCreate(): React.JSX.Element {
                 />
               </FormField>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-                <FormField id="site-contact-email" label={t('sites.contactEmail')}>
+                <FormField
+                  id="site-contact-email"
+                  label={t('sites.contactEmail')}
+                  error={hasSubmitted && errors.contactEmail}
+                >
                   <Input
                     id="site-contact-email"
                     type="email"
@@ -244,7 +301,11 @@ export function SiteCreate(): React.JSX.Element {
                     }}
                   />
                 </FormField>
-                <FormField id="site-contact-phone" label={t('sites.contactPhone')}>
+                <FormField
+                  id="site-contact-phone"
+                  label={t('sites.contactPhone')}
+                  error={hasSubmitted && errors.contactPhone}
+                >
                   <Input
                     id="site-contact-phone"
                     type="tel"
@@ -265,7 +326,7 @@ export function SiteCreate(): React.JSX.Element {
                 }}
               />
             </div>
-            {createMutation.isError && <SaveError error={createMutation.error} />}
+            {createMutation.isError && <SaveError error={saveError} />}
             <div className="flex justify-end gap-2">
               <CancelButton
                 onClick={() => {

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { TFunction } from 'i18next';
@@ -30,9 +30,10 @@ export function paymentStateLabel(t: TFunction, state: InvoicePaymentState): str
 
 /**
  * The label of a payment method of the ledger, or of `mixed` (an invoice paid by
- * several methods). An unknown value shows as sent.
+ * several methods), or of money debited from a prepaid RFID card. An unknown value shows as sent.
  */
 export function paymentMethodLabel(t: TFunction, method: string): string {
+  if (method === 'prepaid') return t('finance.paymentMethods.prepaid');
   if (method === 'mixed') return t('finance.paymentMethods.mixed');
   if ((RECEIVED_PAYMENT_METHODS as readonly string[]).includes(method)) {
     return t(`finance.paymentMethods.${method as ReceivedPaymentMethod}`);

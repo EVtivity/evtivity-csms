@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
@@ -15,7 +15,10 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
 }));
 
-vi.mock('@/lib/api', () => ({ api: { put } }));
+vi.mock('@/lib/api', () => ({
+  api: { get: () => Promise.resolve(undefined), put },
+  ApiError: class extends Error {},
+}));
 
 vi.mock('@/lib/auth', async () => {
   const { mockUseAuth } = await import('@/__tests__/helpers/auth-mock');
@@ -83,15 +86,12 @@ describe('InvoicePaymentSettings', () => {
     });
     save();
     await waitFor(() => {
-      expect(put).toHaveBeenCalledTimes(6);
+      expect(put).toHaveBeenCalledTimes(2);
     });
-    expect(put).toHaveBeenCalledWith('/v1/settings/invoice.paymentQrFallback', { value: '' });
     expect(put).toHaveBeenCalledWith('/v1/settings/company.iban', {
       value: 'DE89370400440532013000',
     });
     expect(put).toHaveBeenCalledWith('/v1/settings/company.bic', { value: 'COBADEFF' });
-    expect(put).toHaveBeenCalledWith('/v1/settings/company.bankAccountHolder', { value: '' });
-    expect(put).toHaveBeenCalledWith('/v1/settings/invoice.epcQrEnabled', { value: true });
   });
 
   it('refuses an IBAN with a bad checksum and saves nothing', () => {

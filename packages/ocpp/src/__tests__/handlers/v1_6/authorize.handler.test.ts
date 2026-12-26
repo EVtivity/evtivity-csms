@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -18,6 +18,9 @@ vi.mock('@evtivity/database', async () => {
     // The real station token rule, on this file's mocked driverTokens.
     ...(await vi.importActual<Record<string, unknown>>(
       '../../../../../database/src/lib/station-token-match.js',
+    )),
+    ...(await vi.importActual<Record<string, unknown>>(
+      '../../../../../database/src/lib/pg-errors.js',
     )),
     // The company sessions-at-once setting at its default of 1.
     getSessionsAtOncePerCard: () => Promise.resolve(1),
@@ -203,7 +206,9 @@ describe('OCPP 1.6 Authorize handler', () => {
 
     it('still accepts when the best-effort lookup throws', async () => {
       vi.mocked(isSiteFreeVendEnabledByStation).mockResolvedValue(true);
-      selectFn.mockReturnValue(selectThrowing(new Error('lookup failed')));
+      selectFn.mockReturnValue(
+        selectThrowing(Object.assign(new Error('lookup failed'), { code: 'ECONNREFUSED' })),
+      );
       const { ctx } = makeCtx('FREE-ERR');
 
       const response = await handleAuthorize(ctx);
@@ -589,7 +594,7 @@ describe('OCPP 1.6 Authorize handler', () => {
   describe('fail-open on DB error', () => {
     it('Accepted with outcome db_error when the outer token query throws', async () => {
       selectFn.mockImplementationOnce(() => {
-        throw new Error('connection refused');
+        throw Object.assign(new Error('connection refused'), { code: 'ECONNREFUSED' });
       });
       const { ctx } = makeCtx('DB-ERR');
 

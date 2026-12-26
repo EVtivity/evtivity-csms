@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance } from 'fastify';
@@ -181,8 +181,9 @@ export function portalPaymentRoutes(app: FastifyInstance): void {
         querystring: zodSchema(ephemeralKeyQuery),
         response: {
           200: itemResponse(ephemeralKeyResponse),
-          400: errorWith('Payment provider not configured', [
+          400: errorWith('Payment provider not configured, or the setup failed', [
             ERROR_CODES.PAYMENT_PROVIDER_NOT_CONFIGURED,
+            ERROR_CODES.PAYMENT_SETUP_FAILED,
           ]),
           404: errorWith('Driver not found', [ERROR_CODES.DRIVER_NOT_FOUND]),
         },
@@ -197,6 +198,14 @@ export function portalPaymentRoutes(app: FastifyInstance): void {
       );
       if (result.status === 'driver_not_found') {
         await reply.status(404).send({ error: 'Driver not found', code: 'DRIVER_NOT_FOUND' });
+        return;
+      }
+      if (result.status === 'failed') {
+        // As for setup-intent: the service logs the cause.
+        await reply.status(400).send({
+          error: 'Payment setup failed',
+          code: 'PAYMENT_SETUP_FAILED',
+        });
         return;
       }
       const fields = result.status === 'started' ? stripeFields(result.session) : null;
@@ -230,8 +239,9 @@ export function portalPaymentRoutes(app: FastifyInstance): void {
         security: [{ bearerAuth: [] }],
         response: {
           200: itemResponse(setupIntentResponse),
-          400: errorWith('Payment provider not configured', [
+          400: errorWith('Payment provider not configured, or the setup failed', [
             ERROR_CODES.PAYMENT_PROVIDER_NOT_CONFIGURED,
+            ERROR_CODES.PAYMENT_SETUP_FAILED,
           ]),
           404: errorWith('Driver not found', [ERROR_CODES.DRIVER_NOT_FOUND]),
         },
@@ -259,7 +269,7 @@ export function portalPaymentRoutes(app: FastifyInstance): void {
         // message that leaks no provider details.
         await reply.status(400).send({
           error: 'Payment setup failed',
-          code: 'PAYMENT_PROVIDER_NOT_CONFIGURED',
+          code: 'PAYMENT_SETUP_FAILED',
         });
         return;
       }
@@ -288,8 +298,9 @@ export function portalPaymentRoutes(app: FastifyInstance): void {
         body: zodSchema(savePaymentMethodBody),
         response: {
           201: itemResponse(paymentMethodItem),
-          400: errorWith('Payment provider not configured', [
+          400: errorWith('Payment provider not configured, or the setup failed', [
             ERROR_CODES.PAYMENT_PROVIDER_NOT_CONFIGURED,
+            ERROR_CODES.PAYMENT_SETUP_FAILED,
           ]),
           403: errorResponse,
           404: errorWith('Driver not found', [ERROR_CODES.DRIVER_NOT_FOUND]),
@@ -321,7 +332,7 @@ export function portalPaymentRoutes(app: FastifyInstance): void {
         case 'not_initialized':
           await reply.status(400).send({
             error: 'Payment setup not initialized',
-            code: 'PAYMENT_PROVIDER_NOT_CONFIGURED',
+            code: 'PAYMENT_SETUP_FAILED',
           });
           return;
         case 'not_configured':
@@ -333,7 +344,7 @@ export function portalPaymentRoutes(app: FastifyInstance): void {
         case 'verify_failed':
           await reply.status(400).send({
             error: 'Could not verify payment method',
-            code: 'PAYMENT_PROVIDER_NOT_CONFIGURED',
+            code: 'PAYMENT_SETUP_FAILED',
           });
           return;
       }
@@ -436,7 +447,7 @@ export function portalPaymentRoutes(app: FastifyInstance): void {
         tags: ['Portal Payments'],
         summary: 'Delete a saved payment method',
         description:
-          'Removes a saved payment method and detaches it at the payment provider. Returns 409 PAYMENT_METHOD_IN_USE if the method is still attached to an active or pre-authorized session, since deleting it would orphan the in-flight payment. When the default is removed, the oldest remaining method becomes the default.',
+          'Removes a saved payment method and detaches it at the payment provider. Returns 409 PAYMENT_METHOD_IN_USE if the method is still attached to an active or pre-authorized session, since deleting it would orphan the in-flight payment, or if it is the only method and an open reservation can cost a fee. When the default is removed, the oldest remaining method becomes the default.',
         operationId: 'portalDeletePaymentMethod',
         security: [{ bearerAuth: [] }],
         params: zodSchema(paymentMethodParams),
@@ -461,9 +472,12 @@ export function portalPaymentRoutes(app: FastifyInstance): void {
         });
         return;
       }
-      if (result.status === 'in_use') {
+      if (result.status !== 'removed') {
         await reply.status(409).send({
-          error: 'Payment method is in use by an active charging session',
+          error:
+            result.status === 'in_use'
+              ? 'Payment method is in use by an active charging session'
+              : 'Payment method is the only one and an open reservation can cost a fee',
           code: 'PAYMENT_METHOD_IN_USE',
         });
         return;

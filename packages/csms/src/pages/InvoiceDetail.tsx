@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { Fragment, useEffect, useState } from 'react';
@@ -21,7 +21,7 @@ import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Input } from '@/components/ui/input';
-import { DateTimeInput } from '@/components/ui/date-time-input';
+import { DateInput } from '@/components/ui/date-input';
 import { FormField } from '@/components/ui/form-field';
 import { CollapsibleCard } from '@/components/ui/collapsible-card';
 import { ErrorState } from '@/components/ui/content-state';
@@ -46,15 +46,18 @@ import { formatCents, formatTaxPercent } from '@/lib/formatting';
 import { describeInvoiceLine } from '@/lib/invoice-lines';
 import { formatPeriodMonth, groupLinesByDriver, readBillTo } from '@/lib/fleet-invoice';
 import { sessionLabel } from '@/lib/session-label';
+import { useCompanyTimezone } from '@/hooks/use-company-timezone';
+import { dayOf, paymentDayError, paymentDayToIso } from '@/lib/payment-day';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { LoadingLogo } from '@/components/loading-logo';
 import { EntityHistoryTab } from '@/components/EntityHistoryTab';
 import { InvoiceComplianceNotice } from '@/components/invoices/InvoiceComplianceNotice';
-import { EInvoiceCard } from '@/components/invoices/EInvoiceCard';
+import { EInvoiceCard, type EInvoiceNotApplicable } from '@/components/invoices/EInvoiceCard';
 import type { InvoiceEInvoice } from '@/components/invoices/EInvoiceCard';
 import { PaymentStateBadge } from '@/components/invoices/PaymentStateBadge';
 import { RecordPaymentDialog } from '@/components/invoices/RecordPaymentDialog';
 import { InvoicePaymentsCard } from '@/components/invoices/InvoicePaymentsCard';
+import { InvoiceRefundsCard } from '@/components/invoices/InvoiceRefundsCard';
 import { BilledSessionsCard } from '@/components/invoices/BilledSessionsCard';
 import { invoicePaymentState } from '@evtivity/lib/invoice-payment-state';
 import { driverInvoicesKey } from '@/lib/list-query-keys';
@@ -136,12 +139,7 @@ interface InvoiceDetailData {
   complianceProblems?: string[];
   /** The e-invoice decided at issue; null for none. */
   einvoice?: InvoiceEInvoice | null;
-}
-
-/** A Date as a `DateTimeInput` value (`YYYY-MM-DDTHH:mm`) in the browser time zone. */
-function toDatetimeLocal(date: Date): string {
-  const pad = (n: number): string => String(n).padStart(2, '0');
-  return `${String(date.getFullYear())}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  einvoiceNotApplicable?: EInvoiceNotApplicable | null;
 }
 
 const CREDIT_REASON_MAX = 500;
@@ -172,6 +170,7 @@ export function InvoiceDetail(): React.JSX.Element {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const timezone = useUserTimezone();
+  const companyTimezone = useCompanyTimezone();
   const { toast } = useToast();
   const queryClient = useQueryClient();
   // Generate, void and resend need invoices:write, Mark Paid payments:write and a
@@ -264,6 +263,7 @@ export function InvoiceDetail(): React.JSX.Element {
     onSuccess: () => {
       toast({ variant: 'success', title: t('invoices.resendSuccess') });
       setResendOpen(false);
+      invalidateInvoice();
     },
     onError: (err: unknown) => {
       toast({ variant: 'destructive', title: getErrorMessage(err, t) });
@@ -281,7 +281,7 @@ export function InvoiceDetail(): React.JSX.Element {
       !creditNoteKind &&
       inv.status === 'issued'
     ) {
-      setPaidAt(toDatetimeLocal(new Date()));
+      setPaidAt(dayOf(new Date(), companyTimezone));
       setPaymentReference('');
       setPaidSubmitted(false);
       setPaidOpen(true);
@@ -348,11 +348,18 @@ export function InvoiceDetail(): React.JSX.Element {
   // The ledger rows of an invoice span sites: a fleet user (scoped to its fleets) never reads them.
   const showPayments = canReadPayments && !isFleetUser && !isCreditNote;
   const showSessions = canReadSessions && !isFleetUser;
-  const paidAtInvalid = paidAt === '' || Number.isNaN(new Date(paidAt).getTime());
+  const paidAtError = paymentDayError(
+    paidAt,
+    companyTimezone,
+    t,
+    invoice.issuedAt != null
+      ? { at: invoice.issuedAt, message: t('invoices.paidBeforeIssue') }
+      : undefined,
+  );
   const creditReasonInvalid = creditReason.trim() === '';
 
   function openMarkPaid(): void {
-    setPaidAt(toDatetimeLocal(new Date()));
+    setPaidAt(dayOf(new Date(), companyTimezone));
     setPaymentReference('');
     setPaidSubmitted(false);
     setPaidOpen(true);
@@ -409,7 +416,11 @@ export function InvoiceDetail(): React.JSX.Element {
         </TableCell>
         <TableCell className="text-right">{Number(item.quantity).toString()}</TableCell>
         <TableCell className="text-right">
-          {formatCents(item.unitPriceCents, invoice.currency)}
+          {/* Before the discount, like the amount beside it and the PDF. */}
+          {formatCents(
+            isDiscountedLine(item) ? lineListNet(item) : item.unitPriceCents,
+            invoice.currency,
+          )}
         </TableCell>
         <TableCell className="text-right">
           {t('invoices.taxRateValue', { rate: formatTaxPercent(item.taxRate) })}
@@ -470,11 +481,15 @@ export function InvoiceDetail(): React.JSX.Element {
         actions={
           <div className="contents" data-testid="invoice-actions">
             <PrintButton size="header" label={t('invoices.print')} onClick={handlePrint} />
-            <DownloadButton size="header" label={t('invoices.download')} onClick={handleDownload} />
+            <DownloadButton
+              size="header"
+              label={t(data.einvoice != null ? 'invoices.downloadPlainPdf' : 'invoices.download')}
+              onClick={handleDownload}
+            />
             {canWrite && (invoice.driverId != null || isFleetInvoice) && (
               <EmailButton
                 size="header"
-                label={t('invoices.resend')}
+                label={t(invoice.sentAt != null ? 'invoices.resend' : 'invoices.send')}
                 access="invoices:write"
                 onClick={() => {
                   setResendOpen(true);
@@ -544,10 +559,10 @@ export function InvoiceDetail(): React.JSX.Element {
         isPending={markPaidMutation.isPending}
         onConfirm={() => {
           setPaidSubmitted(true);
-          if (paidAtInvalid) return false;
+          if (paidAtError != null) return false;
           const reference = paymentReference.trim();
           markPaidMutation.mutate({
-            paidAt: new Date(paidAt).toISOString(),
+            paidAt: paymentDayToIso(paidAt, companyTimezone, invoice.issuedAt ?? undefined),
             ...(reference !== '' ? { reference } : {}),
           });
           return false;
@@ -563,9 +578,9 @@ export function InvoiceDetail(): React.JSX.Element {
           <FormField
             id="invoice-paid-at"
             label={t('invoices.paymentDate')}
-            error={paidSubmitted && paidAtInvalid && t('invoices.paymentDateRequired')}
+            error={paidSubmitted ? paidAtError : undefined}
           >
-            <DateTimeInput
+            <DateInput
               id="invoice-paid-at"
               value={paidAt}
               onChange={(value) => {
@@ -635,7 +650,7 @@ export function InvoiceDetail(): React.JSX.Element {
               ? t('invoices.confirmResendFleet')
               : t('invoices.confirmResend')
         }
-        confirmLabel={t('invoices.resend')}
+        confirmLabel={t(invoice.sentAt != null ? 'invoices.resend' : 'invoices.send')}
         isPending={resendMutation.isPending}
         onConfirm={() => {
           resendMutation.mutate();
@@ -659,7 +674,12 @@ export function InvoiceDetail(): React.JSX.Element {
 
       <InvoiceComplianceNotice problems={data.complianceProblems ?? []} scope="invoice" />
 
-      <EInvoiceCard invoice={invoice} einvoice={data.einvoice} />
+      <EInvoiceCard
+        invoice={invoice}
+        einvoice={data.einvoice}
+        notApplicable={data.einvoiceNotApplicable}
+        creditedInvoiceNumber={creditedInvoice?.invoiceNumber}
+      />
 
       <div className="space-y-6">
         <Card>
@@ -729,7 +749,7 @@ export function InvoiceDetail(): React.JSX.Element {
                   {formatPeriodMonth(invoice.periodStart, i18n.language)}
                 </DescriptionItem>
               )}
-              {isFleetInvoice && (
+              {invoice.status !== 'draft' && (
                 <DescriptionItem label={t('invoices.sentAt')}>
                   {invoice.sentAt != null
                     ? formatDateTime(invoice.sentAt, timezone)
@@ -785,7 +805,7 @@ export function InvoiceDetail(): React.JSX.Element {
               )}
               {invoice.paidAt != null && (
                 <DescriptionItem label={t('invoices.paidAt')}>
-                  {formatDateTime(invoice.paidAt, timezone)}
+                  {formatDateTime(invoice.paidAt, companyTimezone)}
                 </DescriptionItem>
               )}
               {invoice.paymentReference != null && (
@@ -800,7 +820,8 @@ export function InvoiceDetail(): React.JSX.Element {
           </CardContent>
         </Card>
 
-        {showPayments && <InvoicePaymentsCard invoiceId={invoice.id} timezone={timezone} />}
+        {showPayments && <InvoicePaymentsCard invoiceId={invoice.id} timezone={companyTimezone} />}
+        {showPayments && <InvoiceRefundsCard invoiceId={invoice.id} timezone={companyTimezone} />}
 
         <Card>
           <CardHeader>

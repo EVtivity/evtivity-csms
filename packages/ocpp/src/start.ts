@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { createServer } from 'node:http';
@@ -125,8 +125,6 @@ async function start(): Promise<void> {
     port: tls != null ? OCPP_TLS_PORT : null,
     clientCaConfigured: OCPP_TLS_CA != null,
   });
-  await server.start({ port: OCPP_PORT, host: OCPP_HOST, tls, instanceId, processConfig });
-
   pubsub = new RedisPubSubClient(REDIS_URL);
   setAuthorizeLogPubSub(pubsub);
   // List refresh notices of the services and writers this process calls (csms_events).
@@ -189,6 +187,11 @@ async function start(): Promise<void> {
     undefined,
     pubsub,
   );
+
+  // Last: a station connects and sends within milliseconds after a restart,
+  // and a message that arrives before the projections listen is answered and
+  // then lost (finding F10).
+  await server.start({ port: OCPP_PORT, host: OCPP_HOST, tls, instanceId, processConfig });
 
   // Health check HTTP server
   // Returns 503 during shutdown so Kubernetes stops routing traffic before

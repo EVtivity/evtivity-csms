@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The vehicle writer against a fake database: create, update, delete, the
@@ -422,7 +422,7 @@ describe('updateVehicle', () => {
 
 describe('deleteVehicle', () => {
   it('answers not found when nothing was deleted', async () => {
-    q.returns.push([]);
+    q.selects.push([]);
     await expect(deleteVehicle('drv_1', 'veh_1', operatorActor, log)).rejects.toBeInstanceOf(
       VehicleNotFoundError,
     );
@@ -430,8 +430,11 @@ describe('deleteVehicle', () => {
   });
 
   it('audits the delete with no entity id and the snapshot', async () => {
-    q.returns.push([vehicle()]);
+    q.selects.push([vehicle()]);
     await deleteVehicle('drv_1', 'veh_1', operatorActor, log);
+    expect(q.sets).toEqual([
+      { deletedVehicleName: 'Tesla Model 3', deletedVehicleDriverId: 'drv_1' },
+    ]);
     expect(q.writeAudit.mock.calls[0]?.[1]).toMatchObject({
       action: 'deleted',
       entityId: null,

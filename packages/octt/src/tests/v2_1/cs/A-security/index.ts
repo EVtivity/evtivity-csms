@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 export { TC_A_01_CS, TC_A_04_CS, TC_A_05_CS, TC_A_06_CS, TC_A_07_CS } from './A00.js';

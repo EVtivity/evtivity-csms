@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
@@ -116,6 +116,19 @@ describe('portal MfaChallenge', () => {
     render(<MfaChallenge />);
     expect(screen.queryByText('auth.useRecoveryCode')).toBeNull();
     expect(screen.getByText('auth.mfaResend')).toBeTruthy();
+  });
+
+  it('answers a resend: a new code was sent, and where', async () => {
+    state.mfaPending = pending({ sentTo: 'a***@example.com' });
+    postMock.mockResolvedValue({ challengeId: '8' });
+    render(<MfaChallenge />);
+    fireEvent.click(screen.getByText('auth.mfaResend'));
+    expect((await screen.findByText('auth.mfaCodeResentTo')).getAttribute('role')).toBe('status');
+    // The next failure replaces the answer.
+    postMock.mockRejectedValue(new ApiError(500, {}));
+    fireEvent.click(screen.getByText('auth.mfaResend'));
+    expect(await screen.findByText('auth.mfaResendFailed')).toBeTruthy();
+    expect(screen.queryByText('auth.mfaCodeResentTo')).toBeNull();
   });
 
   it('signs in with a recovery code and says how many are left', async () => {

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -69,6 +69,8 @@ describe('api', () => {
     document.cookie = 'portal_csrf=; expires=Thu, 01 Jan 1970 00:00:00 GMT';
 
     const mod = await import('../api');
+    // A signed-in driver: only then are actions logged.
+    (await import('../page-account')).pageAccount.set('drv_1');
     api = mod.api;
     DynApiError = mod.ApiError;
   });
@@ -79,6 +81,16 @@ describe('api', () => {
   });
 
   describe('api.get', () => {
+    it('takes a reply without a body (204, the sign-out) as done', async () => {
+      fetchMock.mockResolvedValue(
+        createMockResponse({
+          status: 204,
+          json: vi.fn().mockRejectedValue(new SyntaxError('Unexpected end of JSON input')),
+        }),
+      );
+      await expect(api.post('/v1/portal/auth/logout', {})).resolves.toBeUndefined();
+    });
+
     it('sends GET request with correct headers', async () => {
       const data = { id: 1, name: 'test' };
       fetchMock.mockResolvedValue(createMockResponse({ jsonData: data }));

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Sourced by scripts/docker-build.sh and scripts/ensure-env.sh (tests:
+# Sourced by scripts/docker-build.sh, scripts/ensure-env.sh and
+# scripts/compose-secrets-env.sh (tests:
 # scripts/docker-build.test.sh).
 #
 # ensure_compose_secrets <env file> <database volume exists: yes|no>
@@ -32,34 +33,70 @@
 COMPOSE_BUILTIN_SETTINGS_KEY='dev-encryption-key-32chars-long!'
 COMPOSE_KNOWN_JWT_SECRETS=('dev-secret-change-in-production' 'dev-jwt-secret-change-in-production!!')
 COMPOSE_DEFAULT_REDIS_ADMIN_PASSWORD='admin-dev-password'
+# The password of every Compose database made before it was generated.
+COMPOSE_LEGACY_DATABASE_PASSWORD='evtivity'
+# The running services that sign in to the database (setup.mjs GRANTS).
+COMPOSE_DATABASE_SERVICES=(api ocpp ocpi worker simulator)
 
 # Prints the value of KEY in the env file (the last assignment wins), or nothing.
+# Without surrounding quotes and Windows line ends, as Compose and Node read it.
 env_file_value() {
-  local file="$1" key="$2"
+  local file="$1" key="$2" line value=''
   [ -f "$file" ] || return 0
-  awk -v k="$key" '
-    index($0, k "=") == 1 { v = substr($0, length(k) + 2) }
-    END { if (v != "") print v }
-  ' "$file"
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in "$key="*) value="${line#*=}" ;; *) continue ;; esac
+    value="${value%$'\r'}"
+    case "$value" in
+      \"*\" | \'*\') value="${value:1:${#value}-2}" ;;
+    esac
+  done < "$file"
+  [ -z "$value" ] || printf '%s\n' "$value"
+}
+
+# Prints the file a symbolic link leads to, or the file itself.
+env_file_target() {
+  local file="$1" link
+  while [ -L "$file" ]; do
+    link="$(readlink "$file")"
+    case "$link" in /*) file="$link" ;; *) file="$(dirname "$file")/$link" ;; esac
+  done
+  printf '%s\n' "$file"
 }
 
 # Sets KEY=VALUE in the env file: replaces every assignment of KEY, or appends one.
-# The env file holds the generated secrets, so it is left readable by its owner
-# only (mode 600, platform review PL-L2).
+# The new file is written beside the old one and renamed, so an interrupted run or a
+# full disk leaves the old one. The value reaches no other program (its arguments
+# would show in the process list). The env file holds the generated secrets, so it
+# is left readable by its owner only (mode 600).
 env_file_set() {
-  local file="$1" key="$2" value="$3" tmp
-  tmp="$(mktemp)"
-  if [ -f "$file" ] && grep -q "^$key=" "$file"; then
-    awk -v k="$key" -v v="$value" '
-      index($0, k "=") == 1 { print k "=" v; next }
-      { print }
-    ' "$file" > "$tmp"
-  else
-    { [ -f "$file" ] && cat "$file"; printf '%s=%s\n' "$key" "$value"; } > "$tmp"
+  local file key="$2" value="$3" tmp line found=no failed=no
+  file="$(env_file_target "$1")"
+  tmp="$(mktemp "$file.XXXXXX" 2> /dev/null)" || {
+    echo "Error: $file could not be written." >&2
+    return 1
+  }
+  # Keeps the owner when root runs this.
+  if [ -f "$file" ]; then cp -p "$file" "$tmp" || failed=yes; fi
+  chmod 600 "$tmp" || failed=yes
+  {
+    if [ -f "$file" ]; then
+      while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in
+          "$key="*)
+            found=yes
+            line="$key=$value"
+            ;;
+        esac
+        printf '%s\n' "$line" || failed=yes
+      done < "$file" || failed=yes
+    fi
+    if [ "$found" = no ]; then printf '%s\n' "$key=$value" || failed=yes; fi
+  } 2> /dev/null > "$tmp" || failed=yes
+  if [ "$failed" = yes ] || ! mv -f "$tmp" "$file"; then
+    rm -f "$tmp"
+    echo "Error: $file could not be written." >&2
+    return 1
   fi
-  (umask 077 && cat "$tmp" > "$file")
-  chmod 600 "$file"
-  rm -f "$tmp"
 }
 
 # Prints the Compose project name: COMPOSE_PROJECT_NAME from the shell, else
@@ -192,4 +229,117 @@ write_volume_secrets_to_env() {
   port="$(env_file_value "$file" REDIS_PORT)"
   env_file_set "$file" REDIS_URL "redis://admin:$admin@localhost:${port:-6379}"
   echo "Wrote SETTINGS_ENCRYPTION_KEY, REDIS_ADMIN_PASSWORD and REDIS_URL into $file."
+}
+
+# --- Database password -----------------------------------------------------------
+# The secrets volume holds the password of the Compose database (postgres_password,
+# docker/compose-secrets/setup.mjs). The functions below take the way to reach the
+# stack as command names, so the tests run them without Docker:
+#   <reader> <file>           prints a stored value, fails when there is none
+#   <setup> <arguments...>    runs setup.mjs on the secrets volume (stdin passed on)
+#   <opens>                   reads a password on stdin: does the database accept it?
+#   <sql>                     runs the SQL on stdin in the database container, where the
+#                             local socket needs no password
+#   <restart>                 restarts the running services that use the database
+
+# Prints $1 percent-encoded for a URL. Also safe unquoted in an env file.
+url_encode() {
+  local LC_ALL=C text="$1" out='' c i
+  for ((i = 0; i < ${#text}; i++)); do
+    c="${text:i:1}"
+    case "$c" in
+      [a-zA-Z0-9._~-]) out+="$c" ;;
+      *) out+="$(printf '%%%02X' "'$c")" ;;
+    esac
+  done
+  printf '%s' "$out"
+}
+
+# write_database_url_to_env <env file> <password>
+#
+# Points DATABASE_URL at the Compose database for processes on the host. A URL
+# that names another database (host, port, user or name) is kept.
+write_database_url_to_env() {
+  local file="$1" password="$2" url port rest query=''
+  url="$(env_file_value "$file" DATABASE_URL)"
+  port="$(env_file_value "$file" POSTGRES_PORT)"
+  port="${port:-5433}"
+  if [ -n "$url" ]; then
+    rest="${url##*@}"
+    case "$rest" in *\?*) query="?${rest#*\?}" ;; esac
+    rest="${rest%%\?*}"
+    case "$url" in postgres://evtivity:*@* | postgresql://evtivity:*@*) ;; *) rest='' ;; esac
+    case "$rest" in
+      "localhost:$port/evtivity" | "127.0.0.1:$port/evtivity" | localhost:5433/evtivity | 127.0.0.1:5433/evtivity) ;;
+      *)
+        echo "DATABASE_URL in $file names another database and stays as it is."
+        return 0
+        ;;
+    esac
+  fi
+  env_file_set "$file" DATABASE_URL "postgres://evtivity:$(url_encode "$password")@localhost:$port/evtivity$query" || return 1
+  echo "Wrote DATABASE_URL into $file."
+}
+
+# find_database_password <reader> <opens>
+#
+# Sets DATABASE_PASSWORD to the first password the database accepts: the stored one,
+# the new one of a change that is not finished, the others the store keeps, then the
+# fixed one of earlier versions. Fails when it accepts none.
+find_database_password() {
+  local reader="$1" opens="$2" value
+  while IFS= read -r value; do
+    [ -n "$value" ] || continue
+    if printf '%s\n' "$value" | "$opens"; then
+      DATABASE_PASSWORD="$value"
+      return 0
+    fi
+  done << LIST
+$("$reader" postgres_password)
+$("$reader" postgres_password_next)
+$("$reader" postgres_password_others)
+$COMPOSE_LEGACY_DATABASE_PASSWORD
+LIST
+  return 1
+}
+
+# settle_database_password <reader> <setup> <opens> <restart>
+#
+# Stores the password the database accepts: after an interrupted change, with a
+# POSTGRES_PASSWORD that differs, or beside an earlier backup. When the stored one was
+# wrong, the running services are restarted first: they may hold it too. Fails when
+# the database accepts none.
+settle_database_password() {
+  local reader="$1" setup="$2" opens="$3" restart="$4" stored
+  find_database_password "$reader" "$opens" || return 1
+  stored="$("$reader" postgres_password || true)"
+  if [ "$stored" != "$DATABASE_PASSWORD" ]; then
+    "$restart" || return 1
+  elif ! "$reader" postgres_password_next > /dev/null && ! "$reader" postgres_password_others > /dev/null; then
+    return 0
+  fi
+  printf '%s' "$DATABASE_PASSWORD" | "$setup" database-password store
+}
+
+# change_database_password <reader> <setup> <opens> <sql> <restart>
+#
+# Gives the database the password on stdin, or a random one when stdin is empty.
+# The new password is stored beside the current one first, then the database takes
+# it, then the services restart with it, and only then it becomes the stored one.
+# Interrupted at any point, a starting service finds the right one
+# (docker/compose-secrets/database-url.mjs), and the next run sees that the stored
+# one is wrong, restarts the services and finishes. Prints no password.
+change_database_password() {
+  local reader="$1" setup="$2" opens="$3" sql="$4" restart="$5" value q="'"
+  "$setup" database-password begin || return 1
+  value="$("$reader" postgres_password_next)" || return 1
+  # The statement never reaches the Postgres log, also not when it fails.
+  {
+    echo "SET log_statement = 'none'; SET log_min_duration_statement = -1; SET log_min_error_statement = 'panic';"
+    printf "ALTER ROLE evtivity PASSWORD '%s';\n" "${value//$q/$q$q}"
+  } | "$sql" && printf '%s\n' "$value" | "$opens" && "$restart" &&
+    printf '%s' "$value" | "$setup" database-password store || {
+    echo "Error: the change of the password did not finish. Run the command again." >&2
+    return 1
+  }
 }

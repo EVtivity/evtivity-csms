@@ -1,12 +1,12 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-// The simulator test driver (owner decision 2026-12-03): one driver with 25 RFID
+// The simulator test driver: one driver with 25 RFID
 // cards for site simulation runs. It is marked simulator only, so every station
 // that is not a simulator station refuses its cards, and it has no password, so
 // it cannot sign in to the portal. Each card is prepaid with a large balance, and
-// the driver has a saved card of the simulated payment provider (owner decision
-// 2026-12-03), so its sessions are paid on any install.
+// the driver has a saved card of the simulated payment provider,
+// so its sessions are paid on any install.
 
 import { and, eq, inArray, isNull, lt, or, sql } from 'drizzle-orm';
 import type { db as Db } from './config.js';
@@ -49,7 +49,7 @@ export interface SimulatorTestDriverResult {
  * alone. Any other driver with the email (any letter case) is refused.
  */
 export async function seedSimulatorTestDriver(db: typeof Db): Promise<SimulatorTestDriverResult> {
-  // Any letter case, as the unique email index compares (security review AU-L1).
+  // Any letter case, as the unique email index compares.
   const [existing] = await db
     .select({
       id: drivers.id,

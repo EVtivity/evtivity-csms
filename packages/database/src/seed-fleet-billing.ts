@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type postgres from 'postgres';
@@ -116,7 +116,8 @@ async function renameEarlierDemoFleetUser(sql: postgres.Sql): Promise<boolean> {
       action: 'updated',
       actor: 'system',
       before: { email: demo.previousFleetUserEmail },
-      after: { email: demo.fleetUserEmail, passwordReset: resetPassword },
+      after: { email: demo.fleetUserEmail },
+      facts: { passwordReset: resetPassword },
       notes: 'Demo data: fleet user sign-in moved to the current demo account',
     },
   );

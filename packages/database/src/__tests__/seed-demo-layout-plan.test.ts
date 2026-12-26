@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { createHash } from 'node:crypto';
@@ -15,17 +15,15 @@ import {
   bayToPosition,
   modelsAccessibleSpace,
   chargerMountingOf,
-  groupedSpotOrder,
   depotLayout,
   depotStationKind,
   freeSpotCount,
-  overlappingFreeStations,
+  freeFootprintsOverlap,
   snapFreePlacement,
   usesFreePositions,
   effectiveLayoutSettings,
   layoutCapacity,
   layoutRowLengths,
-  sameLayoutSettings,
   siteTypeOf,
   freeSlotsFor,
   positionToBay,
@@ -37,7 +35,6 @@ import { freePlacementSchema, siteLayoutSettingsSchema } from '@evtivity/lib/sit
 import {
   DEPOT_BODY_TYPE_BATTERY,
   LAYOUT_DEMO,
-  LAYOUT_DEMO_PREVIOUS_SETTINGS,
   LAKESIDE_WALL_PAIR_PORTS,
   demoLayoutPositions,
   type DemoLayoutSettings,
@@ -67,9 +64,6 @@ const allStations = LAYOUT_DEMO.sites.flatMap((s) => s.stations);
 /** The energy assets of a demo plan, with their names and ratings. */
 const assetsOf = (s: DemoLayoutSettings) => s.energyAssets ?? [];
 /** Whether two demo plans of a site store the same layout settings (positions by row id). */
-const same = (siteId: string, a: DemoLayoutSettings, b: DemoLayoutSettings): boolean =>
-  sameLayoutSettings(demoLayoutPositions(siteId, a), demoLayoutPositions(siteId, b));
-
 describe('site layout demo plan', () => {
   it('makes Harbor Point a parking lot of DC fast chargers with its transformers', () => {
     expect(siteTypeOf(harbor!.settings)).toBe('parking_lot');
@@ -118,9 +112,7 @@ describe('site layout demo plan', () => {
       .sort((a, b) => a - b);
     expect(new Set(held).size).toBe(held.length);
     expect(held.at(-1)! - held[0]!).toBe(held.length - 1);
-    // The box after it moves on from where the plan before stood it.
     const next = lakeside!.stations.find((s) => s.stationId === 'CS-3020');
-    expect(next?.before).toEqual({ col: 9, row: 0 });
     expect(next?.col).toBe(10);
   });
 
@@ -132,7 +124,7 @@ describe('site layout demo plan', () => {
 
   it('makes Maple Street a curbside site with AC posts on both curbs', () => {
     expect(siteTypeOf(maple!.settings)).toBe('curbside');
-    // Five spots on the left curb: the last two hold the two-port post (owner decision 2026-11-12).
+    // Five spots on the left curb: the last two hold the two-port post.
     expect(layoutRowLengths(maple!.settings)).toEqual([5, 4]);
     expect(maple!.stations.find((s) => s.col === 3 && s.row === 0)?.evses).toBe(2);
     expect(new Set(maple!.stations.map((s) => s.kind))).toEqual(new Set(['ac']));
@@ -151,7 +143,8 @@ describe('site layout demo plan', () => {
       expect(snapFreePlacement(s.free!, { freeRotation: true })).toEqual(s.free);
       return { key: s.id, placement: s.free!, spots: freeSpotCount(s.kind === 'dc' ? 2 : 1) };
     });
-    expect(overlappingFreeStations(free)).toEqual([]);
+    const overlaps = free.filter((a) => free.some((b) => a !== b && freeFootprintsOverlap(a, b)));
+    expect(overlaps).toEqual([]);
     // Irregular: the curve turns every station its own way; the row under the canopy is straight.
     expect(new Set(free.map((f) => f.placement.rotationDeg)).size).toBe(free.length - 3);
     // A transformer, a battery and a free-standing solar canopy, and one display message.
@@ -175,13 +168,6 @@ describe('site layout demo plan', () => {
     const dcFar = Math.max(...willow!.stations.filter((s) => s.kind === 'dc').map(dist));
     const acNear = Math.min(...willow!.stations.filter((s) => s.kind === 'ac').map(dist));
     expect(dcFar).toBeLessThan(acNear);
-    // A rerun swaps them only from the earlier plan's positions: every earlier
-    // position is a position of this plan, so the swap leaves no spot shared.
-    const before = willow!.stations.flatMap((s) => (s.before != null ? [s.before.free] : []));
-    expect(before).toHaveLength(4);
-    for (const b of before) {
-      expect(willow!.stations.some((s) => JSON.stringify(s.free) === JSON.stringify(b))).toBe(true);
-    }
   });
 
   it('makes Northgate Fleet Depot a depot of bus bays and truck pull-through lanes, one station each', () => {
@@ -245,15 +231,6 @@ describe('site layout demo plan', () => {
     expect(effective.energyAssets).toEqual(stored.energyAssets);
     expect(depot!.panels).toHaveLength(2);
     expect(depot!.stations.filter((s) => s.message != null)).toHaveLength(1);
-    // A rerun converts the custom site an earlier plan seeded, the depot with one
-    // substation, the depot with the 3000 kVA truck transformer and the depot with
-    // its equipment out on the grass.
-    expect(LAYOUT_DEMO_PREVIOUS_SETTINGS[depot!.id]?.map((p) => siteTypeOf(p))).toEqual([
-      'custom',
-      'depot',
-      'depot',
-      'depot',
-    ]);
     // Two standard pad-mount units (2500 and 3000 kVA), each feeding its group's switchboard.
     expect(depot!.settings.transformers.map((t) => t.ratedKva)).toEqual([2500, 3000]);
     // The bus unit carries its cabinets' input: 3 HVC 450PD, an HVC-C 150 and the HVC360.
@@ -396,97 +373,12 @@ describe('site layout demo plan', () => {
     }
   });
 
-  it('moves every station of the earlier plan away from the other site, and replaces only its own earlier settings', () => {
+  it('moves every station of the earlier plan away from the other site', () => {
     for (const site of LAYOUT_DEMO.sites) {
       for (const s of site.stations) {
         if (s.movedFrom != null) expect(s.movedFrom.siteId).not.toBe(site.id);
       }
-      const previous = LAYOUT_DEMO_PREVIOUS_SETTINGS[site.id] ?? [];
-      for (const p of previous) expect(same(site.id, p, site.settings)).toBe(false);
     }
-    // The two sites of the earlier plans have their earlier settings listed.
-    expect(LAYOUT_DEMO_PREVIOUS_SETTINGS[harbor!.id]?.length).toBeGreaterThan(0);
-    expect(LAYOUT_DEMO_PREVIOUS_SETTINGS[lakeside!.id]?.length).toBe(2);
-    // Lakeside's plan before charger counts (stored with the sizes) is replaced too.
-    const storedBefore = {
-      siteType: 'office_retail',
-      spotsPerRow: 12,
-      rows: 1,
-      spotWidthM: 2.8,
-      spotDepthM: 5.5,
-      laneWidthM: 6,
-      facingDeg: 90,
-      transformers: [],
-      energyAssets: [],
-    } as unknown as DemoLayoutSettings;
-    expect(
-      (LAYOUT_DEMO_PREVIOUS_SETTINGS[lakeside!.id] ?? []).some((p) =>
-        same(lakeside!.id, p, storedBefore),
-      ),
-    ).toBe(true);
-    // Harbor Point's plan with six spots a row, before the DC dispensers stood
-    // on spot pairs, is replaced too.
-    const sixSpots: DemoLayoutSettings = { ...harbor!.settings, spotsPerRow: 6 };
-    expect(
-      (LAYOUT_DEMO_PREVIOUS_SETTINGS[harbor!.id] ?? []).some((p) => same(harbor!.id, p, sixSpots)),
-    ).toBe(true);
-    // Harbor Point's plans before the battery and the solar canopy and before
-    // Lot Edge (a 2 by 6 lot with every row charging) are replaced too.
-    // The equipment 14 m out on the grass, before the pad moved to the lot edge.
-    const farEquipment: DemoLayoutSettings = {
-      ...sixSpots,
-      transformers: [
-        { id: 'tx-1', name: 'Utility Transformer', ratedKva: 2500, x: -14, z: 2.5 },
-        { id: 'tx-2', name: 'Solar Carport Tie-In', ratedKva: 750, x: -14, z: 16 },
-      ],
-      energyAssets: assetsOf(harbor!.settings).map((a) =>
-        a.type === 'battery' ? { ...a, x: 25, z: 4 } : a,
-      ),
-    };
-    expect(
-      (LAYOUT_DEMO_PREVIOUS_SETTINGS[harbor!.id] ?? []).some((p) =>
-        same(harbor!.id, p, farEquipment),
-      ),
-    ).toBe(true);
-    const middleCarport: DemoLayoutSettings = {
-      ...farEquipment,
-      energyAssets: assetsOf(farEquipment).map((a) => (a.type === 'solar' ? { ...a, row: 1 } : a)),
-    };
-    // The Lot Edge plan with the solar carport over the middle row.
-    expect(
-      (LAYOUT_DEMO_PREVIOUS_SETTINGS[harbor!.id] ?? []).some((p) =>
-        same(harbor!.id, p, middleCarport),
-      ),
-    ).toBe(true);
-    const beforeEdge: DemoLayoutSettings = { ...middleCarport, rows: 2 };
-    delete beforeEdge.chargerPlacement;
-    expect(
-      (LAYOUT_DEMO_PREVIOUS_SETTINGS[harbor!.id] ?? []).some((p) =>
-        same(harbor!.id, p, beforeEdge),
-      ),
-    ).toBe(true);
-    const beforeAssets = { ...beforeEdge };
-    delete beforeAssets.energyAssets;
-    expect(
-      (LAYOUT_DEMO_PREVIOUS_SETTINGS[harbor!.id] ?? []).some((p) =>
-        same(harbor!.id, p, beforeAssets),
-      ),
-    ).toBe(true);
-    // Willow Creek's canopy with its column line inside the head of the spots.
-    // (and the battery at the far end of the stations, before it moved onto the equipment pad).
-    // (and the transformer far from the DC group, before it moved next to it).
-    const willowBefore: DemoLayoutSettings = {
-      ...willow!.settings,
-      transformers: willow!.settings.transformers.map((t) => ({ ...t, x: -30, z: -26 })),
-      energyAssets: assetsOf(willow!.settings).map((a) =>
-        a.type === 'solar' ? { ...a, z: -22 } : { ...a, x: 30, z: -24 },
-      ),
-    };
-    expect(
-      (LAYOUT_DEMO_PREVIOUS_SETTINGS[willow!.id] ?? []).some((p) =>
-        same(willow!.id, p, willowBefore),
-      ),
-    ).toBe(true);
   });
 
   it('makes Patroon Creek a parking lot with islands, DC next to the transformer and AC in the far rows', () => {
@@ -501,17 +393,13 @@ describe('site layout demo plan', () => {
     expect(dc).toHaveLength(4);
     expect(ac).toHaveLength(8);
     // The spots the placement gives each group, from the transformer outward and the far end
-    // inward: every DC dispenser (two EVSEs) on a spot pair (owner decision 2026-11-09).
+    // inward: every DC dispenser (two EVSEs) on a spot pair.
     expect(dc.every((st) => sharesSpotPair({ charging: 'dc', ports: st.evses ?? 2 }, s))).toBe(
       true,
     );
     // The whole first row, next to the transformer.
     expect(dc.map((st) => ({ col: st.col, row: st.row }))).toEqual(
       [0, 2, 4, 6].map((col) => ({ col, row: 0 })),
-    );
-    // A rerun moves each DC dispenser from its single spot of the plan before.
-    expect(dc.map((st) => st.before && { col: st.before.col, row: st.before.row })).toEqual(
-      groupedSpotOrder(s, 'dc').slice(0, 4),
     );
     // Dual-port Level 2 pedestals: two ports each, standing on the line
     // between their spot and the partner spot, in the slots placement gives them.
@@ -557,16 +445,6 @@ describe('site layout demo plan', () => {
         held.add(key);
       }
     }
-    // A rerun moves each pedestal from its spot of the plan before (after the single-spot DC group).
-    expect(ac.map((st) => st.before && { col: st.before.col, row: st.before.row })).toEqual(
-      freeSlotsFor(
-        ac.map(() => ({ charging: 'ac' as const, depot: null, ports: 2 })),
-        groupedSpotOrder(s, 'dc')
-          .slice(0, 4)
-          .map((b) => ({ ...bayToPosition(b), charging: 'dc' as const })),
-        s,
-      ).map(positionToBay),
-    );
     // Never interleaved along a row: at most one change of kind per row.
     for (let row = 0; row < s.rows; row++) {
       const kinds = patroon!.stations

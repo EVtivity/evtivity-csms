@@ -1,6 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { PROVIDER_REQUEST_TIMEOUT_MS, PROVIDER_RETRIES } from '../../provider-timeouts.js';
 import Stripe from 'stripe';
 import { platformFeeCents } from '@evtivity/lib';
 import { captureHoldWithFee, chargeShortfallTopUp } from './charges.js';
@@ -9,6 +10,7 @@ import type { StripeChargeClient } from './charges.js';
 import {
   PaymentDeclinedError,
   PaymentMethodOwnershipError,
+  PaymentNotFoundError,
   PaymentOperationNotSupportedError,
   PaymentProviderUnavailableError,
   PaymentValidationError,
@@ -18,10 +20,13 @@ import {
 import type { PaymentProviderFactory } from '../../registry.js';
 import type {
   AuthorizeHoldInput,
+  ContinueHoldInput,
   CaptureInput,
   CaptureResult,
   ChargeResult,
   CreatePayoutAccountInput,
+  FindChargeInput,
+  FoundCharge,
   HoldResult,
   Idempotent,
   ImmediateChargeInput,
@@ -35,8 +40,10 @@ import type {
   PaymentProviderClientConfig,
   ProviderCapabilities,
   ProviderPaymentState,
+  ProviderRefund,
+  RefundAnswer,
   RefundInput,
-  RefundResult,
+  RefundState,
   SavedMethodDetails,
   ShortfallInput,
   StartMethodSetupInput,
@@ -81,12 +88,34 @@ export const STRIPE_CAPABILITIES: ProviderCapabilities = {
   webhookRegistration: true,
 };
 
+/** Our key on a refund: tells the refund we asked for from one made in the Stripe dashboard. */
+const REFUND_KEY_METADATA = 'evtivity_refund_key';
+
+/** Pages of 100 payments one lookup reads at most. */
+const FIND_CHARGE_PAGES = 10;
+
+/** `requires_action` (the customer has to give bank details) is not done yet. */
+function refundState(status: string | null): RefundState {
+  if (status === 'failed' || status === 'canceled') return 'failed';
+  if (status === 'pending' || status === 'requires_action') return 'pending';
+  return 'succeeded';
+}
+
+function isCharge(intent: Stripe.PaymentIntent, input: FindChargeInput): boolean {
+  return (
+    intent.amount === input.amountCents &&
+    intent.currency === input.currency.toLowerCase() &&
+    (input.descriptions == null || input.descriptions.includes(intent.description ?? '')) &&
+    Object.entries(input.metadata ?? {}).every(([key, value]) => intent.metadata[key] === value)
+  );
+}
+
 export interface StripeProviderOptions {
   client: Stripe;
   publishableKey: string;
   /**
    * True for a live secret or restricted key (`sk_live_`, `rk_live_`): a
-   * webhook event of the other mode is refused (security review PP-3).
+   * webhook event of the other mode is refused.
    */
   liveMode: boolean;
   /** `stripe.webhookSecretEnc`, decrypted: the platform endpoint. Null until set. */
@@ -126,6 +155,18 @@ function translateError(err: unknown): unknown {
     return new PaymentProviderUnavailableError(err.message, { cause: err });
   }
   return err;
+}
+
+/** `call` for a read of one payment or customer: a missing one is `PaymentNotFoundError`. */
+async function read<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await call(fn);
+  } catch (err) {
+    if (err instanceof Error && (err as { code?: unknown }).code === 'resource_missing') {
+      throw new PaymentNotFoundError(err.message, { cause: err });
+    }
+    throw err;
+  }
 }
 
 async function call<T>(fn: () => Promise<T>): Promise<T> {
@@ -308,9 +349,7 @@ export class StripePaymentProvider implements PaymentProvider {
   }
 
   /** Called after the client finished Stripe.js handleNextAction for the intent. */
-  async continueHold(
-    input: { paymentId: string | null; details: unknown } & Idempotent,
-  ): Promise<HoldResult> {
+  async continueHold(input: ContinueHoldInput): Promise<HoldResult> {
     if (input.paymentId == null) throw new PaymentValidationError('paymentId is required');
     const paymentId = input.paymentId;
     const intent = await call(() => this.stripe.paymentIntents.retrieve(paymentId));
@@ -434,16 +473,90 @@ export class StripePaymentProvider implements PaymentProvider {
    * platform does not carry the connected account's share. The caller's
    * idempotency key is used as is (`refundKey` in `idempotency-keys.ts`).
    */
-  async refund(input: RefundInput): Promise<ModificationResult<RefundResult>> {
+  async refund(input: RefundInput): Promise<RefundAnswer> {
     const intent = await call(() => this.stripe.paymentIntents.retrieve(input.paymentId));
-    const params: Stripe.RefundCreateParams = { payment_intent: input.paymentId };
+    const params: Stripe.RefundCreateParams = {
+      payment_intent: input.paymentId,
+      metadata: { [REFUND_KEY_METADATA]: input.idempotencyKey },
+    };
     if (input.amountCents != null) params.amount = input.amountCents;
     if (intent.transfer_data?.destination != null) params.reverse_transfer = true;
     if ((intent.application_fee_amount ?? 0) > 0) params.refund_application_fee = true;
     const refund = await call(() =>
       this.stripe.refunds.create(params, { idempotencyKey: input.idempotencyKey }),
     );
-    return { state: 'succeeded', refundId: refund.id, amountCents: refund.amount };
+    // Stripe answers 200 for a refund it cannot carry out: only its status says so.
+    const state = refundState(refund.status);
+    switch (state) {
+      case 'failed':
+        return {
+          state,
+          refundId: refund.id,
+          reason: `Refund ${refund.status ?? 'failed'}: ${refund.failure_reason ?? 'no reason given'}`,
+        };
+      case 'pending':
+        return { state, operationRef: refund.id };
+      case 'succeeded':
+        return { state, refundId: refund.id, amountCents: refund.amount };
+    }
+  }
+
+  /** The refunds of a payment, ours with their key (`REFUND_KEY_METADATA`; read permission of refunds). */
+  async listRefunds(paymentId: string): Promise<ProviderRefund[]> {
+    const refunds: ProviderRefund[] = [];
+    let after: string | undefined;
+    for (;;) {
+      const page = await read(() =>
+        this.stripe.refunds.list({
+          payment_intent: paymentId,
+          limit: 100,
+          ...(after != null ? { starting_after: after } : {}),
+        }),
+      );
+      for (const refund of page.data) {
+        refunds.push({
+          refundId: refund.id,
+          amountCents: refund.amount,
+          state: refundState(refund.status),
+          key: refund.metadata?.[REFUND_KEY_METADATA] ?? null,
+          createdAt: new Date(refund.created * 1000),
+        });
+      }
+      after = page.data.at(-1)?.id;
+      if (!page.has_more || after == null) return refunds;
+    }
+  }
+
+  /**
+   * The customer's payments since `createdAfter`, newest first, matched on the
+   * amount and on what the charge was made with. A list is complete at once;
+   * Stripe's search index lags by minutes. Pages are read until the end, at
+   * most FIND_CHARGE_PAGES: a longer list is `open` (not known), never `none`.
+   */
+  async findCharge(input: FindChargeInput): Promise<FoundCharge> {
+    let after: string | undefined;
+    let refused = false;
+    for (let page = 0; page < FIND_CHARGE_PAGES; page++) {
+      const startingAfter = after;
+      // An unknown customer is thrown: it says nothing about a charge.
+      const list = await read(() =>
+        this.stripe.paymentIntents.list({
+          customer: input.customerId,
+          created: { gte: Math.floor(input.createdAfter.getTime() / 1000) },
+          limit: 100,
+          ...(startingAfter != null ? { starting_after: startingAfter } : {}),
+        }),
+      );
+      for (const intent of list.data) {
+        if (!isCharge(intent, input)) continue;
+        if (intent.status === 'succeeded') return { state: 'charged', paymentId: intent.id };
+        if (intent.status === 'processing') return { state: 'open' };
+        refused = true;
+      }
+      if (!list.has_more) return { state: refused ? 'refused' : 'none' };
+      after = list.data[list.data.length - 1]?.id;
+    }
+    return { state: 'open' };
   }
 
   /**
@@ -453,7 +566,7 @@ export class StripePaymentProvider implements PaymentProvider {
    * secret. When none matches, the first failure is reported. A signed event
    * of the other mode than the secret key (a test event on a live key, or the
    * reverse, from a test endpoint secret saved beside a live key) is refused
-   * as invalid on both endpoints (security review PP-3).
+   * as invalid on both endpoints.
    */
   verifyWebhook(
     rawBody: string,
@@ -534,7 +647,7 @@ export class StripePaymentProvider implements PaymentProvider {
   }
 
   async getPaymentState(paymentId: string): Promise<ProviderPaymentState> {
-    const intent = await call(() => this.stripe.paymentIntents.retrieve(paymentId));
+    const intent = await read(() => this.stripe.paymentIntents.retrieve(paymentId));
     return {
       providerStatus: intent.status,
       acceptableLocalStatuses: acceptableLocalStatuses(intent.status),
@@ -551,8 +664,8 @@ export function isStripeLiveKey(secretKey: string): boolean {
 
 /**
  * Built from the decrypted settings. Null without a secret or publishable key
- * (payments not configured), as getStripeConfig treats it today. Retries 429s
- * and network errors 3 times with backoff, like every Stripe client in the repo.
+ * (payments not configured), as getStripeConfig treats it today. Repeats 429s
+ * and network errors with backoff, within the time a call may take (provider-timeouts.ts).
  */
 export const stripeProviderFactory: PaymentProviderFactory = {
   id: STRIPE_PROVIDER_ID,
@@ -561,7 +674,10 @@ export const stripeProviderFactory: PaymentProviderFactory = {
     if (secretKey == null || publishableKey == null) return Promise.resolve(null);
     return Promise.resolve(
       new StripePaymentProvider({
-        client: new Stripe(secretKey, { maxNetworkRetries: 3 }),
+        client: new Stripe(secretKey, {
+          timeout: PROVIDER_REQUEST_TIMEOUT_MS,
+          maxNetworkRetries: PROVIDER_RETRIES,
+        }),
         publishableKey,
         liveMode: isStripeLiveKey(secretKey),
         webhookSecret,

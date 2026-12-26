@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Copyright (c) 2024-2026 EVtivity. All rights reserved.
+# Copyright (c) 2024-2027 EVtivity. All rights reserved.
 # SPDX-License-Identifier: BUSL-1.1
 #
 # Builds wasm/v2g_exi.wasm from the pinned EVerest libcbv2g release and

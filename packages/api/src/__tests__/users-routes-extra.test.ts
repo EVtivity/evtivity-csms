@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi, beforeEach } from 'vitest';
@@ -223,6 +223,7 @@ vi.mock('argon2', () => ({
 }));
 
 vi.mock('@evtivity/lib', () => ({
+  settingText: (value: unknown) => (typeof value === 'string' ? value : null),
   getNotificationSettings: vi.fn(),
   sendEmail: vi.fn(),
   wrapEmailHtml: vi.fn().mockReturnValue('<html>wrapped</html>'),
@@ -310,13 +311,15 @@ vi.mock('@evtivity/lib/pubsub-instance', () => ({
   }),
 }));
 
+vi.mock('../services/session-renewal.service.js', () => ({
+  renewableTokenOwner: vi.fn().mockResolvedValue(null),
+  renewSession: vi.fn().mockResolvedValue({ status: 'refused' }),
+}));
 vi.mock('../services/refresh-token.service.js', () => ({
   createRefreshToken: vi.fn(),
-  validateAndRotateRefreshToken: vi.fn(),
   revokeRefreshToken: vi.fn().mockResolvedValue(undefined),
   revokeAllUserRefreshTokens: vi.fn().mockResolvedValue(undefined),
   revokeAllUserSessions: vi.fn().mockResolvedValue(undefined),
-  sessionRefreshTokenUserId: vi.fn().mockResolvedValue(null),
 }));
 
 const ALL_MOCK_PERMISSIONS = ['users:read', 'users:write', 'stations:read', 'stations:write'];
@@ -493,12 +496,11 @@ import { purgeUserAvatarOnDelete } from '../services/user-avatar.service.js';
 import { sendPasswordChangedNotice } from '../lib/password-changed-notice.js';
 import {
   createRefreshToken,
-  validateAndRotateRefreshToken,
   revokeRefreshToken,
   revokeAllUserRefreshTokens,
   revokeAllUserSessions,
-  sessionRefreshTokenUserId,
 } from '../services/refresh-token.service.js';
+import { renewableTokenOwner, renewSession } from '../services/session-renewal.service.js';
 import { invalidatePermissionCache } from '../middleware/rbac.js';
 import {
   assertSitesWithinScope,
@@ -632,9 +634,9 @@ describe('User routes (extended coverage)', () => {
     vi.mocked(matchTotpStep).mockReset().mockReturnValue(1);
     vi.mocked(createRefreshToken)
       .mockReset()
-      .mockResolvedValue({ rawToken: 'new-refresh', expiresAt: new Date() });
-    vi.mocked(validateAndRotateRefreshToken).mockReset().mockResolvedValue(null);
-    vi.mocked(sessionRefreshTokenUserId).mockReset().mockResolvedValue(null);
+      .mockResolvedValue({ id: 1, rawToken: 'new-refresh', expiresAt: new Date() });
+    vi.mocked(renewSession).mockReset().mockResolvedValue({ status: 'refused' });
+    vi.mocked(renewableTokenOwner).mockReset().mockResolvedValue(null);
     mfaRead.fails = false;
     vi.mocked(getNotificationSettings)
       .mockReset()
@@ -999,7 +1001,7 @@ describe('User routes (extended coverage)', () => {
       const res = await app.inject({ method: 'POST', url: '/auth/refresh' });
       expect(res.statusCode).toBe(401);
       expect(res.json().code).toBe('NO_REFRESH_TOKEN');
-      expect(validateAndRotateRefreshToken).not.toHaveBeenCalled();
+      expect(renewSession).not.toHaveBeenCalled();
     });
 
     it('returns 401 INVALID_REFRESH_TOKEN and clears cookies when rotation fails', async () => {
@@ -1010,7 +1012,10 @@ describe('User routes (extended coverage)', () => {
       });
       expect(res.statusCode).toBe(401);
       expect(res.json().code).toBe('INVALID_REFRESH_TOKEN');
-      expect(validateAndRotateRefreshToken).toHaveBeenCalledWith('bad', { realm: 'operator' });
+      expect(renewSession).toHaveBeenCalledWith(
+        { rawToken: 'bad', realm: 'operator' },
+        expect.anything(),
+      );
       expect(cookieNames(res)).toContain('csms_refresh');
       expect(createRefreshToken).not.toHaveBeenCalled();
     });
@@ -1023,25 +1028,13 @@ describe('User routes (extended coverage)', () => {
       });
       expect(res.statusCode).toBe(401);
       expect(res.json().code).toBe('INVALID_REFRESH_TOKEN');
-      expect(validateAndRotateRefreshToken).not.toHaveBeenCalled();
+      expect(renewSession).not.toHaveBeenCalled();
       expect(cookieNames(res)).toContain('csms_refresh');
       expect(createRefreshToken).not.toHaveBeenCalled();
     });
 
-    it('returns 401 INVALID_REFRESH_TOKEN when the token belongs to no operator', async () => {
-      vi.mocked(validateAndRotateRefreshToken).mockResolvedValue({ userId: null } as never);
-      const res = await app.inject({
-        method: 'POST',
-        url: '/auth/refresh',
-        cookies: { csms_refresh: app.signCookie('driver-token') },
-      });
-      expect(res.statusCode).toBe(401);
-      expect(res.json().code).toBe('INVALID_REFRESH_TOKEN');
-    });
-
     it('returns 401 ACCOUNT_DISABLED for an inactive user', async () => {
-      vi.mocked(validateAndRotateRefreshToken).mockResolvedValue({ userId: OTHER } as never);
-      setupDbResults([{ id: OTHER, roleId: ROLE, isActive: false }]);
+      vi.mocked(renewSession).mockResolvedValue({ status: 'account_disabled' });
       const res = await app.inject({
         method: 'POST',
         url: '/auth/refresh',
@@ -1053,7 +1046,13 @@ describe('User routes (extended coverage)', () => {
     });
 
     it('returns 401 ACCOUNT_DISABLED when the user row is gone', async () => {
-      vi.mocked(validateAndRotateRefreshToken).mockResolvedValue({ userId: OTHER } as never);
+      vi.mocked(renewSession).mockResolvedValue({
+        status: 'renewed',
+        accountId: OTHER,
+        sessionVersion: 0,
+        client: null,
+        refreshToken: 'renewed-refresh',
+      });
       setupDbResults([]);
       const res = await app.inject({
         method: 'POST',
@@ -1065,7 +1064,13 @@ describe('User routes (extended coverage)', () => {
     });
 
     it('issues a new access token and refresh cookie for an active user', async () => {
-      vi.mocked(validateAndRotateRefreshToken).mockResolvedValue({ userId: OTHER } as never);
+      vi.mocked(renewSession).mockResolvedValue({
+        status: 'renewed',
+        accountId: OTHER,
+        sessionVersion: 0,
+        client: null,
+        refreshToken: 'renewed-refresh',
+      });
       setupDbResults([{ id: OTHER, roleId: ROLE, isActive: true }]);
       const res = await app.inject({
         method: 'POST',
@@ -1074,13 +1079,10 @@ describe('User routes (extended coverage)', () => {
       });
       expect(res.statusCode).toBe(200);
       expect(res.json()).toEqual({ success: true });
-      expect(createRefreshToken).toHaveBeenCalledWith({
-        userId: OTHER,
-        lifetimeDays: DEFAULT_SESSION_LIFETIMES.operatorRefreshDays,
-      });
+      expect(createRefreshToken).not.toHaveBeenCalled();
       const refresh = res.cookies.find((c) => c.name === 'csms_refresh');
       // Cookies are signed: value is '<raw>.<signature>'.
-      expect(refresh?.value).toMatch(/^new-refresh\./);
+      expect(refresh?.value).toMatch(/^renewed-refresh\./);
       expect(cookieNames(res)).toContain('csms_token');
     });
   });
@@ -1396,7 +1398,7 @@ describe('User routes (extended coverage)', () => {
       expect(revokeUserEmailLinks).toHaveBeenCalledWith(OTHER, expect.anything());
       // The session version moved in the transaction; every refresh token and
       // API key ends after the commit.
-      expect(revokeAllUserRefreshTokens).toHaveBeenCalledWith(OTHER);
+      expect(revokeAllUserRefreshTokens).toHaveBeenCalledWith(OTHER, expect.anything());
       expect(announceSessionChange).toHaveBeenCalledWith(OTHER);
       expect(sendPasswordChangedNotice).toHaveBeenCalledWith(OTHER, expect.anything());
     });
@@ -1771,6 +1773,8 @@ describe('User routes (extended coverage)', () => {
           ['ilike', 'users.email', '%op%'],
           ['ilike', 'users.firstName', '%op%'],
           ['ilike', 'users.lastName', '%op%'],
+          // The full name.
+          expect.anything(),
         ],
         ['eq', 'users.roleId', ROLE],
         ['eq', 'users.isActive', false],
@@ -2174,7 +2178,7 @@ describe('User routes (extended coverage)', () => {
         { userId: OTHER, permission: 'stations:read' },
       ]);
       expect(invalidatePermissionCache).toHaveBeenCalledWith(OTHER);
-      expect(revokeAllUserSessions).toHaveBeenCalledWith(OTHER);
+      expect(revokeAllUserSessions).toHaveBeenCalledWith(OTHER, expect.anything());
       expect(auditCall()).toMatchObject({
         action: 'role_changed',
         before: { roleId: ROLE },
@@ -3339,7 +3343,7 @@ describe('User routes (extended coverage)', () => {
       },
     );
 
-    it('signs in with a recovery code while the method is switched off and returns the count left', async () => {
+    it('asks for a new method after a recovery code while the method is switched off, with the count left', async () => {
       vi.mocked(getMfaConfig).mockResolvedValue({
         emailEnabled: false,
         totpEnabled: true,
@@ -3360,7 +3364,8 @@ describe('User routes (extended coverage)', () => {
       });
       expect(res.statusCode).toBe(200);
       expect(res.json().recoveryCodesRemaining).toBe(2);
-      expect(res.json().mfaEnrollmentRequired).toBeUndefined();
+      expect(res.json().mfaEnrollmentRequired).toBe(true);
+      expect(res.json().token).toBeUndefined();
       expect(consumeRecoveryCode).toHaveBeenCalledWith(
         { userId: OTHER },
         'abcde-fghjk',
@@ -3370,7 +3375,7 @@ describe('User routes (extended coverage)', () => {
       );
       expect(verifyMfaChallenge).not.toHaveBeenCalled();
       expect(clearSignInFailures).toHaveBeenCalledWith({ userId: OTHER }, 'mfa');
-      expect(cookieNames(res)).toContain('csms_token');
+      expect(cookieNames(res)).not.toContain('csms_token');
     });
 
     it('takes a recovery code from an account whose only factor is a passkey, and refuses a code', async () => {
@@ -4174,7 +4179,7 @@ describe('User routes (extended coverage)', () => {
         ['eq', 'users.id', OTHER],
         ['eq', 'users.sessionVersion', 0],
       ]);
-      expect(revokeAllUserSessions).toHaveBeenCalledWith(OTHER);
+      expect(revokeAllUserSessions).toHaveBeenCalledWith(OTHER, expect.anything());
       expect(announceSessionChange).toHaveBeenCalledWith(OTHER);
       expect(endUserSessions).not.toHaveBeenCalled();
       const session = app.jwt.verify<Record<string, unknown>>(String(body.token));
@@ -4293,7 +4298,7 @@ describe('User routes (extended coverage)', () => {
       });
 
       it('refresh answers 503 for a user without MFA and keeps the refresh token', async () => {
-        vi.mocked(sessionRefreshTokenUserId).mockResolvedValue(OTHER);
+        vi.mocked(renewableTokenOwner).mockResolvedValue(OTHER);
         setupDbResults([
           { id: OTHER, roleId: ROLE, isActive: true, mfaEnabled: false, mfaMethod: null },
         ]);
@@ -4304,14 +4309,20 @@ describe('User routes (extended coverage)', () => {
         });
         expect(res.statusCode).toBe(503);
         expect(res.json().code).toBe('MFA_POLICY_UNAVAILABLE');
-        expect(validateAndRotateRefreshToken).not.toHaveBeenCalled();
+        expect(renewSession).not.toHaveBeenCalled();
         expect(revokeRefreshToken).not.toHaveBeenCalled();
         expect(cookieNames(res)).not.toContain('csms_refresh');
       });
 
       it('refresh renews a user with MFA', async () => {
-        vi.mocked(sessionRefreshTokenUserId).mockResolvedValue(OTHER);
-        vi.mocked(validateAndRotateRefreshToken).mockResolvedValue({ userId: OTHER } as never);
+        vi.mocked(renewableTokenOwner).mockResolvedValue(OTHER);
+        vi.mocked(renewSession).mockResolvedValue({
+          status: 'renewed',
+          accountId: OTHER,
+          sessionVersion: 0,
+          client: null,
+          refreshToken: 'renewed-refresh',
+        });
         setupDbResults(
           [{ id: OTHER, roleId: ROLE, isActive: true, mfaEnabled: true, mfaMethod: 'email' }],
           [{ id: OTHER, roleId: ROLE, isActive: true }],
@@ -4328,7 +4339,7 @@ describe('User routes (extended coverage)', () => {
 
     it('refresh of a required operator without MFA revokes the token and answers MFA_ENROLLMENT_REQUIRED', async () => {
       vi.mocked(getMfaConfig).mockResolvedValue(REQUIRED_ALL);
-      vi.mocked(sessionRefreshTokenUserId).mockResolvedValue(OTHER);
+      vi.mocked(renewableTokenOwner).mockResolvedValue(OTHER);
       setupDbResults(
         [{ id: OTHER, roleId: ROLE, isActive: true, mfaEnabled: false, mfaMethod: null }],
         [{ name: 'viewer' }],
@@ -4340,9 +4351,9 @@ describe('User routes (extended coverage)', () => {
       });
       expect(res.statusCode).toBe(401);
       expect(res.json().code).toBe('MFA_ENROLLMENT_REQUIRED');
-      expect(sessionRefreshTokenUserId).toHaveBeenCalledWith('good');
+      expect(renewableTokenOwner).toHaveBeenCalledWith({ rawToken: 'good', realm: 'operator' });
       expect(revokeRefreshToken).toHaveBeenCalledWith('good', { userId: expect.any(String) });
-      expect(validateAndRotateRefreshToken).not.toHaveBeenCalled();
+      expect(renewSession).not.toHaveBeenCalled();
       expect(createRefreshToken).not.toHaveBeenCalled();
       // The cookies are cleared, so the browser holds no session.
       expect(cookieNames(res)).toEqual(expect.arrayContaining(['csms_token', 'csms_refresh']));
@@ -4351,8 +4362,14 @@ describe('User routes (extended coverage)', () => {
     it('refresh of a required operator with recovery codes left renews', async () => {
       vi.mocked(getMfaConfig).mockResolvedValue({ ...REQUIRED_ALL, totpEnabled: false });
       vi.mocked(countRecoveryCodes).mockResolvedValue(2);
-      vi.mocked(sessionRefreshTokenUserId).mockResolvedValue(OTHER);
-      vi.mocked(validateAndRotateRefreshToken).mockResolvedValue({ userId: OTHER } as never);
+      vi.mocked(renewableTokenOwner).mockResolvedValue(OTHER);
+      vi.mocked(renewSession).mockResolvedValue({
+        status: 'renewed',
+        accountId: OTHER,
+        sessionVersion: 0,
+        client: null,
+        refreshToken: 'renewed-refresh',
+      });
       setupDbResults(
         [{ id: OTHER, roleId: ROLE, isActive: true, mfaEnabled: true, mfaMethod: 'totp' }],
         [{ id: OTHER, roleId: ROLE, isActive: true }],
@@ -4372,8 +4389,14 @@ describe('User routes (extended coverage)', () => {
         required: 'roles',
         requiredRoles: ['admin'],
       });
-      vi.mocked(sessionRefreshTokenUserId).mockResolvedValue(OTHER);
-      vi.mocked(validateAndRotateRefreshToken).mockResolvedValue({ userId: OTHER } as never);
+      vi.mocked(renewableTokenOwner).mockResolvedValue(OTHER);
+      vi.mocked(renewSession).mockResolvedValue({
+        status: 'renewed',
+        accountId: OTHER,
+        sessionVersion: 0,
+        client: null,
+        refreshToken: 'renewed-refresh',
+      });
       setupDbResults(
         [{ id: OTHER, roleId: ROLE, isActive: true, mfaEnabled: false, mfaMethod: null }],
         [{ name: 'viewer' }],

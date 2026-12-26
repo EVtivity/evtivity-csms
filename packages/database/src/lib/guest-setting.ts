@@ -1,6 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { requireNumberSettingRule } from '@evtivity/lib/number-settings';
 import { eq, inArray } from 'drizzle-orm';
 import { db } from '../config.js';
 import { settings } from '../schema/settings.js';
@@ -50,7 +51,7 @@ export const DEFAULT_GUEST_STARTS_PER_IP_PER_HOUR = 30;
 export const DEFAULT_GUEST_DECLINES_PER_IP_PER_HOUR = 5;
 
 /** Highest limit an operator can store. */
-export const MAX_GUEST_VELOCITY_LIMIT = 10_000;
+export const MAX_GUEST_VELOCITY_LIMIT = requireNumberSettingRule('guest.startsPerIpPerHour').max;
 
 /**
  * A stored per-IP guest limit when it is a whole number from 0 to

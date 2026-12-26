@@ -1,10 +1,10 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The prices a station-level view shows before the EVSE is known (idle
 // station screens, the site layout screen preview): the station's only
 // charging kind, the price AC and DC agree on, else the AC and DC prices side
-// by side (AC and DC tariffs, owner decisions 2026-11-13). The Both tariff is
+// by side (AC and DC tariffs). The Both tariff is
 // what no AC-only or DC-only session pays, so it is shown alone only for a
 // station whose EVSEs have no typed connector.
 

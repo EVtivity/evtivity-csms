@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { eq } from 'drizzle-orm';
@@ -14,7 +14,7 @@ const TTL_MS = 60_000;
 
 /**
  * Cached reader (60 s) for `pricing.splitBillingEnabled`. On by default (the
- * shipped default, owner decision 2026-10-09): off only when the stored value
+ * shipped default): off only when the stored value
  * is the boolean false. A missing row (an install that skipped the seed), an
  * invalid value (logged at warn), or a failed read without a cached value
  * means on.

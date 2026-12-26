@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi } from 'vitest';
@@ -11,7 +11,6 @@ import {
   powerToKw,
   replayDayBounds,
   stationPowerSeries,
-  stationReplaySince,
   zonedDate,
 } from '../lib/site-layout-replay.js';
 
@@ -105,40 +104,5 @@ describe('site layout replay online timeline', () => {
       online: i % 2 === 0,
     }));
     expect(onlineTimeline(null, events, false).onlineChanges).toHaveLength(REPLAY_MAX_CHANGES);
-  });
-});
-
-describe('site layout replay site window', () => {
-  const t = (h: number) => new Date(Date.UTC(2026, 9, 30, h));
-  const none = { placedAt: null, lastMove: null, foreignSessionUntil: null };
-
-  it('has no bound for a station nothing shows elsewhere', () => {
-    expect(stationReplaySince(none, 'site_b')).toBeNull();
-  });
-
-  it('starts at the latest of the placement, the audited move here and a session elsewhere', () => {
-    expect(
-      stationReplaySince(
-        {
-          placedAt: t(10),
-          lastMove: { at: t(9), siteId: 'site_b' },
-          foreignSessionUntil: t(11),
-        },
-        'site_b',
-      ),
-    ).toEqual(t(11));
-    expect(stationReplaySince({ ...none, placedAt: t(12) }, 'site_b')).toEqual(t(12));
-  });
-
-  it('fails closed when the newest audited move went to another site', () => {
-    expect(
-      stationReplaySince(
-        { ...none, placedAt: t(1), lastMove: { at: t(5), siteId: 'site_a' } },
-        'site_b',
-      ),
-    ).toBe('closed');
-    expect(stationReplaySince({ ...none, lastMove: { at: t(5), siteId: null } }, 'site_b')).toBe(
-      'closed',
-    );
   });
 });

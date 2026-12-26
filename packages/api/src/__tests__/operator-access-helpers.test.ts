@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -25,8 +25,13 @@ vi.mock('@evtivity/database', () => {
       Promise.resolve(state.results.shift() ?? []).then(resolve);
     return c;
   };
+  const db = {
+    select: () => chain(),
+    update: () => chain(),
+    transaction: (run: (tx: unknown) => unknown) => run(db),
+  };
   return {
-    db: { select: () => chain(), update: () => chain() },
+    db,
     getSsoConfig,
     users: { id: 'id', sessionVersion: 'session_version', authSource: 'auth_source' },
     userTokens: {},
@@ -109,7 +114,7 @@ describe('operator sessions', () => {
   it('ends sessions: version, refresh tokens or API keys, and the cache_invalidate message', async () => {
     state.results = [[{ sessionVersion: 3 }]];
     expect(await endUserSessions('usr_1', { apiKeys: true })).toBe(3);
-    expect(revokeAllUserRefreshTokens).toHaveBeenCalledWith('usr_1');
+    expect(revokeAllUserRefreshTokens).toHaveBeenCalledWith('usr_1', expect.anything());
     expect(revokeAllUserSessions).not.toHaveBeenCalled();
     expect(publish).toHaveBeenCalledWith(
       'cache_invalidate',
@@ -118,7 +123,7 @@ describe('operator sessions', () => {
 
     state.results = [[{ sessionVersion: 4 }]];
     expect(await endUserSessions('usr_1', { apiKeys: false })).toBe(4);
-    expect(revokeAllUserSessions).toHaveBeenCalledWith('usr_1');
+    expect(revokeAllUserSessions).toHaveBeenCalledWith('usr_1', expect.anything());
   });
 
   it('blocks password auth for an SSO account only while SSO is enabled', async () => {

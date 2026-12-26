@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { eq } from 'drizzle-orm';
@@ -103,6 +103,7 @@ export async function notifySecurityChange(
       lastName: holder.lastName ?? undefined,
       language: holder.language ?? undefined,
       timezone: holder.timezone ?? undefined,
+      ...('driverId' in account ? { driverId: account.driverId } : {}),
     },
     { isDriver: 'driverId' in account, ...variables },
     ALL_TEMPLATES_DIRS,

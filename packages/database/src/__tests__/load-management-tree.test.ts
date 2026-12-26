@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -452,7 +452,8 @@ describe('Continuous Load (%) (R11)', () => {
         continuousLoadDefaultPercent: 80,
         maxContinuousKw: { pnl_1: '38.4', cir_1: '7.68' },
       },
-      after: { country: 'DE', continuousLoadDefaultPercent: 100, unitBudgetsAtDefault: ['unt_1'] },
+      after: { country: 'DE', continuousLoadDefaultPercent: 100 },
+      facts: { unitBudgetsAtDefault: ['unt_1'] },
     });
   });
 

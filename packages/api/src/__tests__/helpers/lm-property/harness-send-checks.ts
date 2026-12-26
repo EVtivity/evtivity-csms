@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { parseAppliedAllocations } from '@evtivity/load-rules/load-limit-records';
@@ -116,7 +116,7 @@ export function checkSendFloors(h: Harness, command: Command): void {
 }
 
 /**
- * The unit rule at every publish (review M1): a station with no AC EVSE that
+ * The unit rule at every publish: a station with no AC EVSE that
  * does not report A is never sent a limit in A. A DC charger may apply an A
  * limit to its DC output current and draw more than the A counts.
  */

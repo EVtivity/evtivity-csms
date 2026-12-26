@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import {
@@ -10,6 +10,7 @@ import {
   type LimitRecord,
 } from './load-limit-state.js';
 import type { StationPowerInfo } from './load-management-model.js';
+import { hasOnlyDcEvses } from './load-management-rate-units.js';
 import { creditMayHold } from './load-limit-credit.js';
 import {
   evseDefaultsMightKw,
@@ -50,13 +51,13 @@ export function heldForLimitCheck(station: Pick<StationPowerInfo, 'limitCheck'>)
 
 /**
  * True while EVtivity knows the station holds a charging profile load
- * management does not bound (`StationPowerInfo.foreignProfile`): it counts at
- * its rating, unbound, until that profile is gone.
+ * management does not bound (`StationPowerInfo.foreignProfile`), or a zone has
+ * no status to count by (Z4): it counts at its rating, unbound, until that ends.
  */
 export function heldByForeignProfile(
-  station: Partial<Pick<StationPowerInfo, 'foreignProfile'>>,
+  station: Partial<Pick<StationPowerInfo, 'foreignProfile' | 'zone'>>,
 ): boolean {
-  return station.foreignProfile === true;
+  return station.foreignProfile === true || station.zone?.status === null;
 }
 
 /**
@@ -67,7 +68,7 @@ export function heldByForeignProfile(
  */
 export function stationLimitsInForce(
   station: Pick<StationPowerInfo, 'isOnline'> &
-    Partial<Pick<StationPowerInfo, 'limitCheck' | 'foreignProfile'>>,
+    Partial<Pick<StationPowerInfo, 'limitCheck' | 'foreignProfile' | 'zone'>>,
   entry: AppliedAllocation | undefined,
   nowMs: number,
   storedLimit: StoredLimit | null = null,
@@ -86,7 +87,7 @@ export function stationLimitsInForce(
  */
 export function isLimitReserved(
   station: Pick<StationPowerInfo, 'isOnline'> &
-    Partial<Pick<StationPowerInfo, 'limitCheck' | 'foreignProfile'>>,
+    Partial<Pick<StationPowerInfo, 'limitCheck' | 'foreignProfile' | 'zone'>>,
   entry: AppliedAllocation | undefined,
   nowMs: number,
   storedLimit: StoredLimit | null = null,
@@ -151,8 +152,8 @@ export function unboundEvseDefaults(
 }
 
 /**
- * The EVSEs of a station on EVSE defaults with only some defaults unbound
- * (review L1): the unbound EVSE numbers, and each bounded default at what it
+ * The EVSEs of a station on EVSE defaults with only some defaults unbound:
+ * the unbound EVSE numbers, and each bounded default at what it
  * might enforce, in A per phase (its A scaled to that kW) and kW.
  */
 export function partlyUnboundEvses(
@@ -217,7 +218,7 @@ export function expireWaits(
       : record;
   // An EVSE limit (connector default or TxProfile) whose CALL may still wait in
   // the station's queue keeps awaiting it: its answer settles it, and it is not
-  // sent again behind itself (issue 76, review L4).
+  // sent again behind itself (issue 76).
   const expireDefault = (record: LimitRecord): LimitRecord =>
     evseReplyMayCome(record, nowMs) ? record : expire(record);
   return entries.map((entry) => ({
@@ -283,6 +284,26 @@ export function hasUnconfirmedLimit(entry: AppliedAllocation | undefined, nowMs:
     (r) =>
       (r?.state === 'awaiting' || r?.state === 'lost' || r?.state === 'refused') &&
       !limitInBackoff(r, nowMs),
+  );
+}
+
+/**
+ * True while a DC-only station holds an accepted station limit in the other
+ * unit than its next one goes out in (it moves from A to W, or its firmware
+ * reports other units): the cycle sends it now, not at the refresh. A limit
+ * waiting, refused or lost is sent for its own reason. Every other station keeps
+ * its unit until its limits are due.
+ */
+export function stationUnitDue(
+  entry: AppliedAllocation | undefined,
+  station: Pick<StationPowerInfo, 'rateUnit' | 'stationEvses' | 'hasUntypedEvse'>,
+): boolean {
+  if (entry == null || onEvseDefaults(entry) || !hasOnlyDcEvses(station)) return false;
+  const { limit } = entry;
+  return (
+    limit.state === 'accepted' &&
+    limit.sentKw != null &&
+    (limit.sentInW === true) !== (station.rateUnit === 'W')
   );
 }
 

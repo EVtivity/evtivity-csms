@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -25,6 +25,7 @@ import {
   invoiceRecipientNameSql,
   invoiceRecipientTypeIs,
   INVOICE_RECIPIENT_TYPES,
+  getSystemTimezone,
 } from '@evtivity/database';
 import {
   dispatchDriverNotification,
@@ -32,7 +33,10 @@ import {
   notificationMoney,
   INVOICE_PAYMENT_STATES,
   RECEIVED_PAYMENT_METHODS,
+  ValidationError,
+  zonedDayRange,
 } from '@evtivity/lib';
+import { isIsoDay } from '@evtivity/lib/calendar-date';
 import type { ServiceLogger } from '@evtivity/lib';
 import { driverInvoiceEmailExtras } from '@evtivity/services/invoice-email-branding';
 import { zodSchema } from '../lib/zod-schema.js';
@@ -86,7 +90,9 @@ export const invoiceListItem = z
     sentAt: z.coerce
       .date()
       .nullable()
-      .describe('On a fleet invoice: when it was last emailed to the fleet billing contacts'),
+      .describe(
+        'When it was last emailed: to the fleet billing contacts (fleet invoice) or, on the detail response, to the driver',
+      ),
     overdueNoticeSentAt: z.coerce
       .date()
       .nullable()
@@ -190,7 +196,9 @@ const invoiceRecord = z
     sentAt: z
       .string()
       .nullable()
-      .describe('On a fleet invoice: when it was last emailed to the fleet billing contacts'),
+      .describe(
+        'When it was last emailed: to the fleet billing contacts (fleet invoice) or, on the detail response, to the driver',
+      ),
     overdueNoticeSentAt: z
       .string()
       .nullable()
@@ -425,6 +433,13 @@ export const invoiceDetailItem = z
       .describe(
         'The e-invoice frozen on the invoice at issue (the default e-invoice format of the invoice settings). Null when the invoice has none. Present on the detail response.',
       ),
+    einvoiceNotApplicable: z
+      .enum(['buyer_country', 'buyer_endpoint'])
+      .nullable()
+      .optional()
+      .describe(
+        'Why the invoice got no e-invoice although a default format was set at issue: the recipient address has no known country, or the recipient has no e-invoice address for a network format. Null otherwise. Present on the detail response.',
+      ),
     complianceProblems: z
       .array(z.enum(INVOICE_COMPLIANCE_PROBLEMS))
       .optional()
@@ -438,11 +453,16 @@ import { sendAccountInvoiceEmail } from '@evtivity/services/fleet-invoice-notice
 import {
   createSessionInvoice,
   createAggregatedInvoice,
+  previewAggregatedInvoice,
   getInvoice,
   voidInvoice,
   markInvoicePaid,
 } from '@evtivity/services/invoice.service';
-import type { InvoiceDetail, InvoiceWithLineItems } from '@evtivity/services/invoice.service';
+import type {
+  InvoiceDetail,
+  InvoiceRange,
+  InvoiceWithLineItems,
+} from '@evtivity/services/invoice.service';
 import { creditInvoice } from '@evtivity/services/credit-note.service';
 import { generateInvoicePdf } from '@evtivity/services/invoice-pdf.service';
 import { einvoiceStatus, invoiceFileStem } from '@evtivity/services/einvoice-store';
@@ -456,7 +476,11 @@ import {
 import type { InvoiceComplianceProblem } from '@evtivity/services/invoice-compliance';
 import type { StoredInvoiceSnapshot } from '@evtivity/services/invoice-snapshot';
 import { loadTemplateRevision } from '@evtivity/services/invoice-template.service';
-import { wasInvoiceSent, writeInvoiceSentAudit } from '@evtivity/services/invoice-audit';
+import {
+  invoiceLastSentAt,
+  wasInvoiceSent,
+  writeInvoiceSentAudit,
+} from '@evtivity/services/invoice-audit';
 import type { InvoiceAuditActor, InvoiceAuditLogger } from '@evtivity/services/invoice-audit';
 
 const invoiceIdParams = z.object({ id: ID_PARAMS.invoiceId.describe('Invoice ID') });
@@ -554,11 +578,67 @@ const markPaidBody = z.object({
 // Clock skew allowed between the client and the API for a payment date of now.
 const PAID_AT_FUTURE_TOLERANCE_MS = 5 * 60 * 1000;
 
-const aggregatedInvoiceBody = z.object({
+const aggregatedInvoiceRange = z.object({
   driverId: ID_PARAMS.driverId.describe('Driver ID to invoice'),
-  startDate: z.iso.datetime().describe('Start of billing period (ISO 8601)'),
-  endDate: z.iso.datetime().describe('End of billing period (ISO 8601)'),
+  startDate: z
+    .union([z.iso.date(), z.iso.datetime()])
+    .describe(
+      'First day to bill (YYYY-MM-DD, from midnight in the company timezone), or the first instant (ISO 8601 date and time). Same form as endDate.',
+    ),
+  endDate: z
+    .union([z.iso.date(), z.iso.datetime()])
+    .describe(
+      'Last day to bill (YYYY-MM-DD, the whole day in the company timezone), or the last instant (ISO 8601 date and time). Same form as startDate.',
+    ),
 });
+
+const aggregatedInvoiceBody = aggregatedInvoiceRange.extend({
+  expectedTotalCents: z
+    .number()
+    .int()
+    .min(0)
+    .optional()
+    .describe(
+      'The total in cents the user was shown. When the invoice would be issued over another one, nothing is issued: 409 INVOICE_TOTAL_CHANGED with the new totalCents and currency in details',
+    ),
+});
+
+const aggregatedInvoicePreview = z
+  .object({
+    currency: z.string().describe('Company currency the invoice bills in'),
+    sessionCount: z.number().int().describe('Sessions the invoice would bill'),
+    feeCount: z.number().int().describe('Reservation fees the invoice would bill'),
+    totalCents: z.number().int().describe('Total of the invoice, tax included, in cents'),
+    waitingSessionCount: z
+      .number()
+      .int()
+      .describe(
+        'Sessions of the range the invoice leaves out, because the payment provider has not said whether they are paid',
+      ),
+    waitingFrom: z
+      .string()
+      .nullable()
+      .describe('The first day one of them ended on (YYYY-MM-DD), null without one'),
+    waitingTo: z
+      .string()
+      .nullable()
+      .describe('The last day one of them ended on (YYYY-MM-DD), null without one'),
+  })
+  .loose();
+
+/** The billed time: whole company days for two dates, else the given instants. */
+function invoiceRange(startDate: string, endDate: string, timeZone: string): InvoiceRange {
+  const days = isIsoDay(startDate) && isIsoDay(endDate);
+  if (!days && (isIsoDay(startDate) || isIsoDay(endDate))) {
+    throw new ValidationError('startDate and endDate must both be dates or both be date-times');
+  }
+  if (Date.parse(startDate) > Date.parse(endDate)) {
+    throw new ValidationError('startDate must be on or before endDate');
+  }
+  return days
+    ? zonedDayRange(startDate, endDate, timeZone)
+    : { startsAt: new Date(startDate), lastInstant: new Date(endDate) };
+}
 
 /**
  * Adds the station OCPP id, the start time and the delivered energy of each
@@ -970,12 +1050,18 @@ export function invoiceRoutes(app: FastifyInstance): void {
       const einvoice = await einvoiceStatus(result.invoice.id, snapshot);
       return {
         ...detail,
+        // A driver invoice keeps its sends in the invoice history only.
+        invoice: {
+          ...detail.invoice,
+          sentAt: detail.invoice.sentAt ?? (await invoiceLastSentAt(result.invoice.id)),
+        },
         lineItems: await withSessionLabels(result.lineItems),
         complianceProblems: await complianceOf(result.invoice, result.lineItems, snapshot),
         einvoice:
           einvoice != null && snapshot?.einvoice != null
             ? { ...einvoice, reason: snapshot.einvoice.reason }
             : null,
+        einvoiceNotApplicable: snapshot?.einvoice?.notApplicable ?? null,
       };
     },
   );
@@ -989,7 +1075,7 @@ export function invoiceRoutes(app: FastifyInstance): void {
         tags: ['Invoices'],
         summary: 'Generate an invoice for a single charging session',
         description:
-          'Builds an invoice from the session and its tariff snapshot, allocating the next gap-free invoice number from the invoice counter. Inserts the invoice header and line items in a transaction. Returns 400 INVOICE_CREATION_FAILED if the session is not eligible (not completed, billed to a fleet account, or no final cost), 409 SESSION_ALREADY_INVOICED when it is already on an invoice, 404 SESSION_NOT_FOUND for an unknown session, and 404 INVOICE_NOT_FOUND for a user restricted to some sites, who cannot read invoices.',
+          'Builds an invoice from the session and its tariff snapshot, allocating the next gap-free invoice number from the invoice counter. Inserts the invoice header and line items in a transaction. Returns 400 INVOICE_CREATION_FAILED if the session is not eligible (not completed, billed to a fleet account, or no final cost), 409 SESSION_ALREADY_INVOICED when it is already on an invoice, 409 SESSION_PAYMENT_NOT_CONFIRMED while the payment provider has not said whether a capture or a top-up of its payment was made, 409 INVOICE_PAYMENTS_CHANGED when the payment of the session changed several times while the invoice was made (try again), 404 SESSION_NOT_FOUND for an unknown session, and 404 INVOICE_NOT_FOUND for a user restricted to some sites, who cannot read invoices.',
         operationId: 'createSessionInvoice',
         security: [{ bearerAuth: [] }],
         params: zodSchema(sessionIdParams),
@@ -1000,7 +1086,14 @@ export function invoiceRoutes(app: FastifyInstance): void {
             ERROR_CODES.SESSION_NOT_FOUND,
             ERROR_CODES.INVOICE_NOT_FOUND,
           ]),
-          409: errorWith('Session already invoiced', [ERROR_CODES.SESSION_ALREADY_INVOICED]),
+          409: errorWith(
+            'Session already invoiced, or the payment provider has not said whether it was paid',
+            [
+              ERROR_CODES.SESSION_ALREADY_INVOICED,
+              ERROR_CODES.SESSION_PAYMENT_NOT_CONFIRMED,
+              ERROR_CODES.INVOICE_PAYMENTS_CHANGED,
+            ],
+          ),
         },
       },
     },
@@ -1031,6 +1124,41 @@ export function invoiceRoutes(app: FastifyInstance): void {
     },
   );
 
+  // What the aggregated invoice would bill
+  app.get(
+    '/invoices/aggregated/preview',
+    {
+      onRequest: [authorize('invoices:write')],
+      schema: {
+        tags: ['Invoices'],
+        summary: 'Preview the aggregated invoice of a driver over a date range',
+        description:
+          'The sessions, reservation fees and total POST /v1/invoices/aggregated would bill for the same driver and range now. Reads only. Returns 400 INVOICE_NO_SESSIONS if no eligible sessions or fees are found in the window.',
+        operationId: 'previewAggregatedInvoice',
+        security: [{ bearerAuth: [] }],
+        querystring: zodSchema(aggregatedInvoiceRange),
+        response: {
+          200: itemResponse(aggregatedInvoicePreview),
+          400: errorWith('Nothing to bill, or an invalid range', [
+            ERROR_CODES.INVOICE_NO_SESSIONS,
+            ERROR_CODES.VALIDATION_ERROR,
+          ]),
+          404: errorWith('Invoice not found, or the user is restricted to some sites', [
+            ERROR_CODES.INVOICE_NOT_FOUND,
+          ]),
+        },
+      },
+    },
+    async (request, reply) => {
+      if (!(await requireAllSiteAccess(request, reply, invoiceAccessDenied))) return;
+      const query = request.query as z.infer<typeof aggregatedInvoiceRange>;
+      return previewAggregatedInvoice(
+        query.driverId,
+        invoiceRange(query.startDate, query.endDate, await getSystemTimezone()),
+      );
+    },
+  );
+
   // Generate aggregated invoice
   app.post(
     '/invoices/aggregated',
@@ -1040,16 +1168,20 @@ export function invoiceRoutes(app: FastifyInstance): void {
         tags: ['Invoices'],
         summary: 'Generate an aggregated invoice for a driver over a date range',
         description:
-          'Aggregates every uninvoiced completed session for the driver between startDate and endDate into a single invoice with one line item per session and tax rate, plus one line per reservation cancellation or no-show fee charged in the window and not yet invoiced. Allocates the next gap-free invoice number from the invoice counter. Returns 400 INVOICE_NO_SESSIONS if no eligible sessions or fees are found in the window, and 409 SESSION_ALREADY_INVOICED or RESERVATION_FEE_ALREADY_INVOICED when another invoice took one of them meanwhile.',
+          'Aggregates every uninvoiced completed session for the driver (one whose payment the payment provider has not answered for is left out) from startDate to endDate (whole days in the company timezone when both are dates) into a single invoice with one line item per session and tax rate, plus one line per reservation cancellation or no-show fee charged in the window and not yet invoiced. Allocates the next gap-free invoice number from the invoice counter. Returns 400 INVOICE_NO_SESSIONS if no eligible sessions or fees are found in the window, and 409 SESSION_ALREADY_INVOICED or RESERVATION_FEE_ALREADY_INVOICED when another invoice took one of them meanwhile.',
         operationId: 'createAggregatedInvoice',
         security: [{ bearerAuth: [] }],
         body: zodSchema(aggregatedInvoiceBody),
         response: {
           201: itemResponse(invoiceDetailItem),
-          400: errorWith('Invoice creation failed', [ERROR_CODES.INVOICE_NO_SESSIONS]),
-          409: errorWith('A session or fee was invoiced meanwhile', [
+          400: errorWith('Invoice creation failed, or an invalid range', [
+            ERROR_CODES.INVOICE_NO_SESSIONS,
+            ERROR_CODES.VALIDATION_ERROR,
+          ]),
+          409: errorWith('A session or fee was invoiced meanwhile, or another total', [
             ERROR_CODES.SESSION_ALREADY_INVOICED,
             ERROR_CODES.RESERVATION_FEE_ALREADY_INVOICED,
+            ERROR_CODES.INVOICE_TOTAL_CHANGED,
           ]),
           404: errorWith('Invoice not found, or the user is restricted to some sites', [
             ERROR_CODES.INVOICE_NOT_FOUND,
@@ -1065,8 +1197,8 @@ export function invoiceRoutes(app: FastifyInstance): void {
       // code through the error handler, anything else is a server error.
       const result = await createAggregatedInvoice(
         body.driverId,
-        new Date(body.startDate),
-        new Date(body.endDate),
+        invoiceRange(body.startDate, body.endDate, await getSystemTimezone()),
+        { expectedTotalCents: body.expectedTotalCents },
       );
       // The billed window as an ISO 8601 interval.
       await auditDriverInvoiceGenerated(
@@ -1120,8 +1252,8 @@ export function invoiceRoutes(app: FastifyInstance): void {
             ...getAuditActor(request),
             before: result.before,
             // What the void released, so the billing trail stays traceable.
-            after: {
-              ...result.invoice,
+            after: result.invoice,
+            facts: {
               releasedSessionIds: result.releasedSessionIds,
               releasedFeeRecordIds: result.releasedFeeRecordIds,
             },
@@ -1252,8 +1384,8 @@ export function invoiceRoutes(app: FastifyInstance): void {
           ...getAuditActor(request),
           before: result.before,
           // The credit note and what the credit released, so the billing trail stays traceable.
-          after: {
-            ...result.original,
+          after: result.original,
+          facts: {
             creditNoteId: creditNote.id,
             creditNoteNumber: creditNote.invoiceNumber,
             releasedSessionIds: result.releasedSessionIds,
@@ -1365,6 +1497,7 @@ export function invoiceRoutes(app: FastifyInstance): void {
         {
           invoiceNumber: invoice.invoiceNumber,
           status: invoice.status,
+          isPaid: invoice.status === 'paid',
           issuedAt: invoice.issuedAt?.toISOString() ?? '',
           dueAt: invoice.dueAt?.toISOString() ?? '',
           // Formatted in the driver's language by the dispatcher.

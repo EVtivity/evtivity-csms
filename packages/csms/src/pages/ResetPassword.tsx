@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -18,6 +18,19 @@ import type { PasswordRule } from '@evtivity/lib/password-policy';
 import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
 import { FieldError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
+
+/** What to do with a used or expired link: ask for a new one, or for a new invitation. */
+function LinkExpiredHelp(): React.JSX.Element {
+  const { t } = useTranslation();
+  return (
+    <p className="text-sm text-muted-foreground">
+      <Link to="/forgot-password" className="font-medium text-link hover:underline">
+        {t('auth.requestNewResetLink')}
+      </Link>{' '}
+      {t('auth.contactAdminForInvite')}
+    </p>
+  );
+}
 
 export function ResetPassword(): React.JSX.Element {
   const { t, i18n } = useTranslation();
@@ -92,7 +105,7 @@ export function ResetPassword(): React.JSX.Element {
         {token == null ? (
           <div className="space-y-4">
             <FieldError>{t('auth.invalidResetLink')}</FieldError>
-            <p className="text-sm text-muted-foreground">{t('auth.contactAdminForInvite')}</p>
+            <LinkExpiredHelp />
           </div>
         ) : success ? (
           <div className="space-y-4">
@@ -155,9 +168,7 @@ export function ResetPassword(): React.JSX.Element {
             {error != null && (
               <div className="space-y-2">
                 <FieldError>{error}</FieldError>
-                {error === t('auth.invalidResetLink') && (
-                  <p className="text-sm text-muted-foreground">{t('auth.contactAdminForInvite')}</p>
-                )}
+                {error === t('auth.invalidResetLink') && <LinkExpiredHelp />}
               </div>
             )}
             <Button type="submit" className="relative w-full" disabled={loading}>

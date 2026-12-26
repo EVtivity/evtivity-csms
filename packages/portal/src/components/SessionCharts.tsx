@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -29,15 +29,15 @@ interface SessionChartsProps {
 }
 
 function formatPower(watts: number | null | undefined): string {
-  if (watts == null) return 'n/a';
+  if (watts == null) return '-';
   if (watts >= 1000) return `${formatNumber(watts / 1000, 1)} kW`;
   return `${formatNumber(watts, 0)} W`;
 }
 
 function formatEnergyValue(wh: string | null | undefined): string {
-  if (wh == null) return 'n/a';
+  if (wh == null) return '-';
   const value = parseFloat(wh);
-  if (isNaN(value)) return 'n/a';
+  if (isNaN(value)) return '-';
   return `${formatNumber(value / 1000, 2)} kWh`;
 }
 

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { UI_LANGUAGES, type UiLanguage } from './languages.js';
@@ -72,7 +72,7 @@ export const LEGAL_REQUIREMENTS = ['none', 'acknowledge', 'accept'] as const;
 export type LegalRequirement = (typeof LEGAL_REQUIREMENTS)[number];
 
 /**
- * Every document starts as Show Only (owner decisions OD-11 and OD-12): the
+ * Every document starts as Show Only: the
  * two system documents and each document an operator adds. Nobody is asked
  * until an operator sets Acknowledge or Accept. The release migration inserts
  * the same value.
@@ -139,7 +139,7 @@ export function normalizeLegalNames(names: LegalDocumentNames): LegalDocumentNam
 
 /**
  * Why the names cannot be stored: `name_required` (no language holds a name),
- * `name_too_long:<lang>`. Any one language is enough (owner request 2026-12-05).
+ * `name_too_long:<lang>`. Any one language is enough.
  */
 export function legalNamesProblems(names: LegalDocumentNames): string[] {
   const problems: string[] = [];

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Audit coverage map: every write route (POST, PUT, PATCH, DELETE) of the
@@ -72,7 +72,15 @@ export const AUDIT_COVERAGE: Readonly<Record<string, AuditCoverage>> = {
     audited: 'station',
     service: 'api/src/services/local-controller.service.ts',
   },
+  'DELETE /local-controllers/:id/setup-code': {
+    audited: 'station',
+    service: 'api/src/services/local-controller.service.ts',
+  },
   'PATCH /local-controllers/:id': {
+    audited: 'station',
+    service: 'api/src/services/local-controller.service.ts',
+  },
+  'POST /local-controller-setup': {
     audited: 'station',
     service: 'api/src/services/local-controller.service.ts',
   },
@@ -85,6 +93,10 @@ export const AUDIT_COVERAGE: Readonly<Record<string, AuditCoverage>> = {
     service: 'api/src/services/local-controller.service.ts',
   },
   'POST /local-controllers/:id/certificate/replace': {
+    audited: 'station',
+    service: 'api/src/services/local-controller.service.ts',
+  },
+  'POST /local-controllers/:id/setup-code': {
     audited: 'station',
     service: 'api/src/services/local-controller.service.ts',
   },
@@ -218,7 +230,14 @@ export const AUDIT_COVERAGE: Readonly<Record<string, AuditCoverage>> = {
     audited: 'station',
     service: 'services/src/station-limit-check.service.ts',
   },
-  'DELETE /stations/:id': { audited: 'station' },
+  'DELETE /stations/:id': {
+    audited: 'station',
+    service: 'api/src/services/station-onboarding.service.ts',
+  },
+  'DELETE /stations/:id/permanent': {
+    audited: 'station',
+    service: 'api/src/services/station-onboarding.service.ts',
+  },
   'DELETE /stations/:id/evses/:evseId': { audited: 'station' },
   'DELETE /stations/:id/evses/:evseId/connectors/:connectorId': { audited: 'station' },
   'DELETE /stations/:id/units/:unitId': {
@@ -577,7 +596,10 @@ export const AUDIT_COVERAGE: Readonly<Record<string, AuditCoverage>> = {
   'POST /auth/passkey/verify': { audited: 'user' },
   'POST /auth/webauthn/options': { allow: 'auth challenge; verifyWebauthnMfa is audited' },
   'POST /auth/webauthn/verify': { audited: 'user' },
-  'POST /auth/refresh': { allow: 'auth session' },
+  'POST /auth/refresh': {
+    audited: 'user',
+    service: 'api/src/services/session-renewal.service.ts',
+  },
   'POST /auth/reset-password': { audited: 'user' },
   'POST /auth/sso/callback': { audited: 'user' },
   'POST /cache/flush': { allow: 'cache flush, no business state (access_logs has it)' },
@@ -619,6 +641,7 @@ export const AUDIT_COVERAGE: Readonly<Record<string, AuditCoverage>> = {
     audited: 'driver',
     service: 'api/src/services/pnc-contract.service.ts',
   },
+  'POST /drivers/:id/mfa/reset': { audited: 'driver' },
   'POST /drivers/:id/portal-invite': {
     audited: 'driver',
     service: 'api/src/services/driver-portal-access.service.ts',
@@ -689,7 +712,18 @@ export const AUDIT_COVERAGE: Readonly<Record<string, AuditCoverage>> = {
   'POST /notifications/test': { allow: 'test send, no stored state (notification log has it)' },
   'POST /ocpi/cdrs/credit': { audited: 'session' },
   'POST /ocpi/cdrs/:id/reissue': { audited: 'session' },
-  'POST /ocpi/cdrs/:id/push': { audited: 'session' },
+  'POST /ocpi/cdrs/:id/push': {
+    audited: 'session',
+    service: 'api/src/services/ocpi-cdr-actions.service.ts',
+  },
+  'POST /ocpi/cdrs/:id/settle': {
+    audited: 'session',
+    service: 'api/src/services/ocpi-cdr-actions.service.ts',
+  },
+  'POST /ocpi/cdrs/held-credits': {
+    audited: 'session',
+    service: 'api/src/services/ocpi-cdr-actions.service.ts',
+  },
   'POST /ocpi/partners': { audited: 'ocpi_partner' },
   'POST /ocpi/partners/:id/register': { audited: 'ocpi_partner' },
   'POST /ocpi/partners/:id/registration-token': { audited: 'ocpi_partner' },
@@ -705,6 +739,10 @@ export const AUDIT_COVERAGE: Readonly<Record<string, AuditCoverage>> = {
     audited: 'payment',
     service: 'payments/src/payment-records.ts',
   },
+  'POST /payments/:id/settle-request': {
+    audited: 'payment',
+    service: 'payments/src/payment-records.ts',
+  },
   'POST /payments/reconciliation/run': {
     allow: 'triggers the reconciliation job (its payment changes: section 3)',
   },
@@ -717,6 +755,7 @@ export const AUDIT_COVERAGE: Readonly<Record<string, AuditCoverage>> = {
     audited: 'setting',
     service: 'api/src/routes/local-controller-ca.ts',
   },
+  'PUT /settings/local-controller-ca/csms-root': { audited: 'setting' },
   'PUT /settings/local-controller-ca': {
     audited: 'setting',
     service: 'api/src/routes/local-controller-ca.ts',
@@ -776,6 +815,7 @@ export const AUDIT_COVERAGE: Readonly<Record<string, AuditCoverage>> = {
     audited: 'session',
     service: 'api/src/services/session-billing-recipient.service.ts',
   },
+  'POST /sessions/:id/check-billing': { audited: 'session' },
   'POST /sessions/:id/end': { audited: 'session' },
   'POST /sessions/:id/rebill': {
     audited: 'session',
@@ -841,7 +881,12 @@ export const AUDIT_COVERAGE: Readonly<Record<string, AuditCoverage>> = {
   'POST /sites': { audited: 'site' },
   'POST /sites/:id/charging-plan/recalculate': { audited: 'site' },
   'POST /sites/:id/electricity-cost/recalculate': { audited: 'site' },
+  'POST /sites/:id/electricity-cost/replace': { audited: 'site' },
   'POST /sites/:id/electricity-rates': { audited: 'site' },
+  'POST /sites/:id/web-payments/batch': {
+    allow:
+      'the request only queues the stations: each one writes its station audit row with this operator at its turn, in enableWebPayments and disableWebPayments (web-payment.service.ts), as integration 61-web-payments proves',
+  },
   'POST /sites/:id/ai-insights/suppress': {
     audited: ['site', 'ai_insight'],
     service: 'api/src/services/site-ai-insights.service.ts',
@@ -907,6 +952,10 @@ export const AUDIT_COVERAGE: Readonly<Record<string, AuditCoverage>> = {
   'POST /smart-charging/templates/:id/push': { audited: 'smart_charging_template' },
   'POST /station-message-templates/preview': { allow: 'read-only preview' },
   'POST /stations': { audited: 'station' },
+  'POST /stations/:id/block': {
+    audited: 'station',
+    service: 'api/src/services/station-onboarding.service.ts',
+  },
   'POST /stations/:id/approve': {
     audited: 'station',
     service: 'api/src/services/station-onboarding.service.ts',
@@ -1016,6 +1065,7 @@ export const AUDIT_COVERAGE: Readonly<Record<string, AuditCoverage>> = {
   'POST /support-cases/:id/messages/:messageId/attachments/upload-url': {
     allow: 'presigned upload URL only',
   },
+  'POST /support-cases/:id/attachments/upload-url': { allow: 'presigned upload URL only' },
   'POST /support-cases/:id/read': { allow: 'per-user read marker' },
   'POST /support-cases/:id/refund': {
     audited: 'support_case',
@@ -1027,10 +1077,15 @@ export const AUDIT_COVERAGE: Readonly<Record<string, AuditCoverage>> = {
     audited: 'token',
     service: 'api/src/services/token.service.ts',
   },
+  'POST /tokens/:id/prepaid-money': {
+    audited: 'token',
+    service: 'api/src/services/token.service.ts',
+  },
   'POST /tokens/bulk-active': { audited: 'token', service: 'api/src/services/token.service.ts' },
   'POST /tokens/import': { audited: 'token', service: 'api/src/services/token.service.ts' },
   'POST /users': { audited: 'user' },
   'POST /users/:id/mfa/reset': { audited: 'user' },
+  'POST /users/:id/unlock': { audited: 'user' },
   'POST /users/:id/resend-invite': { audited: 'user' },
   'POST /users/:id/reset-password': { audited: 'user' },
   'POST /users/me/change-password': { audited: 'user' },
@@ -1093,7 +1148,9 @@ export const AUDIT_COVERAGE: Readonly<Record<string, AuditCoverage>> = {
   },
   'PUT /settings/stripe': { audited: 'setting', service: 'api/src/lib/payment-settings-writes.ts' },
   'PUT /sites/:id/carbon-region': { audited: 'site' },
-  'PUT /sites/:id/layout': { audited: 'site' },
+  'PUT /sites/:id/layout-design': { audited: 'site' },
+  'POST /sites/:id/layout-design/floor-plans': { audited: 'site' },
+  'POST /sites/:id/layout-design/floor-plans/upload-url': { allow: 'presigned upload URL only' },
   'PUT /sites/:id/load-management': { audited: 'site' },
   'POST /sites/:id/simulation': { audited: 'site' },
   'POST /sites/:id/simulation/stop': { audited: 'site' },
@@ -1188,7 +1245,10 @@ export const AUDIT_COVERAGE: Readonly<Record<string, AuditCoverage>> = {
   'POST /portal/auth/mfa/verify': { audited: 'driver' },
   'POST /portal/auth/passkey/options': { allow: 'auth challenge, no account named yet' },
   'POST /portal/auth/passkey/verify': { audited: 'driver' },
-  'POST /portal/auth/refresh': { allow: 'auth session' },
+  'POST /portal/auth/refresh': {
+    audited: 'driver',
+    service: 'api/src/services/session-renewal.service.ts',
+  },
   'POST /portal/auth/register': { audited: 'driver' },
   'POST /portal/auth/resend-verification': { allow: 'issues a verification token only' },
   'POST /portal/auth/reset-password': { audited: 'driver' },
@@ -1229,9 +1289,16 @@ export const AUDIT_COVERAGE: Readonly<Record<string, AuditCoverage>> = {
     service: 'api/src/routes/portal/guest.ts',
   },
   'POST /portal/guest/qr/validate': { allow: 'read-only validation' },
+  'POST /portal/guest/start-result/:stationId/:evseId': {
+    allow: 'reads what became of a start; closes a key that never arrived',
+  },
   'POST /portal/guest/start/:stationId/:evseId': {
     audited: 'station',
     service: 'api/src/routes/portal/guest.ts',
+  },
+  'POST /portal/auth/correct-email': { audited: 'driver' },
+  'POST /portal/guest/receipt-email/:sessionToken': {
+    allow: 'the guest corrects the own receipt address',
   },
   'POST /portal/guest/stop/:sessionToken': { audited: 'station' },
   'POST /portal/notifications/mark-read': { allow: 'personal read marker' },

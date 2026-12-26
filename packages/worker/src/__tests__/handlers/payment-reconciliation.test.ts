@@ -1,24 +1,37 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi } from 'vitest';
 import type { Logger } from 'pino';
 
-const { mockRunPaymentReconciliation, mockPaymentContext, ctx } = vi.hoisted(() => {
+const { mockRunPaymentReconciliation, mockNotify, mockPaymentContext, ctx } = vi.hoisted(() => {
   const paymentCtx = { registry: 'registry', logger: 'logger' };
   return {
     mockRunPaymentReconciliation: vi.fn(),
+    mockNotify: vi.fn(),
     mockPaymentContext: vi.fn((_log: unknown) => paymentCtx),
     ctx: paymentCtx,
   };
 });
 
 vi.mock('@evtivity/payments', () => ({
+  NOTHING_TO_TELL: {
+    unknown: [],
+    left: [],
+    failed: [],
+    found: [],
+    invoiced: [],
+    returned: [],
+    terminals: [],
+  },
   runPaymentReconciliation: mockRunPaymentReconciliation,
+  notifyPaymentAttention: mockNotify,
 }));
 
+vi.mock('../../lib/config.js', () => ({ config: { CSMS_URL: 'https://csms.test' } }));
 vi.mock('../../lib/payments.js', () => ({
   paymentContext: mockPaymentContext,
+  PAYMENT_TEMPLATES_DIRS: ['/t'],
 }));
 
 import { paymentReconciliationHandler } from '../../handlers/payment-reconciliation.js';
@@ -51,6 +64,7 @@ describe('paymentReconciliationHandler', () => {
       'Payment reconciliation completed',
     );
     expect(log.warn).not.toHaveBeenCalled();
+    expect(mockNotify).not.toHaveBeenCalled();
   });
 
   it('warns when discrepancies are found', async () => {
@@ -87,6 +101,19 @@ describe('paymentReconciliationHandler', () => {
       'Payment reconciliation found discrepancies',
     );
     expect(log.info).not.toHaveBeenCalled();
+    expect(mockNotify).toHaveBeenCalledWith(
+      {
+        unknown: [],
+        left: [],
+        failed: [],
+        found: [],
+        invoiced: [],
+        returned: [],
+        terminals: [],
+        differences: 2,
+      },
+      { templatesDirs: ['/t'], csmsUrl: 'https://csms.test', logger: log },
+    );
   });
 
   it('propagates an error from the run (fail-loud for the cron framework)', async () => {

@@ -1,23 +1,13 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { and, eq, inArray, isNull } from 'drizzle-orm';
-import { db, driverTokens, userTokens } from '@evtivity/database';
+import { and, eq } from 'drizzle-orm';
+import { db, driverTokens } from '@evtivity/database';
 import type { AuditActorInfo } from '../lib/audit-actor.js';
 import * as tokenService from './token.service.js';
+import { revokeDriverEmailLinks } from './driver-email.service.js';
 import { endDriverSessions } from './refresh-token.service.js';
 import { deleteWebauthnCredentials } from './mfa-factor.service.js';
-
-/**
- * The emailed single-use links of a driver: portal invitation, password
- * reset and email verification. Each one was addressed to the email the
- * driver had when it was sent.
- */
-export const DRIVER_EMAIL_LINK_TYPES = [
-  'portal_invite',
-  'password_reset',
-  'email_verification',
-] as const;
 
 interface Logger {
   warn: (obj: unknown, msg?: string) => void;
@@ -36,24 +26,6 @@ function tokenActor(actor: AuditActorInfo): tokenService.TokenActor {
 }
 
 /**
- * Revokes the open emailed links of a driver. Called when the driver is
- * deactivated and when the email changes, so a link sent to the old address
- * can no longer set a password or verify the new address.
- */
-export async function revokeDriverEmailLinks(driverId: string): Promise<void> {
-  await db
-    .update(userTokens)
-    .set({ revokedAt: new Date() })
-    .where(
-      and(
-        eq(userTokens.driverId, driverId),
-        inArray(userTokens.type, [...DRIVER_EMAIL_LINK_TYPES]),
-        isNull(userTokens.revokedAt),
-      ),
-    );
-}
-
-/**
  * Applies a driver deactivation after `drivers.is_active` was set to false,
  * by PATCH /v1/drivers/:id or DELETE /v1/drivers/:id. Idempotent: a repeated
  * call finds nothing left to change.
@@ -65,8 +37,9 @@ export async function revokeDriverEmailLinks(driverId: string): Promise<void> {
  * - Deactivates every active token of the driver through the token service
  *   (audit, local auth list bump, driver notification). OCPP authorization
  *   reads the token status, so this is what stops RFID and app starts.
- *   Reactivating the driver does not reactivate the tokens: some may have
- *   been turned off on purpose (a lost card).
+ *   They carry `DRIVER_DEACTIVATION_REASON`, so a reactivation can offer them
+ *   back (`reactivateDriverTokens`); one turned off on purpose before (a lost
+ *   RFID card) never comes back with the driver.
  *
  * Returns the number of tokens it deactivated.
  */
@@ -103,6 +76,24 @@ export async function applyDriverDeactivation(
     activeTokens.map((t) => t.id),
     false,
     tokenActor(ctx.actor),
+    { revokedReason: tokenService.DRIVER_DEACTIVATION_REASON },
   );
   return { tokensDeactivated: updated };
+}
+
+/**
+ * Turns on the chosen ones of the tokens the deactivation of the driver turned
+ * off, and no others. The rest stay off for good (`forgetTokensRevokedWithDriver`).
+ * Runs on every write that makes the driver active, idempotent.
+ */
+export async function reactivateDriverTokens(
+  driverId: string,
+  tokenIds: readonly string[],
+  ctx: DriverStatusContext,
+): Promise<{ tokensReactivated: number }> {
+  const { updated } = await tokenService.bulkSetActive([...tokenIds], true, tokenActor(ctx.actor), {
+    revokedWithDriver: driverId,
+  });
+  await tokenService.forgetTokensRevokedWithDriver(driverId);
+  return { tokensReactivated: updated };
 }

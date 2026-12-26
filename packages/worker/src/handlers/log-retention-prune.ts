@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { db, pruneEndedDepartures, settings } from '@evtivity/database';
@@ -6,6 +6,7 @@ import { inArray, sql, type SQL } from 'drizzle-orm';
 import type { Logger } from '@evtivity/lib';
 import { effectiveRetentionDays, type DataRetentionSettingKey } from '@evtivity/lib/data-retention';
 import { pruneOldRows } from '../lib/prune-old-rows.js';
+import { prunePortStatusLog } from '../lib/prune-port-status-log.js';
 
 // Daily cron: deletes observability log rows older than each table's
 // configured retention. Distinct from `audit-retention-prune` so the
@@ -30,6 +31,8 @@ export interface LogTable {
   cutoffColumn: string;
   // Rows the retention applies to, when not the whole table.
   filter?: SQL;
+  // The table's own prune, when some of its rows stay longer.
+  prune?: (args: { retentionDays: number; log: Logger }) => Promise<number>;
 }
 
 // The login rows of the user and driver audit logs keep their own, shorter
@@ -65,7 +68,7 @@ export const LOG_TABLES: readonly LogTable[] = [
     // The receipt time (`idx_security_events_created_at`), never the
     // station-reported `timestamp`: a station dating its event in 2000 would
     // have it pruned at the next run, one dated 2100 would never be pruned
-    // (security review of v0.1.51, the case 284 rule for security history).
+    // (the case 284 rule for security history).
     cutoffColumn: 'created_at',
   },
   {
@@ -74,6 +77,8 @@ export const LOG_TABLES: readonly LogTable[] = [
     // The receipt time (`idx_port_status_log_created_at`), never the
     // station-reported `timestamp`, the security events rule above.
     cutoffColumn: 'created_at',
+    // Statuses that begin or end an outage stay for PORT_OUTAGE_RETENTION_DAYS.
+    prune: prunePortStatusLog,
   },
   {
     table: 'worker_job_logs',
@@ -93,6 +98,13 @@ export const LOG_TABLES: readonly LogTable[] = [
     // reading time, set on insert. Sessions read only recent rows; energy
     // totals live on charging_sessions, so old samples are safe to drop.
     cutoffColumn: 'timestamp',
+  },
+  {
+    // Monitored values a 2.1 station streams (NotifyPeriodicEventStream), as
+    // meter readings; the receipt time, never the station's.
+    table: 'periodic_event_streams',
+    settingKey: 'logs.meterValues.retentionDays',
+    cutoffColumn: 'created_at',
   },
   {
     // Before its header table, so the header prune cascades few rows.
@@ -159,13 +171,16 @@ export async function logRetentionPruneHandler(log: Logger): Promise<void> {
       continue;
     }
 
-    const tableDeleted = await pruneOldRows({
-      table: t.table,
-      cutoffColumn: t.cutoffColumn,
-      retentionDays: days,
-      ...(t.filter != null ? { filter: t.filter } : {}),
-      log,
-    });
+    const tableDeleted =
+      t.prune != null
+        ? await t.prune({ retentionDays: days, log })
+        : await pruneOldRows({
+            table: t.table,
+            cutoffColumn: t.cutoffColumn,
+            retentionDays: days,
+            ...(t.filter != null ? { filter: t.filter } : {}),
+            log,
+          });
     grandTotal += tableDeleted;
     if (tableDeleted > 0) {
       log.info({ table: t.table, days, deleted: tableDeleted }, 'log-retention-prune: pruned rows');

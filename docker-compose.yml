@@ -16,6 +16,8 @@ x-served-hosts: &served-hosts
 # The Node services start through docker/compose-secrets/load.sh: it takes
 # each secret from .env or the shell when set there, else from the file the
 # secrets-setup service generated, and refuses to start when neither exists.
+# It builds DATABASE_URL from the stored database password, unless a
+# docker-compose.override.yml sets a DATABASE_URL of its own.
 # Each service sets its own `command`: the shared image has none
 # (scripts/compose-secrets.test.sh checks it).
 x-load-secrets: &load-secrets
@@ -30,7 +32,7 @@ x-backend-build: &backend-build
 
 services:
   # Creates the secrets on the first start (JWT secret, settings key, Redis
-  # passwords) in the `secrets` volume, so `docker compose up` needs no .env:
+  # and database passwords) in the `secrets` volume, so `docker compose up` needs no .env:
   # a value set in .env or the shell is stored as it is (deleting .env later
   # changes nothing), any other is generated. Never replaces a file; refuses
   # when one is corrupted or when the database volume holds data but no
@@ -52,9 +54,11 @@ services:
       REDIS_WORKER_PASSWORD: ${REDIS_WORKER_PASSWORD:-}
       REDIS_CSS_PASSWORD: ${REDIS_CSS_PASSWORD:-}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
     volumes:
       - ./docker/compose-secrets:/usr/local/etc/evtivity-secrets:ro
       - secrets:/secrets
+      - database-secret:/database-secret
       - pgdata:/pgdata:ro
     mem_limit: 256m
     cpus: 0.25
@@ -73,6 +77,15 @@ services:
     # took 20-45 minutes on a database with a million files. The container is
     # always Linux (Docker Desktop runs a Linux VM), where syncfs is supported.
     command: ['postgres', '-c', 'max_connections=200', '-c', 'recovery_init_sync_method=syncfs']
+    # The password comes from the generated file, unless a
+    # docker-compose.override.yml sets POSTGRES_PASSWORD here. Postgres takes it
+    # only when it creates the database: later changes go through
+    # scripts/compose-secrets-env.sh --new-database-password.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - 'export POSTGRES_PASSWORD="$${POSTGRES_PASSWORD:-$$(cat /run/evtivity-secrets/postgres_password 2>/dev/null)}" && exec docker-entrypoint.sh "$$@"'
+      - postgres-entrypoint
     # Infrastructure and tool ports (postgres, pgadmin, mailpit, ftp,
     # prometheus, grafana, loki) bind to 127.0.0.1 so the default logins are
     # not reachable from the network. INFRA_BIND_IP widens them. Redis and the
@@ -82,10 +95,12 @@ services:
       - '${INFRA_BIND_IP:-127.0.0.1}:${POSTGRES_PORT:-5433}:5432'
     environment:
       POSTGRES_USER: evtivity
-      POSTGRES_PASSWORD: evtivity
       POSTGRES_DB: evtivity
     volumes:
       - pgdata:/var/lib/postgresql/data
+      # Its password only, in a volume of its own: it exists also when this
+      # container starts before secrets-setup ran (setup.mjs writePostgresCopy).
+      - database-secret:/run/evtivity-secrets:ro
     # Starts after secrets-setup, which checks this volume for a database
     # before it generates a settings key.
     depends_on:
@@ -163,7 +178,10 @@ services:
     cpus: 0.5
     environment:
       COMPOSE_SECRETS: SETTINGS_ENCRYPTION_KEY
-      DATABASE_URL: postgres://evtivity:evtivity@postgres:5432/evtivity
+      COMPOSE_DATABASE_HOST: postgres
+      # Everything waits for this container: it ends with a message when the
+      # database does not answer. The others keep waiting.
+      COMPOSE_DATABASE_WAIT_SECONDS: 600
       SETTINGS_ENCRYPTION_KEY: ${SETTINGS_ENCRYPTION_KEY:-}
       REGISTRATION_POLICY: ${REGISTRATION_POLICY:-approval-required}
       INITIAL_ADMIN_EMAIL: ${INITIAL_ADMIN_EMAIL:-admin@evtivity.local}
@@ -205,7 +223,7 @@ services:
     environment:
       COMPOSE_SECRETS: JWT_SECRET SETTINGS_ENCRYPTION_KEY
       NODE_OPTIONS: --max-old-space-size=1536
-      DATABASE_URL: postgres://evtivity:evtivity@postgres:5432/evtivity
+      COMPOSE_DATABASE_HOST: postgres
       DB_POOL_MAX: ${DB_POOL_MAX:-20}
       COMPOSE_REDIS_USER: api
       COMPOSE_REDIS_PASSWORD: ${REDIS_API_PASSWORD:-}
@@ -229,9 +247,11 @@ services:
       ENERGY_ASSETS_ALLOW_SIMULATED: ${ENERGY_ASSETS_ALLOW_SIMULATED:-true}
       CORS_ORIGIN: local
       # Proxy IPs or CIDRs whose X-Forwarded-For is trusted. Empty: the ports are
-      # published directly, so the socket address is the client.
+      # published directly, so the socket address is the client. Bus depot systems
+      # come through the dashboard's web server: see .env.example.
       TRUST_PROXY: ${TRUST_PROXY:-}
       WEBAUTHN_RP_ID: ${WEBAUTHN_RP_ID:-}
+      RECAPTCHA_DISABLED: ${RECAPTCHA_DISABLED:-false}
       LOG_LEVEL: info
       NODE_ENV: development
       RATE_LIMIT_MAX: ${RATE_LIMIT_MAX:-3000}
@@ -254,7 +274,9 @@ services:
       interval: 10s
       timeout: 5s
       retries: 3
-      start_period: 10s
+      # A slow or busy computer needs more than 40 seconds for the first start. A service that
+      # answers earlier is healthy at once.
+      start_period: 90s
     depends_on:
       secrets-setup:
         condition: service_completed_successfully
@@ -293,7 +315,7 @@ services:
       COMPOSE_SECRETS: SETTINGS_ENCRYPTION_KEY
       NODE_OPTIONS: --max-old-space-size=3072
       NODE_ENV: development
-      DATABASE_URL: postgres://evtivity:evtivity@postgres:5432/evtivity
+      COMPOSE_DATABASE_HOST: postgres
       DB_POOL_MAX: ${DB_POOL_MAX:-20}
       COMPOSE_REDIS_USER: ocpp
       COMPOSE_REDIS_PASSWORD: ${REDIS_OCPP_PASSWORD:-}
@@ -334,7 +356,7 @@ services:
       interval: 10s
       timeout: 5s
       retries: 3
-      start_period: 10s
+      start_period: 90s
     depends_on:
       secrets-setup:
         condition: service_completed_successfully
@@ -411,7 +433,7 @@ services:
     mem_limit: 1g
     cpus: 0.5
     environment:
-      DATABASE_URL: postgres://evtivity:evtivity@postgres:5432/evtivity
+      COMPOSE_DATABASE_HOST: postgres
       DB_POOL_MAX: ${DB_POOL_MAX:-10}
       COMPOSE_REDIS_USER: css
       COMPOSE_REDIS_PASSWORD: ${REDIS_CSS_PASSWORD:-}
@@ -458,7 +480,7 @@ services:
     cpus: 0.5
     environment:
       COMPOSE_SECRETS: SETTINGS_ENCRYPTION_KEY
-      DATABASE_URL: postgres://evtivity:evtivity@postgres:5432/evtivity
+      COMPOSE_DATABASE_HOST: postgres
       DB_POOL_MAX: ${DB_POOL_MAX:-10}
       COMPOSE_REDIS_USER: ocpi
       COMPOSE_REDIS_PASSWORD: ${REDIS_OCPI_PASSWORD:-}
@@ -481,7 +503,7 @@ services:
       interval: 10s
       timeout: 5s
       retries: 3
-      start_period: 10s
+      start_period: 90s
     depends_on:
       secrets-setup:
         condition: service_completed_successfully
@@ -558,11 +580,13 @@ services:
     cpus: 0.5
     environment:
       COMPOSE_SECRETS: SETTINGS_ENCRYPTION_KEY
-      DATABASE_URL: postgres://evtivity:evtivity@postgres:5432/evtivity
+      COMPOSE_DATABASE_HOST: postgres
       DB_POOL_MAX: ${DB_POOL_MAX:-20}
       COMPOSE_REDIS_USER: worker
       COMPOSE_REDIS_PASSWORD: ${REDIS_WORKER_PASSWORD:-}
       SETTINGS_ENCRYPTION_KEY: ${SETTINGS_ENCRYPTION_KEY:-}
+      # Links in operator notices (the payments that need attention).
+      CSMS_URL: ${CSMS_URL:-http://localhost:7100}
       PAYMENTS_ALLOW_SIMULATED: ${PAYMENTS_ALLOW_SIMULATED:-true}
       # Off by default. scripts/docker-build.sh turns it on with the tools profile:
       # driver SMS and push then go to the notify-sink dev tool, not Twilio and Expo.
@@ -652,8 +676,7 @@ services:
       - tools
 
   ftp:
-    image: stilliard/pure-ftpd:trixie-1.0.50
-    platform: linux/amd64
+    build: ./docker/ftp
     restart: unless-stopped
     mem_limit: 1g
     cpus: 0.25
@@ -725,7 +748,7 @@ services:
   # the S3 API binds BIND_IP like the CSMS; the console binds INFRA_BIND_IP.
   # Root user evtivity (dev only); its password is a generated Compose secret
   # (minio_root_password, MINIO_ROOT_PASSWORD in .env wins), never a fixed
-  # value (release review AUTH-I4): scripts/compose-secrets-env.sh prints
+  # value: scripts/compose-secrets-env.sh prints
   # where to read it. minio-setup creates the bucket evtivity-files.
   minio:
     image: cgr.dev/chainguard/minio@sha256:3b6e40c30ecd5cea627e382ff0b82ca841f58c52294578787043ee80c8ef7c82
@@ -853,6 +876,8 @@ volumes:
   # Generated secrets (secrets-setup). `docker compose down -v` removes it with
   # the database: the next start generates new secrets for an empty database.
   secrets:
+  # The copy of the database password for Postgres (secrets-setup writes it).
+  database-secret:
   pgdata:
   redisdata:
   ftpdata:

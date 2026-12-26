@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
@@ -198,7 +198,10 @@ describe('notification subjects', () => {
       expect(tagSequence(source)).toEqual([]);
       expect(source.startsWith('{{{companyName}}} - ')).toBe(true);
       // Subjects are plain text: triple-stache so an "&" is not HTML-escaped.
-      expect(source.replace(/\{\{\{[A-Za-z_][\w.]*\}\}\}/g, '')).not.toContain('{{');
+      const text = source
+        .replace(/\{\{\{[A-Za-z_][\w.]*\}\}\}/g, '')
+        .replace(/\{\{(#if [A-Za-z_][\w.]*|else|\/if)\}\}/g, '');
+      expect(text).not.toContain('{{');
     },
   );
 });

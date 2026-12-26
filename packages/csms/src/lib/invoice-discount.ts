@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { centsToMajorInput, parseMajorInputToCents } from '@evtivity/lib/currency';
@@ -26,7 +26,6 @@ export interface StoredDiscount {
 }
 
 const PERCENT = /^\d{1,3}(\.\d{1,2})?$/;
-const AMOUNT = /^\d{1,7}([.,]\d{1,2})?$/;
 const MAX_FIXED_CENTS = 100_000_000;
 
 /** The form values of a stored rule. */
@@ -44,18 +43,16 @@ export function discountFormFrom(stored: StoredDiscount): DiscountForm {
 
 /** The percent as the API takes it ("12.5" becomes "12.50"), or null when it is not 0.01 to 100. */
 export function normalizeDiscountPercent(text: string): string | null {
-  const trimmed = text.trim().replace(',', '.');
+  const trimmed = text.trim();
   if (!PERCENT.test(trimmed)) return null;
   const value = Number(trimmed);
   if (value < 0.01 || value > 100) return null;
   return value.toFixed(2);
 }
 
-/** Major units typed by the user as cents, or null when not above 0 with at most two decimals. */
+/** The amount of the form (`DecimalInput`, "." as decimal separator) as cents, or null when not above 0. */
 export function discountAmountCents(text: string): number | null {
-  const trimmed = text.trim();
-  if (!AMOUNT.test(trimmed)) return null;
-  const cents = parseMajorInputToCents(trimmed.replace(',', '.'));
+  const cents = parseMajorInputToCents(text);
   return cents != null && cents >= 1 && cents <= MAX_FIXED_CENTS ? cents : null;
 }
 

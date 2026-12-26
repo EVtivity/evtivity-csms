@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vitest';
@@ -413,7 +413,7 @@ describe('Tokens receiver identity and field checks', () => {
 });
 
 describe('POST /cpo/tokens/:token_uid/authorize', () => {
-  // Removed (owner decision): real-time authorization is an eMSP interface
+  // Removed: real-time authorization is an eMSP interface
   // (OCPI 12.2.2), never served by a CPO. A whitelist NEVER token stays
   // blocked at the station.
   it('is not served', async () => {

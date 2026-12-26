@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
@@ -84,6 +84,18 @@ export function normalizeEvccid(raw: string): string | null {
   const value = raw.trim().toUpperCase();
   if (value === '' || value.length > VEHICLE_ID_MAX_LENGTH || /\s/.test(value)) return null;
   return value;
+}
+
+/**
+ * Whether a value a person typed can be an EVCCID a station reads from a
+ * vehicle: a MAC address (ISO 15118-2), or an ISO 15118-20 EVCCID, which has
+ * letters and digits and at least 12 characters. A value a station sent is
+ * stored as it came (`normalizeEvccid`).
+ */
+export function isTypedEvccid(raw: string): boolean {
+  if (normalizeMacAddress(raw) != null) return true;
+  const value = normalizeEvccid(raw)?.replace(/[-:*]/g, '');
+  return value != null && /^[A-Z0-9]{12,}$/.test(value) && /[0-9]/.test(value);
 }
 
 /** Normalizes a value of a vehicle id type, null when it does not fit the type. */

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyRequest } from 'fastify';
@@ -14,7 +14,8 @@ export interface Snapshot {
   totalStations: number;
   onlineStations: number;
   onlinePercent: number;
-  uptimePercent: number;
+  /** Null when no port had a recorded status. */
+  uptimePercent: number | null;
   activeSessions: number;
   totalEnergyWh: number;
   dayEnergyWh: number;
@@ -41,7 +42,7 @@ export const EMPTY_SNAPSHOT: Snapshot = {
   totalStations: 0,
   onlineStations: 0,
   onlinePercent: 0,
-  uptimePercent: 100,
+  uptimePercent: null,
   activeSessions: 0,
   totalEnergyWh: 0,
   dayEnergyWh: 0,
@@ -108,7 +109,7 @@ interface DayRow {
   total_stations: string;
   online_stations: string;
   online_percent: string;
-  uptime_percent: string;
+  uptime_percent: string | null;
   active_sessions: string;
   total_energy_wh: string;
   day_energy_wh: string;
@@ -149,10 +150,12 @@ export async function querySnapshotDays(
         THEN SUM(online_percent::numeric * total_stations) / SUM(total_stations)
         ELSE 0
       END AS online_percent,
-      CASE WHEN SUM(total_stations) > 0
-        THEN SUM(uptime_percent::numeric * total_stations) / SUM(total_stations)
-        ELSE COALESCE(AVG(uptime_percent::numeric), 100)
-      END AS uptime_percent,
+      -- A site without a recorded status has no uptime and no weight.
+      COALESCE(
+        SUM(uptime_percent::numeric * total_stations)
+          / NULLIF(SUM(total_stations) FILTER (WHERE uptime_percent IS NOT NULL), 0),
+        AVG(uptime_percent::numeric)
+      ) AS uptime_percent,
       COALESCE(SUM(active_sessions), 0) AS active_sessions,
       COALESCE(SUM(total_energy_wh::numeric), 0) AS total_energy_wh,
       COALESCE(SUM(day_energy_wh::numeric), 0) AS day_energy_wh,
@@ -193,7 +196,7 @@ export async function querySnapshotDays(
       totalStations: Number(r.total_stations),
       onlineStations: Number(r.online_stations),
       onlinePercent: Number(r.online_percent),
-      uptimePercent: Number(r.uptime_percent),
+      uptimePercent: r.uptime_percent == null ? null : Number(r.uptime_percent),
       activeSessions: Number(r.active_sessions),
       totalEnergyWh: Number(r.total_energy_wh),
       dayEnergyWh: Number(r.day_energy_wh),
@@ -220,7 +223,7 @@ function roundSnapshot<T extends Snapshot>(s: T): T {
     totalStations: Math.round(s.totalStations),
     onlineStations: Math.round(s.onlineStations),
     onlinePercent: Math.round(s.onlinePercent * 10) / 10,
-    uptimePercent: Math.round(s.uptimePercent * 100) / 100,
+    uptimePercent: s.uptimePercent == null ? null : Math.round(s.uptimePercent * 100) / 100,
     activeSessions: Math.round(s.activeSessions),
     totalEnergyWh: Math.round(s.totalEnergyWh),
     dayEnergyWh: Math.round(s.dayEnergyWh),
@@ -244,12 +247,14 @@ export function averageSnapshotDays(days: readonly DatedSnapshot[]): Snapshot {
   if (days.length === 0) return EMPTY_SNAPSHOT;
   const mean = (pick: (d: DatedSnapshot) => number | null): number =>
     days.reduce((sum, d) => sum + (pick(d) ?? 0), 0) / days.length;
+  const uptimes = days.flatMap((d) => d.uptimePercent ?? []);
   const average: Snapshot = {
     hasData: true,
     totalStations: mean((d) => d.totalStations),
     onlineStations: mean((d) => d.onlineStations),
     onlinePercent: mean((d) => d.onlinePercent),
-    uptimePercent: mean((d) => d.uptimePercent),
+    uptimePercent:
+      uptimes.length === 0 ? null : uptimes.reduce((sum, v) => sum + v, 0) / uptimes.length,
     activeSessions: mean((d) => d.activeSessions),
     totalEnergyWh: mean((d) => d.totalEnergyWh),
     dayEnergyWh: mean((d) => d.dayEnergyWh),

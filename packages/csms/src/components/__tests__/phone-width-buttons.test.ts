@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Buttons the 375 px layout sweep found cut off or overflowing on full data: two fixed button
@@ -25,7 +25,6 @@ const NOT_BUTTON_ROWS = new Set([
   '../config-template/TemplateVariableRows.tsx',
   '../settings/ApiKeysSettings.tsx',
   '../settings/SecuritySsoSettings.tsx',
-  '../layout/SiteLayout.tsx',
   '../user/UserSecurityTab.tsx',
 ]);
 

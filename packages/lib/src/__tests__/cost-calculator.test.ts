@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect } from 'vitest';
@@ -6,6 +6,7 @@ import {
   calculateSessionCost,
   calculateSplitSessionCost,
   toSessionCostBreakdown,
+  calculateSessionCostAt,
 } from '../cost-calculator.js';
 import { sessionCostTax, taxPerRate } from '../price-display.js';
 import type { TaxBasis } from '../price-display.js';
@@ -933,5 +934,147 @@ describe('billable idle minutes in the stored breakdown', () => {
     // Grace 30 is the first 30 idle minutes: all 20 of segment 1 and 10 of
     // segment 2, so segment 1 bills none and segment 2 bills 30.
     expect(stored.components?.map((g) => g.billableIdleMinutes)).toEqual([undefined, 30]);
+  });
+});
+
+describe('a session the CSMS held at a cost limit', () => {
+  const time = (minute: number): Date => new Date(Date.UTC(2026, 11, 24, 10, minute));
+  const tariff = {
+    pricePerKwh: null,
+    pricePerMinute: '0.10',
+    pricePerSession: null,
+    idleFeePricePerMinute: '0.50',
+    reservationFeePerMinute: null,
+    taxRate: null,
+  };
+  const input = {
+    basis: 'net' as const,
+    tariff,
+    startedAt: time(0),
+    at: time(60),
+    energyWh: 0,
+    idleMinutes: 0,
+    gracePeriodMinutes: 0,
+    reservationHoldingMinutes: 0,
+    segments: [],
+  };
+
+  it('bills no charging time for the pauses, also one that still lasts', () => {
+    expect(calculateSessionCostAt(input).totalCents).toBe(600);
+    const pauses = [
+      { from: time(10), to: time(20) },
+      { from: time(55), to: null },
+    ];
+    expect(calculateSessionCostAt({ ...input, pauses }).totalCents).toBe(450);
+    // The idle time is billed as before.
+    expect(calculateSessionCostAt({ ...input, idleMinutes: 5, pauses }).totalCents).toBe(
+      calculateSessionCostAt({ ...input, idleMinutes: 5 }).totalCents - 150,
+    );
+  });
+
+  it('takes a pause off the tariff segment it falls in', () => {
+    const segment = (startedAt: Date, endedAt: Date | null, pricePerMinute: string) => ({
+      tariff: { ...tariff, pricePerMinute },
+      startedAt,
+      endedAt,
+      energyWhStart: 0,
+      energyWhEnd: endedAt == null ? null : 0,
+      idleMinutes: 0,
+    });
+    const segments = [segment(time(0), time(30), '0.10'), segment(time(30), null, '0.20')];
+    const cost = (pauses: Array<{ from: Date; to: Date | null }>) =>
+      calculateSessionCostAt({ ...input, segments, pauses }).totalCents;
+    expect(cost([])).toBe(300 + 600);
+    expect(cost([{ from: time(20), to: time(40) }])).toBe(200 + 400);
+  });
+});
+
+describe('a reservation fee billed on the terms it was booked on', () => {
+  const tariff = {
+    pricePerKwh: '0.40',
+    pricePerMinute: null,
+    pricePerSession: null,
+    idleFeePricePerMinute: null,
+    reservationFeePerMinute: '1.00',
+    taxRate: '0.19',
+  };
+  const start = new Date('2026-12-24T10:00:00Z');
+  const at = new Date('2026-12-24T11:00:00Z');
+  const input = {
+    basis: 'net' as const,
+    tariff,
+    startedAt: start,
+    at,
+    energyWh: 10_000,
+    idleMinutes: 0,
+    gracePeriodMinutes: 0,
+    reservationHoldingMinutes: 20,
+    segments: [],
+  };
+  const fee = (pricePerMinute: string, taxRate: string | null, basis: 'net' | 'gross' = 'net') => ({
+    pricePerMinute,
+    taxRate,
+    basis,
+  });
+
+  it('replaces the fee of the tariff and stays in its tax line at the same rate', () => {
+    const cost = calculateSessionCostAt({ ...input, reservationFee: fee('0.25', '0.19') });
+    expect(cost.reservationHoldingFeeCents).toBe(500);
+    expect(cost.totalCents).toBe(Math.round(900 * 1.19));
+    expect(cost.taxLines).toHaveLength(1);
+    expect(calculateSessionCostAt(input).reservationHoldingFeeCents).toBe(2000);
+    expect(calculateSessionCostAt({ ...input, reservationFee: null })).toEqual(
+      calculateSessionCostAt(input),
+    );
+  });
+
+  it('is taxed at its own rate, in one piece also over split tariffs', () => {
+    const cost = calculateSessionCostAt({ ...input, reservationFee: fee('0.25', '0.07') });
+    expect(cost.taxLines.map((l) => [l.taxRate, l.netCents, l.taxCents])).toEqual([
+      [0.07, 500, 35],
+      [0.19, 400, 76],
+    ]);
+    const half = new Date('2026-12-24T10:30:00Z');
+    const split = calculateSessionCostAt({
+      ...input,
+      reservationFee: fee('0.25', '0.07'),
+      segments: [
+        {
+          tariff,
+          startedAt: start,
+          endedAt: half,
+          energyWhStart: 0,
+          energyWhEnd: 5000,
+          idleMinutes: 0,
+        },
+        {
+          tariff,
+          startedAt: half,
+          endedAt: null,
+          energyWhStart: 5000,
+          energyWhEnd: null,
+          idleMinutes: 0,
+        },
+      ],
+    });
+    expect(split.totalCents).toBe(cost.totalCents);
+    expect(split.reservationHoldingFeeCents).toBe(500);
+  });
+
+  it('keeps the gross price when the tax basis of the company changed since the booking', () => {
+    const net = calculateSessionCostAt({ ...input, reservationFee: fee('1.19', '0.19', 'gross') });
+    expect(net.reservationHoldingFeeCents).toBe(2000);
+    const gross = calculateSessionCostAt({
+      ...input,
+      basis: 'gross',
+      reservationFee: fee('1.00', '0.19'),
+    });
+    expect(gross.reservationHoldingFeeCents).toBe(2380);
+  });
+
+  it('bills no fee booked at none', () => {
+    const cost = calculateSessionCostAt({ ...input, reservationFee: fee('0', '0.07') });
+    expect(cost.reservationHoldingFeeCents).toBe(0);
+    expect(cost.taxLines).toHaveLength(1);
   });
 });

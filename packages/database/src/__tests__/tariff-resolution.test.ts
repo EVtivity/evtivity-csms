@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -120,16 +120,14 @@ describe('loadStationPricing', () => {
         'drv_1',
         // No fleet card step for a session with a driver.
         '',
-        'sta_1',
-        'sta_1',
+        ['sta_1'],
         'America/New_York',
-        'sta_1',
       ]);
       // driver > fleet (oldest membership) > station > site > default.
       expect(calls[0]?.text).toContain(
         'ORDER BY g.joined_at ASC NULLS LAST, g.member_id ASC NULLS LAST, g.assignment_id ASC',
       );
-      expect(calls[0]?.text).toContain('ORDER BY c.priority, t.id');
+      expect(calls[0]?.text).toContain('ORDER BY c.station_id, c.priority, t.id');
     }
   });
 

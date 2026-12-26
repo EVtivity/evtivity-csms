@@ -1,46 +1,28 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useEffect } from 'react';
+import { useLocation } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
+import { analyticsPage, showAnalyticsPage } from '@evtivity/lib/google-analytics';
+import { usableMeasurementId } from '@evtivity/lib/text-settings';
 import { api } from '@/lib/api';
+import { ANALYTICS_PAGES } from '@/lib/analytics-pages';
 
-declare global {
-  interface Window {
-    dataLayer?: unknown[];
-    gtag?: (...args: unknown[]) => void;
-  }
-}
-
+/**
+ * Reports each page to Google Analytics while the operator stored an ID for the CSMS. The one
+ * place that starts it: `@evtivity/lib/google-analytics` says what is sent.
+ */
 export function useGtag(): void {
   const { data: branding } = useQuery({
     queryKey: ['branding'],
     queryFn: () => api.get<Record<string, string>>('/v1/portal/branding'),
   });
-
-  const gtagId = branding?.gtagCsms;
+  const id = usableMeasurementId(branding?.gtagCsms);
+  const { pathname } = useLocation();
 
   useEffect(() => {
-    if (gtagId == null || gtagId === '') return;
-
-    const existingScript = document.querySelector(`script[src*="googletagmanager.com/gtag/js"]`);
-    if (existingScript != null) return;
-
-    const dataLayer = window.dataLayer || [];
-    window.dataLayer = dataLayer;
-    window.gtag = function (...args: unknown[]) {
-      dataLayer.push(args);
-    };
-    window.gtag('js', new Date());
-    window.gtag('config', gtagId);
-
-    const script = document.createElement('script');
-    script.async = true;
-    script.src = `https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(gtagId)}`;
-    document.head.appendChild(script);
-
-    return () => {
-      script.remove();
-    };
-  }, [gtagId]);
+    if (id == null) return;
+    showAnalyticsPage(id, analyticsPage(pathname, ANALYTICS_PAGES));
+  }, [id, pathname]);
 }

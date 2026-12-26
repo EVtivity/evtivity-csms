@@ -1,11 +1,10 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The connector face pictograms, without React: the kinds, the contact
 // layouts of the standards (shared with the CSMS 3D handles), the face
 // outlines and the drawing rules. The CSMS 2D charger cards and the portal
-// plug-in animation both draw from here (owner decisions 2026-11-02,
-// 2026-11-03 and 2026-11-12).
+// plug-in animation both draw from here.
 
 /** The connector types the layout draws. */
 export type ConnectorKind = 'type1' | 'type2' | 'ccs1' | 'ccs2' | 'chademo' | 'nacs' | 'mcs';
@@ -98,8 +97,8 @@ export const CCS2_CONTACTS: readonly ConnectorContact[] = [
   { x: 0.013, y: CCS2_DC_Y, d: 0.009, role: 'dc' },
 ];
 
-// The frame every connector face pictogram of the 2D site layout card shares
-// (owner decisions 2026-11-02 and 2026-11-03): the face outline at true
+// The frame every connector face pictogram of the 2D site layout card shares:
+// the face outline at true
 // proportions, its contacts at their measured centers, all in one color with
 // the inside left open so the card background shows through. Each type's
 // measurements (millimeters, origin at the face center, y down) live in its
@@ -594,7 +593,7 @@ export const CCS2_FACE: FaceGeometry = {
 
 // CHAdeMO (IEC 62196-3 configuration AA, the CHAdeMO Association connector
 // documents behind CONNECTOR_SPECS.chademo), a simplified pictogram of the
-// face seen from the front (owner decision 2026-11-03): the large round
+// face seen from the front: the large round
 // 82 mm shell, the two large DC contacts side by side low in the face and a
 // small arc of signal contacts above them, so nothing overlaps. The DC
 // centers 31 mm apart and the shell size as measured off the Wikimedia
@@ -678,8 +677,8 @@ export const NACS_FACE: FaceGeometry = {
 
 // MCS (SAE J3271, IEC 63379, CharIN MCS white paper v1.3 p.11-13, as
 // CONNECTOR_SPECS.mcs), the connector seen from the front: a smooth rounded
-// body 116 mm wide, wider at the top, with generous fillets (owner decision
-// 2026-11-03: no sharp triangle corners), DC+ and DC- large at the top, the
+// body 116 mm wide, wider at the top, with generous fillets (no sharp triangle corners), DC+ and
+// DC- large at the top, the
 // communication contact pair between them (drawn as one), CP and PP below
 // and PE at the bottom. Centers and sizes measured off the Wikimedia Commons
 // drawing "Megawatt Charging System Schematic Plug Design.svg" (CC BY-SA

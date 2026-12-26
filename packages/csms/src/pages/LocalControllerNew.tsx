@@ -1,6 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { STATION_IDENTITY } from '@evtivity/lib/station-identity';
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -20,7 +21,6 @@ import { useCreatedToast } from '@/components/saved-message';
 import { LOCAL_CONTROLLERS_KEY } from '@/components/local-controllers/local-controller-types';
 import { api } from '@/lib/api';
 
-const STATION_ID = /^[A-Za-z0-9*\-_=:+|@.]{1,128}$/;
 const DNS_NAME =
   /^(?=.{1,253}$)(?!\d+\.\d+\.\d+\.\d+$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
 const PASSWORD = /^[A-Za-z0-9*\-_=:+|@.]{16,40}$/;
@@ -53,7 +53,7 @@ export function LocalControllerNew(): React.JSX.Element {
   });
 
   const errors: Record<string, string> = {};
-  if (!STATION_ID.test(stationId.trim()))
+  if (!STATION_IDENTITY.test(stationId.trim()))
     errors.stationId = t('localControllers.new.identityInvalid');
   if (siteId === '') errors.siteId = t('validation.selectRequired');
   if (!DNS_NAME.test(dnsName.trim().toLowerCase()))

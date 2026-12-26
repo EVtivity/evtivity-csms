@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
@@ -59,10 +59,16 @@ vi.mock('@evtivity/database', () => ({
   },
   notifications: { metadata: {} },
   drivers: {},
+  chargingSessions: {},
+  chargingStations: {},
+  invoices: {},
+  supportCases: {},
 }));
 
 vi.mock('drizzle-orm', () => {
-  const sqlTag = (...args: unknown[]) => ({ __brand: 'SQL', args });
+  const sqlTag = Object.assign((...args: unknown[]) => ({ __brand: 'SQL', args }), {
+    raw: (text: string) => text,
+  });
   return {
     eq: vi.fn(),
     and: vi.fn(),
@@ -118,6 +124,12 @@ describe('Portal notification routes', () => {
             eventType: 'session.Completed',
             channel: 'email',
             subject: 'Session complete',
+            body: '{"title":"Session complete","message":"12 kWh delivered."}',
+            reservationId: null,
+            sessionId: 'ses_1',
+            supportCaseId: null,
+            invoiceId: null,
+            stationId: null,
             createdAt: new Date(),
           },
         ],
@@ -131,6 +143,7 @@ describe('Portal notification routes', () => {
       expect(response.statusCode).toBe(200);
       const body = response.json();
       expect(body.data).toHaveLength(1);
+      expect(body.data[0].body).toBe('12 kWh delivered.');
       expect(body.total).toBe(1);
     });
   });

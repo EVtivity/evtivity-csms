@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // GET /v1/dashboard/load-management against a mocked database: permission,
@@ -88,6 +88,7 @@ import {
 const issue = (state: StationLimitIssue['state']): StationLimitIssue => {
   const severity: Record<string, StationLimitIssue['severity']> = {
     over_limit: 'error',
+    above_limit: 'error',
     refused_retrying: 'warning',
     offline_power_kept: 'warning',
     no_reply_retrying: 'warning',
@@ -200,8 +201,10 @@ describe('dashboardLoadManagementReply', () => {
       row('Alpha Red', [st('R-2', 'offline_power_kept')]),
       row('Over', [st('O-1', 'over_limit')]),
       row('Capacity', [st('C-1')], { overCapacity: true }),
+      row('Above', [st('A-1', 'above_limit')]),
     ]);
     expect(reply.sites.map((s) => s.siteName)).toEqual([
+      'Above',
       'Capacity',
       'Over',
       'Alpha Red',
@@ -212,10 +215,10 @@ describe('dashboardLoadManagementReply', () => {
     expect(reply.totals).toMatchObject({
       in_force: 2,
       waiting: 1,
-      wrong: 3,
-      stations: 6,
-      sites: 6,
-      sitesNeedingAttention: 4,
+      wrong: 4,
+      stations: 7,
+      sites: 7,
+      sitesNeedingAttention: 5,
     });
   });
 

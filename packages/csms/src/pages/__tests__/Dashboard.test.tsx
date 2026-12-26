@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -293,6 +293,30 @@ describe('Dashboard layout (plan v0.1.45, section 6)', () => {
     expect(before(widget, chart)).toBe(true);
     // The role name no longer picks a smaller dashboard: the money row shows by permission.
     expect(screen.getAllByText('dashboard.totalRevenue').length).toBeGreaterThan(0);
+  });
+
+  it('shows uncollected sessions with a link to them, and only while there are some', async () => {
+    await renderDashboard('admin');
+    await screen.findByText('dashboard.billedOnAccount');
+    expect(screen.queryByText('dashboard.uncollected')).toBeNull();
+    expect(screen.queryByTestId('dashboard-other-currencies')).toBeNull();
+    cleanup();
+
+    answers.set('/v1/dashboard/financial-stats', () =>
+      Promise.resolve({
+        currency: 'USD',
+        uncollectedCents: 220,
+        uncollectedCount: 1,
+        otherCurrencies: [{ currency: 'EUR', sessionCount: 12 }],
+      }),
+    );
+    await renderDashboard('admin', ['dashboard:read', 'payments:read', 'sessions:read']);
+    const card = await screen.findByText('dashboard.uncollected');
+    expect(card.closest('a')?.getAttribute('href')).toBe('/sessions?status=uncollected');
+    // Amounts in another currency are left out, and the page says so.
+    expect(screen.getByTestId('dashboard-other-currencies').textContent).toBe(
+      'dashboard.otherCurrencies',
+    );
   });
 
   it('renders the account cards through the shared stat card, in a row that fits them', async () => {
@@ -2090,6 +2114,8 @@ describe('Dashboard views unchanged for existing users (discussion 80)', () => {
         'dashboard.last30d',
         'dashboard.last60d',
         'dashboard.last7d',
+        'dashboard.lastMonth',
+        'dashboard.thisMonth',
         'dashboard.title',
         'dashboard.to',
       ],

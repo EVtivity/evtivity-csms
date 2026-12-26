@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The station search: keyboard reachable rows, and the loading, empty and
@@ -15,7 +15,8 @@ vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api')>();
   return { ...actual, api: { get: getMock, post: vi.fn() } };
 });
-vi.mock('react-i18next', () => ({
+vi.mock('react-i18next', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('react-i18next')>()),
   useTranslation: () => ({
     t: (key: string, options?: { count?: number }) =>
       options?.count != null ? `${key}:${String(options.count)}` : key,
@@ -23,6 +24,7 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 
+import { useAuth } from '@/lib/auth';
 import { StationSearchList } from '../StationSearchList';
 
 const row = {
@@ -60,6 +62,8 @@ function search(text: string): void {
 afterEach(() => {
   cleanup();
   getMock.mockReset();
+  localStorage.clear();
+  useAuth.setState({ driver: null });
 });
 
 describe('StationSearchList', () => {
@@ -115,5 +119,25 @@ describe('StationSearchList', () => {
     await waitFor(() => {
       expect(screen.getByTestId('search-row')).toBeTruthy();
     });
+  });
+
+  it.each([
+    ['miles', '7.6 chargerSearch.mi'],
+    ['km', '12.3 chargerSearch.km'],
+    [null, '12.3 chargerSearch.km'],
+  ] as const)('shows the distance of a nearby station for the unit %s', async (unit, expected) => {
+    localStorage.setItem(
+      'evtivity-driver-location',
+      JSON.stringify({ lat: 1, lng: 2, timestamp: Date.now() }),
+    );
+    type Driver = NonNullable<ReturnType<typeof useAuth.getState>['driver']>;
+    useAuth.setState({ driver: unit == null ? null : ({ distanceUnit: unit } as Driver) });
+    getMock.mockImplementation((url: string) =>
+      Promise.resolve(
+        url.startsWith('/v1/portal/chargers/nearby') ? [{ ...row, distanceKm: 12.3 }] : {},
+      ),
+    );
+    renderList();
+    expect(await screen.findByText(expected)).toBeTruthy();
   });
 });

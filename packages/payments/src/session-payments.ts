@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { and, eq, sql } from 'drizzle-orm';
@@ -12,30 +12,45 @@ import {
   pgConnectionErrorKind,
 } from '@evtivity/database';
 import { sessionChargeTax } from '@evtivity/lib';
-import { errorMessage, pendingRef } from './context.js';
+import { errorMessage } from './context.js';
 import type { PaymentContext } from './context.js';
-import { PaymentDeclinedError, PaymentProviderNotConfiguredError } from './errors.js';
-import { adjustKey, cancelKey, captureKey, topUpKey, topUpRetryKey } from './idempotency-keys.js';
+import {
+  PaymentDeclinedError,
+  PaymentOutcomePendingError,
+  PaymentProviderNotConfiguredError,
+  PaymentProviderUnavailableError,
+} from './errors.js';
+import type { ProviderFailure } from './provider-failure.js';
+import { adjustKey, cancelKey } from './idempotency-keys.js';
+import { cancelCall, captureCall, driveOpenCall, topUpCall } from './open-calls.js';
+import { Outages } from './outages.js';
+import { lookUpNow } from './payment-checks.js';
+import { isNoAnswer } from './provider-failure.js';
+import type { ChargeSplit, OpenCallOutcome } from './open-calls.js';
+import type { OpenPaymentCall } from '@evtivity/database';
 import { classifySessionPayment } from './payment-mode.js';
 import { pinnedProvider } from './pinning.js';
 import {
   clearPendingAdjustment,
+  dropOpenCall,
   findRecord,
+  isSessionOnInvoice,
   findSessionHold,
   findSessionRecord,
-  markCancelled,
-  markCaptured,
+  keepHoldForOperator,
   markAdjustmentPending,
-  markHoldFailed,
-  markShortfallRecovered,
-  markShortfallRetryFailed,
+  markShortfallReason,
+  openPaymentCall,
   recordFailedHold,
   recordHold,
+  restartOpenCall,
   setAdjustmentRef,
   reclaimStaleAdjustment,
   settlePrepaidSession,
   staleAdjustmentClaims,
+  touchRecord,
 } from './payment-records.js';
+import { holdLeftTo, unpricedSql } from './session-settler.js';
 import type { PaymentRecord } from './payment-records.js';
 import {
   PAYOUT_NOT_READY_FAILURE,
@@ -43,6 +58,8 @@ import {
   sitePayoutReadiness,
 } from './payout-accounts.js';
 import { getSitePaymentConfig } from './settings.js';
+import { needsOperatorAnswer } from './stopped-calls.js';
+import { topUpCharges } from './top-ups.js';
 import type { PaymentProvider, PaymentStatus, ProviderState } from './types.js';
 
 /** Hold amount, site config and payout account of new holds at a site. */
@@ -125,14 +142,16 @@ export type HoldOutcome =
   /** The hold was placed but its record could not be written; the hold was cancelled. */
   | { outcome: 'record_failed'; reason: string };
 
-interface MethodRow {
+export interface MethodRow {
   id: number;
   provider: string;
   customerId: string;
   methodId: string;
 }
 
-async function sessionMethod(input: SessionHoldInput): Promise<MethodRow | null> {
+export async function sessionMethod(
+  input: Pick<SessionHoldInput, 'driverId' | 'methodRowId'>,
+): Promise<MethodRow | null> {
   // The given row of the session's driver, else that driver's default method.
   // A session without a driver has no method: a row id alone could name
   // another driver's card (P11, the operator pre-authorize route).
@@ -336,6 +355,7 @@ interface SessionCharge {
   tariffTaxRate: string | null;
   costBreakdown: unknown;
   siteId: string | null;
+  onInvoice: boolean;
 }
 
 async function sessionCharge(sessionId: string): Promise<SessionCharge | null> {
@@ -349,6 +369,7 @@ async function sessionCharge(sessionId: string): Promise<SessionCharge | null> {
       // (a moved station billed the old site's sessions with the new site's
       // platform fee).
       siteId: sql<string | null>`coalesce(${chargingSessions.siteId}, ${chargingStations.siteId})`,
+      onInvoice: sql<boolean>`${chargingSessions.invoiceId} IS NOT NULL`,
     })
     .from(chargingSessions)
     .innerJoin(chargingStations, eq(chargingStations.id, chargingSessions.stationId))
@@ -361,12 +382,81 @@ export type ManualCaptureOutcome =
   | { status: 'no_hold' }
   | { status: 'missing_payment_id' }
   | { status: 'not_configured'; providerId: string }
-  | { status: 'exceeds_hold'; holdCents: number };
+  | { status: 'exceeds_hold'; holdCents: number }
+  /** The session is on an invoice, which collects the cost: nothing is charged beside it. */
+  | { status: 'on_invoice' }
+  /** An earlier request may have gone through, and only an operator can say (`settleStoppedCall`). */
+  | { status: 'not_settled' }
+  | ProviderFailure;
+
+/** How a charge of the session splits into net, tax and platform fee. */
+async function chargeSplit(charge: SessionCharge | null): Promise<ChargeSplit> {
+  return {
+    feeTax: sessionChargeTax({
+      finalCostCents: charge?.finalCostCents ?? null,
+      tariffTaxRate: charge?.tariffTaxRate ?? null,
+      costBreakdown: charge?.costBreakdown ?? null,
+    }),
+    platformFeePercent: await getPlatformFeePercent(charge?.siteId ?? null),
+  };
+}
+
+/** Whether two calls ask the provider for the same thing. */
+function sameRequest(open: OpenPaymentCall, call: OpenPaymentCall): boolean {
+  if (open.operation === 'capture' && call.operation === 'capture') {
+    return open.request.amountCents === call.request.amountCents;
+  }
+  return open.operation === call.operation;
+}
+
+/**
+ * Stores a call and asks it. A call that is open already is asked again when
+ * it asks for the same thing (its first answer was lost), and refused when it
+ * asks for another: what it did is not known yet. A call nobody can answer any
+ * more (`stoppedAt`) ends only with an operator who asks again: they were told
+ * to check the payment at the provider first.
+ */
+async function askCall(
+  record: PaymentRecord,
+  call: OpenPaymentCall,
+  ctx: PaymentContext,
+  byOperator = false,
+): Promise<OpenCallOutcome> {
+  let open = record.openCall ?? null;
+  if (byOperator && open?.operation === 'top_up' && open.stoppedAt != null) {
+    // Asked before, so it may have gone through: looked up and asked again with
+    // its own key when the provider can be asked, never sent as a new charge.
+    const provider = await pinnedProvider(ctx.registry, record.provider);
+    const again = provider.findCharge == null ? null : await restartOpenCall(record.id, open.key);
+    if (again != null) return driveOpenCall(again, ctx, { again: true });
+  }
+  // A lookup of an earlier release that found no answer: the charge may have been made.
+  const undecided = open?.operation === 'check';
+  if (byOperator && open?.stoppedAt != null && !undecided) {
+    record = (await dropOpenCall(record.id, open.key)) ?? record;
+    open = record.openCall ?? null;
+  }
+  if (open == null) {
+    const opened = await openPaymentCall(record, call);
+    if (opened != null) return driveOpenCall(opened, ctx);
+  } else if (sameRequest(open, call) && open.stoppedAt == null) {
+    return driveOpenCall(record, ctx, { again: true });
+  }
+  return {
+    state: 'unknown',
+    operation: call.operation === 'top_up' ? 'top_up' : 'capture',
+    record: (await findRecord(record.id)) ?? record,
+    reason: 'An earlier request for this payment is not confirmed yet',
+    noAnswer: false,
+  };
+}
 
 /**
  * Operator capture of a session hold: `amountCents` (default the session's
  * final cost), or a cancel at 0. Same idempotency keys as the capture on
- * session end (`capture_<paymentId>`, `cancel_<paymentId>`).
+ * session end (`capture_<paymentId>`, `cancel_<paymentId>`). A provider that
+ * refuses gives its refusal and the hold stays open. A provider that does not
+ * answer leaves the call open: the settlement job asks again.
  */
 export async function captureSessionHold(
   input: { sessionId: string; amountCents?: number },
@@ -374,8 +464,7 @@ export async function captureSessionHold(
 ): Promise<ManualCaptureOutcome> {
   const record = await findSessionHold(input.sessionId);
   if (record == null) return { status: 'no_hold' };
-  const paymentId = record.providerPaymentId;
-  if (paymentId == null) return { status: 'missing_payment_id' };
+  if (record.providerPaymentId == null) return { status: 'missing_payment_id' };
   const session = await sessionCharge(input.sessionId);
   const amountCents = input.amountCents ?? session?.finalCostCents ?? 0;
   // A capture never takes more than the driver authorized.
@@ -383,80 +472,85 @@ export async function captureSessionHold(
   if (holdCents != null && amountCents > holdCents) {
     return { status: 'exceeds_hold', holdCents };
   }
-
-  let provider: PaymentProvider;
+  if (amountCents > 0 && session?.onInvoice === true) return { status: 'on_invoice' };
+  if (needsOperatorAnswer(record)) return { status: 'not_settled' };
   try {
-    provider = await pinnedProvider(ctx.registry, record.provider);
+    await pinnedProvider(ctx.registry, record.provider);
   } catch (err) {
     if (err instanceof PaymentProviderNotConfiguredError) {
       return { status: 'not_configured', providerId: err.providerId };
     }
     throw err;
   }
-
-  if (amountCents === 0) {
-    const cancelled = await provider.cancelHold({
-      paymentId,
-      merchantReference: `sess_${input.sessionId}`,
-      idempotencyKey: cancelKey(paymentId),
-    });
-    if (!(await markCancelled(record.id, { pendingRef: pendingRef(cancelled) }, ctx))) {
-      ctx.logger.warn({ paymentRecordId: record.id }, 'Hold cancelled but the record had moved on');
-    }
-    return { status: 'cancelled', record: (await findRecord(record.id)) ?? record };
+  const merchantReference = `sess_${input.sessionId}`;
+  const call =
+    amountCents === 0
+      ? cancelCall(record, { merchantReference, failureReason: null, onRefusal: 'keep' })
+      : captureCall(record, {
+          ...(await chargeSplit(session)),
+          amountCents,
+          merchantReference,
+          authorizedCents: null,
+          failureReason: null,
+          onRefusal: 'keep',
+          next: null,
+        });
+  const outcome = await askCall(record, call, ctx, true);
+  switch (outcome.state) {
+    case 'declined':
+      return { status: 'provider_refused', reason: outcome.reason };
+    case 'unknown':
+      // An invoice took the session right before the request was stored.
+      if (
+        amountCents > 0 &&
+        outcome.record.openCall == null &&
+        (await isSessionOnInvoice(input.sessionId))
+      ) {
+        return { status: 'on_invoice' };
+      }
+      return { status: 'provider_unavailable', reason: outcome.reason };
+    case 'done':
+      return {
+        status: outcome.record.status === 'cancelled' ? 'cancelled' : 'captured',
+        record: outcome.record,
+      };
   }
-
-  const captured = await provider.capture({
-    paymentId,
-    amountCents,
-    currency: record.currency,
-    merchantReference: `sess_${input.sessionId}`,
-    payoutAccountId: null,
-    feeTax: sessionChargeTax({
-      finalCostCents: session?.finalCostCents ?? null,
-      tariffTaxRate: session?.tariffTaxRate ?? null,
-      costBreakdown: session?.costBreakdown ?? null,
-    }),
-    platformFeePercent: await getPlatformFeePercent(session?.siteId ?? null),
-    idempotencyKey: captureKey(paymentId),
-  });
-  if (
-    !(await markCaptured(
-      record.id,
-      {
-        capturedCents: amountCents,
-        failureReason: null,
-        pendingRef: pendingRef(captured),
-      },
-      ctx,
-    ))
-  ) {
-    ctx.logger.warn({ paymentRecordId: record.id }, 'Hold captured but the record had moved on');
-  }
-  return { status: 'captured', record: (await findRecord(record.id)) ?? record };
 }
 
-/** Cancels an open hold (cost 0, or a session given up on) and records it. */
+/**
+ * Cancels an open hold (cost 0, or a session given up on) and records it. A
+ * provider that refuses or does not answer is thrown to the caller; without an
+ * answer the call stays open and the settlement job asks again.
+ */
 export async function cancelSessionHold(
   record: PaymentRecord,
   reason: string,
   ctx: PaymentContext,
 ): Promise<void> {
-  const paymentId = record.providerPaymentId;
-  if (paymentId == null) return;
-  const provider = await pinnedProvider(ctx.registry, record.provider);
-  const cancelled = await provider.cancelHold({
-    paymentId,
-    merchantReference:
-      record.sessionId != null ? `sess_${record.sessionId}` : `rec_${String(record.id)}`,
-    idempotencyKey: cancelKey(paymentId),
-  });
-  if (!(await markCancelled(record.id, { pendingRef: pendingRef(cancelled) }, ctx))) {
-    ctx.logger.warn(
-      { paymentRecordId: record.id, reason },
-      'Hold cancelled but the record had moved on',
-    );
+  if (record.providerPaymentId == null) return;
+  const outcome = await askCall(
+    record,
+    cancelCall(record, {
+      merchantReference:
+        record.sessionId != null ? `sess_${record.sessionId}` : `rec_${String(record.id)}`,
+      failureReason: null,
+      onRefusal: 'keep',
+    }),
+    ctx,
+  );
+  if (outcome.state === 'done') {
+    if (outcome.record.status !== 'cancelled') {
+      ctx.logger.warn(
+        { paymentRecordId: record.id, reason },
+        'Hold cancelled but the record had moved on',
+      );
+    }
+    return;
   }
+  if (outcome.state === 'declined') throw new PaymentDeclinedError(outcome.reason);
+  throw outcome.noAnswer
+    ? new PaymentProviderUnavailableError(outcome.reason)
+    : new PaymentOutcomePendingError(outcome.reason);
 }
 
 export type OpenHoldCancelOutcome =
@@ -478,6 +572,14 @@ export async function cancelOpenSessionHold(
 ): Promise<OpenHoldCancelOutcome> {
   const record = await findSessionHold(sessionId);
   if (record?.providerPaymentId == null) return { status: 'none' };
+  if (record.openCall?.operation === 'capture') {
+    // The hold is being captured and the answer is not known: the settlement job finishes it.
+    ctx.logger.warn(
+      { sessionId, paymentRecordId: record.id, reason },
+      'Hold not cancelled: its capture is not confirmed yet',
+    );
+    return { status: 'none' };
+  }
   await cancelSessionHold(record, reason, ctx);
   ctx.logger.info({ sessionId, paymentRecordId: record.id, reason }, 'Open session hold cancelled');
   return { status: 'cancelled', paymentRecordId: record.id };
@@ -486,16 +588,15 @@ export async function cancelOpenSessionHold(
 export type ShortfallRetryOutcome =
   | { status: 'recovered'; record: PaymentRecord; shortfallCents: number; topUpId: string }
   | { status: 'failed'; reason: string }
+  /** The provider did not answer; the settlement job asks again with the same key. */
+  | { status: 'unconfirmed'; reason: string }
   | { status: 'not_found' }
   | { status: 'not_recoverable'; reason: string }
+  /** The session is on an invoice, which collects the rest. */
+  | { status: 'on_invoice' }
+  /** An earlier charge may have gone through, and only an operator can say (`settleStoppedCall`). */
+  | { status: 'not_settled' }
   | { status: 'not_configured'; providerId: string };
-
-interface ShortfallTarget {
-  record: PaymentRecord;
-  sessionId: string;
-  finalCostCents: number;
-  charge: SessionCharge;
-}
 
 /**
  * The provider's minimum charge when `amountCents` is below it (the provider
@@ -550,226 +651,213 @@ export function belowMinimumCaptureReason(
   return `${BELOW_MINIMUM_CAPTURE_PREFIX} (${String(minimumCents)}c ${currency.toUpperCase()}); ${String(costCents)}c not collectable, hold released`;
 }
 
-class ShortfallBelowMinimumError extends Error {
-  constructor(
-    readonly shortfallCents: number,
-    readonly minimumCents: number,
-    readonly currency: string,
-  ) {
-    super(belowMinimumReason(shortfallCents, minimumCents, currency));
-    this.name = 'ShortfallBelowMinimumError';
-  }
-}
+type ShortfallTry =
+  | { state: 'none'; reason: string }
+  | { state: 'on_invoice' }
+  | { state: 'not_settled' }
+  | { state: 'not_configured'; providerId: string }
+  | { state: 'below_minimum'; reason: string; minimumCents: number }
+  | { state: 'asked'; outcome: OpenCallOutcome; shortfallCents: number };
 
-async function chargeShortfall(
-  target: ShortfallTarget,
-  description: string,
+/**
+ * Asks for the shortfall of a captured record: the open top-up when there is
+ * one, else a new one with the next key. Only a `captured` record: a refunded,
+ * failed or released payment has no shortfall to collect.
+ */
+async function askShortfall(
+  record: PaymentRecord,
+  by: { askedBy: 'operator' | 'daily_retry'; actorUserId: string | null },
   ctx: PaymentContext,
-): Promise<{ topUpId: string; topUpCents: number; shortfallCents: number }> {
-  const { record, finalCostCents, charge } = target;
-  const captured = record.capturedAmountCents ?? 0;
-  const paymentId = record.providerPaymentId as string;
-  const provider = await pinnedProvider(ctx.registry, record.provider);
-  const minimumCents = belowMinimumCharge(provider, record.currency, finalCostCents - captured);
-  if (minimumCents != null) {
-    throw new ShortfallBelowMinimumError(finalCostCents - captured, minimumCents, record.currency);
+): Promise<ShortfallTry> {
+  if (record.providerPaymentId == null) {
+    return { state: 'none', reason: 'Payment has no provider payment' };
   }
-  // Same card and payout account, with the platform fee of the increment on
-  // its net amount, so capture and top-ups add up to the fee of the final cost.
-  const topUp = await provider.chargeShortfall({
-    originalPaymentId: paymentId,
-    ...(record.providerCustomerId != null && record.providerPaymentMethodId != null
-      ? {
-          method: {
-            customerId: record.providerCustomerId,
-            methodId: record.providerPaymentMethodId,
-          },
-        }
-      : {}),
-    capturedCents: captured,
+  if (record.sessionId == null) {
+    return { state: 'none', reason: 'Payment is not linked to a session' };
+  }
+  if (record.status !== 'captured') return { state: 'none', reason: 'Payment is not captured' };
+  const charge = await sessionCharge(record.sessionId);
+  const finalCostCents = charge?.finalCostCents ?? 0;
+  const capturedCents = record.capturedAmountCents ?? 0;
+  const shortfallCents = finalCostCents - capturedCents;
+  if (charge == null || shortfallCents <= 0) {
+    return { state: 'none', reason: 'No shortfall to recover' };
+  }
+  // The invoice says what is still owed: nobody charges beside it.
+  if (charge.onInvoice) return { state: 'on_invoice' };
+  if (needsOperatorAnswer(record)) return { state: 'not_settled' };
+  let provider: PaymentProvider;
+  try {
+    provider = await pinnedProvider(ctx.registry, record.provider);
+  } catch (err) {
+    if (err instanceof PaymentProviderNotConfiguredError) {
+      return { state: 'not_configured', providerId: err.providerId };
+    }
+    throw err;
+  }
+  const minimumCents = belowMinimumCharge(provider, record.currency, shortfallCents);
+  if (minimumCents != null) {
+    return {
+      state: 'below_minimum',
+      reason: belowMinimumReason(shortfallCents, minimumCents, record.currency),
+      minimumCents,
+    };
+  }
+  // Same payment method and payout account, with the platform fee of the
+  // increment on its net amount, so capture and top-ups add up to the fee of
+  // the final cost.
+  const call = topUpCall(record, {
+    ...(await chargeSplit(charge)),
+    capturedCents,
     finalCostCents,
-    currency: record.currency,
-    feeTax: sessionChargeTax({
-      finalCostCents,
-      tariffTaxRate: charge.tariffTaxRate,
-      costBreakdown: charge.costBreakdown,
-    }),
-    platformFeePercent: await getPlatformFeePercent(charge.siteId),
-    description,
-    idempotencyKey: topUpRetryKey(paymentId, captured),
+    ...by,
   });
-  return {
-    topUpId: topUp.paymentId,
-    topUpCents: topUp.amountCents,
-    shortfallCents: finalCostCents - captured,
-  };
+  const outcome = await askCall(record, call, ctx, by.askedBy === 'operator');
+  if (
+    outcome.state === 'unknown' &&
+    outcome.record.openCall == null &&
+    (await isSessionOnInvoice(record.sessionId))
+  ) {
+    return { state: 'on_invoice' };
+  }
+  return { state: 'asked', outcome, shortfallCents };
 }
 
 /**
  * Operator retry of a recorded shortfall (`captured` below the final cost).
- * Key `topup_retry_<paymentId>_<captured>`, shared with the daily retry, so the
- * same shortfall is charged once. A decline returns `failed` and leaves the
- * record for the next try.
+ * A refusal returns `failed` and leaves the record for the next try, which
+ * gets a new key. Without an answer the top-up stays open (`unconfirmed`), so
+ * a second click asks the same request again.
  */
 export async function retryShortfallForRecord(
   input: { recordId: number; actorUserId: string },
   ctx: PaymentContext,
 ): Promise<ShortfallRetryOutcome> {
-  const record = await findRecord(input.recordId);
-  if (record == null) return { status: 'not_found' };
-  if (record.providerPaymentId == null) {
-    return { status: 'not_recoverable', reason: 'Payment has no provider payment' };
-  }
-  if (record.sessionId == null) {
-    return { status: 'not_recoverable', reason: 'Payment is not linked to a session' };
-  }
-  const charge = await sessionCharge(record.sessionId);
-  const finalCostCents = charge?.finalCostCents ?? 0;
-  const captured = record.capturedAmountCents ?? 0;
-  if (charge == null || finalCostCents - captured <= 0) {
-    return { status: 'not_recoverable', reason: 'No shortfall to recover' };
-  }
-  let result: { topUpId: string; topUpCents: number; shortfallCents: number };
-  try {
-    result = await chargeShortfall(
-      { record, sessionId: record.sessionId, finalCostCents, charge },
-      `Retry top-up for session ${record.sessionId}`,
-      ctx,
-    );
-  } catch (err) {
-    if (err instanceof PaymentProviderNotConfiguredError) {
-      return { status: 'not_configured', providerId: err.providerId };
-    }
-    if (err instanceof ShortfallBelowMinimumError) {
-      return { status: 'not_recoverable', reason: err.message };
-    }
-    return { status: 'failed', reason: errorMessage(err, 'Top-up failed', 400) };
-  }
-  const updated = await markShortfallRecovered(
-    record.id,
-    {
-      capturedCents: finalCostCents,
-      actorUserId: input.actorUserId,
-      actionReason: `Operator retry top-up; recovered ${String(result.shortfallCents)}c via ${result.topUpId}`,
-      topUp: { paymentId: result.topUpId, amountCents: result.topUpCents },
-      previousCapturedCents: record.capturedAmountCents,
-    },
+  const found = await findRecord(input.recordId);
+  if (found == null) return { status: 'not_found' };
+  const record = await lookUpNow(found, ctx);
+  const tried = await askShortfall(
+    record,
+    { askedBy: 'operator', actorUserId: input.actorUserId },
     ctx,
   );
+  switch (tried.state) {
+    case 'none':
+    case 'below_minimum':
+      return { status: 'not_recoverable', reason: tried.reason };
+    case 'on_invoice':
+    case 'not_settled':
+      return { status: tried.state };
+    case 'not_configured':
+      return { status: 'not_configured', providerId: tried.providerId };
+    case 'asked':
+      break;
+  }
+  const { outcome, shortfallCents } = tried;
+  if (outcome.state === 'declined') return { status: 'failed', reason: outcome.reason };
+  if (outcome.state === 'unknown') return { status: 'unconfirmed', reason: outcome.reason };
+  const topUps = topUpCharges(outcome.record);
   return {
     status: 'recovered',
-    record: updated ?? record,
-    shortfallCents: result.shortfallCents,
-    topUpId: result.topUpId,
+    record: outcome.record,
+    shortfallCents,
+    topUpId: topUps[topUps.length - 1]?.paymentId ?? '',
   };
 }
 
-interface ShortfallRow extends Record<string, unknown> {
-  pr_id: number;
-  session_id: string;
+/** Shortfalls one daily run tries. */
+const SHORTFALL_RETRY_LIMIT = 500;
+export interface ShortfallRetryResult {
+  total: number;
+  recovered: number;
+  stillFailed: number;
+  notCollectable: number;
+  /** No answer: the settlement job asks again. */
+  notConfirmed: number;
 }
 
 /**
- * Daily retry of declined top-ups (records `captured` below the final cost
- * with a `Top-up declined:` reason, last 30 days, oldest first, 100 per run).
- * A record still declined gets the new reason and is tried again next run.
+ * Daily retry of refused top-ups (records `captured` below the final cost
+ * with a `Top-up declined:` reason, last 30 days), the least recently tried
+ * first, so a long list never keeps the newer ones out. A record still
+ * refused gets the new reason and is tried again next run with a new key.
  */
-export async function retryShortfalls(
-  ctx: PaymentContext,
-): Promise<{ total: number; recovered: number; stillFailed: number; notCollectable: number }> {
-  const rows = await db.execute<ShortfallRow>(sql`
-    SELECT pr.id AS pr_id, cs.id AS session_id
+export async function retryShortfalls(ctx: PaymentContext): Promise<ShortfallRetryResult> {
+  const rows = await db.execute<{ pr_id: number }>(sql`
+    SELECT pr.id AS pr_id
     FROM payment_records pr
     JOIN charging_sessions cs ON cs.id = pr.session_id
     WHERE pr.status = 'captured'
-      AND pr.failure_reason IS NOT NULL
+      AND pr.open_call IS NULL
       AND pr.failure_reason LIKE 'Top-up declined:%'
       AND pr.captured_amount_cents IS NOT NULL
-      AND cs.final_cost_cents IS NOT NULL
       AND cs.final_cost_cents > pr.captured_amount_cents
       AND pr.created_at > now() - interval '30 days'
-    ORDER BY pr.created_at ASC
-    LIMIT 100
+    ORDER BY pr.updated_at ASC, pr.id ASC
+    LIMIT ${SHORTFALL_RETRY_LIMIT}
   `);
-  let recovered = 0;
-  let stillFailed = 0;
-  let notCollectable = 0;
+  const result: ShortfallRetryResult = {
+    total: rows.length,
+    recovered: 0,
+    stillFailed: 0,
+    notCollectable: 0,
+    notConfirmed: 0,
+  };
+  const outages = new Outages();
   for (const row of rows) {
     const record = await findRecord(row.pr_id);
-    const charge = await sessionCharge(row.session_id);
-    if (record?.providerPaymentId == null || charge == null) continue;
-    const finalCostCents = charge.finalCostCents ?? 0;
-    const shortfall = finalCostCents - (record.capturedAmountCents ?? 0);
-    if (shortfall <= 0) continue;
+    if (record == null || outages.isDown(record.provider)) continue;
     try {
-      const result = await chargeShortfall(
-        { record, sessionId: row.session_id, finalCostCents, charge },
-        `Capture retry for session ${row.session_id}`,
-        ctx,
-      );
-      await markShortfallRecovered(
-        record.id,
-        {
-          capturedCents: finalCostCents,
-          actorUserId: null,
-          actionReason: `Cron retry top-up; recovered ${String(shortfall)}c via ${result.topUpId}`,
-          topUp: { paymentId: result.topUpId, amountCents: result.topUpCents },
-          previousCapturedCents: record.capturedAmountCents,
-        },
-        ctx,
-      );
-      recovered++;
-      ctx.logger.info(
-        { paymentRecordId: record.id, shortfall, topUpIntentId: result.topUpId },
-        'Recovered capture shortfall via cron retry',
-      );
-    } catch (err) {
-      if (err instanceof PaymentProviderNotConfiguredError) {
-        ctx.logger.warn(
-          { paymentRecordId: record.id, providerId: err.providerId },
-          'Payment provider not configured; cannot retry the shortfall',
-        );
-        continue;
-      }
-      if (err instanceof ShortfallBelowMinimumError) {
-        // A record declined before the minimum check (or under a lower
-        // minimum): give it the non-retryable reason so later runs skip it.
-        notCollectable++;
-        ctx.logger.warn(
-          { paymentRecordId: record.id, shortfall, minimumCents: err.minimumCents },
-          'Shortfall below the provider minimum charge; no further retries',
-        );
-        try {
-          await markShortfallRetryFailed(record.id, err.message);
-        } catch (updateErr) {
+      const tried = await askShortfall(record, { askedBy: 'daily_retry', actorUserId: null }, ctx);
+      switch (tried.state) {
+        case 'none':
+        case 'on_invoice':
+        case 'not_settled':
+          await touchRecord(record.id);
+          break;
+        case 'not_configured':
+          await touchRecord(record.id);
           ctx.logger.warn(
-            { err: updateErr, paymentRecordId: record.id },
-            'Failed to record the not collectable shortfall',
+            { paymentRecordId: record.id, providerId: tried.providerId },
+            'Payment provider not configured; cannot retry the shortfall',
           );
-        }
-        continue;
+          break;
+        case 'below_minimum':
+          // Refused before the minimum check (or under a lower minimum): the
+          // reason later runs skip.
+          result.notCollectable++;
+          ctx.logger.warn(
+            { paymentRecordId: record.id, minimumCents: tried.minimumCents },
+            'Shortfall below the provider minimum charge; no further retries',
+          );
+          await markShortfallReason(record.id, tried.reason);
+          break;
+        case 'asked':
+          outages.record(
+            record.provider,
+            !(tried.outcome.state === 'unknown' && tried.outcome.noAnswer),
+          );
+          if (tried.outcome.state === 'done') result.recovered++;
+          else if (tried.outcome.state === 'declined') result.stillFailed++;
+          else result.notConfirmed++;
+          break;
       }
-      stillFailed++;
-      const message = errorMessage(err, 'Unknown error', 350);
+    } catch (err) {
+      // The record keeps its reason or its open call and is tried again (P9).
+      result.notConfirmed++;
       ctx.logger.warn(
-        { paymentRecordId: record.id, shortfall, err },
-        'Capture retry failed; will try again next run',
+        { err, paymentRecordId: record.id },
+        'Capture retry stopped; it is tried again',
       );
-      try {
-        await markShortfallRetryFailed(
-          record.id,
-          `Top-up declined: ${message}; shortfall ${String(shortfall)}c (last retry ${new Date().toISOString()})`,
-        );
-      } catch (updateErr) {
-        // The record keeps its previous reason and is retried next run (P9).
-        ctx.logger.warn(
-          { err: updateErr, paymentRecordId: record.id },
-          'Failed to record the capture retry failure reason',
-        );
-      }
     }
   }
-  return { total: rows.length, recovered, stillFailed, notCollectable };
+  if (outages.down().length > 0) {
+    ctx.logger.warn(
+      { total: rows.length, providers: outages.down() },
+      'A payment provider does not answer; its remaining shortfalls wait for the next run',
+    );
+  }
+  return result;
 }
 
 export type SettlementOutcome =
@@ -791,11 +879,22 @@ export type SettlementOutcome =
       capturedCents: number;
       /** Final cost above what was collected (a declined top-up); 0 otherwise. */
       shortfallCents: number;
-      /** False when the provider charged but the record could not be updated. */
-      recorded: boolean;
     }
-  | { mode: 'card'; status: 'cancelled'; paymentRecordId: number; recorded: boolean }
+  | { mode: 'card'; status: 'cancelled'; paymentRecordId: number }
   | { mode: 'card'; status: 'failed'; paymentRecordId: number; driverId: string; reason: string }
+  /**
+   * Not known yet: the provider did not answer, or another process settles it
+   * now. The settlement job asks again and tells the driver then. Nothing is
+   * said to the driver before.
+   */
+  | {
+      mode: 'card';
+      status: 'unconfirmed';
+      paymentRecordId: number;
+      driverId: string;
+      /** The provider did not answer at all (`isNoAnswer`). */
+      noAnswer?: true;
+    }
   /**
    * The hold is being raised to the final cost (an async authorisation
    * adjustment). The record stays `pre_authorized` with `pending_operation =
@@ -809,6 +908,11 @@ export type SettlementOutcome =
    * session's invoice (`invoice_id`).
    */
   | { mode: 'account'; billingFleetId: string }
+  /**
+   * The open hold is not for a settlement (`holdLeftTo`): the session is on an
+   * invoice, the hold is an operator's, or the final cost is missing.
+   */
+  | { mode: 'left'; to: 'invoice' | 'operator' | 'waiting'; paymentRecordId: number }
   /** A guest hold (no driver): the worker finalizes it. */
   | { mode: 'guest' }
   /** Nothing to settle (no open hold, a free or roaming session). */
@@ -823,6 +927,7 @@ interface SettlementSession extends SessionCharge {
   account: boolean;
   fleetCard: boolean;
   billingFleetId: string | null;
+  unpriced: boolean;
 }
 
 async function settlementSession(sessionId: string): Promise<SettlementSession | null> {
@@ -837,10 +942,13 @@ async function settlementSession(sessionId: string): Promise<SettlementSession |
       // A fleet card no member held: linked to a token, no driver.
       fleetCard: sql<boolean>`${chargingSessions.tokenId} IS NOT NULL AND ${chargingSessions.driverId} IS NULL`,
       billingFleetId: chargingSessions.billingFleetId,
+      onInvoice: sql<boolean>`${chargingSessions.invoiceId} IS NOT NULL`,
+      unpriced: unpricedSql(),
       finalCostCents: chargingSessions.finalCostCents,
       tariffTaxRate: chargingSessions.tariffTaxRate,
       costBreakdown: chargingSessions.costBreakdown,
-      siteId: chargingStations.siteId,
+      // The session's own site, as sessionCharge.
+      siteId: sql<string | null>`coalesce(${chargingSessions.siteId}, ${chargingStations.siteId})`,
     })
     .from(chargingSessions)
     .innerJoin(chargingStations, eq(chargingStations.id, chargingSessions.stationId))
@@ -853,24 +961,24 @@ async function settlementSession(sessionId: string): Promise<SettlementSession |
  * Settles an ended session (TransactionEvent Ended, 1.6 StopTransaction). A
  * prepaid token's balance is debited (once: its record is the idempotency
  * marker). An account session (stamped `billing_mode = 'account'`) returns
- * `account` with no provider call and no payment record. A driver's open hold is captured by the provider it is pinned to,
- * at most the hold (`capture_<paymentId>`); a final cost above the hold is
- * charged as a top-up on the same card and payout account (`topup_<paymentId>`),
- * and a declined top-up leaves the record `captured` with a `Top-up declined:`
- * reason for the daily retry. A provider whose shortfall is `adjust_hold`
- * (Adyen with `adyen.authorisationAdjustment`) first raises the hold to the
- * final cost (`adjust_<paymentId>_<finalCost>`): a synchronous success
- * captures the final cost, an async answer returns `adjusting` and the
- * adjustment webhook settles (`settleAdjustedHold`), a refusal or an error
- * falls back to the top-up. A cost of 0 cancels the hold
- * (`cancel_<paymentId>`). An async provider's capture or cancel is recorded
- * optimistically with its pending operation, which the webhook confirms or
- * fails (`webhooks.ts`). A failed capture or cancel marks the record `failed`
- * (only from `pre_authorized`, P5). When the provider charged but the record
- * cannot be updated, the outcome says `recorded: false` and the error is
- * logged; no failure is reported to the driver. A guest hold is left to the
- * worker. Notifications stay with the caller. See `SettlementOptions` for a
- * caller that retries the settlement after a lost database connection.
+ * `account` with no provider call and no payment record. A driver's open hold
+ * is captured by the provider it is pinned to, at most the hold
+ * (`capture_<paymentId>`); a final cost above the hold is charged as a top-up
+ * on the same payment method and payout account (`topup_<paymentId>`), and a
+ * refused top-up leaves the record `captured` with a `Top-up declined:` reason
+ * for the daily retry. A provider whose shortfall is `adjust_hold` (Adyen with
+ * `adyen.authorisationAdjustment`) first raises the hold to the final cost
+ * (`adjust_<paymentId>_<finalCost>`): a synchronous success captures the final
+ * cost, an async answer returns `adjusting` and the adjustment webhook settles
+ * (`settleAdjustedHold`), a refusal or an error falls back to the top-up. A
+ * cost of 0 cancels the hold (`cancel_<paymentId>`). An async provider's
+ * capture or cancel is recorded optimistically with its pending operation,
+ * which the webhook confirms or fails (`webhooks.ts`). A refused capture or
+ * cancel marks the record `failed` (only from `pre_authorized`, P5). A call
+ * without an answer is `unconfirmed`: it stays open and the settlement job
+ * asks again (`open-calls.ts`). A guest hold is left to the worker.
+ * Notifications stay with the caller. See `SettlementOptions` for a caller
+ * that retries the settlement after a lost database connection.
  */
 export async function settleSessionPayment(
   sessionId: string,
@@ -881,7 +989,8 @@ export async function settleSessionPayment(
   if (session == null) return { mode: 'none' };
   const mode = classifySessionPayment({ ...session, guestSession: false });
 
-  if (mode === 'prepaid') {
+  // On an invoice, the invoice collects it: a resent end never debits the balance.
+  if (mode === 'prepaid' && !session.onInvoice) {
     try {
       const settled = await settlePrepaidSession(sessionId, ctx);
       if (settled != null) return { mode: 'prepaid', ...settled };
@@ -907,6 +1016,15 @@ export async function settleSessionPayment(
   }
   if (record.driverId == null) return { mode: 'guest' };
   if (record.providerPaymentId == null) return { mode: 'none' };
+  if (record.openCall != null) {
+    // Asked already and not answered yet: the settlement job goes on.
+    return {
+      mode: 'card',
+      status: 'unconfirmed',
+      paymentRecordId: record.id,
+      driverId: record.driverId,
+    };
+  }
   if (record.pendingOperation === 'adjust') {
     // A rerun finds a claim without a provider reference that no settlement
     // in flight can still own (older than RESUME_ADJUSTMENT_MIN_AGE_MS): it
@@ -941,8 +1059,8 @@ export interface SettlementOptions {
   /**
    * Throw a lost database connection (`pgConnectionErrorKind`) raised before
    * any provider call, and in the prepaid debit, for the caller to retry.
-   * False (the default, and a retrying caller's last run): the prepaid
-   * debit failure is logged and the hold is marked failed, as without retry.
+   * False (the default, and a retrying caller's last run): the failure is
+   * logged and the settlement job settles the session.
    */
   rethrowConnectionErrors: boolean;
   /**
@@ -1137,10 +1255,100 @@ async function adjustHoldToFinalCost(
 }
 
 /**
- * Captures or cancels a driver's open hold for the session's final cost: a
- * capture up to the held amount, a top-up for the rest, or a cancel at 0.
+ * What settles the hold at the session's final cost: the capture up to the
+ * held amount with its top-up for the rest, or a release (no cost, or a cost
+ * below what the provider can charge). Null while the hold is being raised.
+ */
+async function settlementCall(
+  record: PaymentRecord,
+  session: SettlementSession,
+  hold: { adjust: true; resume: boolean } | { adjust: false; heldCents: number },
+  ctx: PaymentContext,
+  calls: ProviderCalls,
+): Promise<OpenPaymentCall | null> {
+  const paymentId = record.providerPaymentId as string;
+  const merchantReference = `sess_${session.id}`;
+  const finalCostCents = session.finalCostCents;
+  const provider = await pinnedProvider(ctx.registry, record.provider);
+  if (finalCostCents == null || finalCostCents <= 0) {
+    return cancelCall(record, { merchantReference, failureReason: null, onRefusal: 'fail' });
+  }
+  const captureMinimumCents = belowMinimumCharge(provider, record.currency, finalCostCents);
+  if (captureMinimumCents != null) {
+    // The provider refuses a charge this small, and a refused capture left the
+    // hold open until it expired (P4): release it now; the cost is not collectable.
+    ctx.logger.warn(
+      { paymentRecordId: record.id, finalCostCents, minimumCents: captureMinimumCents },
+      'Cost below the provider minimum charge; the hold is released, cost uncollected',
+    );
+    return cancelCall(record, {
+      merchantReference,
+      failureReason: belowMinimumCaptureReason(
+        finalCostCents,
+        captureMinimumCents,
+        record.currency,
+      ),
+      onRefusal: 'fail',
+    });
+  }
+  const holdCents = record.preAuthAmountCents ?? finalCostCents;
+  let heldCents = hold.adjust ? holdCents : hold.heldCents;
+  if (hold.adjust && finalCostCents > holdCents) {
+    const adjusted = await adjustHoldToFinalCost(
+      provider,
+      record,
+      paymentId,
+      finalCostCents,
+      holdCents,
+      ctx,
+      calls,
+      hold.resume,
+    );
+    if (adjusted.kind === 'pending') return null;
+    heldCents = adjusted.heldCents;
+  }
+  const captureCents = Math.min(finalCostCents, heldCents);
+  // The platform fee is a percent of the net amount charged, set on the
+  // capture and on the top-up so the two add up to the fee of the final cost.
+  const split = await chargeSplit(session);
+  const deltaCents = finalCostCents - captureCents;
+  const minimumCents = belowMinimumCharge(provider, record.currency, deltaCents);
+  if (minimumCents != null) {
+    // The provider refuses a charge this small: the shortfall can never be
+    // collected, so no top-up is tried and the daily retry skips it.
+    ctx.logger.warn(
+      { paymentRecordId: record.id, deltaCents, minimumCents },
+      'Top-up below the provider minimum charge; the rest is uncollected',
+    );
+  }
+  return captureCall(record, {
+    ...split,
+    amountCents: captureCents,
+    merchantReference,
+    authorizedCents: heldCents > holdCents ? heldCents : null,
+    failureReason:
+      minimumCents != null ? belowMinimumReason(deltaCents, minimumCents, record.currency) : null,
+    onRefusal: 'fail',
+    next:
+      deltaCents > 0 && minimumCents == null
+        ? topUpCall(record, {
+            ...split,
+            capturedCents: captureCents,
+            finalCostCents,
+            askedBy: 'settlement',
+          })
+        : null,
+  });
+}
+
+/**
+ * Captures or releases a driver's open hold for the session's final cost: a
+ * capture up to the held amount, a top-up for the rest, or a release at 0.
  * With `adjust: true` the hold is first raised to the final cost
  * (`adjustHoldToFinalCost`); otherwise `heldCents` is what the hold covers.
+ * The call is stored before it is asked (`open-calls.ts`). `failed` only when
+ * the provider refused it; without an answer the outcome is `unconfirmed` and
+ * the settlement job goes on.
  */
 async function settleHold(
   record: PaymentRecord,
@@ -1149,210 +1357,93 @@ async function settleHold(
   ctx: PaymentContext,
   options: SettlementOptions,
 ): Promise<SettlementOutcome> {
-  const sessionId = session.id;
-  const paymentId = record.providerPaymentId as string;
   const driverId = record.driverId as string;
-  const merchantReference = `sess_${sessionId}`;
-
-  const finalCostCents = session.finalCostCents;
-  let capturedCents = 0;
-  let shortfallCents = 0;
-  let topUp: { paymentId: string; amountCents: number } | null = null;
-  let topUpFailureReason: string | null = null;
-  // The hold after an authorisation adjustment raised it; null otherwise.
-  let adjustedHoldCents: number | null = null;
-  // The reference of a capture or cancel an async provider confirms later.
-  let operationRef: string | null = null;
-  // Set when the cost is below the provider minimum: the hold is released, not captured.
-  let uncollectableReason: string | null = null;
+  const paymentRecordId = record.id;
+  const left = holdLeftTo(record, {
+    onInvoice: session.onInvoice,
+    costKnown: !session.unpriced,
+  });
+  if (left != null) {
+    // An adjustment nobody waits for any more would keep the operator out.
+    if (record.pendingOperation === 'adjust') await clearPendingAdjustment(paymentRecordId);
+    if (left === 'invoice') await keepHoldForOperator(paymentRecordId);
+    ctx.logger.info(
+      { sessionId: session.id, paymentRecordId, left },
+      'Open hold not settled: somebody else decides about it',
+    );
+    return { mode: 'left', to: left, paymentRecordId };
+  }
+  const notKnown: SettlementOutcome = {
+    mode: 'card',
+    status: 'unconfirmed',
+    paymentRecordId,
+    driverId,
+  };
   const calls: ProviderCalls = { provider: false };
+  let opened: PaymentRecord | null;
   try {
-    const provider = await pinnedProvider(ctx.registry, record.provider);
-    const captureMinimumCents =
-      finalCostCents != null && finalCostCents > 0
-        ? belowMinimumCharge(provider, record.currency, finalCostCents)
-        : null;
-    if (finalCostCents != null && captureMinimumCents != null) {
-      // The provider refuses a charge this small, and a refused capture left the
-      // hold open until it expired (P4): release it now; the cost is not collectable.
-      calls.provider = true;
-      operationRef = pendingRef(
-        await provider.cancelHold({
-          paymentId,
-          merchantReference,
-          idempotencyKey: cancelKey(paymentId),
-        }),
-      );
-      uncollectableReason = belowMinimumCaptureReason(
-        finalCostCents,
-        captureMinimumCents,
-        record.currency,
-      );
-      ctx.logger.warn(
-        { paymentRecordId: record.id, finalCostCents, minimumCents: captureMinimumCents },
-        'Cost below the provider minimum charge; hold released, cost uncollected',
-      );
-    } else if (finalCostCents == null || finalCostCents <= 0) {
-      calls.provider = true;
-      operationRef = pendingRef(
-        await provider.cancelHold({
-          paymentId,
-          merchantReference,
-          idempotencyKey: cancelKey(paymentId),
-        }),
-      );
-    } else {
-      const holdCents = record.preAuthAmountCents ?? finalCostCents;
-      let heldCents = hold.adjust ? holdCents : hold.heldCents;
-      if (hold.adjust && finalCostCents > holdCents) {
-        const adjusted = await adjustHoldToFinalCost(
-          provider,
-          record,
-          paymentId,
-          finalCostCents,
-          holdCents,
-          ctx,
-          calls,
-          hold.resume,
-        );
-        if (adjusted.kind === 'pending') {
-          return { mode: 'card', status: 'adjusting', paymentRecordId: record.id, driverId };
-        }
-        heldCents = adjusted.heldCents;
-      }
-      if (heldCents > holdCents) adjustedHoldCents = heldCents;
-      const captureCents = Math.min(finalCostCents, heldCents);
-      // The platform fee is a percent of the net amount charged, set on the
-      // capture and on the top-up so the two add up to the fee of the final cost.
-      const feeTax = sessionChargeTax({
-        finalCostCents,
-        tariffTaxRate: session.tariffTaxRate,
-        costBreakdown: session.costBreakdown,
-      });
-      const platformFeePercent = await getPlatformFeePercent(session.siteId);
-      calls.provider = true;
-      operationRef = pendingRef(
-        await provider.capture({
-          paymentId,
-          amountCents: captureCents,
-          currency: record.currency,
-          merchantReference,
-          payoutAccountId: null,
-          feeTax,
-          platformFeePercent,
-          idempotencyKey: captureKey(paymentId),
-        }),
-      );
-      capturedCents = captureCents;
-      const deltaCents = finalCostCents - captureCents;
-      const minimumCents = belowMinimumCharge(provider, record.currency, deltaCents);
-      if (deltaCents > 0 && minimumCents != null) {
-        // The provider refuses a charge this small: the shortfall can never be
-        // collected, so no top-up is tried and the daily retry skips it.
-        shortfallCents = deltaCents;
-        topUpFailureReason = belowMinimumReason(deltaCents, minimumCents, record.currency);
-        ctx.logger.warn(
-          { paymentRecordId: record.id, deltaCents, minimumCents },
-          'Top-up below the provider minimum charge; the rest is uncollected',
-        );
-      } else if (deltaCents > 0) {
-        try {
-          const charged = await provider.chargeShortfall({
-            originalPaymentId: paymentId,
-            ...(record.providerCustomerId != null && record.providerPaymentMethodId != null
-              ? {
-                  method: {
-                    customerId: record.providerCustomerId,
-                    methodId: record.providerPaymentMethodId,
-                  },
-                }
-              : {}),
-            capturedCents: captureCents,
-            finalCostCents,
-            currency: record.currency,
-            feeTax,
-            platformFeePercent,
-            description: `Top-up for session ${sessionId}`,
-            idempotencyKey: topUpKey(paymentId),
-          });
-          topUp = { paymentId: charged.paymentId, amountCents: charged.amountCents };
-          capturedCents = finalCostCents;
-        } catch (topUpErr) {
-          shortfallCents = deltaCents;
-          topUpFailureReason =
-            topUpErr instanceof Error
-              ? `Top-up declined: ${topUpErr.message.slice(0, 350)}; shortfall ${String(deltaCents)}c`
-              : `Top-up failed; shortfall ${String(deltaCents)}c`;
-          ctx.logger.warn(
-            { err: topUpErr, paymentRecordId: record.id, deltaCents },
-            'Top-up failed; the hold was captured but the rest is uncollected',
-          );
-        }
-      }
-    }
+    const call = await settlementCall(record, session, hold, ctx, calls);
+    if (call == null) return { mode: 'card', status: 'adjusting', paymentRecordId, driverId };
+    opened = await openPaymentCall(record, call);
   } catch (err) {
     // A lost database connection before the provider was asked anything is
-    // the caller's to retry: the hold is untouched, so it is not a capture
-    // failure. After a provider call the failure is recorded as before.
+    // the caller's to retry at once.
     if (options.rethrowConnectionErrors && !calls.provider && pgConnectionErrorKind(err) != null) {
       throw err;
     }
-    ctx.logger.error({ err, sessionId, paymentRecordId: record.id }, 'Auto capture/cancel failed');
-    const reason = errorMessage(err, 'Unknown capture error');
-    try {
-      await markHoldFailed(record.id, reason, ctx);
-    } catch (dbErr) {
-      ctx.logger.error(
-        { err: dbErr, paymentRecordId: record.id },
-        'Failed to record capture failure',
-      );
-    }
-    return { mode: 'card', status: 'failed', paymentRecordId: record.id, driverId, reason };
-  }
-
-  const cancelled = finalCostCents == null || finalCostCents <= 0 || uncollectableReason != null;
-  let recorded: boolean;
-  try {
-    recorded = cancelled
-      ? await markCancelled(
-          record.id,
-          { pendingRef: operationRef, failureReason: uncollectableReason },
-          ctx,
-        )
-      : await markCaptured(
-          record.id,
-          {
-            capturedCents,
-            failureReason: topUpFailureReason,
-            topUp,
-            pendingRef: operationRef,
-            ...(adjustedHoldCents != null ? { authorizedCents: adjustedHoldCents } : {}),
-          },
-          ctx,
-        );
-    if (!recorded) {
-      ctx.logger.warn(
-        { paymentRecordId: record.id, paymentId },
-        'Payment settled at the provider but the record had moved on',
-      );
-    }
-  } catch (dbErr) {
-    recorded = false;
     ctx.logger.error(
-      { err: dbErr, paymentRecordId: record.id, paymentId, capturedCents },
-      'Payment settled at the provider but the record update failed; manual reconciliation required',
+      { err, sessionId: session.id, paymentRecordId },
+      'Session payment not settled; the settlement job tries again',
     );
+    return isNoAnswer(err) ? { ...notKnown, noAnswer: true } : notKnown;
   }
-  if (cancelled) {
-    return { mode: 'card', status: 'cancelled', paymentRecordId: record.id, recorded };
+  if (opened == null) {
+    ctx.logger.warn(
+      { sessionId: session.id, paymentRecordId },
+      'Session payment is settled by another process',
+    );
+    return notKnown;
   }
+  let outcome: OpenCallOutcome;
+  try {
+    outcome = await driveOpenCall(opened, ctx);
+  } catch (err) {
+    ctx.logger.error(
+      { err, sessionId: session.id, paymentRecordId },
+      'Session payment asked but its outcome could not be recorded; the settlement job asks again',
+    );
+    return notKnown;
+  }
+  if (outcome.state === 'unknown' && outcome.noAnswer) return { ...notKnown, noAnswer: true };
+  return settlementOutcome(outcome, session.finalCostCents ?? 0) ?? notKnown;
+}
+
+/** What a driven call means for the session, or null while it is not known. */
+export function settlementOutcome(
+  outcome: OpenCallOutcome,
+  finalCostCents: number,
+): Extract<SettlementOutcome, { mode: 'card' }> | null {
+  const { record } = outcome;
+  const paymentRecordId = record.id;
+  const driverId = record.driverId ?? '';
+  if (outcome.state === 'unknown') return null;
+  // Refused, and the hold is still open: nothing about the payment is decided.
+  if ((record.metadata as { leftToOperator?: unknown } | null)?.leftToOperator != null) return null;
+  if (outcome.state === 'declined' && outcome.operation !== 'top_up') {
+    return { mode: 'card', status: 'failed', paymentRecordId, driverId, reason: outcome.reason };
+  }
+  if (record.status === 'cancelled') return { mode: 'card', status: 'cancelled', paymentRecordId };
+  if (record.status === 'failed') {
+    const reason = record.failureReason ?? 'The payment failed';
+    return { mode: 'card', status: 'failed', paymentRecordId, driverId, reason };
+  }
+  const capturedCents = record.capturedAmountCents ?? 0;
   return {
     mode: 'card',
     status: 'captured',
-    paymentRecordId: record.id,
+    paymentRecordId,
     driverId,
     capturedCents,
-    shortfallCents,
-    recorded,
+    shortfallCents: Math.max(0, finalCostCents - capturedCents),
   };
 }

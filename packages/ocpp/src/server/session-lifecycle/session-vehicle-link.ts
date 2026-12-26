@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
@@ -43,7 +43,7 @@ export async function linkSessionVehicle(
       JOIN sites st ON st.id = cs.site_id
       JOIN fleet_stations fs ON fs.station_id = cs.id
       JOIN fleet_drivers fd ON fd.fleet_id = fs.fleet_id AND fd.driver_id = ${driverId}
-      WHERE s.id = ${sessionId} AND st.layout_settings->>'siteType' = 'depot'
+      WHERE s.id = ${sessionId} AND st.site_type = 'depot'
     ) AS depot_driver,
     ARRAY(SELECT id FROM vehicles WHERE driver_id = ${driverId} ORDER BY id LIMIT 2) AS vehicle_ids
   `;

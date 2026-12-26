@@ -1,8 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { CsTestCase, StepResult } from '../../../../cs-types.js';
-import { waitForChargingState } from '../../../../cs-test-helpers.js';
+import { makeUnavailable, waitForChargingState } from '../../../../cs-test-helpers.js';
 
 function setupHandler(ctx: {
   server: {
@@ -79,6 +79,7 @@ export const TC_G_06_CS: CsTestCase = {
   execute: async (ctx) => {
     const steps: StepResult[] = [];
     setupHandler(ctx);
+    await makeUnavailable(ctx.server);
 
     const changeRes = await ctx.server.sendCommand('ChangeAvailability', {
       operationalStatus: 'Operative',
@@ -151,6 +152,7 @@ export const TC_G_13_CS: CsTestCase = {
   execute: async (ctx) => {
     const steps: StepResult[] = [];
     setupHandler(ctx);
+    await makeUnavailable(ctx.server);
 
     const changeRes = await ctx.server.sendCommand('ChangeAvailability', {
       operationalStatus: 'Inoperative',

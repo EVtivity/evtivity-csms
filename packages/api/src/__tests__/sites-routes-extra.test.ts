@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
@@ -93,6 +93,10 @@ vi.mock('../lib/site-layout-sessions.js', () => ({
   readLayoutStationSessions: mockReadLayoutStationSessions,
   readLayoutEvseSessions: vi.fn(() => Promise.resolve(new Map())),
 }));
+// The price display reads the tariffs apart (site-layout-price-display.test.ts).
+vi.mock('../lib/site-layout-price-display.js', () => ({
+  resolveLayoutPriceDisplays: vi.fn(() => Promise.resolve(new Map())),
+}));
 // The charger screen text reads its settings and templates apart (site-layout-screen-message.test.ts).
 vi.mock('../lib/site-layout-screen-message.js', () => ({
   SCREEN_MESSAGE_SOURCES: ['display_message', 'station_message_template', 'default_welcome'],
@@ -136,6 +140,11 @@ vi.mock('@evtivity/services/station-derived-status', () => ({
   buildStatusReasonSubquery: vi.fn(() => null),
 }));
 
+// The time of a moved station at the site: 99-site-isolation-matrix.
+vi.mock('@evtivity/services/station-site-windows', () => ({
+  siteStationWindows: () => Promise.resolve({ since: () => 'since', contains: () => 'contains' }),
+}));
+
 vi.mock('@evtivity/database', async () => {
   const rawTimestamp = await import('@evtivity/database/src/lib/raw-timestamp.js');
   const tx = {
@@ -145,6 +154,7 @@ vi.mock('@evtivity/database', async () => {
     delete: vi.fn(() => makeChain()),
   };
   return {
+    overallReadingsSql: vi.fn(() => ({})),
     stationUnits: {},
     ...(await import('./helpers/conformance-station-mocks.js')).conformanceStationMocks(),
     siteLiveDrawKwSql: vi.fn((siteId: string) => `SITE_LIVE_DRAW(${siteId})`),
@@ -154,16 +164,9 @@ vi.mock('@evtivity/database', async () => {
     ...rawTimestamp,
     getCompanyCurrency: vi.fn(() => Promise.resolve('EUR')),
     readStationDataPlans: vi.fn(() => Promise.resolve(new Map())),
-    boardOf: (r: { boardX?: number | null; boardY?: number | null }) =>
-      r.boardX != null && r.boardY != null ? { x: r.boardX, y: r.boardY } : null,
-    saveSiteLayout: vi.fn(() => Promise.resolve()),
-    readSiteLayoutSettings: vi.fn(async () =>
-      (await import('@evtivity/lib/site-layout')).effectiveLayoutSettings(null),
-    ),
+    readSiteLayout: vi.fn(() => Promise.resolve(null)),
     readStationLayoutKinds: vi.fn(() => Promise.resolve(new Map())),
     readUnitsOfStations: vi.fn(() => Promise.resolve(new Map())),
-    readSiteUnitBoardPositions: vi.fn(() => Promise.resolve(new Map())),
-    LayoutUnitNotFoundError: class extends Error {},
     ChargerPlacementSiteTypeError: class extends Error {},
     db: {
       select: vi.fn(() => makeChain()),
@@ -188,11 +191,11 @@ vi.mock('@evtivity/database', async () => {
       id: { name: 'id', table: {} },
       siteId: { name: 'site_id', table: {} },
     },
+    guestSessions: {},
     chargingSessions: { status: 'charging_sessions.status', idleStartedAt: 'idle_started_at' },
     maintenanceEvents: {},
     drivers: {},
     meterValues: {},
-    stationLayoutPositions: {},
     evses: {},
     connectors: {},
     siteLoadManagement: {},
@@ -287,6 +290,7 @@ vi.mock('../lib/pricing-group-lookup.js', () => ({
 vi.mock('../lib/ocpi-location-push.js', () => ({
   publishOcpiLocationPush: vi.fn().mockResolvedValue(undefined),
   captureDeletedSiteLocation: vi.fn().mockResolvedValue(null),
+  keepDeletedSiteLocation: vi.fn().mockResolvedValue(undefined),
   publishOcpiDeletedSiteLocation: vi.fn().mockResolvedValue(undefined),
 }));
 
@@ -397,12 +401,6 @@ describe('Site routes - extra coverage', () => {
       { method: 'GET', url: `/sites/${OTHER_SITE_ID}/meter-values`, expected: notFound },
       { method: 'GET', url: `/sites/${OTHER_SITE_ID}/sessions`, expected: notFound },
       { method: 'GET', url: `/sites/${OTHER_SITE_ID}/layout`, expected: notFound },
-      {
-        method: 'PUT',
-        url: `/sites/${OTHER_SITE_ID}/layout`,
-        payload: { positions: [] },
-        expected: notFound,
-      },
       { method: 'GET', url: `/sites/${OTHER_SITE_ID}/pricing-groups`, expected: notFound },
       {
         method: 'POST',
@@ -711,11 +709,11 @@ describe('Site routes - extra coverage', () => {
 
   describe('GET /sites/:id/meter-values', () => {
     it('returns one per-minute summed series when a measurand is given', async () => {
-      setupDbResults([
-        // A sql field returns postgres text on the shared client.
-        { timestamp: '2024-01-01 00:00:00+00', value: '22.5', unit: 'kW' },
-        { timestamp: '2024-01-01 00:01:00+00', value: '30', unit: 'kW' },
-      ]);
+      vi.mocked(db.execute).mockResolvedValueOnce([
+        // A raw query returns postgres text on the shared client.
+        { minute: '2024-01-01 00:00:00+00', value: '22500', unit: 'W' },
+        { minute: '2024-01-01 00:01:00+00', value: '30000', unit: 'W' },
+      ] as never);
       const res = await app.inject({
         method: 'GET',
         url: `/sites/${SITE_ID}/meter-values?measurand=Power.Active.Import`,
@@ -725,14 +723,13 @@ describe('Site routes - extra coverage', () => {
       expect(res.json()).toEqual([
         {
           measurand: 'Power.Active.Import',
-          unit: 'kW',
+          unit: 'W',
           values: [
-            { timestamp: '2024-01-01T00:00:00.000Z', value: '22.5' },
-            { timestamp: '2024-01-01T00:01:00.000Z', value: '30' },
+            { timestamp: '2024-01-01T00:00:00.000Z', value: '22500' },
+            { timestamp: '2024-01-01T00:01:00.000Z', value: '30000' },
           ],
         },
       ]);
-      expect(eq).toHaveBeenCalledWith(undefined, 'Power.Active.Import');
     });
 
     it('returns a null unit for a measurand with no readings', async () => {
@@ -821,8 +818,6 @@ describe('Site routes - extra coverage', () => {
             statusReason: null,
             isOnline: true,
             securityProfile: 1,
-            positionX: null,
-            positionY: null,
             inMaintenance: false,
             isSimulator: false,
           },
@@ -862,8 +857,7 @@ describe('Site routes - extra coverage', () => {
       });
       expect(res.statusCode).toBe(200);
       const [station] = res.json();
-      // No saved position: the first free slot, marked not placed.
-      expect(station).toMatchObject({ positionX: 20, positionY: 20, placed: false });
+      expect(station).toMatchObject({ placed: false });
       expect(station.displayMessage).toBe('Newest message');
       expect(station.screenMessage).toEqual({ text: 'Newest message', source: 'display_message' });
       expect(station.evses[0].connectors).toEqual([

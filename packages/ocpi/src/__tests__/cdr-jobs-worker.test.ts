@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => {
     opts: Record<string, unknown>;
     add: ReturnType<typeof vi.fn>;
     upsertJobScheduler: ReturnType<typeof vi.fn>;
+    getJobScheduler: ReturnType<typeof vi.fn>;
     close: ReturnType<typeof vi.fn<() => Promise<void>>>;
   }> = [];
   const workers: Array<{
@@ -37,7 +38,9 @@ vi.mock('bullmq', () => ({
     name: string;
     opts: Record<string, unknown>;
     add = vi.fn(async () => undefined);
+    getJob = vi.fn(async () => undefined);
     upsertJobScheduler = vi.fn(async () => undefined);
+    getJobScheduler = vi.fn(async (): Promise<object | undefined> => ({ key: 'x' }));
     close = vi.fn(async () => undefined);
     on = vi.fn();
     constructor(name: string, opts: Record<string, unknown>) {
@@ -87,6 +90,7 @@ vi.mock('@evtivity/database', () => ({
 vi.mock('../services/cdr.service.js', () => ({
   issueSessionCdr: mocks.issueSessionCdr,
   pushCdr: mocks.pushCdr,
+  readyCdrsOfSession: vi.fn(async () => []),
 }));
 vi.mock('../services/push.service.js', () => ({
   pushLegacyEvseRemoval: mocks.pushLegacyEvseRemoval,
@@ -103,7 +107,7 @@ const { startOcpiCdrJobs, processOcpiCdrJob, OCPI_CDR_QUEUE } =
   await import('../services/cdr-jobs.js');
 
 function job(name: string, data: Record<string, unknown>): Job {
-  return { name, data } as unknown as Job;
+  return { name, data, attemptsMade: 0 } as unknown as Job;
 }
 
 beforeEach(() => {
@@ -136,12 +140,33 @@ describe('startOcpiCdrJobs', () => {
     expect(mocks.createBullMQConnection).toHaveBeenCalledTimes(2);
   });
 
+  it('checks every 30 seconds that Redis still has the sweep', async () => {
+    vi.useFakeTimers();
+    try {
+      const jobs = await startOcpiCdrJobs('redis://localhost:6379');
+      const queue = mocks.queues[0];
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(queue?.upsertJobScheduler).toHaveBeenCalledTimes(1);
+      // Emptied, and then not reachable at one check.
+      queue?.getJobScheduler.mockRejectedValueOnce(new Error('closed'));
+      queue?.getJobScheduler.mockResolvedValueOnce(undefined);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(queue?.upsertJobScheduler).toHaveBeenCalledTimes(2);
+      await jobs.stop();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(queue?.getJobScheduler).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('adds push jobs and CDR jobs on the created queue', async () => {
     const jobs = await startOcpiCdrJobs('redis://localhost:6379');
 
     await jobs.pushSink.add('push-session', { sessionId: 'ses_1' }, 'ps-ses_1');
     await jobs.pushSink.scheduleCdr('ses_1', 2);
     await jobs.pushSink.pushStoredCdr('CDR-1', '1700000000000');
+    await jobs.pushSink.pushStoredCdr('CREDIT-1');
 
     expect(mocks.queues[0]?.add).toHaveBeenCalledWith(
       'push-session',
@@ -160,8 +185,19 @@ describe('startOcpiCdrJobs', () => {
     expect(mocks.queues[0]?.add).toHaveBeenCalledWith(
       'cdr-push',
       { cdrId: 'CDR-1' },
-      expect.objectContaining({ jobId: 'cdr-push-CDR-1-1700000000000', removeOnComplete: true }),
+      expect.objectContaining({
+        // In the place of an attempt that waits, under the id of every push of the CDR.
+        deduplication: { id: 'cdr-push-CDR-1', keepLastIfActive: true, replace: true },
+        // The same click from another OCPI server adds nothing.
+        jobId: 'cdr-push-CDR-1-1700000000000',
+        removeOnComplete: true,
+      }),
     );
+    // A look of its own: a fixed id could be dropped for a job that looked before.
+    const next = mocks.queues[0]?.add.mock.calls.find(([name]) => name === 'cdr-next');
+    expect(next?.[1]).toEqual({ cdrId: 'CREDIT-1' });
+    expect(next?.[2]).not.toHaveProperty('jobId');
+    expect(next?.[2]).not.toHaveProperty('deduplication');
   });
 
   it('runs jobs through processOcpiCdrJob and logs failures without throwing', async () => {
@@ -170,7 +206,7 @@ describe('startOcpiCdrJobs', () => {
     mocks.pushCdr.mockResolvedValueOnce('sent');
 
     await expect(worker?.processor(job('cdr-push', { cdrId: 'CDR-1' }))).resolves.toBeUndefined();
-    expect(mocks.pushCdr).toHaveBeenCalledWith('CDR-1');
+    expect(mocks.pushCdr).toHaveBeenCalledWith('CDR-1', false);
 
     const onFailed = worker?.listeners.get('failed');
     expect(onFailed).toBeTypeOf('function');

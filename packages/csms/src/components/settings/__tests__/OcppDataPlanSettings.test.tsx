@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -89,35 +89,34 @@ describe('OcppDataPlanSettings', () => {
     expect(dc.value).toBe('30');
   });
 
-  it('saves the Wi-Fi or wired keys, numbers as numbers', async () => {
+  function type(field: string, value: string): void {
+    const input = document.querySelector<HTMLInputElement>(`#ocpp-${field}`);
+    if (input == null) throw new Error(`no field ${field}`);
+    fireEvent.change(input, { target: { value } });
+  }
+
+  it('saves the changed Wi-Fi or wired keys, numbers as numbers', async () => {
     renderSettings({ 'ocpp.heartbeatInterval': 600 });
+    type('wifi_or_wired-heartbeatInterval', '300');
+    type('wifi_or_wired-dcMeterValueInterval', '20');
     fireEvent.click(saveButton(0));
     await waitFor(() => {
-      expect(apiMock.put).toHaveBeenCalledTimes(9);
-    });
-    expect(apiMock.put).toHaveBeenCalledWith('/v1/settings/ocpp.heartbeatInterval', {
-      value: 600,
-    });
-    expect(apiMock.put).toHaveBeenCalledWith('/v1/settings/ocpp.dc.meterValueInterval', {
-      value: 30,
-    });
-    expect(apiMock.put).toHaveBeenCalledWith('/v1/settings/ocpp.csmsPingInterval', {
-      value: 120,
+      expect(apiMock.put.mock.calls).toEqual([
+        ['/v1/settings/ocpp.heartbeatInterval', { value: 300 }],
+        ['/v1/settings/ocpp.dc.meterValueInterval', { value: 20 }],
+      ]);
     });
   });
 
   it('saves the Cellular keys from its own tab, with an idle interval of 0', async () => {
-    renderSettings({}, '/settings?plan=cellular');
+    renderSettings({ 'ocpp.cellular.clockAlignedInterval': 900 }, '/settings?plan=cellular');
+    type('cellular-clockAlignedInterval', '0');
     // The hidden Wi-Fi or wired tab stays mounted but is not reachable by role.
     fireEvent.click(saveButton(0));
     await waitFor(() => {
-      expect(apiMock.put).toHaveBeenCalledTimes(9);
-    });
-    expect(apiMock.put).toHaveBeenCalledWith('/v1/settings/ocpp.cellular.clockAlignedInterval', {
-      value: 0,
-    });
-    expect(apiMock.put).toHaveBeenCalledWith('/v1/settings/ocpp.cellular.dc.sampledMeasurands', {
-      value: 'Energy.Active.Import.Register,Power.Active.Import,SoC',
+      expect(apiMock.put.mock.calls).toEqual([
+        ['/v1/settings/ocpp.cellular.clockAlignedInterval', { value: 0 }],
+      ]);
     });
   });
 

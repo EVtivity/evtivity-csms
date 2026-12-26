@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { createContext, useContext } from 'react';
@@ -28,7 +28,8 @@ export const STAT_VALUE_CLASS =
 export const StatTileRowContext = createContext(false);
 
 /** The Card classes of a tile in a `StatTileRowContext` row: three subgrid rows. */
-export const STAT_TILE_ROW_CLASS = 'row-span-3 grid grid-rows-subgrid gap-0';
+export const STAT_TILE_ROW_CLASS =
+  'row-span-3 grid grid-rows-subgrid grid-cols-[minmax(0,1fr)] gap-0';
 
 export type StatTileTone = 'default' | 'success' | 'warning' | 'destructive' | 'muted';
 
@@ -120,7 +121,7 @@ function DeltaArrow({ value, range, positiveIsGood = true }: StatTileDelta): Rea
 }
 
 /**
- * A stat tile (owner decision 11 of the UI consolidation): a muted label over a bold
+ * A stat tile: a muted label over a bold
  * value, always in the shared `Card` with the `stat` header. With `linkTo` the whole
  * tile is one link: the label is the link and its `after:` layer covers the card, so
  * the info and delta tooltips and a Retry button sit above it (`relative z-10`).

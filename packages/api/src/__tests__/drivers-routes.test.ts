@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
@@ -58,6 +58,12 @@ const { mockResolveAccountBilling, mockResolveDriverPricingSource, mockGetDriver
     mockResolveDriverPricingSource: vi.fn(() => Promise.resolve(null)),
   }));
 
+vi.mock('../services/mfa-factor.service.js', () => ({
+  mfaFactorCounts: () => Promise.resolve({ recoveryCodesRemaining: 0, passkeyCount: 0 }),
+  deleteRecoveryCodes: vi.fn(),
+  deleteWebauthnCredentials: vi.fn(),
+}));
+
 vi.mock('@evtivity/database', () => ({
   evses: {},
   connectors: {},
@@ -85,6 +91,8 @@ vi.mock('@evtivity/database', () => ({
   fleets: {},
   fleetDrivers: {},
   vehicles: {},
+  vehicleDepartures: {},
+  vehicleDepartureSchedules: {},
   // Read by the list sort definitions the routes import.
   chargingStations: {},
   chargingSessions: {},
@@ -153,6 +161,7 @@ vi.mock('@evtivity/lib', async (importOriginal) => ({
   ...(await (async () => {
     const actual = await importOriginal<typeof import('@evtivity/lib')>();
     return {
+      ActorValue: actual.ActorValue,
       UI_LANGUAGES: actual.UI_LANGUAGES,
       DISTANCE_UNITS: actual.DISTANCE_UNITS,
       isValidTimezone: actual.isValidTimezone,
@@ -229,8 +238,11 @@ vi.mock('../lib/driver-email-verification.js', () => ({
 
 vi.mock('../services/driver-status.service.js', () => ({
   applyDriverDeactivation: vi.fn().mockResolvedValue({ tokensDeactivated: 0 }),
-  revokeDriverEmailLinks: vi.fn().mockResolvedValue(undefined),
 }));
+vi.mock(
+  '../services/driver-email.service.js',
+  async () => (await import('./helpers/driver-email-mock.js')).driverEmailMock,
+);
 
 vi.mock('../services/driver-billing.service.js', () => ({
   DRIVER_BILLING_ADDRESS_MAX_LENGTHS: {

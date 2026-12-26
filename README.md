@@ -267,9 +267,11 @@ Docker is the only requirement:
 git clone https://github.com/evtivity/evtivity-csms.git && cd evtivity-csms && docker compose up
 ```
 
-Requires Docker Engine 26 or later (Docker Desktop 4.29 or later). No `.env` is needed. On the first start the `secrets-setup` service stores the JWT secret, settings encryption key and Redis passwords in the stack's `secrets` volume: the values set in `.env`, else random ones. Every later start reuses them, so deleting `.env` changes nothing. While a value is set in `.env`, it wins over the stored one; the settings key in `.env` must equal the stored key, since it encrypts the stored credentials. `docker compose down -v` removes the secrets together with the database. Sign in at http://localhost:7100 as `admin@evtivity.local` with `admin123`. Without `BIND_IP` the CSMS, portal, API, OCPP and OCPI ports listen on 127.0.0.1 only. To let stations, phones or other computers on your network connect, set `BIND_IP=0.0.0.0` in `.env` and run `docker compose up -d` again.
+Requires Docker Engine 26 or later (Docker Desktop 4.29 or later). No `.env` is needed. On the first start the `secrets-setup` service stores the JWT secret, settings encryption key and the Redis and database passwords in the stack's `secrets` volume: the values set in `.env`, else random ones. Every later start reuses them, so deleting `.env` changes nothing. While a value is set in `.env`, it wins over the stored one; the settings key in `.env` must equal the stored key, since it encrypts the stored credentials. `POSTGRES_PASSWORD` in `.env` counts only for a new database, and a database made by an earlier version keeps its password. `docker compose down -v` removes the secrets together with the database. Sign in at http://localhost:7100 as `admin@evtivity.local` with `admin123`. Without `BIND_IP` the CSMS, portal, API, OCPP and OCPI ports listen on 127.0.0.1 only. To let stations, phones or other computers on your network connect, set `BIND_IP=0.0.0.0` in `.env` and run `docker compose up -d` again.
 
-To run services on the host (`npm run dev:*`) next to a stack started without `.env`, run `./scripts/compose-secrets-env.sh`: it writes the stored settings key and Redis admin password into `.env` without printing them.
+To run services on the host (`npm run dev:*`) next to a stack started without `.env`, run `./scripts/compose-secrets-env.sh`: it writes the stored settings key, Redis admin password and database password into `.env` without printing them.
+
+To open the database with psql, pgAdmin or another tool, use `localhost:5433`, user and database `evtivity`, and the password that `./scripts/compose-secrets-env.sh --show-database-password` prints. To change it, also on an installation that still has the earlier fixed password, run `./scripts/compose-secrets-env.sh --new-database-password` (random) or `--own-database-password` (you type it). The data stays, and the services restart with the new password.
 
 `./scripts/docker-build.sh` is the guided alternative: it creates `.env` with random secrets, asks for the profiles and bind address, builds the images and starts the stack. With the default answers the CSMS answers on http://localhost:7100 and on your LAN IP. To load the demo data, set `SEED_DEMO=true` in `.env` and run `./scripts/docker-seed.sh`. To run a second stack on the same machine, set `COMPOSE_PROJECT_NAME` and free host ports in `.env` (see `.env.example`). Full steps: [Quick Start](https://www.evtivity.com/docs/getting-started/quick-start/).
 
@@ -299,21 +301,23 @@ All hostnames share a single load balancer IP. DNS records for each hostname mus
 
 [EVtivity Agent Skills](https://github.com/EVtivity/evtivity-skills) teach your AI coding agent to work with EVtivity. They follow the open [Agent Skills](https://agentskills.io) standard, so the same skills work in Claude Code, Codex, GitHub Copilot, Gemini CLI, Cursor and other agents.
 
-| Skill                      | Helps you                                                                   |
-| -------------------------- | --------------------------------------------------------------------------- |
-| `evtivity-getting-started` | Install and run EVtivity locally with Docker and sign in                    |
-| `evtivity-deployment`      | Deploy and upgrade with Docker Compose, Helm or AWS CDK                     |
-| `evtivity-configuration`   | Set environment variables, secrets, auth, database and station security     |
-| `evtivity-csms`            | Operate the dashboard: sites, stations, sessions, drivers, pricing, reports |
-| `evtivity-portal`          | Use the driver portal: find a station, charge, pay, manage cards            |
-| `evtivity-mobile-app`      | Build, brand and release the driver mobile app                              |
-| `evtivity-guides`          | Follow step-by-step guides such as station onboarding and stuck sessions    |
-| `evtivity-integrations`    | Set up Stripe, Adyen, the test payment provider and payouts                 |
-| `evtivity-api`             | Call the REST API: API keys, error codes, OCPP command routes               |
-| `evtivity-simulator`       | Run simulated OCPP 1.6, 2.0.1 and 2.1 stations and charging sessions        |
-| `evtivity-conformance`     | Send OCPP commands, read message logs and run OCTT conformance tests        |
-| `evtivity-troubleshoot`    | Find and fix a failing service, station connection or sign-in               |
-| `evtivity-report-issue`    | Collect the version and redacted logs and draft a GitHub issue              |
+| Skill                       | Helps you                                                                 |
+| --------------------------- | ------------------------------------------------------------------------- |
+| `evtivity-getting-started`  | Install and run EVtivity locally with Docker and sign in                  |
+| `evtivity-deployment`       | Deploy and upgrade with Docker Compose, Helm or AWS CDK                   |
+| `evtivity-configuration`    | Set environment variables, secrets, auth, database and station security   |
+| `evtivity-csms`             | Operate the dashboard: sites, stations, sessions, drivers, users, reports |
+| `evtivity-billing`          | Set prices, connect Stripe or Adyen, refund, invoice and bill fleets      |
+| `evtivity-energy`           | Limit and share site power, charging profiles and fleet departures        |
+| `evtivity-local-controller` | Run a site gateway that keeps stations charging during an outage          |
+| `evtivity-portal`           | Use the driver portal: find a station, charge, pay, manage cards          |
+| `evtivity-mobile-app`       | Build, brand and release the driver mobile app                            |
+| `evtivity-integrations`     | Connect webhooks, AI agents (MCP server) and SIM providers                |
+| `evtivity-api`              | Call the REST API: API keys, error codes, OCPP command routes             |
+| `evtivity-simulator`        | Run simulated OCPP 1.6, 2.0.1 and 2.1 stations and charging sessions      |
+| `evtivity-conformance`      | Send OCPP commands, read message logs and run OCTT conformance tests      |
+| `evtivity-troubleshoot`     | Find and fix a failing service, station connection or sign-in             |
+| `evtivity-report-issue`     | Collect the version and redacted logs and draft a GitHub issue            |
 
 Install them for any agent:
 
@@ -367,7 +371,7 @@ The [Helm chart](https://github.com/EVtivity/evtivity-csms-helm) and the [AWS CD
 
 ## License
 
-Copyright (c) 2025-2026 EVtivity. All rights reserved.
+Copyright (c) 2025-2027 EVtivity. All rights reserved.
 
 You may download and run the software for your own operations. You may not copy, redistribute, reverse engineer, or offer the software as a hosted or SaaS product. You may not sell or charge others for access to the software.
 

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { createLogger, isTaxBasis, type TaxBasis } from '@evtivity/lib';
@@ -58,7 +58,8 @@ async function isStationFreeVend(stationUuid: string): Promise<boolean> {
   return row?.free_vend_enabled === true;
 }
 
-async function currentTerms(q: {
+/** The fee terms a reservation made now would store (its quote before booking). */
+export async function currentReservationFeeTerms(q: {
   stationUuid: string;
   driverUuid: string | null;
   evseUuid?: string | null;
@@ -89,6 +90,16 @@ async function currentTerms(q: {
   };
 }
 
+/** The terms as a reservation row stores them. */
+export function feeTermsSnapshot(terms: ReservationFeeTerms): ReservationFeeSnapshot {
+  return {
+    feeTaxBasis: terms.basis,
+    feeTaxRate: terms.taxRate,
+    feePerMinute: terms.feePerMinute,
+    feeCancellationCents: terms.cancellationFeeCents,
+  };
+}
+
 /**
  * The fee terms to store on a reservation at creation: the tax rate and
  * holding fee per minute of the tariff the driver resolves at the station
@@ -106,13 +117,7 @@ export async function snapshotReservationFeeTerms(q: {
   evseUuid?: string | null;
 }): Promise<ReservationFeeSnapshot> {
   try {
-    const terms = await currentTerms(q);
-    return {
-      feeTaxBasis: terms.basis,
-      feeTaxRate: terms.taxRate,
-      feePerMinute: terms.feePerMinute,
-      feeCancellationCents: terms.cancellationFeeCents,
-    };
+    return feeTermsSnapshot(await currentReservationFeeTerms(q));
   } catch (err) {
     logger.warn(
       { err, stationUuid: q.stationUuid, driverUuid: q.driverUuid },
@@ -140,5 +145,8 @@ export async function resolveReservationFeeTerms(
       cancellationFeeCents: reservation.feeCancellationCents ?? 0,
     };
   }
-  return currentTerms({ stationUuid: reservation.stationId, driverUuid: reservation.driverId });
+  return currentReservationFeeTerms({
+    stationUuid: reservation.stationId,
+    driverUuid: reservation.driverId,
+  });
 }

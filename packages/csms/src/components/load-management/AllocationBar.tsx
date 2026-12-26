@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FormulaText } from './formula-text';
@@ -13,6 +13,7 @@ import { PowerBar } from './PowerBar';
 export function AllocationBar({
   value,
   limit,
+  max = limit,
   unit = 'kW',
   valueTip = null,
   limitTip = null,
@@ -20,6 +21,8 @@ export function AllocationBar({
 }: {
   value: number;
   limit: number;
+  /** The full capacity, when the limit is below it (a safety margin). */
+  max?: number;
   unit?: 'kW' | 'A';
   valueTip?: FormulaText | readonly FormulaText[] | null;
   limitTip?: FormulaText | readonly FormulaText[] | null;
@@ -31,7 +34,7 @@ export function AllocationBar({
       <PowerBar
         currentKw={value}
         limitKw={limit}
-        maxKw={limit}
+        maxKw={max}
         unit={unit}
         tips={{ current: valueTip, limit: limitTip, max: limitTip }}
         showFigures={showFigures}

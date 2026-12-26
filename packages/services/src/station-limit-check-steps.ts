@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type postgres from 'postgres';
@@ -233,7 +233,7 @@ export async function readCheckStation(
 type StationIdleState = 'idle' | 'session' | 'busy' | 'offline' | 'missing';
 
 /**
- * Idle (owner decision D5): no active session and every connector of an
+ * Idle: no active session and every connector of an
  * in-service EVSE reports Available.
  */
 export async function stationIdleState(

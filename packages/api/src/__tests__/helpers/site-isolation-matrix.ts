@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
@@ -86,6 +86,8 @@ export interface SiteFixture {
   maintenance: string;
   downtime: string;
   image: number;
+  /** A floor plan picture of the site's layout design (`site_layout_floor_plans.id`). */
+  floorPlan: string;
   display: number;
   ratePeriod: number;
   monitor: number;
@@ -327,7 +329,13 @@ export interface AllowlistEntry {
   reason: string;
 }
 
-/** A self-signed test certificate: CSR sign validates the PEM before the site check. */
+/** The request of a test station and the certificate made from it (one key, valid to 2081). */
+export const TEST_CSR_PEM =
+  '-----BEGIN CERTIFICATE REQUEST-----\nMIHOMHYCAQAwFDESMBAGA1UEAwwJQ1MtTUFUUklYMFkwEwYHKoZIzj0CAQYIKoZI\nzj0DAQcDQgAE2M78INiuMgbPVVc+k2rVGI922Zf5tap0/Hj/9+24vi8SPn8SFDfS\nBohn4JCIknv/zmT2G4rxr0w3Uf3vmp3fFqAAMAoGCCqGSM49BAMCA0gAMEUCIEEn\nPwdg2RjbrIacZvjwNhBarUVCt3GMo/D94Z+PQX5zAiEArbyES4YwnCFzEcqy6Qe0\n9YEU/uc91Qpd+bQxCkwcTBk=\n-----END CERTIFICATE REQUEST-----';
+const TEST_CSR_CERTIFICATE_PEM =
+  '-----BEGIN CERTIFICATE-----\nMIIBgDCCASWgAwIBAgIUaIe2LRCS3B5ZfsfSJTrFdguTk1owCgYIKoZIzj0EAwIw\nFDESMBAGA1UEAwwJQ1MtTUFUUklYMCAXDTI2MTIyNDIwMjQyNVoYDzIwODEwOTI2\nMjAyNDI1WjAUMRIwEAYDVQQDDAlDUy1NQVRSSVgwWTATBgcqhkjOPQIBBggqhkjO\nPQMBBwNCAATYzvwg2K4yBs9VVz6TatUYj3bZl/m1qnT8eP/37bi+LxI+fxIUN9IG\niGfgkIiSe//OZPYbivGvTDdR/e+and8Wo1MwUTAdBgNVHQ4EFgQU4awXroBFsRl1\nKjfNhWLu+ATxVDowHwYDVR0jBBgwFoAU4awXroBFsRl1KjfNhWLu+ATxVDowDwYD\nVR0TAQH/BAUwAwEB/zAKBggqhkjOPQQDAgNJADBGAiEAlCwuT5L5XWmmHNCk8/Mq\n0ZqWtbfUiwhZUtRZ+9I96tgCIQDjNmI+h9Ss/4F2ojK2ExOOhqpcPJA1SKZOB0rf\nt8HQsA==\n-----END CERTIFICATE-----';
+
+/** A self-signed test certificate. */
 const TEST_CERTIFICATE_PEM =
   '-----BEGIN CERTIFICATE-----\nMIIBwDCCAWegAwIBAgIUZECvpIEtJpg5M81GyF1tIhfEW0wwCgYIKoZIzj0EAwIw\nNjELMAkGA1UEBhMCVVMxDTALBgNVBAoMBE9DVFQxGDAWBgNVBAMMD09DVFQgVGVz\ndCBTdWJDQTAeFw0yNjEwMDEwNDIwMDlaFw00NjA5MjYwNDIwMDlaMDYxCzAJBgNV\nBAYTAlVTMQ0wCwYDVQQKDARPQ1RUMRgwFgYDVQQDDA9PQ1RUIFRlc3QgU3ViQ0Ew\nWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAT+qQsfHqmJiCAQJkymKj708QyTL0Rn\nP4b77NukVQE05xLIfskSpe2DLXc3lNd29/OKm4fFEDG46Iz4QDZA1JC6o1MwUTAd\nBgNVHQ4EFgQUdHkHYZNbQefOYBAsx1d/dEQsQKMwHwYDVR0jBBgwFoAUdHkHYZNb\nQefOYBAsx1d/dEQsQKMwDwYDVR0TAQH/BAUwAwEB/zAKBggqhkjOPQQDAgNHADBE\nAiBGD8rOkl+2S1veyMAx/QHmPXf9P81hVEgKUS8pXFkm2QIgBNCse6lUAVjkTD2Q\nd8v4ytiikkthrqvxTvMQxx90720=\n-----END CERTIFICATE-----';
 
@@ -385,6 +393,33 @@ const NO_LIMIT_CHECK = 'the matrix fixtures hold no Charging Limit Check run';
 const DEPOT_PROOF = { kind: 'password', password: 'TestPassword1' } as const;
 
 const st = (f: SiteFixture): string => `/stations/${f.station}`;
+
+/** A one-floor site layout design, with a floor plan picture when `planId` is set. */
+const layoutDesign = (planId: string | null): Record<string, unknown> => ({
+  v: 1,
+  floors: [
+    {
+      id: 'f1',
+      name: 'Ground',
+      level: 0,
+      facingDeg: 0,
+      elements: [],
+      equipment: [],
+      evseSpaces: [],
+      plan:
+        planId == null
+          ? null
+          : {
+              imageKey: planId,
+              widthPx: 100,
+              heightPx: 100,
+              calibration: null,
+              opacity: 1,
+              locked: false,
+            },
+    },
+  ],
+});
 const sit = (f: SiteFixture): string => `/sites/${f.site}`;
 const lcPath = (f: SiteFixture): string => `/local-controllers/${f.localController}`;
 
@@ -1221,6 +1256,19 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
   l('/drivers/:id/reservations', 'drivers:read', (_f, w) => `/drivers/${w.driver}/reservations`, {
     unsited: true,
   }),
+  // The vehicle has one departure and one weekly schedule at A and at B.
+  l(
+    '/drivers/:id/vehicles/:vehicleId/usage',
+    'drivers:write',
+    (_f, w) => `/drivers/${w.driver}/vehicles/${w.vehicle}/usage`,
+    {
+      noLimit: true,
+      counts: [
+        { path: 'plannedDepartures', a: 1, all: 2 },
+        { path: 'schedules', a: 1, all: 2 },
+      ],
+    },
+  ),
   c(
     'POST',
     '/drivers/:id/pricing-groups',
@@ -1687,6 +1735,16 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
 
   // invoices (company-wide, except the session invoice)
   c('GET', '/invoices', 'invoices:read', () => '/invoices', 'INVOICE_NOT_FOUND'),
+  c(
+    'GET',
+    '/invoices/aggregated/preview',
+    'invoices:write',
+    (_f, w) =>
+      `/invoices/aggregated/preview?driverId=${w.driver}&startDate=2026-01-01&endDate=2026-01-31`,
+    'INVOICE_NOT_FOUND',
+    // The driver has no uninvoiced session in the range: the admin gets INVOICE_NO_SESSIONS.
+    { adminStatus: 400 },
+  ),
   c('GET', '/invoices/:id', 'invoices:read', (f) => `/invoices/${f.invoice}`, 'INVOICE_NOT_FOUND'),
   // Invoices are all-site data, so a site-restricted user cannot read the
   // invoice it would create: the create is refused for every such user,
@@ -1906,6 +1964,13 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
     '/invoices/:id/payments',
     'invoices:read,payments:read',
     (_f, w) => `/invoices/${w.paymentInvoice}/payments`,
+    'INVOICE_NOT_FOUND',
+  ),
+  c(
+    'GET',
+    '/invoices/:id/refunds',
+    'invoices:read,payments:read',
+    (_f, w) => `/invoices/${w.paymentInvoice}/refunds`,
     'INVOICE_NOT_FOUND',
   ),
 
@@ -2435,6 +2500,22 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
       },
     },
   ),
+  s(
+    'POST',
+    '/ocpi/cdrs/:id/settle',
+    'roaming:write',
+    (f) => `/ocpi/cdrs/${f.cdr}/settle`,
+    'CDR_NOT_FOUND',
+    {
+      unsited: true,
+      body: () => ({ reason: 'Settled by bank transfer' }),
+      control: {
+        status: 409,
+        code: 'CDR_CREDIT_NOT_OPEN',
+        reason: 'the test CDR is a charge, not a credit; checked after the site check',
+      },
+    },
+  ),
   l('/ocpi/locations', 'roaming:read'),
   s(
     'GET',
@@ -2931,6 +3012,22 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
       control: ctl(409, 'PAYMENT_RECORD_NOT_RECOVERABLE', NO_PROVIDER_PAYMENT),
     },
   ),
+  s(
+    'POST',
+    '/payments/:id/settle-request',
+    'payments:write',
+    (f) => `/payments/${String(f.payment)}/settle-request`,
+    'PAYMENT_NOT_FOUND',
+    {
+      unsited: true,
+      body: () => ({ outcome: 'not_taken', requestedAt: '2026-01-01T00:00:00.000Z' }),
+      control: ctl(
+        409,
+        'PAYMENT_REQUEST_CLOSED',
+        'the payment of the fixture has no request without an answer',
+      ),
+    },
+  ),
   l('/payments', 'payments:read', undefined, { unsited: true }),
 
   // payout accounts
@@ -2985,7 +3082,7 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
     'CSR_NOT_FOUND',
     {
       unsited: true,
-      body: () => ({ signedCertificateChain: TEST_CERTIFICATE_PEM }),
+      body: () => ({ signedCertificateChain: TEST_CSR_CERTIFICATE_PEM }),
     },
   ),
   s(
@@ -3213,6 +3310,7 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
 
   // sessions and transactions
   l('/sessions', 'sessions:read', undefined, { unsited: true }),
+  l('/sessions/export', 'sessions:read', undefined, { unsited: true }),
   s('GET', '/sessions/:id', 'sessions:read', (f) => `/sessions/${f.session}`, 'SESSION_NOT_FOUND', {
     unsited: true,
   }),
@@ -3255,6 +3353,14 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
       body: () => ({}),
       control: ctl(409, 'SESSION_NOT_ACTIVE', 'the seeded session is not active'),
     },
+  ),
+  s(
+    'POST',
+    '/sessions/:id/check-billing',
+    'sessions:write',
+    (f) => `/sessions/${f.session}/check-billing`,
+    'SESSION_NOT_FOUND',
+    { unsited: true },
   ),
   s(
     'POST',
@@ -3432,16 +3538,79 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
       `${sit(f)}/layout/replay?date=${new Date(Date.now() - 86_400_000).toISOString().slice(0, 10)}`,
     'SITE_NOT_FOUND',
   ),
-  s('PUT', '/sites/:id/layout', 'sites:write', (f) => `${sit(f)}/layout`, 'SITE_NOT_FOUND', {
-    body: (f) => ({ positions: [{ stationId: f.station, positionX: 1, positionY: 1 }] }),
-    mixed: [
-      {
-        url: (a) => `/sites/${a.site}/layout`,
-        body: (_a, f) => ({ positions: [{ stationId: f.station, positionX: 1, positionY: 1 }] }),
-        code: 'STATION_NOT_FOUND',
-      },
-    ],
-  }),
+  // site layout design
+  s(
+    'GET',
+    '/sites/:id/layout-design',
+    'sites:read',
+    (f) => `${sit(f)}/layout-design`,
+    'SITE_NOT_FOUND',
+  ),
+  s(
+    'PUT',
+    '/sites/:id/layout-design',
+    'sites:write',
+    (f) => `${sit(f)}/layout-design`,
+    'SITE_NOT_FOUND',
+    {
+      body: () => ({ revision: 1, document: layoutDesign(null) }),
+      // A's design naming B's floor plan picture.
+      mixed: [
+        {
+          url: (a) => `/sites/${a.site}/layout-design`,
+          body: (_a, f) => ({ revision: 1, document: layoutDesign(f.floorPlan) }),
+          status: 400,
+          code: 'VALIDATION_ERROR',
+        },
+      ],
+    },
+  ),
+  s(
+    'POST',
+    '/sites/:id/layout-design/floor-plans/upload-url',
+    'sites:write',
+    (f) => `${sit(f)}/layout-design/floor-plans/upload-url`,
+    'SITE_NOT_FOUND',
+    {
+      body: () => ({ fileName: 'plan.png', contentType: 'image/png', fileSize: 10 }),
+      control: ctl(400, 'STORAGE_NOT_CONFIGURED', NO_S3),
+    },
+  ),
+  s(
+    'POST',
+    '/sites/:id/layout-design/floor-plans',
+    'sites:write',
+    (f) => `${sit(f)}/layout-design/floor-plans`,
+    'SITE_NOT_FOUND',
+    {
+      body: (f) => ({
+        fileName: 'plan.png',
+        fileSize: 10,
+        contentType: 'image/png',
+        s3Key: `ai-uploads/quarantine/sites/${f.site}/floor-plans/00000000-0000-4000-8000-000000000000/plan.png`,
+        s3Bucket: 'bucket',
+      }),
+      // The confirm route checks the configured bucket after the site check.
+      control: ctl(400, 'STORAGE_NOT_CONFIGURED', NO_S3),
+    },
+  ),
+  s(
+    'GET',
+    '/sites/:id/layout-design/floor-plans/:planId/download-url',
+    'sites:read',
+    (f) => `${sit(f)}/layout-design/floor-plans/${f.floorPlan}/download-url`,
+    'SITE_NOT_FOUND',
+    {
+      // No S3 in the test database: the admin gets STORAGE_NOT_CONFIGURED.
+      adminStatus: 400,
+      mixed: [
+        {
+          url: (a, f) => `/sites/${a.site}/layout-design/floor-plans/${f.floorPlan}/download-url`,
+          code: 'IMAGE_NOT_FOUND',
+        },
+      ],
+    },
+  ),
   s(
     'GET',
     '/sites/:id/pricing-groups',
@@ -3546,6 +3715,21 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
     'sites:write',
     (f) => `${sit(f)}/electricity-cost/recalculate`,
     'SITE_NOT_FOUND',
+  ),
+  s(
+    'GET',
+    '/sites/:id/electricity-cost/stored',
+    'sites:write',
+    (f) => `${sit(f)}/electricity-cost/stored?from=2026-01-01&to=2026-01-31`,
+    'SITE_NOT_FOUND',
+  ),
+  s(
+    'POST',
+    '/sites/:id/electricity-cost/replace',
+    'sites:write',
+    (f) => `${sit(f)}/electricity-cost/replace`,
+    'SITE_NOT_FOUND',
+    { body: () => ({ from: '2026-01-01', to: '2026-01-31' }) },
   ),
   s('GET', '/sites/:id/neighbors', 'sites:read', (f) => `${sit(f)}/neighbors`, 'SITE_NOT_FOUND'),
 
@@ -3901,6 +4085,21 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
   ),
 
   // station web payments
+  s(
+    'GET',
+    '/sites/:id/web-payments',
+    'stations:read',
+    (f) => `${sit(f)}/web-payments`,
+    'SITE_NOT_FOUND',
+  ),
+  s(
+    'POST',
+    '/sites/:id/web-payments/batch',
+    'stations:write',
+    (f) => `${sit(f)}/web-payments/batch`,
+    'SITE_NOT_FOUND',
+    { body: (f) => ({ action: 'disable', stationIds: [f.station] }) },
+  ),
   s(
     'GET',
     '/stations/:id/web-payments',
@@ -4642,6 +4841,27 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
   ),
   s(
     'POST',
+    '/local-controllers/:id/setup-code',
+    'stations:write',
+    (f) => `${lcPath(f)}/setup-code`,
+    'LOCAL_CONTROLLER_NOT_FOUND',
+    {
+      control: ctl(
+        409,
+        'LOCAL_CONTROLLER_SETUP_UNAVAILABLE',
+        'the test deployment has no public OCPP address',
+      ),
+    },
+  ),
+  s(
+    'DELETE',
+    '/local-controllers/:id/setup-code',
+    'stations:write',
+    (f) => `${lcPath(f)}/setup-code`,
+    'LOCAL_CONTROLLER_NOT_FOUND',
+  ),
+  s(
+    'POST',
     '/local-controllers/:id/firmware-update',
     'stations:write',
     (f) => `${lcPath(f)}/firmware-update`,
@@ -4687,6 +4907,17 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
     body: () => ({ model: 'Renamed' }),
   }),
   s('DELETE', '/stations/:id', 'stations:write', st, 'STATION_NOT_FOUND', { unsited: true }),
+  s(
+    'DELETE',
+    '/stations/:id/permanent',
+    'stations:write',
+    (f) => `${st(f)}/permanent`,
+    'STATION_NOT_FOUND',
+    { unsited: true, control: ctl(409, 'STATION_HAS_RECORDS', 'the seeded station has records') },
+  ),
+  s('GET', '/stations/:id/faults', 'stations:read', (f) => `${st(f)}/faults`, 'STATION_NOT_FOUND', {
+    unsited: true,
+  }),
   s(
     'GET',
     '/stations/:id/connectors',
@@ -5137,6 +5368,11 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
       control: ctl(409, 'NOT_PENDING', 'the seeded station is accepted'),
     },
   ),
+  // After approve, unblock and reject: their controls need the station accepted.
+  s('POST', '/stations/:id/block', 'stations:write', (f) => `${st(f)}/block`, 'STATION_NOT_FOUND', {
+    unsited: true,
+    body: () => ({}),
+  }),
   s(
     'GET',
     '/stations/:id/security-events',
@@ -5469,6 +5705,23 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
   ),
   s(
     'POST',
+    '/support-cases/:id/attachments/upload-url',
+    'support:write',
+    (f) => `/support-cases/${f.supportCase}/attachments/upload-url`,
+    'SUPPORT_CASE_NOT_FOUND',
+    {
+      unsited: true,
+      body: () => ({
+        sendId: '00000000-0000-4000-8000-000000000001',
+        fileName: 'a.txt',
+        contentType: 'text/plain',
+        fileSize: 10,
+      }),
+      control: ctl(400, 'STORAGE_NOT_CONFIGURED', NO_S3),
+    },
+  ),
+  s(
+    'POST',
     '/support-cases/:id/messages/:messageId/attachments/upload-url',
     'support:write',
     (f) => `/support-cases/${f.supportCase}/messages/${String(f.message)}/attachments/upload-url`,
@@ -5780,6 +6033,17 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
     },
   ),
   s(
+    'POST',
+    '/users/:id/unlock',
+    'users:write',
+    (f) => `/users/${f.user}/unlock`,
+    'USER_NOT_FOUND',
+    {
+      // The fresh proof of the actors' password; an API key ignores it.
+      body: () => ({ proof: { kind: 'password', password: 'TestPassword1' } }),
+    },
+  ),
+  s(
     'GET',
     '/users/:id/api-keys',
     'users:read',
@@ -5927,7 +6191,13 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
     },
   ),
   c('PUT', '/security/mfa', 'settings.security:write', () => '/security/mfa', 'SETTING_NOT_FOUND', {
-    body: () => ({ emailEnabled: false, totpEnabled: false, smsEnabled: false }),
+    body: () => ({
+      emailEnabled: false,
+      totpEnabled: false,
+      smsEnabled: false,
+      // Other accounts of the fixture use these methods.
+      acceptAffected: true,
+    }),
   }),
   c(
     'PUT',
@@ -6047,6 +6317,24 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
     'SETTING_NOT_FOUND',
   ),
   c(
+    'GET',
+    '/settings/local-controller-ca/csms-root',
+    'settings.system:read',
+    () => '/settings/local-controller-ca/csms-root',
+    'SETTING_NOT_FOUND',
+  ),
+  c(
+    'PUT',
+    '/settings/local-controller-ca/csms-root',
+    'settings.system:write',
+    () => '/settings/local-controller-ca/csms-root',
+    'SETTING_NOT_FOUND',
+    {
+      body: () => ({ certificates: '' }),
+      control: ctl(400, 'VALIDATION_ERROR', 'the request carries no fresh proof of the account'),
+    },
+  ),
+  c(
     'POST',
     '/settings/local-controller-ca/generate',
     'settings.system:write',
@@ -6136,7 +6424,7 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
     'FLEET_NOT_FOUND',
   ),
   // Fleet RFID card writes span every site: all-site operators and the fleet's
-  // own fleet users only (owner decision 2026-11-17); reads stay company-wide.
+  // own fleet users only; reads stay company-wide.
   c(
     'GET',
     '/fleets/:id/card-sites',
@@ -6176,7 +6464,7 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
     'FLEET_NOT_FOUND',
   ),
   // REVIEW2 #12: fleet delete, members of a fleet with a pricing group or account
-  // billing, and accountBillingOptOut need all-site access (owner decision).
+  // billing, and accountBillingOptOut need all-site access.
   c('DELETE', '/fleets/:id', 'fleets:write', (_f, w) => `/fleets/${w.fleet}`, 'FLEET_NOT_FOUND', {
     control: { url: (_f, w) => `/fleets/${w.pricedFleet}` },
   }),
@@ -6239,6 +6527,24 @@ export const SITE_ISOLATION_MATRIX: MatrixEntry[] = [
 
 /** Operator routes with no site data, each with the reason. */
 export const SITE_ISOLATION_ALLOWLIST: AllowlistEntry[] = [
+  {
+    method: 'GET',
+    path: '/ocpi/driver-charges',
+    reason:
+      'two yes or no values, both false for a restricted user (checked in 251-held-roaming-credits)',
+  },
+  {
+    method: 'GET',
+    path: '/ocpi/cdrs/missing-costs',
+    reason:
+      'a list without a record id: 251-held-roaming-credits checks that it holds sessions of the own sites only',
+  },
+  ...(['GET', 'POST'] as const).map((method) => ({
+    method,
+    path: '/ocpi/cdrs/held-credits',
+    reason:
+      'works on a partner, not one record: 251-held-roaming-credits checks that it counts and changes credits of the own sites only',
+  })),
   {
     method: 'POST',
     path: '/webhooks/payment-terminals/idtech',
@@ -6319,6 +6625,7 @@ export const SITE_ISOLATION_ALLOWLIST: AllowlistEntry[] = [
       ['GET', '/drivers/defaults'],
       ['GET', '/drivers/:id'],
       ['POST', '/drivers/:id/portal-invite'],
+      ['POST', '/drivers/:id/mfa/reset'],
       ['PUT', '/drivers/:id/avatar'],
       ['DELETE', '/drivers/:id/avatar'],
       ['POST', '/drivers/:id/avatar/upload-url'],
@@ -6368,6 +6675,7 @@ export const SITE_ISOLATION_ALLOWLIST: AllowlistEntry[] = [
       ['GET', '/tokens/:id'],
       ['POST', '/tokens'],
       ['PATCH', '/tokens/:id'],
+      ['POST', '/tokens/:id/prepaid-money'],
       ['DELETE', '/tokens/:id'],
       ['GET', '/tokens/:id/neighbors'],
     ] as const
@@ -6412,6 +6720,11 @@ export const SITE_ISOLATION_ALLOWLIST: AllowlistEntry[] = [
     method: 'GET',
     path: '/events/stream',
     reason: 'SSE stream, site-filtered per event (events-cov2, 97-site-access-hardening)',
+  },
+  {
+    method: 'POST',
+    path: '/local-controller-setup',
+    reason: 'public: the one-time setup code names the controller (225-local-controllers)',
   },
   { method: 'GET', path: '/v1/health', reason: 'health check' },
   { method: 'GET', path: '/v1/version', reason: 'API version' },

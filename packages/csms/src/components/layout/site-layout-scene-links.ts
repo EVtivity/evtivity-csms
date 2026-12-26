@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Load management cable runs of the 3D site scene and their live flow.
@@ -56,6 +56,7 @@ export function installLinks(scn: LinksCtx): void {
           opacity: 0.5,
           depthWrite: false,
           blending: THREE.AdditiveBlending,
+          toneMapped: false,
         }),
       ),
     );
@@ -68,6 +69,7 @@ export function installLinks(scn: LinksCtx): void {
           opacity: 0.08,
           depthWrite: false,
           blending: THREE.AdditiveBlending,
+          toneMapped: false,
         }),
       ),
     );
@@ -95,7 +97,7 @@ export function installLinks(scn: LinksCtx): void {
     const base = entry.kind === 'station' ? 0.035 : 0.05;
     const haloBase = entry.kind === 'station' ? 0.1 : 0.14;
     const scale = 0.6 + level * 1.1;
-    // Dimmer than a charging cable's flow (owner request 2026-11-02), so the eye goes to the cables.
+    // Dimmer than a charging cable's flow, so the eye goes to the cables.
     entry.core.material.opacity = step < 0 ? 0.5 : 0.2 + 0.4 * level;
     entry.halo.material.opacity = step < 0 ? 0.08 : 0.03 + 0.15 * level;
     if (step < 0 && entry.radius === base) return;

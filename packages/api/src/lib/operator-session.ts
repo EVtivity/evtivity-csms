@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -60,15 +60,21 @@ export async function issueOperatorSession(
   request: FastifyRequest,
   reply: FastifyReply,
   user: OperatorTokenUser,
+  /** A renewal passes the refresh token it already stored (`renewSession`). */
+  renewed?: { refreshToken: string },
 ): Promise<string> {
   const lifetimes = await getSessionLifetimes();
   const accessSeconds = lifetimes.operatorAccessMinutes * 60;
   const token = signOperatorAccessToken(app, user, accessSeconds);
-  const refresh = await createRefreshToken({
-    userId: user.id,
-    lifetimeDays: lifetimes.operatorRefreshDays,
-  });
-  setAuthCookies('csms', reply, token, refresh.rawToken, isSecureRequest(request), {
+  const refreshToken =
+    renewed?.refreshToken ??
+    (
+      await createRefreshToken({
+        userId: user.id,
+        lifetimeDays: lifetimes.operatorRefreshDays,
+      })
+    ).rawToken;
+  setAuthCookies('csms', reply, token, refreshToken, isSecureRequest(request), {
     accessSeconds,
     refreshSeconds: lifetimes.operatorRefreshDays * DAY_SECONDS,
   });
@@ -110,9 +116,13 @@ export async function endUserSessions(
   userId: string,
   opts: { apiKeys: boolean },
 ): Promise<number | null> {
-  const version = await bumpSessionVersion(userId);
-  if (opts.apiKeys) await revokeAllUserRefreshTokens(userId);
-  else await revokeAllUserSessions(userId);
+  // One transaction: no renewal gets in between with a token of the new version.
+  const version = await db.transaction(async (tx) => {
+    const bumped = await bumpSessionVersion(userId, tx);
+    if (opts.apiKeys) await revokeAllUserRefreshTokens(userId, tx);
+    else await revokeAllUserSessions(userId, tx);
+    return bumped;
+  });
   announceSessionChange(userId);
   return version;
 }

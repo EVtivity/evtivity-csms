@@ -1,9 +1,9 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Simulated battery and solar readings for development and demos only
 // (`telemetry = 'simulated'`, allowed only where ENERGY_ASSETS_ALLOW_SIMULATED
-// is true, owner decision D13). The load management cycle computes them in
+// is true). The load management cycle computes them in
 // memory each cycle and stores nothing. Pure and browser-safe. Every value
 // follows a published model or a named, cited parameter; nothing is random.
 //

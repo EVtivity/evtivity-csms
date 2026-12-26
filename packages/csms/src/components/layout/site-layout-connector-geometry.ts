@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The connector handles and holsters of the 3D site layout, built in code from
@@ -26,6 +26,7 @@ import {
   type ConnectorKind,
   type ConnectorSpec,
 } from './site-layout-connectors';
+import { softNormals } from './site-layout-soft-normals';
 
 export interface ConnectorMaterials {
   /** The handle or holster housing plastic. */
@@ -473,11 +474,14 @@ function triangleCount(g: THREE.BufferGeometry): number {
 function kitOf(parts: Part[]): ConnectorKit {
   const bySlot = new Map<Slot, THREE.BufferGeometry[]>();
   for (const { slot, geometry } of parts) {
-    const flat = geometry.index != null ? geometry.toNonIndexed() : geometry.clone();
+    // Molded housings have no sharp facets: the few segments of a handle shade as one curve.
+    const flat = softNormals(
+      geometry.index != null ? geometry.toNonIndexed() : geometry.clone(),
+      slot === 'contact' || slot === 'insert' ? 46 : 58,
+    );
     for (const name of Object.keys(flat.attributes)) {
       if (name !== 'position' && name !== 'normal') flat.deleteAttribute(name);
     }
-    if (!('normal' in flat.attributes)) flat.computeVertexNormals();
     bySlot.set(slot, [...(bySlot.get(slot) ?? []), flat]);
     geometry.dispose();
   }

@@ -1,13 +1,14 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useId } from 'react';
+import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { DateInput } from '@/components/ui/date-input';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
-import { presetRange } from '@/lib/date-range';
+import { monthRanges, presetRange } from '@/lib/date-range';
+import { useUserTimezone } from '@/lib/timezone';
 import { FieldError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
 
@@ -65,6 +66,8 @@ const PRESETS = [
   { days: 60, key: 'dashboard.last60d' as const },
 ];
 
+const MONTH_PRESETS = ['thisMonth', 'lastMonth'] as const;
+
 /**
  * The shared date range: every pair of From and To days in the app renders
  * through it (`date-range-guard.test.ts`). The calendar of From offers no
@@ -93,8 +96,12 @@ function bounds(
 
 function DateRangeRow(props: DateRangeControlProps): React.JSX.Element {
   const { t } = useTranslation();
+  const timezone = useUserTimezone();
   const preset = props.days != null ? props : null;
   const fullWidth = props.days == null && props.fullWidth === true;
+  const generatedId = useId();
+  // Two days typed in the wrong order stay in the fields with a message; the range before stands.
+  const [wrongOrder, setWrongOrder] = useState<{ from: string; to: string } | null>(null);
 
   let displayFrom: string;
   let displayTo: string;
@@ -103,17 +110,21 @@ function DateRangeRow(props: DateRangeControlProps): React.JSX.Element {
   if (props.days != null) {
     // Presets display their implied dates so the inputs are never blank; the
     // range only becomes custom once the user edits a date.
-    const derived = presetRange(props.days);
+    const derived = presetRange(props.days, timezone);
     const presetFrom = props.from ?? derived.from;
     const presetTo = props.to ?? derived.to;
     const onCustomChange = props.onCustomChange;
-    displayFrom = presetFrom;
-    displayTo = presetTo;
+    displayFrom = wrongOrder?.from ?? presetFrom;
+    displayTo = wrongOrder?.to ?? presetTo;
+    const change = (from: string, to: string): void => {
+      setWrongOrder(from > to ? { from, to } : null);
+      if (from <= to) onCustomChange(from, to);
+    };
     changeFrom = (value) => {
-      if (value) onCustomChange(value, presetTo);
+      if (value) change(value, displayTo);
     };
     changeTo = (value) => {
-      if (value) onCustomChange(presetFrom, value);
+      if (value) change(displayFrom, value);
     };
   } else {
     displayFrom = props.from;
@@ -123,14 +134,20 @@ function DateRangeRow(props: DateRangeControlProps): React.JSX.Element {
   }
   // max stops the user from picking a start that comes after the end. Without
   // it the chart endpoints (energy-history, session-history, revenue-history,
-  // peak-usage, utilization) saw diffDays < 1 in parseDateRange and silently
-  // fell back to a 7-day window, so the picker and the rendered data disagreed.
+  // peak-usage, utilization) refuse the range with 400 VALIDATION_ERROR.
   const { fromMax, toMin } = bounds(displayFrom, displayTo, props.minDate, props.maxDate);
   // A fixed width from sm: an automatic one follows the text field's default of 20 characters, so
   // the two days ran out of a half-width chart card.
   const inputClass = fullWidth ? 'min-w-0 flex-1' : 'min-w-0 flex-1 sm:w-36 sm:flex-none';
 
-  return (
+  const months = monthRanges(timezone);
+  const month =
+    preset?.from == null || preset.to == null
+      ? undefined
+      : MONTH_PRESETS.find((m) => months[m].from === preset.from && months[m].to === preset.to);
+  const errorId = `${generatedId}-error`;
+
+  const row = (
     <div
       data-testid="date-range-control"
       // One row on phones (a wrap put the three parts on three phone rows); from
@@ -144,20 +161,28 @@ function DateRangeRow(props: DateRangeControlProps): React.JSX.Element {
       {preset != null && (
         <Select
           aria-label={t('common.dateRange')}
-          value={preset.from != null && preset.to != null ? '' : String(preset.days)}
+          value={preset.from != null && preset.to != null ? (month ?? '') : String(preset.days)}
           onChange={(e) => {
-            if (e.target.value) {
-              preset.onPresetChange(Number(e.target.value));
-            }
+            const value = e.target.value;
+            if (value === '') return;
+            setWrongOrder(null);
+            const picked = MONTH_PRESETS.find((m) => m === value);
+            if (picked != null) preset.onCustomChange(months[picked].from, months[picked].to);
+            else preset.onPresetChange(Number(value));
           }}
           className="w-auto shrink-0"
         >
-          {preset.from != null && preset.to != null && (
+          {preset.from != null && preset.to != null && month == null && (
             <option value="">{t('dashboard.custom')}</option>
           )}
           {PRESETS.map((p) => (
             <option key={p.days} value={String(p.days)}>
               {t(p.key)}
+            </option>
+          ))}
+          {MONTH_PRESETS.map((m) => (
+            <option key={m} value={m}>
+              {t(`dashboard.${m}`)}
             </option>
           ))}
         </Select>
@@ -173,8 +198,9 @@ function DateRangeRow(props: DateRangeControlProps): React.JSX.Element {
           aria-label={t('common.startDate')}
           value={displayFrom}
           min={props.minDate}
-          max={fromMax}
+          max={wrongOrder != null ? props.maxDate : fromMax}
           onChange={changeFrom}
+          invalid={wrongOrder != null}
           compact
           className={inputClass}
         />
@@ -185,13 +211,22 @@ function DateRangeRow(props: DateRangeControlProps): React.JSX.Element {
         <DateInput
           aria-label={t('common.endDate')}
           value={displayTo}
-          min={toMin}
+          min={wrongOrder != null ? props.minDate : toMin}
           max={props.maxDate}
           onChange={changeTo}
+          invalid={wrongOrder != null}
+          aria-describedby={wrongOrder != null ? errorId : undefined}
           compact
           className={inputClass}
         />
       </div>
+    </div>
+  );
+  if (wrongOrder == null) return row;
+  return (
+    <div className="space-y-1">
+      {row}
+      <FieldError id={errorId}>{t('validation.endBeforeStart')}</FieldError>
     </div>
   );
 }

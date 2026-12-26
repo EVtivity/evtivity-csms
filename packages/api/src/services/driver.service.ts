@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { eq, desc } from 'drizzle-orm';
@@ -28,28 +28,6 @@ export async function createDriver(data: {
     .values({ ...defaults, ...data, emailSetByOperator: data.email != null })
     .returning();
   return driver;
-}
-
-export async function updateDriver(
-  id: string,
-  data: {
-    firstName?: string;
-    lastName?: string;
-    email?: string;
-    phone?: string;
-    isActive?: boolean;
-  },
-) {
-  const [driver] = await db
-    .update(drivers)
-    .set({
-      ...data,
-      ...(data.email !== undefined ? { emailVerified: false, emailSetByOperator: true } : {}),
-      updatedAt: new Date(),
-    })
-    .where(eq(drivers.id, id))
-    .returning();
-  return driver ?? null;
 }
 
 export async function getDriverTokens(driverId: string) {

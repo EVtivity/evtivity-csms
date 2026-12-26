@@ -1,13 +1,17 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { setViewerTimezone } from './viewer-timezone';
 import { create } from 'zustand';
 import { hasPermission } from '@evtivity/lib/permissions';
 import { api, ApiError } from './api';
+import { pageAccount } from './page-account';
 import { setActionLogPermissionSource } from './action-log-permissions';
+import { removePrintedPdf } from './print-pdf';
 import { queryClient } from './query';
 import { broadcastAuth, listenAuthBroadcast } from './auth-broadcast';
 import { useAiPanelStore } from '../components/ai/use-ai-panel-store';
+import { clearDesignerBrowserData } from '../components/layout/designer/designer-browser-data';
 import { loadLanguage } from '../i18n';
 import {
   adoptUiTheme,
@@ -232,10 +236,16 @@ function adoptCacheFor(userId: string): void {
   broadcastAuth({ type: 'signed-in', userId });
 }
 
-/** Drops every cached query and closes the AI panel, as the portal does at sign-out. */
+/**
+ * Drops every cached query, closes the AI panel, as the portal does at
+ * sign-out, removes the last printed file from the page, and deletes the layout designer's unsaved changes and floor plan
+ * pictures kept in this browser.
+ */
 function clearClientData(): void {
   queryClient.clear();
   useAiPanelStore.getState().reset();
+  removePrintedPdf();
+  void clearDesignerBrowserData();
   cachedUserId = null;
 }
 
@@ -530,7 +540,12 @@ export const useAuth = create<AuthState>((set, get) => ({
   },
 }));
 
-// The action log posts only for a user with logs:write (security review AUTH-3).
+// Times in another zone than the user's name it (lib/viewer-timezone.ts).
+useAuth.subscribe((state) => {
+  setViewerTimezone(state.user?.timezone ?? null);
+});
+
+// The action log posts only for a user with logs:write.
 setActionLogPermissionSource(() => useAuth.getState().permissions);
 
 /**
@@ -554,4 +569,9 @@ listenAuthBroadcast((message) => {
     useAuth.setState({ ...SIGNED_OUT_STATE, signedOut: false });
   }
   state.hydrate();
+});
+
+// Requests name the account of this tab, and other tabs learn of a sign-in or sign-out.
+useAuth.subscribe((state) => {
+  pageAccount.set(state.user?.id ?? null);
 });

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { eq, and, gte, desc, inArray, isNull, sql } from 'drizzle-orm';
@@ -55,6 +55,7 @@ import {
   PROFILE_STACK_LEVEL_VARIABLES,
   chargingRateUnitFor,
   hasKnownAcEvse,
+  hasOnlyDcEvses,
   supportedRateUnits,
   provenRateUnit,
   parseStationRateUnits,
@@ -683,6 +684,11 @@ export async function getSitePowerStatus(siteId: string): Promise<{
       usesUnits: chargingStations.usesUnits,
       loadLimitMethod: chargingStations.loadLimitMethod,
       loadLimitRateUnits: chargingStations.loadLimitRateUnits,
+      evseWithoutConnector: sql<boolean>`EXISTS (
+        SELECT 1 FROM evses bare
+        WHERE bare.station_id = "charging_stations"."id" AND bare.retired_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM connectors bare_c WHERE bare_c.evse_id = bare.id)
+      )`,
       circuitPhaseRotation: circuits.phaseRotation,
       ocppProtocol: chargingStations.ocppProtocol,
     })
@@ -930,7 +936,7 @@ export async function getSitePowerStatus(siteId: string): Promise<{
     if (!list.includes(row.evseNumber)) list.push(row.evseNumber);
     evseNumbersByStation.set(row.stationId, list);
   }
-  // Load management's own defaults by the exact ids it sends each EVSE (review L3).
+  // Load management's own defaults by the exact ids it sends each EVSE.
   const foreignProfileIds = await foreignProfileStationIds(
     stationRows.map((r) => ({
       id: r.id,
@@ -1061,6 +1067,7 @@ export async function getSitePowerStatus(siteId: string): Promise<{
     const provenRateUnits = parseStationRateUnits(station.loadLimitRateUnits);
     const reportedRateUnits = reportedUnits.get(station.id) ?? [];
     const stationEvses = stationEvsesByStation.get(station.id) ?? [];
+    const untypedEvse = station.evseWithoutConnector ? { hasUntypedEvse: true as const } : {};
     return {
       id: station.id,
       stationId: station.stationId,
@@ -1087,7 +1094,13 @@ export async function getSitePowerStatus(siteId: string): Promise<{
           provenRateUnits,
           supportedRateUnits: supportedRateUnits(reportedRateUnits),
           stationEvses,
-        }) ?? chargingRateUnitFor(reportedRateUnits, hasKnownAcEvse({ stationEvses })),
+          ...untypedEvse,
+        }) ??
+        chargingRateUnitFor(
+          reportedRateUnits,
+          hasKnownAcEvse({ stationEvses }),
+          hasOnlyDcEvses({ stationEvses, ...untypedEvse }),
+        ),
       supportedRateUnits: supportedRateUnits(reportedRateUnits),
       provenRateUnits,
       profileId: loadManagementProfileId(maxExternalIds.get(station.id)),
@@ -1104,6 +1117,7 @@ export async function getSitePowerStatus(siteId: string): Promise<{
       unitBudgets: unitBudgetsByStation.get(station.id) ?? [],
       usesUnits: station.usesUnits,
       stationEvses,
+      ...untypedEvse,
       limitMethod: isLoadLimitMethod(station.loadLimitMethod) ? station.loadLimitMethod : null,
       ocpp2x: isOcpp2x(station.ocppProtocol),
       ocppProtocol: station.ocppProtocol ?? null,
@@ -1218,7 +1232,7 @@ interface TimedReading {
 /**
  * When EVtivity received each EVSE's latest power and current reading, on the
  * database clock of the limit acceptances: a limit counts as followed only from
- * a later reading (D8, review M2). The station's clock (whole seconds, an offset)
+ * a later reading (D8). The station's clock (whole seconds, an offset)
  * says nothing about that order. `powerRows` and `currentRows` come newest first.
  */
 export function evseReadingTimes(

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -17,6 +17,7 @@ import { useToast } from '@/components/ui/toast';
 import { api } from '@/lib/api';
 import { useCanAddFleetMemberDirectly } from '@/components/fleet/use-fleet-member-add';
 import { useHasAllSiteAccess, useHasPermission, useIsFleetUser } from '@/lib/auth';
+import { fleetMemberName } from '@/components/fleet/FleetMemberCombobox';
 import { getErrorMessage } from '@/lib/error-message';
 import { useUserTimezone } from '@/lib/timezone';
 import type { AvatarData } from '@/components/AccountAvatar';
@@ -112,6 +113,7 @@ export function FleetDriversTab({
   const totalPages = pageCount(response?.total ?? 0);
 
   const removeDriverMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: (driverId: string) => api.delete(`/v1/fleets/${fleetId}/drivers/${driverId}`),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['fleets', fleetId, 'drivers'] });
@@ -274,9 +276,16 @@ export function FleetDriversTab({
         onOpenChange={(open) => {
           if (!open) setRemoveDriverId(null);
         }}
-        title={t('fleets.removeDriver')}
-        description={t('fleets.confirmRemoveDriver')}
-        confirmLabel={t('common.delete')}
+        title={t('fleets.removeDriverTitle')}
+        description={t('fleets.confirmRemoveDriver', {
+          name: fleetMemberName(
+            response?.data.find((driver) => driver.id === removeDriverId) ?? {
+              firstName: null,
+              lastName: null,
+            },
+          ),
+        })}
+        confirmLabel={t('fleets.removeDriver')}
         confirmIcon={<Trash2 className="h-4 w-4" />}
         isPending={removeDriverMutation.isPending}
         onConfirm={() => {

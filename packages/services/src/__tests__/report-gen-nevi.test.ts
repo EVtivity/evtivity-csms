@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The NEVI EV-ChART workbook (`nevi-report.ts`): filter validation, the nine
@@ -159,14 +159,15 @@ describe('generateNeviReport', () => {
         peakPowerW: '7000',
       },
     ]);
-    h.fake.queue('execute:minutes_in_month', [
+    h.fake.queue('execute:minutes_in_service', [
       {
         station_id: 'CS-1',
         evse_id: 1,
         month_number: 4,
         outage_minutes: '120',
         excluded_minutes: '500',
-        minutes_in_month: '43200',
+        minutes_in_service: '43200',
+        recorded: true,
       },
       {
         station_id: 'CS-2',
@@ -174,7 +175,8 @@ describe('generateNeviReport', () => {
         month_number: 4,
         outage_minutes: '432',
         excluded_minutes: '0',
-        minutes_in_month: '43200',
+        minutes_in_service: '43200',
+        recorded: true,
       },
       {
         station_id: 'CS-3',
@@ -182,7 +184,27 @@ describe('generateNeviReport', () => {
         month_number: 4,
         outage_minutes: '0',
         excluded_minutes: '0',
-        minutes_in_month: '0',
+        minutes_in_service: null,
+        month_started: true,
+      },
+      {
+        station_id: 'CS-4',
+        evse_id: 1,
+        month_number: 4,
+        outage_minutes: '0',
+        excluded_minutes: '0',
+        minutes_in_service: null,
+        month_started: false,
+      },
+      {
+        station_id: 'CS-5',
+        evse_id: 1,
+        month_number: 4,
+        outage_minutes: '0',
+        excluded_minutes: '0',
+        minutes_in_service: '43200',
+        month_started: true,
+        recorded: false,
       },
     ]);
     h.fake.queue('execute:duration_minutes', [
@@ -277,7 +299,12 @@ describe('generateNeviReport', () => {
       // The excluded minutes never exceed the outage.
       ['CS-1', 1, '2026-04', 100, 120, 120],
       ['CS-2', 1, '2026-04', 99, 432, 0],
-      ['CS-3', 1, '2026-04', 100, 0, 0],
+      // A month before the port was put into service has no uptime, never 100.
+      ['CS-3', 1, '2026-04', 'Not in Service'],
+      // A month that has not begun stays empty.
+      ['CS-4', 1, '2026-04', ''],
+      // The status log begins later: no figure, never 100.
+      ['CS-5', 1, '2026-04', 'Not Recorded'],
     ]);
 
     const outage = await sheetRows(data, 'Outage');
@@ -310,7 +337,7 @@ describe('generateNeviReport', () => {
 
   it('runs one uptime query per month with the local month bounds', async () => {
     await generateNeviReport({ quarter: 1, year: 2024 }, 'xlsx', 'en', null);
-    const uptime = h.fake.find('execute', 'minutes_in_month');
+    const uptime = h.fake.find('execute', 'minutes_in_service');
     expect(uptime).toHaveLength(3);
     const outage = h.fake.find('execute', 'duration_minutes');
     expect(outage).toHaveLength(1);

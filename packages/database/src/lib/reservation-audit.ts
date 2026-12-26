@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { reservationAuditLog } from '../schema/audit.js';
@@ -43,6 +43,8 @@ export interface WriteReservationAuditArgs {
   evseIdAfter?: string | null;
   statusBefore?: string | null;
   statusAfter?: string | null;
+  startsAtBefore?: Date | null;
+  startsAtAfter?: Date | null;
   expiresAtBefore?: Date | null;
   expiresAtAfter?: Date | null;
   /**
@@ -55,6 +57,12 @@ export interface WriteReservationAuditArgs {
    */
   reason?: string | null;
   notes?: string | null;
+}
+
+/** The fields the caller gave, or null when it gave none. */
+function snapshot(fields: Record<string, unknown>): Record<string, unknown> | null {
+  const given = Object.entries(fields).filter(([, value]) => value !== undefined);
+  return given.length > 0 ? Object.fromEntries(given) : null;
 }
 
 /**
@@ -76,40 +84,24 @@ export async function writeReservationAudit(
   db: AuditDb = defaultDb,
   logger?: { warn: (obj: unknown, msg?: string) => void },
 ): Promise<void> {
-  const hasBefore =
-    args.driverIdBefore !== undefined ||
-    args.tokenIdBefore !== undefined ||
-    args.evseIdBefore !== undefined ||
-    args.statusBefore !== undefined ||
-    args.expiresAtBefore !== undefined;
   const reason = args.reason != null && args.reason !== '' ? args.reason : null;
-  const hasAfter =
-    args.driverIdAfter !== undefined ||
-    args.tokenIdAfter !== undefined ||
-    args.evseIdAfter !== undefined ||
-    args.statusAfter !== undefined ||
-    args.expiresAtAfter !== undefined ||
-    reason != null;
-
-  const before = hasBefore
-    ? {
-        driverId: args.driverIdBefore ?? null,
-        tokenId: args.tokenIdBefore ?? null,
-        evseId: args.evseIdBefore ?? null,
-        status: args.statusBefore ?? null,
-        expiresAt: args.expiresAtBefore ?? null,
-      }
-    : null;
-  const after = hasAfter
-    ? {
-        driverId: args.driverIdAfter ?? null,
-        tokenId: args.tokenIdAfter ?? null,
-        evseId: args.evseIdAfter ?? null,
-        status: args.statusAfter ?? null,
-        expiresAt: args.expiresAtAfter ?? null,
-        ...(reason != null ? { reason } : {}),
-      }
-    : null;
+  const before = snapshot({
+    driverId: args.driverIdBefore,
+    tokenId: args.tokenIdBefore,
+    evseId: args.evseIdBefore,
+    status: args.statusBefore,
+    startsAt: args.startsAtBefore,
+    expiresAt: args.expiresAtBefore,
+  });
+  const after = snapshot({
+    driverId: args.driverIdAfter,
+    tokenId: args.tokenIdAfter,
+    evseId: args.evseIdAfter,
+    status: args.statusAfter,
+    startsAt: args.startsAtAfter,
+    expiresAt: args.expiresAtAfter,
+    ...(reason != null ? { reason } : {}),
+  });
 
   await writeAudit(
     { table: reservationAuditLog, idColumn: 'reservation_id' },

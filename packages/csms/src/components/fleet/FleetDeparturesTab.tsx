@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The fleet Departures tab: the upcoming departures of the next 7 days and the
@@ -39,15 +39,15 @@ import { formatNumber } from '@/lib/formatting';
 import { DepartureScheduleDialog } from './DepartureScheduleDialog';
 import { DepartureDialog } from './DepartureDialog';
 import { DepartureImportDialog } from './DepartureImportDialog';
+import { DepartureStateBadge } from './DepartureStateBadge';
 import { DepartureSourceBadge } from './DepartureSourceBadge';
 import {
   DEPARTURE_STATUS_FILTERS,
-  cancelReasonLabel,
+  departureReasonLabel,
   deliveredOfTarget,
   departureTimeLabel,
   fleetDepartureKeys,
   isDepartureEditable,
-  readinessVariant,
   targetWithMaxLabel,
   vehicleLabel,
   type Departure,
@@ -303,17 +303,7 @@ export function FleetDeparturesTab({ fleetId }: FleetDeparturesTabProps): React.
                     <TableCell className="wrap-anywhere">{d.siteName ?? ''}</TableCell>
                     <TableCell className="whitespace-nowrap">{targetWithMaxLabel(t, d)}</TableCell>
                     <TableCell>
-                      {!scheduled ? (
-                        <Badge variant={d.status === 'cancelled' ? 'outline' : 'secondary'}>
-                          {t(`fleets.departures.statuses.${d.status}`)}
-                        </Badge>
-                      ) : plannedHere && d.readiness != null ? (
-                        <Badge variant={readinessVariant(d.readiness)}>
-                          {t(`fleets.departures.readiness.${d.readiness}`)}
-                        </Badge>
-                      ) : (
-                        NOT_PLANNED
-                      )}
+                      <DepartureStateBadge departure={d} planning={planning} />
                     </TableCell>
                     <TableCell className="whitespace-nowrap">{deliveredOfTarget(t, d)}</TableCell>
                     <TableCell className="whitespace-nowrap">
@@ -329,11 +319,7 @@ export function FleetDeparturesTab({ fleetId }: FleetDeparturesTabProps): React.
                       )}
                     </TableCell>
                     <TableCell data-testid={`departure-reason-${d.id}`}>
-                      {d.status === 'cancelled'
-                        ? cancelReasonLabel(t, d.cancelReason ?? null)
-                        : plannedHere && d.readinessReason != null
-                          ? t(`fleets.departures.reasons.${d.readinessReason}`)
-                          : NOT_PLANNED}
+                      {departureReasonLabel(t, d, planning)}
                     </TableCell>
                     {canWrite && (
                       <TableCell className="text-right">

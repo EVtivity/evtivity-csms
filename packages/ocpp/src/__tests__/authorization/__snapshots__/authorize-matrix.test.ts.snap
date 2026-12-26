@@ -40,6 +40,7 @@ exports[`authorize decision matrix > A16 | C07 Accepted | roaming off 1`] = `
     "driver_tokens",
     "charging_sessions",
     "account_credit",
+    "payment_method",
   ],
 }
 `;
@@ -84,6 +85,7 @@ exports[`authorize decision matrix > A16 | C07 Accepted | roaming on 1`] = `
     "driver_tokens",
     "charging_sessions",
     "account_credit",
+    "payment_method",
   ],
 }
 `;
@@ -212,6 +214,7 @@ exports[`authorize decision matrix > A16 | C07 Accepted from certificate hash da
     "driver_tokens",
     "charging_sessions",
     "account_credit",
+    "payment_method",
   ],
 }
 `;
@@ -256,6 +259,7 @@ exports[`authorize decision matrix > A16 | C07 Accepted from certificate hash da
     "driver_tokens",
     "charging_sessions",
     "account_credit",
+    "payment_method",
   ],
 }
 `;
@@ -300,6 +304,7 @@ exports[`authorize decision matrix > A16 | C07 CertChainError | roaming off 1`] 
     "driver_tokens",
     "charging_sessions",
     "account_credit",
+    "payment_method",
   ],
 }
 `;
@@ -344,6 +349,7 @@ exports[`authorize decision matrix > A16 | C07 CertChainError | roaming on 1`] =
     "driver_tokens",
     "charging_sessions",
     "account_credit",
+    "payment_method",
   ],
 }
 `;
@@ -388,6 +394,7 @@ exports[`authorize decision matrix > A16 | C07 CertificateExpired | roaming off 
     "driver_tokens",
     "charging_sessions",
     "account_credit",
+    "payment_method",
   ],
 }
 `;
@@ -432,6 +439,7 @@ exports[`authorize decision matrix > A16 | C07 CertificateExpired | roaming on 1
     "driver_tokens",
     "charging_sessions",
     "account_credit",
+    "payment_method",
   ],
 }
 `;
@@ -476,6 +484,7 @@ exports[`authorize decision matrix > A16 | C07 CertificateRevoked | roaming off 
     "driver_tokens",
     "charging_sessions",
     "account_credit",
+    "payment_method",
   ],
 }
 `;
@@ -520,6 +529,7 @@ exports[`authorize decision matrix > A16 | C07 CertificateRevoked | roaming on 1
     "driver_tokens",
     "charging_sessions",
     "account_credit",
+    "payment_method",
   ],
 }
 `;
@@ -652,6 +662,7 @@ exports[`authorize decision matrix > A16 | C07 validation throws | roaming off 1
     "driver_tokens",
     "charging_sessions",
     "account_credit",
+    "payment_method",
   ],
 }
 `;
@@ -696,6 +707,7 @@ exports[`authorize decision matrix > A16 | C07 validation throws | roaming on 1`
     "driver_tokens",
     "charging_sessions",
     "account_credit",
+    "payment_method",
   ],
 }
 `;
@@ -1709,6 +1721,7 @@ exports[`authorize decision matrix > A16 | account, fleet credit lookup error | 
     "driver_tokens",
     "charging_sessions",
     "account_credit",
+    "payment_method",
   ],
 }
 `;
@@ -1755,6 +1768,7 @@ exports[`authorize decision matrix > A16 | account, fleet credit lookup error | 
     "driver_tokens",
     "charging_sessions",
     "account_credit",
+    "payment_method",
   ],
 }
 `;
@@ -1887,6 +1901,7 @@ exports[`authorize decision matrix > A16 | active | roaming off 1`] = `
     "driver_tokens",
     "charging_sessions",
     "account_credit",
+    "payment_method",
   ],
 }
 `;
@@ -1931,6 +1946,7 @@ exports[`authorize decision matrix > A16 | active | roaming on 1`] = `
     "driver_tokens",
     "charging_sessions",
     "account_credit",
+    "payment_method",
   ],
 }
 `;
@@ -1975,6 +1991,7 @@ exports[`authorize decision matrix > A16 | active with a tariff | roaming off 1`
     "driver_tokens",
     "charging_sessions",
     "account_credit",
+    "payment_method",
   ],
 }
 `;
@@ -2019,6 +2036,7 @@ exports[`authorize decision matrix > A16 | active with a tariff | roaming on 1`]
     "driver_tokens",
     "charging_sessions",
     "account_credit",
+    "payment_method",
   ],
 }
 `;
@@ -2063,6 +2081,7 @@ exports[`authorize decision matrix > A16 | active with a tariff, no station row 
     "driver_tokens",
     "charging_sessions",
     "account_credit",
+    "payment_method",
   ],
 }
 `;
@@ -2107,6 +2126,7 @@ exports[`authorize decision matrix > A16 | active with a tariff, no station row 
     "driver_tokens",
     "charging_sessions",
     "account_credit",
+    "payment_method",
   ],
 }
 `;
@@ -2152,6 +2172,7 @@ exports[`authorize decision matrix > A16 | active with expiry | roaming off 1`] 
     "driver_tokens",
     "charging_sessions",
     "account_credit",
+    "payment_method",
   ],
 }
 `;
@@ -2197,6 +2218,7 @@ exports[`authorize decision matrix > A16 | active with expiry | roaming on 1`] =
     "driver_tokens",
     "charging_sessions",
     "account_credit",
+    "payment_method",
   ],
 }
 `;
@@ -2585,6 +2607,7 @@ exports[`authorize decision matrix > A16 | concurrent session lookup error | roa
     "driver_tokens",
     "charging_sessions",
     "account_credit",
+    "payment_method",
   ],
 }
 `;
@@ -2631,6 +2654,7 @@ exports[`authorize decision matrix > A16 | concurrent session lookup error | roa
     "driver_tokens",
     "charging_sessions",
     "account_credit",
+    "payment_method",
   ],
 }
 `;
@@ -2896,6 +2920,96 @@ exports[`authorize decision matrix > A16 | driver id, no driver | roaming on 1`]
     "guest_sessions",
     "roaming",
     "ocpi_external_tokens",
+  ],
+}
+`;
+
+exports[`authorize decision matrix > A16 | driver without a payment method | roaming off 1`] = `
+{
+  "adHocLimitLookups": 0,
+  "authorizeAttempts": [
+    {
+      "idToken": "TAG-A",
+      "matchedDriverId": "drv-owner",
+      "matchedTokenId": "tok-1",
+      "ocppVersion": "ocpp1.6",
+      "outcome": "no_credit",
+      "reason": "no_payment_method",
+      "stationId": "CS-001",
+      "tokenType": "ISO14443",
+    },
+  ],
+  "certificateValidations": 0,
+  "events": [
+    {
+      "eventType": "ocpp.Authorize",
+      "payload": {
+        "idToken": "TAG-A",
+        "stationId": "CS-001",
+        "tokenType": "ISO14443",
+      },
+    },
+  ],
+  "logs": [],
+  "prepaidRemembered": [],
+  "response": {
+    "idTagInfo": {
+      "status": "Blocked",
+    },
+  },
+  "tariffResolvedFor": [],
+  "trace": [
+    "publish:ocpp.Authorize",
+    "freeVend",
+    "driver_tokens",
+    "charging_sessions",
+    "account_credit",
+    "payment_method",
+  ],
+}
+`;
+
+exports[`authorize decision matrix > A16 | driver without a payment method | roaming on 1`] = `
+{
+  "adHocLimitLookups": 0,
+  "authorizeAttempts": [
+    {
+      "idToken": "TAG-A",
+      "matchedDriverId": "drv-owner",
+      "matchedTokenId": "tok-1",
+      "ocppVersion": "ocpp1.6",
+      "outcome": "no_credit",
+      "reason": "no_payment_method",
+      "stationId": "CS-001",
+      "tokenType": "ISO14443",
+    },
+  ],
+  "certificateValidations": 0,
+  "events": [
+    {
+      "eventType": "ocpp.Authorize",
+      "payload": {
+        "idToken": "TAG-A",
+        "stationId": "CS-001",
+        "tokenType": "ISO14443",
+      },
+    },
+  ],
+  "logs": [],
+  "prepaidRemembered": [],
+  "response": {
+    "idTagInfo": {
+      "status": "Blocked",
+    },
+  },
+  "tariffResolvedFor": [],
+  "trace": [
+    "publish:ocpp.Authorize",
+    "freeVend",
+    "driver_tokens",
+    "charging_sessions",
+    "account_credit",
+    "payment_method",
   ],
 }
 `;
@@ -4457,6 +4571,7 @@ exports[`authorize decision matrix > A16 | multiple rows, revoked of this type a
     "driver_tokens",
     "charging_sessions",
     "account_credit",
+    "payment_method",
   ],
 }
 `;
@@ -4501,6 +4616,7 @@ exports[`authorize decision matrix > A16 | multiple rows, revoked of this type a
     "driver_tokens",
     "charging_sessions",
     "account_credit",
+    "payment_method",
   ],
 }
 `;
@@ -6579,6 +6695,7 @@ exports[`authorize decision matrix > A21 | C07 Accepted | roaming off 1`] = `
     "driver_tokens",
     "charging_sessions",
     "account_credit",
+    "payment_method",
   ],
 }
 `;
@@ -6633,6 +6750,7 @@ exports[`authorize decision matrix > A21 | C07 Accepted | roaming on 1`] = `
     "driver_tokens",
     "charging_sessions",
     "account_credit",
+    "payment_method",
   ],
 }
 `;
@@ -6773,6 +6891,7 @@ exports[`authorize decision matrix > A21 | C07 Accepted from certificate hash da
     "driver_tokens",
     "charging_sessions",
     "account_credit",
+    "payment_method",
   ],
 }
 `;
@@ -6827,6 +6946,7 @@ exports[`authorize decision matrix > A21 | C07 Accepted from certificate hash da
     "driver_tokens",
     "charging_sessions",
     "account_credit",
+    "payment_method",
   ],
 }
 `;
@@ -6872,6 +6992,7 @@ exports[`authorize decision matrix > A21 | C07 CertChainError | roaming off 1`] 
     "driver_tokens",
     "charging_sessions",
     "account_credit",
+    "payment_method",
   ],
 }
 `;
@@ -6917,6 +7038,7 @@ exports[`authorize decision matrix > A21 | C07 CertChainError | roaming on 1`] =
     "driver_tokens",
     "charging_sessions",
     "account_credit",
+    "payment_method",
   ],
 }
 `;
@@ -6962,6 +7084,7 @@ exports[`authorize decision matrix > A21 | C07 CertificateExpired | roaming off 
     "driver_tokens",
     "charging_sessions",
     "account_credit",
+    "payment_method",
   ],
 }
 `;
@@ -7007,6 +7130,7 @@ exports[`authorize decision matrix > A21 | C07 CertificateExpired | roaming on 1
     "driver_tokens",
     "charging_sessions",
     "account_credit",
+    "payment_method",
   ],
 }
 `;
@@ -7052,6 +7176,7 @@ exports[`authorize decision matrix > A21 | C07 CertificateRevoked | roaming off 
     "driver_tokens",
     "charging_sessions",
     "account_credit",
+    "payment_method",
   ],
 }
 `;
@@ -7097,6 +7222,7 @@ exports[`authorize decision matrix > A21 | C07 CertificateRevoked | roaming on 1
     "driver_tokens",
     "charging_sessions",
     "account_credit",
+    "payment_method",
   ],
 }
 `;
@@ -7232,6 +7358,7 @@ exports[`authorize decision matrix > A21 | C07 validation throws | roaming off 1
     "driver_tokens",
     "charging_sessions",
     "account_credit",
+    "payment_method",
   ],
 }
 `;
@@ -7279,6 +7406,7 @@ exports[`authorize decision matrix > A21 | C07 validation throws | roaming on 1`
     "driver_tokens",
     "charging_sessions",
     "account_credit",
+    "payment_method",
   ],
 }
 `;
@@ -8390,6 +8518,7 @@ exports[`authorize decision matrix > A21 | account, fleet credit lookup error | 
     "driver_tokens",
     "charging_sessions",
     "account_credit",
+    "payment_method",
   ],
 }
 `;
@@ -8445,6 +8574,7 @@ exports[`authorize decision matrix > A21 | account, fleet credit lookup error | 
     "driver_tokens",
     "charging_sessions",
     "account_credit",
+    "payment_method",
   ],
 }
 `;
@@ -8586,6 +8716,7 @@ exports[`authorize decision matrix > A21 | active | roaming off 1`] = `
     "driver_tokens",
     "charging_sessions",
     "account_credit",
+    "payment_method",
   ],
 }
 `;
@@ -8639,6 +8770,7 @@ exports[`authorize decision matrix > A21 | active | roaming on 1`] = `
     "driver_tokens",
     "charging_sessions",
     "account_credit",
+    "payment_method",
   ],
 }
 `;
@@ -8754,6 +8886,7 @@ exports[`authorize decision matrix > A21 | active with a tariff | roaming off 1`
     "driver_tokens",
     "charging_sessions",
     "account_credit",
+    "payment_method",
   ],
 }
 `;
@@ -8869,6 +9002,7 @@ exports[`authorize decision matrix > A21 | active with a tariff | roaming on 1`]
     "driver_tokens",
     "charging_sessions",
     "account_credit",
+    "payment_method",
   ],
 }
 `;
@@ -8933,6 +9067,7 @@ exports[`authorize decision matrix > A21 | active with a tariff, no station row 
     "driver_tokens",
     "charging_sessions",
     "account_credit",
+    "payment_method",
     "client:station",
   ],
 }
@@ -8998,6 +9133,7 @@ exports[`authorize decision matrix > A21 | active with a tariff, no station row 
     "driver_tokens",
     "charging_sessions",
     "account_credit",
+    "payment_method",
     "client:station",
   ],
 }
@@ -9053,6 +9189,7 @@ exports[`authorize decision matrix > A21 | active with expiry | roaming off 1`] 
     "driver_tokens",
     "charging_sessions",
     "account_credit",
+    "payment_method",
   ],
 }
 `;
@@ -9107,6 +9244,7 @@ exports[`authorize decision matrix > A21 | active with expiry | roaming on 1`] =
     "driver_tokens",
     "charging_sessions",
     "account_credit",
+    "payment_method",
   ],
 }
 `;
@@ -9522,6 +9660,7 @@ exports[`authorize decision matrix > A21 | concurrent session lookup error | roa
     "driver_tokens",
     "charging_sessions",
     "account_credit",
+    "payment_method",
   ],
 }
 `;
@@ -9577,6 +9716,7 @@ exports[`authorize decision matrix > A21 | concurrent session lookup error | roa
     "driver_tokens",
     "charging_sessions",
     "account_credit",
+    "payment_method",
   ],
 }
 `;
@@ -9858,6 +9998,96 @@ exports[`authorize decision matrix > A21 | driver id, no driver | roaming on 1`]
     "drivers",
     "roaming",
     "ocpi_external_tokens",
+  ],
+}
+`;
+
+exports[`authorize decision matrix > A21 | driver without a payment method | roaming off 1`] = `
+{
+  "adHocLimitLookups": 0,
+  "authorizeAttempts": [
+    {
+      "idToken": "TAG-A",
+      "matchedDriverId": "drv-owner",
+      "matchedTokenId": "tok-1",
+      "ocppVersion": "ocpp2.1",
+      "outcome": "no_credit",
+      "reason": "no_payment_method",
+      "stationId": "CS-001",
+      "tokenType": "ISO14443",
+    },
+  ],
+  "certificateValidations": 0,
+  "events": [
+    {
+      "eventType": "ocpp.Authorize",
+      "payload": {
+        "idToken": "TAG-A",
+        "stationId": "CS-001",
+        "tokenType": "ISO14443",
+      },
+    },
+  ],
+  "logs": [],
+  "prepaidRemembered": [],
+  "response": {
+    "idTokenInfo": {
+      "status": "NoCredit",
+    },
+  },
+  "tariffResolvedFor": [],
+  "trace": [
+    "publish:ocpp.Authorize",
+    "freeVend",
+    "driver_tokens",
+    "charging_sessions",
+    "account_credit",
+    "payment_method",
+  ],
+}
+`;
+
+exports[`authorize decision matrix > A21 | driver without a payment method | roaming on 1`] = `
+{
+  "adHocLimitLookups": 0,
+  "authorizeAttempts": [
+    {
+      "idToken": "TAG-A",
+      "matchedDriverId": "drv-owner",
+      "matchedTokenId": "tok-1",
+      "ocppVersion": "ocpp2.1",
+      "outcome": "no_credit",
+      "reason": "no_payment_method",
+      "stationId": "CS-001",
+      "tokenType": "ISO14443",
+    },
+  ],
+  "certificateValidations": 0,
+  "events": [
+    {
+      "eventType": "ocpp.Authorize",
+      "payload": {
+        "idToken": "TAG-A",
+        "stationId": "CS-001",
+        "tokenType": "ISO14443",
+      },
+    },
+  ],
+  "logs": [],
+  "prepaidRemembered": [],
+  "response": {
+    "idTokenInfo": {
+      "status": "NoCredit",
+    },
+  },
+  "tariffResolvedFor": [],
+  "trace": [
+    "publish:ocpp.Authorize",
+    "freeVend",
+    "driver_tokens",
+    "charging_sessions",
+    "account_credit",
+    "payment_method",
   ],
 }
 `;
@@ -15751,6 +15981,7 @@ exports[`authorize decision matrix > ST16 | account, ceiling not reserved yet | 
     "driver_tokens",
     "charging_sessions",
     "account_credit",
+    "evses",
     "publish:ocpp.TransactionEvent",
   ],
 }
@@ -15808,6 +16039,7 @@ exports[`authorize decision matrix > ST16 | account, ceiling not reserved yet | 
     "driver_tokens",
     "charging_sessions",
     "account_credit",
+    "evses",
     "publish:ocpp.TransactionEvent",
   ],
 }
@@ -15865,6 +16097,7 @@ exports[`authorize decision matrix > ST16 | account, fleet credit left | roaming
     "driver_tokens",
     "charging_sessions",
     "account_credit",
+    "evses",
     "publish:ocpp.TransactionEvent",
   ],
 }
@@ -15922,6 +16155,7 @@ exports[`authorize decision matrix > ST16 | account, fleet credit left | roaming
     "driver_tokens",
     "charging_sessions",
     "account_credit",
+    "evses",
     "publish:ocpp.TransactionEvent",
   ],
 }
@@ -16098,6 +16332,7 @@ exports[`authorize decision matrix > ST16 | account, no fleet credit left | roam
     "driver_tokens",
     "charging_sessions",
     "account_credit",
+    "evses",
     "publish:ocpp.TransactionEvent",
   ],
 }
@@ -16156,6 +16391,7 @@ exports[`authorize decision matrix > ST16 | account, no fleet credit left | roam
     "driver_tokens",
     "charging_sessions",
     "account_credit",
+    "evses",
     "publish:ocpp.TransactionEvent",
   ],
 }
@@ -17524,6 +17760,120 @@ exports[`authorize decision matrix > ST16 | driver id, no driver | roaming on 1`
     "ocpi_external_tokens",
     "publish:ocpp.TransactionEvent",
     "client:station",
+  ],
+}
+`;
+
+exports[`authorize decision matrix > ST16 | driver without a payment method | roaming off 1`] = `
+{
+  "adHocLimitLookups": 0,
+  "authorizeAttempts": [
+    {
+      "idToken": "TAG-A",
+      "matchedDriverId": "drv-owner",
+      "matchedTokenId": "tok-1",
+      "ocppVersion": "ocpp1.6",
+      "outcome": "accepted",
+      "reason": "active",
+      "stationId": "CS-001",
+      "tokenType": "ISO14443",
+    },
+  ],
+  "certificateValidations": 0,
+  "events": [
+    {
+      "eventType": "ocpp.TransactionEvent",
+      "payload": {
+        "connectorId": 1,
+        "eventType": "Started",
+        "evseId": 1,
+        "idToken": "TAG-A",
+        "meterStart": 1000,
+        "reservationId": undefined,
+        "seqNo": 0,
+        "stationId": "CS-001",
+        "timestamp": "2026-10-07T11:59:00.000Z",
+        "tokenType": "ISO14443",
+        "transactionId": "5000",
+        "triggerReason": "Authorized",
+      },
+    },
+  ],
+  "logs": [],
+  "prepaidRemembered": [],
+  "response": {
+    "idTagInfo": {
+      "status": "Accepted",
+    },
+    "transactionId": 5000,
+  },
+  "tariffResolvedFor": [],
+  "trace": [
+    "execute:find_resent",
+    "execute:claim_remote_start",
+    "execute:nextval",
+    "freeVend",
+    "driver_tokens",
+    "charging_sessions",
+    "account_credit",
+    "publish:ocpp.TransactionEvent",
+  ],
+}
+`;
+
+exports[`authorize decision matrix > ST16 | driver without a payment method | roaming on 1`] = `
+{
+  "adHocLimitLookups": 0,
+  "authorizeAttempts": [
+    {
+      "idToken": "TAG-A",
+      "matchedDriverId": "drv-owner",
+      "matchedTokenId": "tok-1",
+      "ocppVersion": "ocpp1.6",
+      "outcome": "accepted",
+      "reason": "active",
+      "stationId": "CS-001",
+      "tokenType": "ISO14443",
+    },
+  ],
+  "certificateValidations": 0,
+  "events": [
+    {
+      "eventType": "ocpp.TransactionEvent",
+      "payload": {
+        "connectorId": 1,
+        "eventType": "Started",
+        "evseId": 1,
+        "idToken": "TAG-A",
+        "meterStart": 1000,
+        "reservationId": undefined,
+        "seqNo": 0,
+        "stationId": "CS-001",
+        "timestamp": "2026-10-07T11:59:00.000Z",
+        "tokenType": "ISO14443",
+        "transactionId": "5000",
+        "triggerReason": "Authorized",
+      },
+    },
+  ],
+  "logs": [],
+  "prepaidRemembered": [],
+  "response": {
+    "idTagInfo": {
+      "status": "Accepted",
+    },
+    "transactionId": 5000,
+  },
+  "tariffResolvedFor": [],
+  "trace": [
+    "execute:find_resent",
+    "execute:claim_remote_start",
+    "execute:nextval",
+    "freeVend",
+    "driver_tokens",
+    "charging_sessions",
+    "account_credit",
+    "publish:ocpp.TransactionEvent",
   ],
 }
 `;
@@ -25239,6 +25589,98 @@ exports[`authorize decision matrix > TE21 Ended | driver id, no driver | roaming
 }
 `;
 
+exports[`authorize decision matrix > TE21 Ended | driver without a payment method | roaming off 1`] = `
+{
+  "adHocLimitLookups": 0,
+  "authorizeAttempts": [],
+  "certificateValidations": 0,
+  "events": [
+    {
+      "eventType": "ocpp.TransactionEvent",
+      "payload": {
+        "chargingState": "Charging",
+        "connectorId": 1,
+        "eventType": "Ended",
+        "evseId": 1,
+        "idToken": "TAG-A",
+        "reservationId": undefined,
+        "seqNo": 2,
+        "stationDbId": "sta_db_1",
+        "stationId": "CS-001",
+        "stoppedReason": undefined,
+        "timestamp": "2026-10-07T11:59:00.000Z",
+        "tokenType": "ISO14443",
+        "transactionId": "tx-1",
+        "triggerReason": "StopAuthorized",
+      },
+    },
+  ],
+  "logs": [],
+  "prepaidRemembered": [],
+  "response": {
+    "idTokenInfo": {
+      "groupIdToken": {
+        "idToken": "TAG-A",
+        "type": "ISO14443",
+      },
+      "status": "Accepted",
+    },
+  },
+  "tariffResolvedFor": [],
+  "trace": [
+    "publish:ocpp.TransactionEvent",
+    "freeVend",
+    "driver_tokens",
+  ],
+}
+`;
+
+exports[`authorize decision matrix > TE21 Ended | driver without a payment method | roaming on 1`] = `
+{
+  "adHocLimitLookups": 0,
+  "authorizeAttempts": [],
+  "certificateValidations": 0,
+  "events": [
+    {
+      "eventType": "ocpp.TransactionEvent",
+      "payload": {
+        "chargingState": "Charging",
+        "connectorId": 1,
+        "eventType": "Ended",
+        "evseId": 1,
+        "idToken": "TAG-A",
+        "reservationId": undefined,
+        "seqNo": 2,
+        "stationDbId": "sta_db_1",
+        "stationId": "CS-001",
+        "stoppedReason": undefined,
+        "timestamp": "2026-10-07T11:59:00.000Z",
+        "tokenType": "ISO14443",
+        "transactionId": "tx-1",
+        "triggerReason": "StopAuthorized",
+      },
+    },
+  ],
+  "logs": [],
+  "prepaidRemembered": [],
+  "response": {
+    "idTokenInfo": {
+      "groupIdToken": {
+        "idToken": "TAG-A",
+        "type": "ISO14443",
+      },
+      "status": "Accepted",
+    },
+  },
+  "tariffResolvedFor": [],
+  "trace": [
+    "publish:ocpp.TransactionEvent",
+    "freeVend",
+    "driver_tokens",
+  ],
+}
+`;
+
 exports[`authorize decision matrix > TE21 Ended | drivers lookup error | roaming off 1`] = `
 {
   "adHocLimitLookups": 0,
@@ -32835,6 +33277,122 @@ exports[`authorize decision matrix > TE21 Started | driver id, no driver | roami
     "freeVend",
     "driver_tokens",
     "drivers",
+  ],
+}
+`;
+
+exports[`authorize decision matrix > TE21 Started | driver without a payment method | roaming off 1`] = `
+{
+  "adHocLimitLookups": 0,
+  "authorizeAttempts": [
+    {
+      "idToken": "TAG-A",
+      "matchedDriverId": "drv-owner",
+      "matchedTokenId": "tok-1",
+      "ocppVersion": "ocpp2.1",
+      "outcome": "accepted",
+      "reason": "active",
+      "stationId": "CS-001",
+      "tokenType": "ISO14443",
+    },
+  ],
+  "certificateValidations": 0,
+  "events": [
+    {
+      "eventType": "ocpp.TransactionEvent",
+      "payload": {
+        "chargingState": "Charging",
+        "connectorId": 1,
+        "eventType": "Started",
+        "evseId": 1,
+        "idToken": "TAG-A",
+        "reservationId": undefined,
+        "seqNo": 0,
+        "stationDbId": "sta_db_1",
+        "stationId": "CS-001",
+        "stoppedReason": undefined,
+        "timestamp": "2026-10-07T11:59:00.000Z",
+        "tokenType": "ISO14443",
+        "transactionId": "tx-1",
+        "triggerReason": "Authorized",
+      },
+    },
+  ],
+  "logs": [],
+  "prepaidRemembered": [],
+  "response": {
+    "idTokenInfo": {
+      "groupIdToken": {
+        "idToken": "TAG-A",
+        "type": "ISO14443",
+      },
+      "status": "Accepted",
+    },
+  },
+  "tariffResolvedFor": [],
+  "trace": [
+    "publish:ocpp.TransactionEvent",
+    "freeVend",
+    "driver_tokens",
+    "account_credit",
+  ],
+}
+`;
+
+exports[`authorize decision matrix > TE21 Started | driver without a payment method | roaming on 1`] = `
+{
+  "adHocLimitLookups": 0,
+  "authorizeAttempts": [
+    {
+      "idToken": "TAG-A",
+      "matchedDriverId": "drv-owner",
+      "matchedTokenId": "tok-1",
+      "ocppVersion": "ocpp2.1",
+      "outcome": "accepted",
+      "reason": "active",
+      "stationId": "CS-001",
+      "tokenType": "ISO14443",
+    },
+  ],
+  "certificateValidations": 0,
+  "events": [
+    {
+      "eventType": "ocpp.TransactionEvent",
+      "payload": {
+        "chargingState": "Charging",
+        "connectorId": 1,
+        "eventType": "Started",
+        "evseId": 1,
+        "idToken": "TAG-A",
+        "reservationId": undefined,
+        "seqNo": 0,
+        "stationDbId": "sta_db_1",
+        "stationId": "CS-001",
+        "stoppedReason": undefined,
+        "timestamp": "2026-10-07T11:59:00.000Z",
+        "tokenType": "ISO14443",
+        "transactionId": "tx-1",
+        "triggerReason": "Authorized",
+      },
+    },
+  ],
+  "logs": [],
+  "prepaidRemembered": [],
+  "response": {
+    "idTokenInfo": {
+      "groupIdToken": {
+        "idToken": "TAG-A",
+        "type": "ISO14443",
+      },
+      "status": "Accepted",
+    },
+  },
+  "tariffResolvedFor": [],
+  "trace": [
+    "publish:ocpp.TransactionEvent",
+    "freeVend",
+    "driver_tokens",
+    "account_credit",
   ],
 }
 `;
@@ -40679,6 +41237,98 @@ exports[`authorize decision matrix > TE21 Updated | driver id, no driver | roami
     "freeVend",
     "driver_tokens",
     "drivers",
+  ],
+}
+`;
+
+exports[`authorize decision matrix > TE21 Updated | driver without a payment method | roaming off 1`] = `
+{
+  "adHocLimitLookups": 0,
+  "authorizeAttempts": [],
+  "certificateValidations": 0,
+  "events": [
+    {
+      "eventType": "ocpp.TransactionEvent",
+      "payload": {
+        "chargingState": "Charging",
+        "connectorId": 1,
+        "eventType": "Updated",
+        "evseId": 1,
+        "idToken": "TAG-A",
+        "reservationId": undefined,
+        "seqNo": 1,
+        "stationDbId": "sta_db_1",
+        "stationId": "CS-001",
+        "stoppedReason": undefined,
+        "timestamp": "2026-10-07T11:59:00.000Z",
+        "tokenType": "ISO14443",
+        "transactionId": "tx-1",
+        "triggerReason": "Authorized",
+      },
+    },
+  ],
+  "logs": [],
+  "prepaidRemembered": [],
+  "response": {
+    "idTokenInfo": {
+      "groupIdToken": {
+        "idToken": "TAG-A",
+        "type": "ISO14443",
+      },
+      "status": "Accepted",
+    },
+  },
+  "tariffResolvedFor": [],
+  "trace": [
+    "publish:ocpp.TransactionEvent",
+    "freeVend",
+    "driver_tokens",
+  ],
+}
+`;
+
+exports[`authorize decision matrix > TE21 Updated | driver without a payment method | roaming on 1`] = `
+{
+  "adHocLimitLookups": 0,
+  "authorizeAttempts": [],
+  "certificateValidations": 0,
+  "events": [
+    {
+      "eventType": "ocpp.TransactionEvent",
+      "payload": {
+        "chargingState": "Charging",
+        "connectorId": 1,
+        "eventType": "Updated",
+        "evseId": 1,
+        "idToken": "TAG-A",
+        "reservationId": undefined,
+        "seqNo": 1,
+        "stationDbId": "sta_db_1",
+        "stationId": "CS-001",
+        "stoppedReason": undefined,
+        "timestamp": "2026-10-07T11:59:00.000Z",
+        "tokenType": "ISO14443",
+        "transactionId": "tx-1",
+        "triggerReason": "Authorized",
+      },
+    },
+  ],
+  "logs": [],
+  "prepaidRemembered": [],
+  "response": {
+    "idTokenInfo": {
+      "groupIdToken": {
+        "idToken": "TAG-A",
+        "type": "ISO14443",
+      },
+      "status": "Accepted",
+    },
+  },
+  "tariffResolvedFor": [],
+  "trace": [
+    "publish:ocpp.TransactionEvent",
+    "freeVend",
+    "driver_tokens",
   ],
 }
 `;

@@ -1,14 +1,18 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { isRecordedAlready, PaymentAgainDialog } from '@/components/payments/PaymentAgainDialog';
 import { useState } from 'react';
 import { Navigate, useNavigate } from 'react-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { randomUuidV4 } from '@evtivity/lib/uuid';
-import { SUPPORTED_CURRENCIES, parseMajorInputToCents } from '@evtivity/lib/currency';
+import {
+  SUPPORTED_CURRENCIES,
+  centsToMajorInput,
+  parseMajorInputToCents,
+} from '@evtivity/lib/currency';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { DateTimeInput } from '@/components/ui/date-time-input';
+import { DateInput } from '@/components/ui/date-input';
 import { DecimalInput } from '@/components/ui/decimal-input';
 import { DetailPage } from '@/components/ui/detail-page';
 import { Input } from '@/components/ui/input';
@@ -20,13 +24,14 @@ import { RemoveIconButton } from '@/components/remove-icon-button';
 import { DriverCombobox } from '@/components/driver-combobox';
 import { FleetCombobox, type FleetSelection } from '@/components/fleet-combobox';
 import { useCreatedToast } from '@/components/saved-message';
-import { toDatetimeLocal } from '@/components/invoices/RecordPaymentDialog';
 import { receivedPaymentPath } from '@/components/invoices/InvoicePaymentsCard';
 import { RECORDABLE_PAYMENT_METHODS } from '@/components/invoices/payment-labels';
 import { InvoiceCombobox, type PayableInvoice } from '@/components/payments/invoice-combobox';
 import { isPayerMismatch } from '@/components/payments/received-payment-types';
 import { CheckboxField } from '@/components/ui/checkbox-field';
 import { useCompanyCurrency } from '@/hooks/use-company-currency';
+import { useCompanyTimezone } from '@/hooks/use-company-timezone';
+import { paymentDayError, usePaymentDay, usePaymentSubmission } from '@/lib/payment-day';
 import { api } from '@/lib/api';
 import { useHasCompanyWidePermission, useHasPermission } from '@/lib/auth';
 import { formatCents } from '@/lib/formatting';
@@ -54,6 +59,7 @@ export function ReceivedPaymentNew(): React.JSX.Element {
 
 function ReceivedPaymentForm(): React.JSX.Element {
   const { t } = useTranslation();
+  const timezone = useCompanyTimezone();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const createdToast = useCreatedToast();
@@ -64,10 +70,10 @@ function ReceivedPaymentForm(): React.JSX.Element {
   const canAllocate = useHasPermission('invoices:read');
 
   // One id for this page: a retry after a failure or a lost reply records the payment once.
-  const [requestId] = useState(() => randomUuidV4());
+  const submission = usePaymentSubmission();
   const [amount, setAmount] = useState('');
   const [currencyChoice, setCurrencyChoice] = useState<string | null>(null);
-  const [receivedAt, setReceivedAt] = useState(() => toDatetimeLocal(new Date()));
+  const [receivedAt, setReceivedAt] = usePaymentDay(timezone);
   const [method, setMethod] = useState<string>('bank_transfer');
   const [reference, setReference] = useState('');
   const [note, setNote] = useState('');
@@ -77,6 +83,7 @@ function ReceivedPaymentForm(): React.JSX.Element {
   const [allocations, setAllocations] = useState<AllocationDraft[]>([]);
   const [nextKey, setNextKey] = useState(1);
   const [hasSubmitted, setHasSubmitted] = useState(false);
+  const [allPayers, setAllPayers] = useState(false);
 
   const currency = currencyChoice ?? company.currency ?? 'USD';
   const currencies: readonly string[] = (SUPPORTED_CURRENCIES as readonly string[]).includes(
@@ -90,14 +97,15 @@ function ReceivedPaymentForm(): React.JSX.Element {
   const [confirmedInvoiceIds, setConfirmedInvoiceIds] = useState<string[] | null>(null);
 
   const create = useMutation({
-    mutationFn: () => {
+    mutationFn: ({ again }: { again: boolean }) => {
       const trimmedReference = reference.trim();
       const trimmedNote = note.trim();
       return api.post<{ id: string }>('/v1/received-payments', {
-        requestId,
+        requestId: submission.requestId,
         amountCents,
+        ...(again ? {} : { refuseSimilar: true }),
         currency,
-        receivedAt: new Date(receivedAt).toISOString(),
+        receivedAt: submission.instantOf(receivedAt, timezone),
         method,
         ...(trimmedReference !== '' ? { reference: trimmedReference } : {}),
         ...(trimmedNote !== '' ? { note: trimmedNote } : {}),
@@ -130,10 +138,11 @@ function ReceivedPaymentForm(): React.JSX.Element {
     if (amount === '') errors['amount'] = t('validation.required');
     else if (amountCents == null || amountCents < 1) {
       errors['amount'] = t('validation.min', { min: formatCents(1, currency) });
-    } else if (amountCents > MAX_CENTS) errors['amount'] = t('validation.invalidNumber');
-    if (receivedAt === '' || Number.isNaN(new Date(receivedAt).getTime())) {
-      errors['receivedAt'] = t('validation.required');
+    } else if (amountCents > MAX_CENTS) {
+      errors['amount'] = t('validation.max', { max: formatCents(MAX_CENTS, currency) });
     }
+    const dayError = paymentDayError(receivedAt, timezone, t);
+    if (dayError != null) errors['receivedAt'] = dayError;
     if (reference.trim().length > REFERENCE_MAX) {
       errors['reference'] = t('validation.maxLength', { max: REFERENCE_MAX });
     }
@@ -166,6 +175,18 @@ function ReceivedPaymentForm(): React.JSX.Element {
     return errors;
   }
   const errors = getValidationErrors();
+  const assignedCents = allocations.reduce(
+    (sum, a) => sum + (parseMajorInputToCents(a.amount) ?? 0),
+    0,
+  );
+  const payerId = payerType === 'driver' ? driver?.id : payerType === 'fleet' ? fleet?.id : null;
+  // The invoices of the chosen payer, until the user asks for those of everyone.
+  const payerFilter =
+    payerId == null || allPayers
+      ? undefined
+      : payerType === 'driver'
+        ? { driverId: payerId }
+        : { fleetId: payerId };
   const shown = hasSubmitted ? errors : {};
 
   function changed(): void {
@@ -178,6 +199,21 @@ function ReceivedPaymentForm(): React.JSX.Element {
     changed();
   }
 
+  /** A picked invoice brings what it still owes, at most what the payment has left. */
+  function pickInvoice(draft: AllocationDraft, item: AllocationDraft['invoice']): void {
+    const others = assignedCents - (parseMajorInputToCents(draft.amount) ?? 0);
+    const cents =
+      item == null
+        ? 0
+        : amountCents == null
+          ? item.outstandingCents
+          : Math.min(item.outstandingCents, Math.max(amountCents - others, 0));
+    updateAllocation(draft.key, {
+      invoice: item,
+      ...(cents > 0 ? { amount: centsToMajorInput(cents) } : {}),
+    });
+  }
+
   function updateAllocation(key: number, change: Partial<AllocationDraft>): void {
     setAllocations((list) => list.map((a) => (a.key === key ? { ...a, ...change } : a)));
     payerOrAllocationsChanged();
@@ -187,7 +223,8 @@ function ReceivedPaymentForm(): React.JSX.Element {
     e.preventDefault();
     setHasSubmitted(true);
     if (Object.keys(errors).length > 0 || create.isPending) return;
-    create.mutate();
+    setReceivedAt(receivedAt);
+    create.mutate({ again: false });
   }
 
   const pickedInvoiceIds = allocations
@@ -247,7 +284,7 @@ function ReceivedPaymentForm(): React.JSX.Element {
                 label={t('finance.payments.receivedAt')}
                 error={shown['receivedAt'] != null ? shown['receivedAt'] : undefined}
               >
-                <DateTimeInput
+                <DateInput
                   id="payment-date"
                   value={receivedAt}
                   onChange={(value) => {
@@ -369,6 +406,16 @@ function ReceivedPaymentForm(): React.JSX.Element {
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
+              {payerId != null && (
+                <CheckboxField
+                  id="payment-all-payers"
+                  label={t('finance.payments.allPayers')}
+                  checked={allPayers}
+                  onChange={(e) => {
+                    setAllPayers(e.target.checked);
+                  }}
+                />
+              )}
               {allocations.map((draft, index) => {
                 const invoiceError = shown[`invoice-${String(draft.key)}`];
                 const amountError = shown[`amount-${String(draft.key)}`];
@@ -394,11 +441,12 @@ function ReceivedPaymentForm(): React.JSX.Element {
                       <InvoiceCombobox
                         id={`allocation-invoice-${String(draft.key)}`}
                         currency={currency}
+                        payer={payerFilter}
                         value={draft.invoice?.id ?? ''}
                         valueLabel={draft.invoice?.invoiceNumber ?? null}
                         excludeIds={pickedInvoiceIds}
                         onChange={(_id, item) => {
-                          updateAllocation(draft.key, { invoice: item });
+                          pickInvoice(draft, item);
                         }}
                       />
                     </FormField>
@@ -429,6 +477,13 @@ function ReceivedPaymentForm(): React.JSX.Element {
                   </div>
                 );
               })}
+              {amountCents != null && allocations.length > 0 && assignedCents <= amountCents && (
+                <p className="text-sm text-muted-foreground" data-testid="payment-left-to-assign">
+                  {t('finance.payments.leftToAssign', {
+                    amount: formatCents(amountCents - assignedCents, currency),
+                  })}
+                </p>
+              )}
               {shown['allocations'] != null && <FieldError>{shown['allocations']}</FieldError>}
               <CreateButton
                 access="local"
@@ -444,7 +499,18 @@ function ReceivedPaymentForm(): React.JSX.Element {
           </Card>
         )}
 
-        {create.isError && <SaveError error={create.error} />}
+        {create.isError &&
+          (isRecordedAlready(create.error) ? (
+            <PaymentAgainDialog
+              isPending={create.isPending}
+              onCancel={changed}
+              onConfirm={() => {
+                create.mutate({ again: true });
+              }}
+            />
+          ) : (
+            <SaveError error={create.error} />
+          ))}
         {(confirmedInvoiceIds != null || (create.isError && isPayerMismatch(create.error))) && (
           <CheckboxField
             id="payment-other-payer"

@@ -1,8 +1,9 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { incrementalPlatformFeeCents } from '@evtivity/lib';
 import type { ChargeTax } from '@evtivity/lib';
+import { PaymentValidationError } from '../../errors.js';
 
 /**
  * Session charges on Stripe with the Connect platform fee recomputed on the
@@ -129,13 +130,13 @@ export async function chargeShortfallTopUp(
   },
 ): Promise<{ id: string; amountCents: number; applicationFeeCents: number }> {
   const amount = input.finalCostCents - input.capturedCents;
-  if (amount <= 0) throw new Error('No shortfall to charge');
+  if (amount <= 0) throw new PaymentValidationError('No shortfall to charge');
 
   const original = await stripe.paymentIntents.retrieve(input.originalIntentId);
   const customer = refId(original.customer);
   const paymentMethod = refId(original.payment_method);
   if (customer == null || paymentMethod == null) {
-    throw new Error('Original PaymentIntent missing customer or payment_method');
+    throw new PaymentValidationError('Original PaymentIntent missing customer or payment_method');
   }
 
   const params: TopUpIntentParams = {

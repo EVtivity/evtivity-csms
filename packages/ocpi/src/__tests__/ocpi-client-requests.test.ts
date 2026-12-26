@@ -1,12 +1,17 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { inspect } from 'node:util';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-const { safeFetchMock } = vi.hoisted(() => ({ safeFetchMock: vi.fn() }));
+const { safeFetchMock, logError } = vi.hoisted(() => ({
+  safeFetchMock: vi.fn(),
+  logError: vi.fn(),
+}));
 vi.mock('@evtivity/lib', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@evtivity/lib')>()),
   safeFetch: safeFetchMock,
+  createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: logError }),
 }));
 
 const { OcpiClient, MAX_OCPI_RESPONSE_BYTES } = await import('../lib/ocpi-client.js');
@@ -130,12 +135,26 @@ describe('OcpiClient verbs', () => {
     );
   });
 
-  it('keeps the parse error as the cause', async () => {
-    safeFetchMock.mockResolvedValue(respond(502, '<html>Bad Gateway</html>'));
+  // A broken answer to POST credentials holds the partner's token.
+  it('puts nothing of an unreadable answer into the log or the error', async () => {
+    safeFetchMock.mockResolvedValue(
+      respond(200, 'secret-token-B, {"token"', { 'content-type': 'text/html' }),
+    );
+    const failure: unknown = await client
+      .post('https://p.example/ocpi/credentials', {})
+      .catch((err: unknown) => err);
 
-    await expect(client.put('https://p.example/ocpi/x', {})).rejects.toMatchObject({
-      cause: expect.any(SyntaxError),
-    });
+    expect(failure).toBeInstanceOf(Error);
+    expect(inspect(failure)).not.toContain('secret');
+    expect(logError).toHaveBeenCalledWith(
+      {
+        url: 'https://p.example/ocpi/credentials',
+        status: 200,
+        length: 24,
+        contentType: 'text/html',
+      },
+      'Failed to parse OCPI response',
+    );
   });
 });
 

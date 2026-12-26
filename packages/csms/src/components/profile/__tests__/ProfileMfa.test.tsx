@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -49,15 +49,18 @@ vi.mock('@/components/MfaSetupForm', () => ({
     confirm,
     proofReady = true,
     onProofMissing,
+    proofField,
     children,
   }: {
     confirm: (body: { method: string; code: string; challengeId?: string }) => Promise<unknown>;
     proofReady?: boolean;
     onProofMissing?: () => void;
+    proofField?: React.ReactNode;
     children?: React.ReactNode;
   }) => (
     <div>
       {children}
+      {proofField}
       <button
         type="button"
         onClick={() => {

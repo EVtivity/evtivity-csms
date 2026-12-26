@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
@@ -118,7 +118,7 @@ export function insightSystemBlocks(
 }
 
 /**
- * The operator feedback block of a regeneration (owner decision 2026-10-14):
+ * The operator feedback block of a regeneration:
  * the regenerating user's own note on the insight it replaces. The note is
  * untrusted operator text: cut to `INSIGHT_FEEDBACK_REASON_MAX_LENGTH`,
  * redacted on the support level like evidence text (`redactToolText`) and

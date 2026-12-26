@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, afterEach, beforeAll } from 'vitest';
@@ -13,8 +13,10 @@ import {
   formatDistance,
   formatDuration,
   formatEnergy,
+  formatMonthDay,
   formatMonthYear,
   formatNumber,
+  formatStationDistance,
   formatTaxPercent,
   formatUnitPrice,
 } from '../utils';
@@ -39,11 +41,11 @@ describe('cn', () => {
 
 describe('formatCents', () => {
   it('returns -- for null', () => {
-    expect(formatCents(null, 'USD')).toBe('n/a');
+    expect(formatCents(null, 'USD')).toBe('-');
   });
 
   it('returns -- for undefined', () => {
-    expect(formatCents(undefined, 'USD')).toBe('n/a');
+    expect(formatCents(undefined, 'USD')).toBe('-');
   });
 
   it('formats 0 as $0.00', () => {
@@ -75,11 +77,11 @@ describe('formatCents', () => {
 
 describe('formatEnergy', () => {
   it('returns -- for null', () => {
-    expect(formatEnergy(null)).toBe('n/a');
+    expect(formatEnergy(null)).toBe('-');
   });
 
   it('returns -- for undefined', () => {
-    expect(formatEnergy(undefined)).toBe('n/a');
+    expect(formatEnergy(undefined)).toBe('-');
   });
 
   it('formats string 0 as kWh', () => {
@@ -109,11 +111,11 @@ describe('formatEnergy', () => {
 
 describe('formatDate', () => {
   it('returns -- for null', () => {
-    expect(formatDate(null)).toBe('n/a');
+    expect(formatDate(null)).toBe('-');
   });
 
   it('returns -- for undefined', () => {
-    expect(formatDate(undefined)).toBe('n/a');
+    expect(formatDate(undefined)).toBe('-');
   });
 
   it('formats ISO date string with month, day, year, and time', () => {
@@ -153,7 +155,7 @@ describe('formatDate', () => {
   });
 
   it('returns -- for null with timezone', () => {
-    expect(formatDate(null, 'America/New_York')).toBe('n/a');
+    expect(formatDate(null, 'America/New_York')).toBe('-');
   });
 });
 
@@ -172,7 +174,7 @@ describe('formatting in the UI language', () => {
     expect(formatUnitPrice(0.49, 'EUR')).toBe('0,49 €');
     expect(formatNumber(1234.5, 1)).toBe('1.234,5');
     expect(formatEnergy(12_345)).toBe('12,35 kWh');
-    expect(formatDistance(1_234_000, 1, 'miles')).toBe('1.234 Miles');
+    expect(formatDistance(1_234_000, 1, 'miles')).toBe('1.234 Meilen');
   });
 
   it('formats decimal connector ratings without trailing zeros', async () => {
@@ -221,12 +223,12 @@ describe('formatting in the UI language', () => {
 
 describe('formatDuration', () => {
   it('returns n/a when either end is missing', () => {
-    expect(formatDuration(null, '2026-01-01T00:00:00Z')).toBe('n/a');
-    expect(formatDuration('2026-01-01T00:00:00Z', undefined)).toBe('n/a');
+    expect(formatDuration(null, '2026-01-01T00:00:00Z')).toBe('-');
+    expect(formatDuration('2026-01-01T00:00:00Z', undefined)).toBe('-');
   });
 
   it('returns n/a when the end is before the start', () => {
-    expect(formatDuration('2026-01-01T01:00:00Z', '2026-01-01T00:00:00Z')).toBe('n/a');
+    expect(formatDuration('2026-01-01T01:00:00Z', '2026-01-01T00:00:00Z')).toBe('-');
   });
 
   it('formats minutes, then hours and minutes', () => {
@@ -241,16 +243,47 @@ describe('formatDuration', () => {
 
 describe('formatDistance edge cases', () => {
   it('returns n/a for a missing or non-numeric energy value', () => {
-    expect(formatDistance(null, 3.5)).toBe('n/a');
-    expect(formatDistance('abc', 3.5)).toBe('n/a');
+    expect(formatDistance(null, 3.5)).toBe('-');
+    expect(formatDistance('abc', 3.5)).toBe('-');
   });
 
   it('parses a string energy value', () => {
-    expect(formatDistance('10000', 3)).toBe('30 Miles');
+    expect(formatDistance('10000', 3)).toBe('30 miles');
   });
 
   it('converts miles to km', () => {
     expect(formatDistance(10000, 3, 'km')).toBe('48 km');
+  });
+});
+
+describe('formatStationDistance', () => {
+  afterEach(async () => {
+    await i18next.changeLanguage('en');
+  });
+
+  it('keeps kilometers for a driver who chose km', () => {
+    expect(formatStationDistance(12.3, 'km')).toBe('12.3');
+  });
+
+  it('converts to miles with one decimal', () => {
+    expect(formatStationDistance(12.3, 'miles')).toBe('7.6');
+    expect(formatStationDistance(0.1, 'miles')).toBe('0.1');
+  });
+
+  it('uses the separators of the selected language', async () => {
+    await i18next.changeLanguage('de');
+    expect(formatStationDistance(1234.5, 'km')).toBe('1.234,5');
+  });
+});
+
+describe('formatMonthDay', () => {
+  it('names a day of every year, without a year or a time', async () => {
+    expect(formatMonthDay('11-15')).toBe('Nov 15');
+    expect(formatMonthDay('02-29')).toBe('Feb 29');
+    await i18next.changeLanguage('de');
+    expect(formatMonthDay('11-15')).toBe('15. Nov.');
+    await i18next.changeLanguage('en');
+    expect(formatMonthDay('soon')).toBe('soon');
   });
 });
 

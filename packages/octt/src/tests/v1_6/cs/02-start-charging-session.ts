@@ -1,6 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { waitForConnectorStatus } from '../../../cs-test-helpers.js';
 import type { CsTestCase, StepResult } from '../../../cs-types.js';
 
 export const TC_003_CS: CsTestCase = {
@@ -30,8 +31,7 @@ export const TC_003_CS: CsTestCase = {
     await ctx.station.plugIn(1);
 
     // Step 1: StatusNotification Preparing
-    const sn1 = await ctx.server.waitForMessage('StatusNotification', 10_000);
-    const sn1Status = sn1['status'] as string | undefined;
+    const sn1Status = await waitForConnectorStatus(ctx.server, 'Preparing');
     steps.push({
       step: 1,
       description: 'Charge Point sends StatusNotification.req with status Preparing',
@@ -66,8 +66,7 @@ export const TC_003_CS: CsTestCase = {
     });
 
     // Step 7: StatusNotification Charging
-    const sn2 = await ctx.server.waitForMessage('StatusNotification', 10_000);
-    const sn2Status = sn2['status'] as string | undefined;
+    const sn2Status = await waitForConnectorStatus(ctx.server, 'Charging');
     steps.push({
       step: 7,
       description: 'Charge Point sends StatusNotification.req with status Charging',
@@ -184,8 +183,7 @@ export const TC_004_2_CS: CsTestCase = {
     }
 
     // Step 2: Wait for StatusNotification Available after connectionTimeOut (3s)
-    const sn = await ctx.server.waitForMessage('StatusNotification', 10_000);
-    const snStatus = sn['status'] as string | undefined;
+    const snStatus = await waitForConnectorStatus(ctx.server, 'Available');
     steps.push({
       step: 2,
       description: 'Charge Point sends StatusNotification.req with status Available after timeout',

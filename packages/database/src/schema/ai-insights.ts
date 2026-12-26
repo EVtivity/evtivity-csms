@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Automatic insights (roadmap v0.1.44, item 1; migrations 0421 to 0423;
@@ -15,13 +15,13 @@ import {
   timestamp,
   index,
   integer,
-  jsonb,
   bigint,
   boolean,
   check,
   primaryKey,
   unique,
 } from 'drizzle-orm/pg-core';
+import { jsonb } from './jsonb.js';
 import { chargingStations, sites } from './assets.js';
 import { chargingSessions } from './charging.js';
 import { authorizeAttempts } from './drivers.js';

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import {
@@ -9,11 +9,11 @@ import {
   text,
   boolean,
   timestamp,
-  jsonb,
   index,
   unique,
   uniqueIndex,
 } from 'drizzle-orm/pg-core';
+import { packedJsonb } from './jsonb.js';
 import { drivers } from './drivers.js';
 
 export const notificationChannelEnum = pgEnum('notification_channel', [
@@ -37,7 +37,7 @@ export const notifications = pgTable(
     status: notificationStatusEnum('status').notNull().default('pending'),
     eventType: varchar('event_type', { length: 255 }),
     sentAt: timestamp('sent_at', { withTimezone: true }),
-    metadata: jsonb('metadata'),
+    metadata: packedJsonb('metadata'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [

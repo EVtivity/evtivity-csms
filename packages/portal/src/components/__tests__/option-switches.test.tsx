@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, describe, it, expect, vi } from 'vitest';
@@ -123,6 +123,8 @@ describe('portal option switches', () => {
       ).toBe('true');
     });
     expect(screen.getByPlaceholderText('chargerSearch.roamingSearchPlaceholder')).toBeDefined();
+    // Nothing is listed before a search: say so, not an empty page.
+    expect(await screen.findByText('chargerSearch.roamingHint')).toBeDefined();
   });
 
   it('hides the network switch while roaming is off', async () => {

@@ -52,7 +52,8 @@
     "sheets": {
       "byDay": "By Day",
       "bySite": "By Site",
-      "payments": "Payments"
+      "payments": "Payments",
+      "notes": "Notes"
     },
     "columns": {
       "revenue": "Revenue",
@@ -60,6 +61,7 @@
       "electricityCost": "Electricity Cost",
       "profit": "Profit",
       "billedOnAccount": "Billed on Account (unpaid)",
+      "uncollected": "Uncollected (nobody to bill)",
       "paymentStatus": "Payment Status",
       "sessionsWithoutElectricityCost": "Sessions without Electricity Cost (not in profit)"
     },
@@ -70,9 +72,11 @@
       "totalElectricityCost": "Total Electricity Cost",
       "totalProfit": "Total Profit",
       "totalBilledOnAccount": "Total Billed on Account (unpaid)",
+      "totalUncollected": "Total Uncollected (nobody to bill)",
       "totalSessions": "Total Sessions",
       "totalSessionsWithoutElectricityCost": "Total Sessions without Electricity Cost (not in profit)"
-    }
+    },
+    "profitNote": "Profit: Total revenue excluding tax minus total electricity cost. Sessions without an electricity cost, and unpaid account sessions until their invoice is paid, are left out. Sessions nobody can be billed for are left out too."
   },
   "energy": {
     "title": "Energy Report",
@@ -329,7 +333,8 @@
       "card_external": "Credit Card (Outside EVtivity)",
       "provider": "Payment Provider",
       "other": "Other",
-      "mixed": "Mixed"
+      "mixed": "Mixed",
+      "prepaid": "Prepaid Balance"
     },
     "refundSources": {
       "provider": "Payment Provider",

@@ -1,9 +1,23 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { EXPORT_LIMITED_HEADER } from '@evtivity/lib/session-export';
 import { z } from 'zod';
-import { eq, and, or, ilike, desc, sql, isNotNull, inArray, type SQL } from 'drizzle-orm';
+import {
+  eq,
+  and,
+  or,
+  gte,
+  ilike,
+  desc,
+  lte,
+  sql,
+  isNotNull,
+  isNull,
+  inArray,
+  type SQL,
+} from 'drizzle-orm';
 import { db, SESSION_END_FAILED_REASON, writeAudit } from '@evtivity/database';
 import {
   chargingSessions,
@@ -15,6 +29,8 @@ import {
   vehicles,
   transactionEvents,
   transactionEventTypeEnum,
+  ocpiPartners,
+  ocpiRoamingSessions,
   paymentRecords,
   paymentStatusEnum,
   meterValues,
@@ -26,6 +42,24 @@ import {
   sessionAuditLog,
 } from '@evtivity/database';
 import { sessionCostMissing } from '@evtivity/services/electricity-cost.service';
+import { nobodyToBillSql } from '@evtivity/services/session-revenue';
+import {
+  paymentActions,
+  paymentAttentionSql,
+  takenRefusedSql,
+  terminalAttention,
+} from '@evtivity/services/payment-attention';
+import {
+  openRequestField,
+  openRequestOf,
+  paymentAttentionField,
+} from '../lib/payment-attention-fields.js';
+import {
+  invoiceLeavesOpenSql,
+  paymentOwedSql,
+  paymentWaitingSql,
+} from '@evtivity/services/payment-owed';
+import { inCompanyCurrency } from '@evtivity/services/company-currency';
 import { PaymentProviderUnavailableError } from '@evtivity/payments';
 import { sessionCurrencySql } from '@evtivity/services/company-currency';
 import { ID_PARAMS } from '../lib/id-validation.js';
@@ -39,17 +73,35 @@ import {
   sessionUnit,
   sessionUnitJoin,
 } from '../lib/session-charging-point.js';
+import { logTimeRangeQuery, parseLogTimeRange } from '../lib/date-range.js';
+import {
+  beforeExportRange,
+  exportLimits,
+  exportRangeCondition,
+  FLEET_SESSION_EXPORT_MAX_DAYS,
+  limitExportRows,
+  SESSION_EXPORT_MAX_ROWS,
+  fleetSessionExportRange,
+  fleetSessionsCsv,
+} from '../lib/fleet-session-export.js';
 import { paginationQuery } from '../lib/pagination.js';
 import type { PaginatedResponse } from '../lib/pagination.js';
 import { paginatedResponse, itemResponse, errorWith } from '../lib/response-schemas.js';
 import { ERROR_CODES } from '../lib/error-codes.generated.js';
 import { PNC_TOKEN_TYPE } from '../lib/pnc-session-sql.js';
+import { userLanguage } from '../lib/user-language.js';
 import { getUserSiteIds } from '../lib/site-access.js';
 import { siteInScope } from '../lib/site-scope.js';
 import { containsPattern } from '../lib/like-pattern.js';
+import { stationIdMatches } from '../lib/station-id-search.js';
 import { pendingOperationSchema, providerRefundsSchema } from '../lib/payment-provider-schemas.js';
 import { activePaymentProvider } from '../lib/payments.js';
 import { NO_PAYMENT_REASONS, noPaymentReason } from '../lib/session-no-payment-reason.js';
+import {
+  sessionCostField,
+  sessionCostDetail,
+  sessionOwedCents,
+} from '../lib/session-cost-detail.js';
 import type { JwtPayload } from '../plugins/auth.js';
 import { authorize, requestHasPermission } from '../middleware/rbac.js';
 import { getAuditActor } from '../lib/audit-actor.js';
@@ -97,6 +149,11 @@ const sessionListItem = z
     stationId: z.string().describe('Station internal ID'),
     stationName: z.string().nullable().describe('Station OCPP identity (display name)'),
     siteName: z.string().nullable().describe('Site name where the station is located'),
+    siteTimezone: z
+      .string()
+      .nullable()
+      .optional()
+      .describe('IANA time zone of the site; the times of this row are shown in it'),
     ...sessionChargingPointShape,
     driverId: z.string().nullable().describe('Driver internal ID, null for guest sessions'),
     driverName: z
@@ -105,6 +162,11 @@ const sessionListItem = z
       .describe('Full driver name (first + last), null for guest sessions'),
     transactionId: z.string().nullable().describe('OCPP transaction id reported by the station'),
     status: z.enum(sessionStatusEnum.enumValues).describe('Session lifecycle state'),
+    checkBilling: z
+      .boolean()
+      .describe(
+        'True while an operator should check the billing: the station sent times or energy that cannot be right (or more power than the connector is rated for), and nobody marked the session as checked',
+      ),
     startedAt: z.coerce.date().describe('Timestamp when charging started'),
     endedAt: z.coerce
       .date()
@@ -153,7 +215,9 @@ const sessionListItem = z
     vehicleName: z
       .string()
       .nullable()
-      .describe('Linked vehicle: year, make and model, else its license plate'),
+      .describe(
+        'Linked vehicle: year, make and model, else its license plate. A vehicle deleted since keeps the name it had',
+      ),
     vehicleCapture: sessionVehicleCaptureItem,
     autocharge: z
       .boolean()
@@ -210,6 +274,8 @@ const paymentRecordItem = z
       .describe('Failure description from the payment processor, null on success'),
     pendingOperation: pendingOperationSchema,
     providerRefunds: providerRefundsSchema,
+    openRequest: openRequestField,
+    attention: paymentAttentionField,
   })
   .loose();
 
@@ -237,6 +303,11 @@ const sessionDetail = z
         'True when the station is connected now. An active session of an offline station can be ended in the CSMS (POST /v1/sessions/{id}/end)',
       ),
     siteName: z.string().nullable().describe('Site name where the station is located'),
+    siteTimezone: z
+      .string()
+      .nullable()
+      .optional()
+      .describe('IANA time zone of the site; the times of this row are shown in it'),
     driverId: z.string().nullable().describe('Driver internal ID, null for guest sessions'),
     driverName: z
       .string()
@@ -244,6 +315,64 @@ const sessionDetail = z
       .describe('Full driver name (first + last), null for guest sessions'),
     transactionId: z.string().nullable().describe('OCPP transaction id reported by the station'),
     status: z.enum(sessionStatusEnum.enumValues).describe('Session lifecycle state'),
+    checkBilling: z
+      .boolean()
+      .describe(
+        'True while an operator should check the billing: the station sent times or energy that cannot be right (or more power than the connector is rated for), and nobody marked the session as checked',
+      ),
+    implausible: z
+      .enum(['time', 'energy', 'both', 'rating'])
+      .nullable()
+      .describe(
+        'What the station reported that cannot be right: time, energy or both. What is proven wrong is not billed; energy that only does not fit the times of the station is (clockTooShort). rating: the first session above the maximum power set on the connector, billed as reported. Null for an ordinary session. Set when the session ends or a reading is refused',
+      ),
+    implausibleDetails: z
+      .object({
+        readingWh: z.number().optional().describe('The register reading that did not count, in Wh'),
+        stationAt: z.string().optional().describe('The time the station named that did not count'),
+        countedAt: z.string().optional().describe('The time that counts instead'),
+        startArrivedAt: z
+          .string()
+          .optional()
+          .describe(
+            'When the start arrived, long after its own time: the station was offline, or its clock was behind. Billed from the time the station gave',
+          ),
+        ratedKw: z.number().optional().describe('The maximum power set on the connector'),
+        deliveredKw: z.number().optional().describe('The average power the session delivered'),
+        stopEnergyWh: z
+          .number()
+          .optional()
+          .describe(
+            'What the meter counted from the start to the stop, in Wh, when the readings between add up to more',
+          ),
+        clockTooShort: z
+          .boolean()
+          .optional()
+          .describe(
+            'At one point in the session the meter had counted more than the connector can deliver in the time the station reported until then. Its clock can be wrong, so the energy was billed',
+          ),
+        plugUnknown: z
+          .boolean()
+          .optional()
+          .describe(
+            'At one point in the session the meter had counted more than a usual fast charger delivers until then, and the connector has neither a plug type nor a maximum power to compare with. The energy was billed',
+          ),
+        refusedLive: z
+          .boolean()
+          .optional()
+          .describe('readingWh arrived live after a live start, so no wrong clock explains it'),
+        endReadingsFailed: z
+          .boolean()
+          .optional()
+          .describe('The meter values sent with the end could not be processed'),
+      })
+      .loose()
+      .nullable()
+      .describe('The values behind implausible, null when nothing was wrong'),
+    implausibleCheckedAt: z.coerce
+      .date()
+      .nullable()
+      .describe('When an operator marked the billing as checked, null while nobody did'),
     startedAt: z.coerce.date().describe('Timestamp when charging started'),
     endedAt: z.coerce
       .date()
@@ -292,6 +421,15 @@ const sessionDetail = z
       .nullable()
       .optional()
       .describe('OCPP reservation id (the #number shown) of the linked reservation'),
+    roaming: z
+      .object({
+        partnerId: z.string().describe('Roaming partner ID'),
+        partnerName: z.string().describe('Name of the roaming partner whose driver charges'),
+        tokenUid: z.string().nullable().describe('Token of the driver at the partner'),
+      })
+      .loose()
+      .nullable()
+      .describe('The roaming partner of a roaming session. Null without roaming:read'),
     freeVend: z.boolean().describe('True when site free vend mode bypassed payment'),
     billingMode: z
       .enum(['card', 'account'])
@@ -370,6 +508,18 @@ const sessionDetail = z
       .describe(
         'Why the session cannot be re-billed now: a SESSION_REBILL_NOT_ELIGIBLE reason, in_progress (another request bills it), or payment_pending (an open payment, or a re-bill charge without a provider answer for 23 hours to check at the provider); null when rebillable',
       ),
+    rebillAmountCents: z
+      .number()
+      .int()
+      .nullable()
+      .describe(
+        'What POST /v1/sessions/:id/rebill would bill now, tax included, in cents. Null when not rebillable or without payments:write',
+      ),
+    rebillPassesLimit: z
+      .boolean()
+      .describe(
+        'True when rebillAmountCents is more than the credit or spending limits of the fleet or RFID card leave. The re-bill still bills the full amount',
+      ),
     token: z
       .object({
         id: z.string().describe('Driver token ID (nanoid prefixed dtk_)'),
@@ -404,6 +554,10 @@ const sessionDetail = z
       .loose()
       .nullable()
       .describe('Vehicle linked to this session, null when no vehicle is associated'),
+    deletedVehicleName: z
+      .string()
+      .nullable()
+      .describe('The name the vehicle of this session had when it was deleted, else null'),
     vehicleCapture: sessionVehicleCaptureItem,
     autocharge: z
       .boolean()
@@ -417,6 +571,35 @@ const sessionDetail = z
     paymentRecord: paymentRecordItem
       .nullable()
       .describe('Linked payment record, null when no payment was taken'),
+    cost: sessionCostField,
+    owedCents: z
+      .number()
+      .int()
+      .min(0)
+      .describe(
+        'What the driver still owes, in cents: the final cost after a failed or missing payment, the rest of a payment captured below the cost, until an invoice for it is paid. 0 when nothing is open or nobody can be billed',
+      ),
+    waitingCents: z
+      .number()
+      .int()
+      .min(0)
+      .describe(
+        'The part of the cost the payment provider has not answered for (a capture or a top-up whose answer is missing), in cents. It may be paid already, so it is not in owedCents and no driver invoice bills the session until the answer is known',
+      ),
+    terminalAttention: z
+      .object({
+        state: z
+          .enum(['capture_requested', 'void_requested', 'authorized'])
+          .describe(
+            'capture_requested or void_requested: the payment terminal did not answer; authorized: the session ended, and the terminal could not be asked to take the payment',
+          ),
+        amountCents: z.number().int().describe('The amount held at the payment terminal, in cents'),
+        currency: z.string().describe('ISO 4217 currency code'),
+      })
+      .nullable()
+      .describe(
+        'Set when the payment at a payment terminal has no answer for a day: an operator checks it at the payment provider',
+      ),
     noPaymentReason: z
       .enum(NO_PAYMENT_REASONS)
       .nullable()
@@ -488,17 +671,33 @@ const meterValueQuery = paginationQuery.extend({
   measurand: z.string().max(50).optional().describe('Filter by measurand name'),
 });
 
+const sessionFilterRange = {
+  from: logTimeRangeQuery.from.describe('ISO datetime, sessions started at or after it'),
+  to: logTimeRangeQuery.to.describe(
+    'ISO datetime, sessions started at or before it; must not be before `from`',
+  ),
+};
+
 const sessionListQuery = paginationQuery.extend({
   siteId: ID_PARAMS.siteId.optional().describe('Filter by site ID'),
   stationId: ID_PARAMS.stationId.optional().describe('Filter by station ID'),
+  driverId: ID_PARAMS.driverId.optional().describe('Filter by driver ID'),
   status: z
-    // 'idling' (status='active' AND idle_started_at IS NOT NULL) and
-    // 'manual_billing' (rebill_status='manual') are virtual filter values not
-    // present in the DB enum; the handler maps them.
-    .enum([...sessionStatusEnum.enumValues, 'idling', 'manual_billing'] as const)
+    // 'idling' (status='active' AND idle_started_at IS NOT NULL),
+    // 'manual_billing' (rebill_status='manual'), 'uncollected' (nobodyToBillSql,
+    // the revenue definition) and 'check_billing' (marked as implausible, not yet
+    // checked) are virtual filter values not present in the DB enum; the handler
+    // maps them.
+    .enum([
+      ...sessionStatusEnum.enumValues,
+      'idling',
+      'manual_billing',
+      'uncollected',
+      'check_billing',
+    ] as const)
     .optional()
     .describe(
-      'Filter by session status, "idling" for active and idle, or "manual_billing" for re-billed sessions left to manual billing',
+      'Filter by session status, "idling" for active and idle, "manual_billing" for re-billed sessions left to manual billing, "uncollected" for ended sessions with a cost that nobody can be billed for (not part of revenue), or "check_billing" for sessions whose station sent values that cannot be right and nobody checked yet',
     ),
   costMissing: z
     .enum(['true', 'false'])
@@ -506,8 +705,19 @@ const sessionListQuery = paginationQuery.extend({
     .describe(
       'true: only billed sessions in the company currency that delivered energy and have no electricity cost (left out of profit). POST /v1/sites/{id}/electricity-cost/recalculate fills them from the site rates',
     ),
+  ...sessionFilterRange,
   ...allSessionsListSort.query,
 });
+
+/** The export takes the filters of the list, without its page and sort. */
+const sessionExportQuery = sessionListQuery.omit({
+  page: true,
+  limit: true,
+  sort: true,
+  order: true,
+});
+
+type SessionFilters = z.infer<typeof sessionExportQuery>;
 
 const rebillResponse = z
   .object({
@@ -582,6 +792,136 @@ const billingRecipientResponse = z
   })
   .loose();
 
+const sessionListResponse = zodSchema(
+  z
+    .object({
+      data: z.array(sessionListItem),
+      total: z.number(),
+      otherCurrencies: z
+        .array(
+          z
+            .object({
+              currency: z.string().length(3).describe('ISO 4217 currency'),
+              sessionCount: z.number().int().min(1).describe('Uncollected sessions billed in it'),
+            })
+            .loose(),
+        )
+        .optional()
+        .describe(
+          'With status=uncollected only: the uncollected sessions the list and the Uncollected figures leave out, because they are not in the company currency',
+        ),
+    })
+    .loose(),
+);
+
+/**
+ * The filters, the search and the site scope of the session list and its
+ * export; null when the user has access to no site. `otherCurrencies` gives the
+ * uncollected sessions the list leaves out.
+ */
+async function sessionFilterConditions(
+  request: FastifyRequest,
+  filters: SessionFilters,
+  otherCurrencies = false,
+): Promise<(SQL | undefined)[] | null> {
+  const { search, siteId, stationId, driverId, status, costMissing } = filters;
+  const { userId } = request.user as JwtPayload;
+  const accessibleSiteIds = await getUserSiteIds(userId);
+  if (accessibleSiteIds != null && accessibleSiteIds.length === 0) {
+    return null;
+  }
+
+  // Sessions are scoped and filtered by the site they happened at
+  // (charging_sessions.site_id), not the station's current site: a station
+  // moved to another site leaves its earlier sessions at the old site. A
+  // session without a site is visible to all-site users only. Sessions of
+  // conformance (OCTT) stations are never listed.
+  const conditions: (SQL | undefined)[] = [inOperatorStation(chargingSessions.stationId)];
+  if (accessibleSiteIds != null) {
+    conditions.push(inArray(chargingSessions.siteId, accessibleSiteIds));
+  }
+  if (search) {
+    // The search text is literal: % and _ are not wildcards.
+    const pattern = containsPattern(search);
+    // The list never shows the driver's email: it is searched only for a caller
+    // who may read drivers, else the search reveals it one character at a time.
+    const searchEmail = await requestHasPermission(request, 'drivers:read');
+    conditions.push(
+      or(
+        ilike(chargingSessions.id, pattern),
+        ilike(chargingSessions.transactionId, pattern),
+        stationIdMatches(chargingStations.stationId, search),
+        ilike(sites.name, pattern),
+        ilike(drivers.firstName, pattern),
+        ilike(drivers.lastName, pattern),
+        // The full name as the list shows it ("Morgan Lee").
+        sql`concat_ws(' ', ${drivers.firstName}, ${drivers.lastName}) ILIKE ${pattern}`,
+        ...(searchEmail ? [ilike(drivers.email, pattern)] : []),
+        ilike(chargingSessions.vehicleIdValue, pattern),
+        // A MAC address typed with separators matches its stored form.
+        ...(normalizeMacAddress(search) != null
+          ? [eq(chargingSessions.vehicleIdValue, normalizeMacAddress(search) ?? '')]
+          : []),
+      ),
+    );
+  }
+  if (siteId != null) {
+    conditions.push(eq(chargingSessions.siteId, siteId));
+  }
+  if (stationId != null) {
+    conditions.push(eq(chargingSessions.stationId, stationId));
+  }
+  if (driverId != null) {
+    conditions.push(eq(chargingSessions.driverId, driverId));
+  }
+  const range = parseLogTimeRange(filters);
+  if (range.from != null) conditions.push(gte(chargingSessions.startedAt, range.from));
+  if (range.to != null) conditions.push(lte(chargingSessions.startedAt, range.to));
+  if (status != null) {
+    if (status === 'idling') {
+      conditions.push(eq(chargingSessions.status, 'active'));
+      conditions.push(isNotNull(chargingSessions.idleStartedAt));
+    } else if (status === 'manual_billing') {
+      conditions.push(eq(chargingSessions.rebillStatus, 'manual'));
+    } else if (status === 'uncollected') {
+      // The amounts the Uncollected figures count: the company currency only.
+      const inCurrency = inCompanyCurrency(chargingSessions.currency, await getCompanyCurrency());
+      conditions.push(nobodyToBillSql('charging_sessions'));
+      conditions.push(otherCurrencies ? sql`NOT ${inCurrency}` : inCurrency);
+    } else if (status === 'check_billing') {
+      conditions.push(isNotNull(chargingSessions.implausible));
+      conditions.push(isNull(chargingSessions.implausibleCheckedAt));
+    } else {
+      conditions.push(eq(chargingSessions.status, status));
+    }
+  }
+  if (costMissing === 'true') {
+    conditions.push(sessionCostMissing(await getCompanyCurrency()));
+  }
+  return conditions;
+}
+
+/** The uncollected sessions of the filters that are billed in another currency, by currency. */
+async function uncollectedInOtherCurrencies(
+  request: FastifyRequest,
+  filters: SessionFilters,
+): Promise<{ currency: string; sessionCount: number }[]> {
+  const conditions = await sessionFilterConditions(
+    request,
+    { ...filters, search: undefined },
+    true,
+  );
+  if (conditions == null) return [];
+  const currency = sessionCurrencySql();
+  const sessionCount = sql<number>`count(*)::int`;
+  return db
+    .select({ currency, sessionCount })
+    .from(chargingSessions)
+    .where(and(...conditions))
+    .groupBy(currency)
+    .orderBy(desc(sessionCount), currency);
+}
+
 export function sessionRoutes(app: FastifyInstance): void {
   app.get(
     '/sessions',
@@ -593,7 +933,7 @@ export function sessionRoutes(app: FastifyInstance): void {
         operationId: 'listSessions',
         security: [{ bearerAuth: [] }],
         querystring: zodSchema(sessionListQuery),
-        response: { 200: paginatedResponse(sessionListItem) },
+        response: { 200: sessionListResponse },
       },
       config: {
         rateLimit: {
@@ -607,70 +947,11 @@ export function sessionRoutes(app: FastifyInstance): void {
       },
     },
     async (request) => {
-      const { page, limit, search, siteId, stationId, status, costMissing } =
-        request.query as z.infer<typeof sessionListQuery>;
+      const query = request.query as z.infer<typeof sessionListQuery>;
+      const { page, limit, search } = query;
       const offset = (page - 1) * limit;
-
-      const { userId } = request.user as JwtPayload;
-      const accessibleSiteIds = await getUserSiteIds(userId);
-      if (accessibleSiteIds != null && accessibleSiteIds.length === 0) {
-        return { data: [], total: 0 };
-      }
-
-      // Sessions are scoped and filtered by the site they happened at
-      // (charging_sessions.site_id), not the station's current site: a station
-      // moved to another site leaves its earlier sessions at the old site. A
-      // session without a site is visible to all-site users only. Sessions of
-      // conformance (OCTT) stations are never listed.
-      const conditions: (SQL | undefined)[] = [inOperatorStation(chargingSessions.stationId)];
-      if (accessibleSiteIds != null) {
-        conditions.push(inArray(chargingSessions.siteId, accessibleSiteIds));
-      }
-      if (search) {
-        // The search text is literal: % and _ are not wildcards.
-        const pattern = containsPattern(search);
-        // The list never shows the driver's email: it is searched only for a caller
-        // who may read drivers, else the search reveals it one character at a time
-        // (review PP-L2 of beta.2).
-        const searchEmail = await requestHasPermission(request, 'drivers:read');
-        conditions.push(
-          or(
-            ilike(chargingSessions.id, pattern),
-            ilike(chargingSessions.transactionId, pattern),
-            ilike(chargingStations.stationId, pattern),
-            ilike(sites.name, pattern),
-            ilike(drivers.firstName, pattern),
-            ilike(drivers.lastName, pattern),
-            // The full name as the list shows it ("Morgan Lee").
-            sql`concat_ws(' ', ${drivers.firstName}, ${drivers.lastName}) ILIKE ${pattern}`,
-            ...(searchEmail ? [ilike(drivers.email, pattern)] : []),
-            ilike(chargingSessions.vehicleIdValue, pattern),
-            // A MAC address typed with separators matches its stored form.
-            ...(normalizeMacAddress(search) != null
-              ? [eq(chargingSessions.vehicleIdValue, normalizeMacAddress(search) ?? '')]
-              : []),
-          ),
-        );
-      }
-      if (siteId != null) {
-        conditions.push(eq(chargingSessions.siteId, siteId));
-      }
-      if (stationId != null) {
-        conditions.push(eq(chargingSessions.stationId, stationId));
-      }
-      if (status != null) {
-        if (status === 'idling') {
-          conditions.push(eq(chargingSessions.status, 'active'));
-          conditions.push(isNotNull(chargingSessions.idleStartedAt));
-        } else if (status === 'manual_billing') {
-          conditions.push(eq(chargingSessions.rebillStatus, 'manual'));
-        } else {
-          conditions.push(eq(chargingSessions.status, status));
-        }
-      }
-      if (costMissing === 'true') {
-        conditions.push(sessionCostMissing(await getCompanyCurrency()));
-      }
+      const conditions = await sessionFilterConditions(request, query);
+      if (conditions == null) return { data: [], total: 0 };
 
       const where = and(...conditions);
 
@@ -693,6 +974,7 @@ export function sessionRoutes(app: FastifyInstance): void {
           stationId: chargingSessions.stationId,
           stationName: chargingStations.stationId,
           siteName: sites.name,
+          siteTimezone: sites.timezone,
           ...sessionChargingPointColumns,
           driverId: chargingSessions.driverId,
           driverName: sql<
@@ -700,6 +982,7 @@ export function sessionRoutes(app: FastifyInstance): void {
           >`CASE WHEN ${drivers.firstName} IS NOT NULL THEN COALESCE(${drivers.firstName}, '') || ' ' || COALESCE(${drivers.lastName}, '') ELSE NULL END`,
           transactionId: chargingSessions.transactionId,
           status: chargingSessions.status,
+          checkBilling: sql<boolean>`(${chargingSessions.implausible} IS NOT NULL AND ${chargingSessions.implausibleCheckedAt} IS NULL)`,
           startedAt: chargingSessions.startedAt,
           endedAt: chargingSessions.endedAt,
           idleStartedAt: chargingSessions.idleStartedAt,
@@ -735,7 +1018,11 @@ export function sessionRoutes(app: FastifyInstance): void {
         .limit(limit)
         .offset(offset);
 
-      const [rows, countRows] = await Promise.all([pageQuery, countQuery.where(where)]);
+      const [rows, countRows, otherCurrencies] = await Promise.all([
+        pageQuery,
+        countQuery.where(where),
+        query.status === 'uncollected' ? uncollectedInOtherCurrencies(request, query) : undefined,
+      ]);
       const total = countRows[0]?.count ?? 0;
       const data = rows.map(
         ({ guestSessionToken, vehicleIdValue, vehicleIdType, vehicleIdSource, ...rest }) => {
@@ -751,7 +1038,111 @@ export function sessionRoutes(app: FastifyInstance): void {
         },
       );
 
-      return { data, total } satisfies PaginatedResponse<(typeof data)[number]>;
+      return {
+        data,
+        total,
+        ...(otherCurrencies != null ? { otherCurrencies } : {}),
+      } satisfies PaginatedResponse<(typeof data)[number]>;
+    },
+  );
+
+  app.get(
+    '/sessions/export',
+    {
+      onRequest: [authorize('sessions:read')],
+      config: {
+        rateLimit: {
+          max: 10,
+          timeWindow: '1 minute',
+          keyGenerator: (request: FastifyRequest) => {
+            const user = request.user as { userId?: string } | undefined;
+            return user?.userId ?? request.ip;
+          },
+        },
+      },
+      schema: {
+        tags: ['Sessions'],
+        summary: 'Export charging sessions as CSV',
+        description: `The session list with its search and filters, newest first, at most ${String(SESSION_EXPORT_MAX_ROWS)} rows. The start time range covers at most ${String(FLEET_SESSION_EXPORT_MAX_DAYS)} days: to defaults to now and from to ${String(FLEET_SESSION_EXPORT_MAX_DAYS)} days before it; a longer range answers 400 VALIDATION_ERROR. Without a range, sessions without a start time are included. The response header ${EXPORT_LIMITED_HEADER} says when a limit cut the file: days (older sessions exist), rows (more sessions match) or both, separated by a comma. Columns: sessionId, startedAt, endedAt, status, site, station, unit, evse, connector, connectorType, driver (name; an erased driver reads Erased driver in the exporting user's language), energyKwh, cost, currency; cardLabel (the label of the RFID card), rfidCard and transactionId only with tokens:read. Every text cell is formula safe. 10 exports a minute per user.`,
+        operationId: 'exportSessions',
+        security: [{ bearerAuth: [] }],
+        querystring: zodSchema(sessionExportQuery),
+        response: {
+          400: errorWith('Invalid filter or range', [ERROR_CODES.VALIDATION_ERROR]),
+        },
+      },
+    },
+    async (request, reply) => {
+      const filters = request.query as SessionFilters;
+      const range = fleetSessionExportRange(parseLogTimeRange(filters));
+      // The range is the export's own, below.
+      const conditions = await sessionFilterConditions(request, {
+        ...filters,
+        from: undefined,
+        to: undefined,
+      });
+      const found =
+        conditions == null
+          ? []
+          : await db
+              .select({
+                id: chargingSessions.id,
+                status: chargingSessions.status,
+                startedAt: chargingSessions.startedAt,
+                endedAt: chargingSessions.endedAt,
+                energyDeliveredWh: chargingSessions.energyDeliveredWh,
+                siteName: sites.name,
+                stationName: chargingStations.stationId,
+                ...sessionChargingPointColumns,
+                driverName: sql<
+                  string | null
+                >`case when ${drivers.erasedAt} is not null then null else nullif(trim(concat_ws(' ', ${drivers.firstName}, ${drivers.lastName})), '') end`,
+                driverErased: sql<boolean>`(${drivers.erasedAt} is not null)`,
+                cardLabel: driverTokens.label,
+                idToken: driverTokens.idToken,
+                transactionId: chargingSessions.transactionId,
+                currentCostCents: chargingSessions.currentCostCents,
+                finalCostCents: chargingSessions.finalCostCents,
+                currency: sessionCurrencySql(),
+              })
+              .from(chargingSessions)
+              .innerJoin(chargingStations, eq(chargingSessions.stationId, chargingStations.id))
+              .leftJoin(sites, eq(chargingSessions.siteId, sites.id))
+              .leftJoin(drivers, eq(chargingSessions.driverId, drivers.id))
+              .leftJoin(driverTokens, eq(chargingSessions.tokenId, driverTokens.id))
+              .leftJoin(sessionEvse, sessionEvseJoin)
+              .leftJoin(sessionUnit, sessionUnitJoin)
+              .leftJoin(sessionConnector, sessionConnectorJoin)
+              .where(and(...conditions, exportRangeCondition(range)))
+              .orderBy(desc(chargingSessions.startedAt), desc(chargingSessions.id))
+              .limit(SESSION_EXPORT_MAX_ROWS + 1);
+      const { rows, cut } = limitExportRows(found);
+      const [older] =
+        conditions == null || !range.defaultFrom
+          ? []
+          : await db
+              .select({ id: chargingSessions.id })
+              .from(chargingSessions)
+              .innerJoin(chargingStations, eq(chargingSessions.stationId, chargingStations.id))
+              .leftJoin(sites, eq(chargingSessions.siteId, sites.id))
+              .leftJoin(drivers, eq(chargingSessions.driverId, drivers.id))
+              .where(and(...conditions, beforeExportRange(range)))
+              .limit(1);
+      const limited = exportLimits({ days: older != null, rows: cut });
+      if (limited != null) reply.header(EXPORT_LIMITED_HEADER, limited);
+      const tokensRead = await requestHasPermission(request, 'tokens:read');
+      const { userId } = request.user as JwtPayload;
+      const csv = fleetSessionsCsv(rows, {
+        // The session list shows the cost to the same readers.
+        cost: true,
+        cardLabel: tokensRead,
+        operator: tokensRead,
+        language: await userLanguage(userId, request.log),
+      });
+      await reply
+        .header('Content-Type', 'text/csv; charset=utf-8')
+        .header('Content-Disposition', 'attachment; filename=sessions.csv')
+        .send(csv);
     },
   );
 
@@ -783,6 +1174,7 @@ export function sessionRoutes(app: FastifyInstance): void {
           stationOnline: chargingStations.isOnline,
           // The site the session happened at (charging_sessions.site_id).
           siteName: sites.name,
+          siteTimezone: sites.timezone,
           siteId: chargingSessions.siteId,
           driverId: chargingSessions.driverId,
           driverName: sql<
@@ -790,6 +1182,10 @@ export function sessionRoutes(app: FastifyInstance): void {
           >`CASE WHEN ${drivers.firstName} IS NOT NULL THEN COALESCE(${drivers.firstName}, '') || ' ' || COALESCE(${drivers.lastName}, '') ELSE NULL END`,
           transactionId: chargingSessions.transactionId,
           status: chargingSessions.status,
+          checkBilling: sql<boolean>`(${chargingSessions.implausible} IS NOT NULL AND ${chargingSessions.implausibleCheckedAt} IS NULL)`,
+          implausible: chargingSessions.implausible,
+          implausibleDetails: chargingSessions.implausibleDetails,
+          implausibleCheckedAt: chargingSessions.implausibleCheckedAt,
           startedAt: chargingSessions.startedAt,
           endedAt: chargingSessions.endedAt,
           idleStartedAt: chargingSessions.idleStartedAt,
@@ -830,13 +1226,28 @@ export function sessionRoutes(app: FastifyInstance): void {
           vehicleModel: vehicles.model,
           vehicleYear: vehicles.year,
           vehicleLicensePlate: vehicles.licensePlate,
+          deletedVehicleName: chargingSessions.deletedVehicleName,
           vehicleAutochargeEnabled: vehicles.autochargeEnabled,
           vehicleIdValue: chargingSessions.vehicleIdValue,
           vehicleIdType: chargingSessions.vehicleIdType,
           vehicleIdSource: chargingSessions.vehicleIdSource,
           autocharge: chargingSessions.autocharge,
           metadata: chargingSessions.metadata,
+          costBreakdown: chargingSessions.costBreakdown,
+          costTariffId: chargingSessions.tariffId,
           paymentId: paymentRecords.id,
+          paymentOwedCents: paymentOwedSql('charging_sessions', 'payment_records'),
+          waitingCents: paymentWaitingSql('charging_sessions', 'payment_records'),
+          invoiceLeavesOpenCents: invoiceLeavesOpenSql('charging_sessions'),
+          attentionReason: paymentAttentionSql('charging_sessions', 'payment_records'),
+          openCall: paymentRecords.openCall,
+          paymentProvider: paymentRecords.provider,
+          providerPaymentId: paymentRecords.providerPaymentId,
+          refusedReason: sql<
+            string | null
+          >`${paymentRecords.metadata} -> 'leftToOperator' ->> 'reason'`,
+          takenAnswers: sql<unknown>`${paymentRecords.metadata} -> 'taken'`,
+          takenRefused: takenRefusedSql('payment_records'),
           paymentStatus: paymentRecords.status,
           paymentSource: paymentRecords.paymentSource,
           paymentCurrency: paymentRecords.currency,
@@ -883,10 +1294,23 @@ export function sessionRoutes(app: FastifyInstance): void {
       // The re-bill checks run only for a session the CSMS gave up ending;
       // any other session fails the first one (status).
       const rebill =
-        row.stoppedReason === SESSION_END_FAILED_REASON ? await getSessionRebillState(id) : null;
+        row.stoppedReason === SESSION_END_FAILED_REASON
+          ? await getSessionRebillState(id, {
+              withPreview: await requestHasPermission(request, 'payments:write'),
+            })
+          : null;
 
       const {
         paymentId,
+        paymentOwedCents,
+        invoiceLeavesOpenCents,
+        attentionReason,
+        openCall,
+        paymentProvider,
+        providerPaymentId,
+        refusedReason,
+        takenAnswers,
+        takenRefused,
         paymentStatus,
         paymentSource,
         paymentCurrency,
@@ -918,8 +1342,25 @@ export function sessionRoutes(app: FastifyInstance): void {
         vehicleIdValue,
         vehicleIdType,
         vehicleIdSource,
+        costBreakdown,
+        costTariffId,
         ...session
       } = row;
+
+      // Whose driver charges: partner data, so with roaming:read only.
+      const [roaming = null] =
+        isRoaming && (await requestHasPermission(request, 'roaming:read'))
+          ? await db
+              .select({
+                partnerId: ocpiPartners.id,
+                partnerName: ocpiPartners.name,
+                tokenUid: ocpiRoamingSessions.tokenUid,
+              })
+              .from(ocpiRoamingSessions)
+              .innerJoin(ocpiPartners, eq(ocpiPartners.id, ocpiRoamingSessions.partnerId))
+              .where(eq(ocpiRoamingSessions.chargingSessionId, id))
+              .limit(1)
+          : [];
 
       const reason = await noPaymentReason(
         {
@@ -959,8 +1400,21 @@ export function sessionRoutes(app: FastifyInstance): void {
 
       return {
         ...session,
+        cost: await sessionCostDetail({
+          ...session,
+          costBreakdown,
+          tariffId: costTariffId,
+        }),
+        owedCents: sessionOwedCents({
+          ...session,
+          paymentOwedCents,
+          invoiceLeavesOpenCents,
+          noPaymentReason: reason,
+        }),
         rebillable: rebill?.rebillable ?? false,
         rebillBlockedReason: rebill != null ? rebill.blockedReason : 'status',
+        rebillAmountCents: rebill?.preview?.amountCents ?? null,
+        rebillPassesLimit: rebill?.preview?.passesLimit ?? false,
         token:
           tokenId != null
             ? {
@@ -982,6 +1436,7 @@ export function sessionRoutes(app: FastifyInstance): void {
               }
             : null,
         vehicleCapture: sessionVehicleCapture({ vehicleIdValue, vehicleIdType, vehicleIdSource }),
+        roaming,
         paymentRecord:
           paymentId != null
             ? {
@@ -995,9 +1450,38 @@ export function sessionRoutes(app: FastifyInstance): void {
                 failureReason,
                 pendingOperation,
                 providerRefunds: providerRefunds ?? [],
+                openRequest: openRequestOf(openCall),
+                attention:
+                  attentionReason == null
+                    ? null
+                    : {
+                        reason: attentionReason,
+                        detail:
+                          attentionReason === 'hold_refused'
+                            ? refusedReason
+                            : attentionReason === 'taken_refused'
+                              ? takenRefused || null
+                              : null,
+                        ...paymentActions({
+                          reason: attentionReason,
+                          status: paymentStatus ?? '',
+                          chargeType: 'session',
+                          metadata: { taken: takenAnswers },
+                          provider: paymentProvider,
+                          providerPaymentId,
+                          openCall,
+                          failureReason,
+                          preAuthAmountCents,
+                          capturedAmountCents,
+                          finalCostCents: session.finalCostCents,
+                          onInvoice: session.invoiceId != null,
+                          completed: session.status === 'completed',
+                        }),
+                      },
               }
             : null,
         noPaymentReason: reason,
+        terminalAttention: paymentId == null ? await terminalAttention(id) : null,
         guestSession:
           guestSessionToken != null
             ? {
@@ -1389,8 +1873,8 @@ export function sessionRoutes(app: FastifyInstance): void {
           entityIdSnapshot: id,
           action: 'stopped_by_csms',
           ...getAuditActor(request),
-          before: { status: 'active' },
-          after: {
+          // The session stays active until its end is processed (its own row).
+          facts: {
             action: 'EndSession',
             transactionId: row.transactionId,
             stationOnline: false,
@@ -1402,6 +1886,78 @@ export function sessionRoutes(app: FastifyInstance): void {
         request.log,
       );
       return { sessionId: id, transactionId: row.transactionId };
+    },
+  );
+
+  app.post(
+    '/sessions/:id/check-billing',
+    {
+      onRequest: [authorize('sessions:write')],
+      schema: {
+        tags: ['Sessions'],
+        summary: 'Mark the billing of a session as checked',
+        description:
+          "Marks a session whose station sent values that cannot be right (checkBilling true) as checked. The cost, the payment and the recorded values stay as they are; the session leaves the check_billing filter, and the user is audited on the session (billing_checked). A session that is already checked keeps its first check. A running session can be checked too: when the station then sends another such value, the check is taken back. A session without such values stores nothing and answers with checkedAt null. Returns 404 SESSION_NOT_FOUND for an unknown session or one at a site outside the caller's access.",
+        operationId: 'checkSessionBilling',
+        security: [{ bearerAuth: [] }],
+        params: zodSchema(sessionParams),
+        response: {
+          200: itemResponse(
+            z
+              .object({
+                sessionId: z.string().describe('The session'),
+                checkedAt: z.coerce
+                  .date()
+                  .nullable()
+                  .describe('When it was marked as checked, null when nothing was wrong'),
+              })
+              .loose(),
+          ),
+          404: errorWith('Session not found', [ERROR_CODES.SESSION_NOT_FOUND]),
+        },
+      },
+      config: { invalidatesCacheTags: ['sessions'] },
+    },
+    async (request, reply) => {
+      const { id } = request.params as z.infer<typeof sessionParams>;
+      const { userId } = request.user as JwtPayload;
+      const [row] = await db
+        .select({
+          siteId: chargingSessions.siteId,
+          implausible: chargingSessions.implausible,
+          implausibleDetails: chargingSessions.implausibleDetails,
+          checkedAt: chargingSessions.implausibleCheckedAt,
+        })
+        .from(chargingSessions)
+        .where(eq(chargingSessions.id, id));
+      if (row == null || !siteInScope(await getUserSiteIds(userId), row.siteId)) {
+        await reply.status(404).send({ error: 'Session not found', code: 'SESSION_NOT_FOUND' });
+        return;
+      }
+      if (row.implausible == null) return { sessionId: id, checkedAt: null };
+      const checkedAt = new Date();
+      // Only the first check is stored and audited.
+      const updated = await db
+        .update(chargingSessions)
+        .set({ implausibleCheckedAt: checkedAt, implausibleCheckedBy: userId })
+        .where(and(eq(chargingSessions.id, id), isNull(chargingSessions.implausibleCheckedAt)))
+        .returning({ id: chargingSessions.id });
+      if (updated.length === 0) return { sessionId: id, checkedAt: row.checkedAt ?? checkedAt };
+      const values = { implausible: row.implausible, details: row.implausibleDetails };
+      await writeAudit(
+        { table: sessionAuditLog, idColumn: 'session_id' },
+        {
+          entityId: id,
+          entityIdSnapshot: id,
+          action: 'billing_checked',
+          ...getAuditActor(request),
+          before: { ...values, checkedAt: null },
+          after: { ...values, checkedAt: checkedAt.toISOString() },
+        },
+        db,
+        request.log,
+      );
+      return { sessionId: id, checkedAt };
     },
   );
 

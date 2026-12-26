@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
@@ -9,7 +9,6 @@ const SITE_ID = 'sit_000000000001';
 const OTHER_SITE_ID = 'sit_000000000999';
 const USER_ID = 'usr_000000000001';
 const ROLE_ID = 'rol_000000000001';
-const STATION_ID = 'sta_000000000001';
 
 // -- DB mock: each awaited chain consumes the next queued result. An Error
 // result makes that query reject. `values` and `set` arguments are recorded.
@@ -77,6 +76,10 @@ vi.mock('../lib/site-layout-sessions.js', () => ({
   readLayoutStationSessions: mockReadLayoutStationSessions,
   readLayoutEvseSessions: vi.fn(() => Promise.resolve(new Map())),
 }));
+// The price display reads the tariffs apart (site-layout-price-display.test.ts).
+vi.mock('../lib/site-layout-price-display.js', () => ({
+  resolveLayoutPriceDisplays: vi.fn(() => Promise.resolve(new Map())),
+}));
 // The charger screen text reads its settings and templates apart (site-layout-screen-message.test.ts).
 vi.mock('../lib/site-layout-screen-message.js', () => ({
   SCREEN_MESSAGE_SOURCES: ['display_message', 'station_message_template', 'default_welcome'],
@@ -138,16 +141,9 @@ vi.mock('@evtivity/database', async () => {
     ...rawTimestamp,
     getCompanyCurrency: vi.fn(() => Promise.resolve('EUR')),
     readStationDataPlans: vi.fn(() => Promise.resolve(new Map())),
-    boardOf: (r: { boardX?: number | null; boardY?: number | null }) =>
-      r.boardX != null && r.boardY != null ? { x: r.boardX, y: r.boardY } : null,
-    saveSiteLayout: vi.fn(() => Promise.resolve()),
-    readSiteLayoutSettings: vi.fn(async () =>
-      (await import('@evtivity/lib/site-layout')).effectiveLayoutSettings(null),
-    ),
+    readSiteLayout: vi.fn(() => Promise.resolve(null)),
     readStationLayoutKinds: vi.fn(() => Promise.resolve(new Map())),
     readUnitsOfStations: vi.fn(() => Promise.resolve(new Map())),
-    readSiteUnitBoardPositions: vi.fn(() => Promise.resolve(new Map())),
-    LayoutUnitNotFoundError: class extends Error {},
     ChargerPlacementSiteTypeError: class extends Error {},
     db: {
       select: vi.fn(() => makeChain()),
@@ -159,8 +155,8 @@ vi.mock('@evtivity/database', async () => {
       transaction: vi.fn(async (fn: (t: unknown) => Promise<unknown>) => fn(tx)),
     },
     writeAudit: vi.fn().mockResolvedValue(undefined),
-    setSiteLayoutType: vi.fn(),
-    readSiteLayoutPositions: vi.fn(() => Promise.resolve([])),
+    setSiteType: vi.fn(),
+    readSiteLayoutDesignType: vi.fn(async () => null),
     PG_UNIQUE_VIOLATION: '23505',
     clearFreeVendCache: vi.fn(),
     clearElectricityRateCache: vi.fn(),
@@ -179,7 +175,6 @@ vi.mock('@evtivity/database', async () => {
     maintenanceEvents: {},
     drivers: {},
     meterValues: {},
-    stationLayoutPositions: {},
     evses: {},
     connectors: {},
     siteLoadManagement: {},
@@ -274,6 +269,7 @@ vi.mock('../lib/pricing-group-lookup.js', () => ({
 vi.mock('../lib/ocpi-location-push.js', () => ({
   publishOcpiLocationPush: vi.fn().mockResolvedValue(undefined),
   captureDeletedSiteLocation: vi.fn().mockResolvedValue(null),
+  keepDeletedSiteLocation: vi.fn().mockResolvedValue(undefined),
   publishOcpiDeletedSiteLocation: vi.fn().mockResolvedValue(undefined),
 }));
 
@@ -304,7 +300,7 @@ import {
 } from '@evtivity/services/station-data-plan.service';
 import { isOutsideAiInsightScope } from '../services/ai-insight-scope.service.js';
 import { requestHasPermission } from '../middleware/rbac.js';
-import { setSiteLayoutType } from '@evtivity/database';
+import { setSiteType } from '@evtivity/database';
 import { requestStationMessageRepush } from '@evtivity/services/station-message.service';
 import { db, writeAudit } from '@evtivity/database';
 import { getUserSiteIds } from '../lib/site-access.js';
@@ -344,6 +340,7 @@ function fullSite(over: Record<string, unknown> = {}): Record<string, unknown> {
     metadata: null,
     dataPlan: null,
     autochargeEnabled: null,
+    carbonRegionCode: null,
     stationMessageLanguage: 'en',
     aiInsightsEnabled: true,
     aiMonthlyTokenBudget: null,
@@ -555,12 +552,11 @@ describe('Site routes - cov3', () => {
   });
 
   describe('POST /sites with a site type', () => {
-    it('sets the site type through the layout writer in the insert transaction', async () => {
-      vi.mocked(setSiteLayoutType).mockResolvedValueOnce({
+    it('sets the site type through its writer in the insert transaction', async () => {
+      vi.mocked(setSiteType).mockResolvedValueOnce({
         changed: true,
         typeChanged: true,
         placementChanged: false,
-        moved: [],
       } as never);
       setupDbResults([], [fullSite({ name: 'Depot' })], [fullSite({ name: 'Depot', x: 1 })]);
       const res = await app.inject({
@@ -571,7 +567,7 @@ describe('Site routes - cov3', () => {
       });
       expect(res.statusCode).toBe(201);
       expect(res.json()).toMatchObject({ id: SITE_ID, x: 1 });
-      expect(setSiteLayoutType).toHaveBeenCalledWith(expect.anything(), SITE_ID, 'depot', {
+      expect(setSiteType).toHaveBeenCalledWith(expect.anything(), SITE_ID, 'depot', {
         chargerPlacement: undefined,
       });
       expect(vi.mocked(writeAudit).mock.calls[0]?.[1]).toMatchObject({
@@ -581,7 +577,7 @@ describe('Site routes - cov3', () => {
     });
 
     it('keeps the inserted row when the type changes nothing', async () => {
-      vi.mocked(setSiteLayoutType).mockResolvedValueOnce({ changed: false } as never);
+      vi.mocked(setSiteType).mockResolvedValueOnce({ changed: false } as never);
       setupDbResults([], [fullSite({ name: 'Lot' })]);
       const res = await app.inject({
         method: 'POST',
@@ -690,18 +686,12 @@ describe('Site routes - cov3', () => {
       });
     });
 
-    it('audits a site type change with the moved stations and their positions before', async () => {
-      vi.mocked(setSiteLayoutType).mockResolvedValueOnce({
+    it('audits a site type change', async () => {
+      vi.mocked(setSiteType).mockResolvedValueOnce({
         changed: true,
         typeChanged: true,
         placementChanged: false,
-        moved: [{ stationId: STATION_ID, x: 5, y: 6 }],
       } as never);
-      const { readSiteLayoutPositions } = await import('@evtivity/database');
-      vi.mocked(readSiteLayoutPositions).mockResolvedValueOnce([
-        { stationId: STATION_ID, x: 1, y: 2 },
-        { stationId: 'sta_000000000002', x: 3, y: 4 },
-      ] as never);
       setupDbResults([patchSite], [patchSite], [fullSite({ layout: 'depot' })]);
       const res = await app.inject({
         method: 'PATCH',
@@ -713,8 +703,7 @@ describe('Site routes - cov3', () => {
       expect(vi.mocked(writeAudit).mock.calls[0]?.[1]).toMatchObject({
         action: 'updated',
         notes: 'site type changed',
-        before: { layoutPositions: [{ stationId: STATION_ID, x: 1, y: 2 }] },
-        after: { layoutPositions: [{ stationId: STATION_ID, x: 5, y: 6 }] },
+        after: { layout: 'depot' },
       });
     });
   });

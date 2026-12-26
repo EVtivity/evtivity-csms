@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
@@ -7,6 +7,7 @@
  */
 export const STATION_LIMIT_STATES = [
   'over_limit',
+  'above_limit',
   'refused_retrying',
   'no_reply_retrying',
   'session_stop_refused',
@@ -28,6 +29,7 @@ export type StationLimitSeverity = (typeof STATION_LIMIT_SEVERITIES)[number];
 /** How severe each state is: error, warning, or neutral while load management waits. */
 export const STATION_LIMIT_SEVERITY: Readonly<Record<StationLimitState, StationLimitSeverity>> = {
   over_limit: 'error',
+  above_limit: 'error',
   refused_retrying: 'warning',
   no_reply_retrying: 'warning',
   session_stop_refused: 'warning',
@@ -41,7 +43,7 @@ export const STATION_LIMIT_SEVERITY: Readonly<Record<StationLimitState, StationL
 };
 
 /**
- * The three colors of a station's limit everywhere (owner decision 2026-12-11):
+ * The three colors of a station's limit everywhere:
  * green in force, yellow waiting (a neutral issue), red wrong (a warning or an
  * error).
  */
@@ -60,7 +62,11 @@ export interface StationLimitIssue {
   severity: StationLimitSeverity;
   /** raise_waiting: the OCPP ids of the stations whose reading it waits for. */
   stations?: string[];
-  /** waiting_for_reading: the EVSEs whose lowered limit no reading proves yet. */
+  /**
+   * waiting_for_reading: the EVSEs whose lowered limit no reading proves yet.
+   * above_limit: the EVSEs that draw above their own limit; absent: the station
+   * draws above the station limit.
+   */
   evseNumbers?: number[];
   /**
    * waiting_for_reply: the limit was reset (a reboot, a cleared profile or a

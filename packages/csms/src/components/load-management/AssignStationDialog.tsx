@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -74,19 +74,23 @@ export function AssignStationDialog({
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['sites', siteId, 'load-management'] });
       onAssigned();
-      onClose();
-      setSelectedId(null);
+      close();
     },
   });
+
+  // The next opening starts empty, also after a cancelled one.
+  function close(): void {
+    mutation.reset();
+    setSelectedId(null);
+    setFilter('');
+    onClose();
+  }
 
   return (
     <Dialog
       open={open}
       onOpenChange={(v) => {
-        if (!v) {
-          mutation.reset();
-          onClose();
-        }
+        if (!v) close();
       }}
     >
       <DialogContent scrollable className="max-w-sm">
@@ -158,7 +162,7 @@ export function AssignStationDialog({
           <CancelButton
             onClick={() => {
               mutation.reset();
-              onClose();
+              close();
             }}
           />
           <CreateButton

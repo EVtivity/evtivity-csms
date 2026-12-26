@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The shared date and time pickers: the date field and hour and minute
@@ -11,6 +11,7 @@ import { useState } from 'react';
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
 }));
+vi.mock('@/lib/timezone', () => ({ useUserTimezone: () => 'America/New_York' }));
 
 import { DateTimeInput, splitDateTime } from '../ui/date-time-input';
 import { TimeInput, hourLabel, joinTime, splitTime } from '../ui/time-input';

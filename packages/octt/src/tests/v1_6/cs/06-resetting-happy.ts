@@ -1,6 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { waitForConnectorStatus } from '../../../cs-test-helpers.js';
 import type { CsTestCase, StepResult } from '../../../cs-types.js';
 
 export const TC_013_CS: CsTestCase = {
@@ -39,8 +40,7 @@ export const TC_013_CS: CsTestCase = {
     });
 
     // Step 3: StatusNotification Unavailable
-    const sn1 = await ctx.server.waitForMessage('StatusNotification', 10_000);
-    const sn1Status = sn1['status'] as string | undefined;
+    const sn1Status = await waitForConnectorStatus(ctx.server, 'Unavailable');
     steps.push({
       step: 3,
       description: 'StatusNotification with Unavailable',
@@ -70,14 +70,14 @@ export const TC_013_CS: CsTestCase = {
       actual: boot !== undefined ? 'Received' : 'Not received',
     });
 
-    // Step 9: StatusNotification after reboot
-    const sn2 = await ctx.server.waitForMessage('StatusNotification', 10_000);
+    // Step 9: the connector stays unavailable over the reset.
+    const afterBoot = await waitForConnectorStatus(ctx.server, 'Unavailable');
     steps.push({
       step: 9,
-      description: 'StatusNotification after reboot',
-      status: sn2 !== undefined ? 'passed' : 'failed',
-      expected: 'StatusNotification received',
-      actual: sn2 !== undefined ? 'Received' : 'Not received',
+      description: 'StatusNotification Unavailable after the reset',
+      status: afterBoot === 'Unavailable' ? 'passed' : 'failed',
+      expected: 'status = Unavailable',
+      actual: `status = ${String(afterBoot)}`,
     });
 
     // Step 11: CS sends ChangeAvailability Operative
@@ -95,8 +95,7 @@ export const TC_013_CS: CsTestCase = {
     });
 
     // Step 13: StatusNotification Available
-    const sn3 = await ctx.server.waitForMessage('StatusNotification', 10_000);
-    const sn3Status = sn3['status'] as string | undefined;
+    const sn3Status = await waitForConnectorStatus(ctx.server, 'Available');
     steps.push({
       step: 13,
       description: 'StatusNotification with Available',
@@ -143,13 +142,13 @@ export const TC_014_CS: CsTestCase = {
       actual: `status = ${String(caResp['status'])}`,
     });
 
-    const sn1 = await ctx.server.waitForMessage('StatusNotification', 10_000);
+    const sn1Status = await waitForConnectorStatus(ctx.server, 'Unavailable');
     steps.push({
       step: 3,
       description: 'StatusNotification Unavailable',
-      status: (sn1['status'] as string) === 'Unavailable' ? 'passed' : 'failed',
+      status: sn1Status === 'Unavailable' ? 'passed' : 'failed',
       expected: 'status = Unavailable',
-      actual: `status = ${String(sn1['status'])}`,
+      actual: `status = ${String(sn1Status)}`,
     });
 
     const resetResp = await ctx.server.sendCommand('Reset', { type: 'Soft' });
@@ -161,12 +160,18 @@ export const TC_014_CS: CsTestCase = {
       actual: `status = ${String(resetResp['status'])}`,
     });
 
-    // BootNotification is optional for soft reset
-    await ctx.server.waitForMessageOrNull('BootNotification', 15_000);
-
-    // Wait for StatusNotification post-reset
-    // may not be sent if no boot
-    await ctx.server.waitForMessageOrNull('StatusNotification', 10_000);
+    // BootNotification is optional for a soft reset, and the statuses come only with it.
+    if ((await ctx.server.waitForMessageOrNull('BootNotification', 15_000)) != null) {
+      // Step 9: the connector stays unavailable over the reset.
+      const afterBoot = await waitForConnectorStatus(ctx.server, 'Unavailable');
+      steps.push({
+        step: 9,
+        description: 'StatusNotification Unavailable after the reset',
+        status: afterBoot === 'Unavailable' ? 'passed' : 'failed',
+        expected: 'status = Unavailable',
+        actual: `status = ${String(afterBoot)}`,
+      });
+    }
 
     const ca2Resp = await ctx.server.sendCommand('ChangeAvailability', {
       connectorId: 1,
@@ -180,13 +185,13 @@ export const TC_014_CS: CsTestCase = {
       actual: `status = ${String(ca2Resp['status'])}`,
     });
 
-    const sn3 = await ctx.server.waitForMessage('StatusNotification', 10_000);
+    const sn3Status = await waitForConnectorStatus(ctx.server, 'Available');
     steps.push({
       step: 13,
       description: 'StatusNotification Available',
-      status: (sn3['status'] as string) === 'Available' ? 'passed' : 'failed',
+      status: sn3Status === 'Available' ? 'passed' : 'failed',
       expected: 'status = Available',
-      actual: `status = ${String(sn3['status'])}`,
+      actual: `status = ${String(sn3Status)}`,
     });
 
     const allPassed = steps.every((s) => s.status === 'passed');
@@ -324,13 +329,13 @@ export const TC_016_CS: CsTestCase = {
     });
 
     // StatusNotification Finishing
-    const sn = await ctx.server.waitForMessage('StatusNotification', 10_000);
+    const snStatus = await waitForConnectorStatus(ctx.server, 'Finishing');
     steps.push({
       step: 5,
       description: 'StatusNotification Finishing',
-      status: (sn['status'] as string) === 'Finishing' ? 'passed' : 'failed',
+      status: snStatus === 'Finishing' ? 'passed' : 'failed',
       expected: 'status = Finishing',
-      actual: `status = ${String(sn['status'])}`,
+      actual: `status = ${String(snStatus)}`,
     });
 
     const allPassed = steps.every((s) => s.status === 'passed');

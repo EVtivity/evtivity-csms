@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
@@ -18,6 +18,12 @@
  * gets it.
  */
 
+import {
+  DRIVER_CLOSED_MESSAGE,
+  DRIVER_REOPENED_MESSAGE,
+  supportSystemMessageText,
+  type SupportSystemMessage,
+} from '@evtivity/lib/support-system-message';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import {
   announceAuditChange,
@@ -32,7 +38,7 @@ import {
   redactAuditPayload,
   writeAudit,
 } from '@evtivity/database';
-import type { AuditActor } from '@evtivity/database';
+import type { AuditActor, AuditChange } from '@evtivity/database';
 import { dispatchDriverNotification } from '@evtivity/lib';
 import type { PubSubClient } from '@evtivity/lib';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
@@ -83,17 +89,25 @@ export const DRIVER_AI_SYSTEM_ACTOR: SupportCaseActor = {
   actorLabel: 'driver-ai',
 };
 
-async function audit(
+async function audit<B, A>(
   caseId: string,
   action: string,
   actor: SupportCaseActor,
-  fields: { before?: unknown; after?: unknown },
+  fields: AuditChange<B, A>,
   executor: Tx | typeof db = db,
   log?: WarnLogger,
 ): Promise<void> {
-  await writeAudit(
+  await writeAudit<unknown, unknown>(
     AUDIT,
-    { entityId: caseId, entityIdSnapshot: caseId, action, ...actor, ...fields },
+    {
+      entityId: caseId,
+      entityIdSnapshot: caseId,
+      action,
+      ...actor,
+      before: fields.before,
+      after: fields.after,
+      facts: fields.facts,
+    },
     executor,
     log,
   );
@@ -106,12 +120,12 @@ async function audit(
  * audits that are part of the change itself (the consent, P11 layer 2) use
  * this; every other audit runs after the commit through `audit()`.
  */
-async function auditInTransaction(
+async function auditInTransaction<B, A>(
   tx: Tx,
   caseId: string,
   action: string,
   actor: SupportCaseActor,
-  fields: { before?: unknown; after?: unknown },
+  fields: AuditChange<B, A>,
 ): Promise<void> {
   await tx.insert(supportCaseAuditLog).values({
     supportCaseId: caseId,
@@ -123,7 +137,10 @@ async function auditInTransaction(
     actorApiKeyId: actor.actorApiKeyId ?? null,
     actorLabel: actor.actorLabel ?? null,
     before: fields.before == null ? null : redactAuditPayload(fields.before),
-    after: fields.after == null ? null : redactAuditPayload(fields.after),
+    after:
+      fields.after == null && fields.facts == null
+        ? null
+        : redactAuditPayload({ ...(fields.after as object | undefined), ...fields.facts }),
   });
   // Inside the caller's transaction: the notice waits for the window end.
   announceAuditChange();
@@ -365,12 +382,12 @@ export async function updateSupportCase(
   const { existing } = input;
   const id = existing.id;
   const updates: Record<string, unknown> = { updatedAt: new Date() };
-  const systemMessages: string[] = [];
+  const systemMessages: SupportSystemMessage[] = [];
   const statusChanged = input.status != null && input.status !== existing.status;
 
   if (statusChanged && input.status != null) {
     updates['status'] = input.status;
-    systemMessages.push(`Status changed from ${existing.status} to ${input.status}`);
+    systemMessages.push({ kind: 'statusChanged', from: existing.status, to: input.status });
     if (input.status === 'resolved') {
       updates['resolvedAt'] = new Date();
       updates['resolutionSource'] = 'operator';
@@ -389,20 +406,28 @@ export async function updateSupportCase(
 
   if (input.priority != null && input.priority !== existing.priority) {
     updates['priority'] = input.priority;
-    systemMessages.push(`Priority changed from ${existing.priority} to ${input.priority}`);
+    systemMessages.push({
+      kind: 'priorityChanged',
+      from: existing.priority,
+      to: input.priority,
+    });
   }
 
   if (input.category != null && input.category !== existing.category) {
     updates['category'] = input.category;
-    systemMessages.push(`Category changed from ${existing.category} to ${input.category}`);
+    systemMessages.push({
+      kind: 'categoryChanged',
+      from: existing.category,
+      to: input.category,
+    });
   }
 
   if (input.assignedTo !== undefined && input.assignedTo !== existing.assignedTo) {
     updates['assignedTo'] = input.assignedTo;
     if (input.assignedTo != null) {
-      systemMessages.push(`Assigned to ${input.assigneeName ?? ''}`.trimEnd());
+      systemMessages.push({ kind: 'assigned', name: input.assigneeName ?? '' });
     } else {
-      systemMessages.push('Assignment removed');
+      systemMessages.push({ kind: 'assignmentRemoved' });
     }
   }
 
@@ -444,7 +469,7 @@ export async function updateSupportCase(
         caseId: id,
         senderType: 'system' as const,
         senderId: input.userId,
-        body: msg,
+        body: supportSystemMessageText(msg),
         isInternal: false,
       })),
     );
@@ -475,7 +500,8 @@ export async function updateSupportCase(
       actor,
       {
         before: { status: existing.status, aiState: existing.aiState },
-        after: { status: input.status, aiState: 'escalated', reason: null },
+        after: { status: input.status, aiState: 'escalated' },
+        facts: { reason: null },
       },
       db,
       log,
@@ -544,26 +570,59 @@ export async function updateSupportCase(
   return updated;
 }
 
-/** An operator reply or internal note. Notifies the driver of a public reply. */
+/** The message a sender already added to the case under this key, null for a new one. */
+export async function findMessageBySendId(
+  caseId: string,
+  sendId: string,
+): Promise<SupportCaseMessageRow | null> {
+  const [message] = await db
+    .select()
+    .from(supportCaseMessages)
+    .where(and(eq(supportCaseMessages.caseId, caseId), eq(supportCaseMessages.sendId, sendId)));
+  return message ?? null;
+}
+
+/**
+ * An operator reply or internal note with its stored files, in one transaction. Notifies
+ * the driver of a public reply. The same `sendId` never adds a second message: the
+ * first one is returned with `added` false, and nobody is told again.
+ */
 export async function addOperatorMessage(input: {
   supportCase: SupportCaseRow;
   userId: string;
   body: string;
   isInternal: boolean;
+  sendId?: string | undefined;
+  files?: Omit<typeof supportCaseAttachments.$inferInsert, 'messageId'>[];
   actor: SupportCaseActor;
   log?: WarnLogger;
-}): Promise<SupportCaseMessageRow | undefined> {
-  const { supportCase } = input;
-  const [message] = await db
-    .insert(supportCaseMessages)
-    .values({
-      caseId: supportCase.id,
-      senderType: 'operator',
-      senderId: input.userId,
-      body: input.body,
-      isInternal: input.isInternal,
-    })
-    .returning();
+}): Promise<{ message: SupportCaseMessageRow | undefined; added: boolean }> {
+  const { supportCase, sendId, files = [] } = input;
+  const added = await db.transaction(async (tx) => {
+    const [row] = await tx
+      .insert(supportCaseMessages)
+      .values({
+        caseId: supportCase.id,
+        senderType: 'operator',
+        senderId: input.userId,
+        body: input.body,
+        isInternal: input.isInternal,
+        ...(sendId != null ? { sendId } : {}),
+      })
+      .onConflictDoNothing({ target: [supportCaseMessages.caseId, supportCaseMessages.sendId] })
+      .returning();
+    if (row != null && files.length > 0) {
+      await tx
+        .insert(supportCaseAttachments)
+        .values(files.map((file) => ({ ...file, messageId: row.id })));
+    }
+    return row;
+  });
+  if (added == null) {
+    const first = sendId != null ? await findMessageBySendId(supportCase.id, sendId) : null;
+    return { message: first ?? undefined, added: false };
+  }
+  const message = added;
 
   if (!input.isInternal && supportCase.driverId != null) {
     void dispatchDriverNotification(
@@ -591,11 +650,20 @@ export async function addOperatorMessage(input: {
     supportCase.id,
     'message_added',
     input.actor,
-    { after: { messageId: message?.id, isInternal: input.isInternal } },
+    { after: { messageId: message.id, isInternal: input.isInternal } },
     db,
     input.log,
   );
-  return message;
+  for (const attachment of files) {
+    await recordSupportCaseAttachmentAdded({
+      caseId: supportCase.id,
+      messageId: message.id,
+      attachment,
+      actor: input.actor,
+      ...(input.log != null ? { log: input.log } : {}),
+    });
+  }
+  return { message, added: true };
 }
 
 /** Marks the case read by the operator (unread badge). */
@@ -725,8 +793,6 @@ function isOpenAiState(state: string | null): state is DriverAiOpenState {
 }
 
 /** The system message of a driver's own close and of a reopen by a reply. */
-export const DRIVER_CLOSED_MESSAGE = 'Closed by the driver';
-export const DRIVER_REOPENED_MESSAGE = 'Reopened by the driver';
 
 /** Outcome of a driver's close: `not_found` covers another driver's case too. */
 export type DriverCloseOutcome =
@@ -735,7 +801,7 @@ export type DriverCloseOutcome =
   | { outcome: 'not_found' };
 
 /**
- * The driver closes the own case (owner decision 2026-11-13): `resolved` with
+ * The driver closes the own case: `resolved` with
  * resolution source `driver`. In one transaction under the row lock: the
  * status, the system message and the audit row with the driver as actor. A
  * case the AI still handles ends its AI step as escalated, as an operator's
@@ -785,12 +851,14 @@ export async function closeSupportCaseByDriver(input: {
     if (aiStepOpen) {
       await auditInTransaction(tx, caseId, 'escalated_from_ai', actor, {
         before: { status: existing.status, aiState: existing.aiState },
-        after: { status: 'resolved', aiState: 'escalated', reason: null },
+        after: { status: 'resolved', aiState: 'escalated' },
+        facts: { reason: null },
       });
     }
     await auditInTransaction(tx, caseId, 'status_changed', actor, {
-      before: { status: existing.status },
-      after: { status: 'resolved', resolutionSource: 'driver', reason: 'driver_closed' },
+      before: { status: existing.status, resolutionSource: existing.resolutionSource },
+      after: { status: 'resolved', resolutionSource: 'driver' },
+      facts: { reason: 'driver_closed' },
     });
     return { outcome: 'closed', supportCase: updated };
   });
@@ -824,8 +892,8 @@ export async function addDriverMessage(input: {
 }): Promise<SupportCaseMessageRow | undefined> {
   const { supportCase, driverId } = input;
   const actor: SupportCaseActor = { actor: 'driver', actorDriverId: driverId };
-  // A resolved or closed case reopens when the driver writes (owner decision
-  // 2026-11-13; before, only a case the automatic answer resolved did). The
+  // A resolved or closed case reopens when the driver writes (before, only a case the automatic
+  // answer resolved did). The
   // status is read again under the row lock, not taken from the route's
   // read: a case an operator resolved or closed after that read still
   // reopens, and one an operator moved elsewhere keeps its status (P5). The
@@ -859,7 +927,8 @@ export async function addDriverMessage(input: {
     });
     await auditInTransaction(tx, supportCase.id, 'status_changed', actor, {
       before: { status: current.status, resolutionSource: current.resolutionSource },
-      after: { status: 'open', resolutionSource: null, reason: 'driver_replied' },
+      after: { status: 'open', resolutionSource: null },
+      facts: { reason: 'driver_replied' },
     });
     return true;
   });
@@ -1106,7 +1175,8 @@ export async function escalateFromAi(input: EscalateFromAiInput): Promise<boolea
     actor,
     {
       before: { status: SUPPORT_CASE_AI_ASSIST_STATUS, aiState: result.beforeState },
-      after: { status: 'open', aiState: input.state, reason: input.reason },
+      after: { status: 'open', aiState: input.state },
+      facts: { reason: input.reason },
     },
     db,
     input.log,
@@ -1177,7 +1247,11 @@ export async function recordDriverAiFeedback(input: {
     'resolved_by_ai',
     actor,
     {
-      before: { status: SUPPORT_CASE_AI_ASSIST_STATUS, aiState: 'awaiting_feedback' },
+      before: {
+        status: SUPPORT_CASE_AI_ASSIST_STATUS,
+        aiState: 'awaiting_feedback',
+        resolutionSource: null,
+      },
       after: { status: 'resolved', aiState: 'resolved_by_ai', resolutionSource: 'ai' },
     },
     db,

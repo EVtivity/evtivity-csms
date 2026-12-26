@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect } from 'vitest';
@@ -7,7 +7,7 @@ import ts from 'typescript';
 /**
  * An icon-only action is the shared ghost icon button of its app
  * (`components/ui/icon-action-button.tsx` and the named `*-icon-button.tsx`
- * wrappers; owner decision 2026-12-12: one ghost icon button per app, its
+ * wrappers: one ghost icon button per app, its
  * tooltip on hover and keyboard focus). This guard scans both apps and fails on:
  *
  * - a `Button` or `<button>` whose only content is a Lucide icon a shared icon
@@ -42,6 +42,8 @@ const OWNED: Record<string, string> = {
   Pencil: 'EditIconButton',
   Plug: 'PlugInIconButton',
   Plus: 'AddIconButton',
+  Power: 'EnableIconButton',
+  PowerOff: 'DisableIconButton',
   RefreshCw: 'RefreshIconButton',
   SquarePen: 'EditIconButton',
   Trash2: 'RemoveIconButton',
@@ -58,11 +60,9 @@ const ALLOWED: Record<string, string> = {
   'csms/components/support/CaseInfoSidebar.tsx Trash2':
     'the delete control inside an attachment chip of the case sidebar',
   'csms/components/search-input.tsx X': 'the clear X inside the shared search field',
-  'portal/components/ImageCarousel.tsx X':
-    'the close control on the dark full-screen image viewer (its look is an open owner decision)',
 };
 
-const BUTTON_TAGS = new Set(['Button', 'button']);
+const BUTTON_TAGS = new Set(['Button', 'button', 'PressArea']);
 
 function lucideImports(sf: ts.SourceFile): Map<string, string> {
   const out = new Map<string, string>();

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
@@ -30,21 +30,38 @@ function connectionError(code: string): Error {
   return Object.assign(new Error(`write ${code} localhost:5433`), { code });
 }
 
+/** The columns `writeRow` of session-measurement.ts sets, by name. */
+function storedMeasurement(text: string, values: unknown[]): Record<string, unknown> {
+  const stored: Record<string, unknown> = {};
+  let index = 0;
+  for (const part of text.split('?').slice(0, -1)) {
+    const name = /(\w+) = $/.exec(part)?.[1];
+    if (name != null) stored[name] = values[index];
+    index++;
+  }
+  return stored;
+}
+
 function route(text: string, values: unknown[]): unknown[] {
+  if (text.includes('INSERT INTO meter_values')) {
+    const samples = values.find((value) => Array.isArray(value)) as { timestamp: string }[];
+    return samples.map((sample) => ({ ...sample }));
+  }
   if (text.includes('SELECT id FROM charging_stations WHERE station_id')) return [{ id: 'sta-1' }];
   if (text.includes('SELECT id FROM evses WHERE station_id')) return [{ id: 'evse-1' }];
   if (text.includes('SELECT site_id FROM charging_stations')) return [{ site_id: 'site-1' }];
-  if (text.includes('SELECT id, evse_id, transaction_id FROM charging_sessions')) {
+  if (text.includes('SELECT id, evse_id, transaction_id, status FROM charging_sessions')) {
     return [{ id: 'session-1', evse_id: 'evse-1', transaction_id: 'tx-1' }];
   }
-  if (text.includes('AS last_rise_at')) {
-    return [{ id: 'session-1', last_rise_at: db.energyRoseAt }];
-  }
-  // applySessionEnergyReading (the real one): the register state under the
+  // session-measurement.ts (the real one): the register state under the
   // row lock, then the energy update.
-  if (text.includes('SELECT meter_start, meter_register_offset_wh')) {
+  if (text.includes('cs.meter_prev_wh')) {
     return [
       {
+        id: 'session-1',
+        status: 'active',
+        started_at: '2026-10-07T09:00:00.000Z',
+        energy_rose_at: db.energyRoseAt,
         meter_start: String(db.meterStart),
         meter_register_offset_wh: '0',
         meter_last_register_wh: db.lastRegisterWh,
@@ -54,10 +71,11 @@ function route(text: string, values: unknown[]): unknown[] {
     ];
   }
   if (text.includes('meter_register_offset_wh = ?')) {
-    db.lastRegisterWh = values[2] as number;
-    db.lastRegisterAt = values[3] as string;
-    const energyWh = values[4] as number;
-    if (values[5] === true) db.energyRoseAt = values[3] as string;
+    const stored = storedMeasurement(text, values);
+    db.lastRegisterWh = stored.meter_last_register_wh as number;
+    db.lastRegisterAt = stored.meter_last_register_at as string;
+    const energyWh = stored.energy_delivered_wh as number;
+    if (energyWh - db.energyWh >= 1) db.energyRoseAt = db.lastRegisterAt;
     db.energyWh = energyWh;
     return [];
   }
@@ -145,9 +163,8 @@ vi.mock('@evtivity/database', async () => ({
   ...(await vi.importActual<Record<string, unknown>>(
     '../../../database/src/lib/session-pricing.js',
   )),
-  // The real register energy rule (session-energy), on the mocked client.
   ...(await vi.importActual<Record<string, unknown>>(
-    '../../../database/src/lib/session-energy.js',
+    '../../../database/src/lib/session-measurement.js',
   )),
   // The session meter summary UPDATE (tested on a real database, integration v21 64).
   applySessionMeterSummary: vi.fn().mockResolvedValue(false),
@@ -195,7 +212,7 @@ vi.mock('../server/notification-dispatcher.js', () => ({
 vi.mock('../lib/payments.js', () => ({
   paymentRegistry: {},
   paymentContext: () => ({ registry: {}, logger: {} }),
-  activePaymentProvider: () => Promise.resolve({ id: 'stripe' }),
+  driverPayment: () => Promise.resolve({ kind: 'ready' }),
 }));
 
 // No backoff between runs. The number of runs stays the subscription's own
@@ -323,7 +340,7 @@ describe('MeterValues run again after a lost connection', () => {
 
     // A rerun reading the energy the first run wrote would see reading 1 as
     // flat and keep the old idle period open.
-    expect(countCalls('AS last_rise_at')).toBe(2);
+    expect(countCalls('cs.meter_prev_wh')).toBe(2);
     expect(countCalls(IDLE_CLOSE)).toBe(2);
     expect(countCalls(IDLE_OPEN, 'idle_started_at IS NULL')).toBe(1);
     expect(db.idleStartedAt).toBe('2026-10-07T10:01:00.000Z');
@@ -347,7 +364,7 @@ describe('MeterValues run again after a lost connection', () => {
     );
 
     expect(countCalls('SELECT site_id FROM charging_stations')).toBe(2);
-    expect(countCalls('AS last_rise_at')).toBe(2);
+    expect(countCalls('cs.meter_prev_wh')).toBe(2);
     expect(countCalls(IDLE_CLOSE)).toBe(1);
     expect(countCalls(IDLE_OPEN, 'idle_started_at IS NULL')).toBe(1);
     expect(db.idleStartedAt).toBe('2026-10-07T10:01:00.000Z');

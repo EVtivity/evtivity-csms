@@ -1,8 +1,9 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { PubSubClient, ServiceLogger } from '@evtivity/lib';
 import { dispatchDriverNotification } from '@evtivity/lib';
+import { reservationCancelCause } from '@evtivity/lib/reservation-cancel-cause';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
 import { client, toDate } from '@evtivity/database';
 import { ALL_TEMPLATES_DIRS } from './template-dirs.js';
@@ -16,6 +17,8 @@ export interface ReservationNoticeTarget {
   /** The station's OCPP identity. */
   stationOcppId: string;
   driverId: string | null;
+  /** A planned start; `reservation.Created` names it while it is ahead. */
+  startsAt?: Date | string | null | undefined;
   expiresAt?: Date | string | null | undefined;
 }
 
@@ -31,7 +34,8 @@ export type ReservationNoticeEvent =
 /**
  * The one variable set of every reservation notice (G17): `reservationId` is
  * the OCPP reservation id everywhere (the number the station shows),
- * `stationId` the station's OCPP identity, `expiresAt` ISO 8601 when known.
+ * `stationId` the station's OCPP identity, `startsAt` (a start still ahead) and
+ * `expiresAt` ISO 8601 when known.
  * `reservationDbId` lets the notification log find the reservation (the
  * Expiring warning dedups on it) and is not shown in any template.
  */
@@ -40,10 +44,14 @@ export function reservationNoticeVariables(
   extra: Record<string, unknown> = {},
 ): Record<string, unknown> {
   const expiresAt = target.expiresAt == null ? undefined : toDate(target.expiresAt).toISOString();
+  const startsAt = target.startsAt == null ? undefined : toDate(target.startsAt);
   return {
     reservationId: target.reservationOcppId,
     reservationDbId: target.reservationDbId,
     stationId: target.stationOcppId,
+    ...(startsAt != null && startsAt.getTime() > Date.now()
+      ? { startsAt: startsAt.toISOString() }
+      : {}),
     ...(expiresAt != null ? { expiresAt } : {}),
     ...extra,
   };
@@ -84,13 +92,23 @@ export async function notifyReservationDriver(
 }
 
 /**
- * The flags the `reservation.Cancelled` templates show for the two system
- * cancel reasons a driver needs explained: the station went offline or
- * faulted during the hold (`stationUnavailable`), or never answered the
- * reservation (`stationNoResponse`). Both carry no fee.
+ * The flag the `reservation.Cancelled` templates show for a cancel the driver needs explained
+ * (`reservationCancelCause`): a car already stood at the port (`portInUse`), the station was
+ * offline or faulted (`stationUnavailable`), did not confirm it (`stationNoResponse`), or the
+ * charger was not available for another reason (`notAvailable`). None
+ * carries a fee.
  */
 export function cancelReasonNoticeFlags(reason: string): Record<string, boolean> {
-  if (reason === 'station_unavailable_during_hold') return { stationUnavailable: true };
-  if (reason === 'station_no_response') return { stationNoResponse: true };
-  return {};
+  switch (reservationCancelCause(reason)) {
+    case 'port_in_use':
+      return { portInUse: true };
+    case 'station_unavailable':
+      return { stationUnavailable: true };
+    case 'not_confirmed':
+      return { stationNoResponse: true };
+    case 'not_available':
+      return { notAvailable: true };
+    default:
+      return {};
+  }
 }

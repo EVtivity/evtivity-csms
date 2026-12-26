@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { eq, and, sql, inArray } from 'drizzle-orm';
@@ -34,7 +34,7 @@ export interface SiteHierarchyOptions {
   log?: ServiceLogger;
   /**
    * Whether this process computes readings for `simulated` telemetry
-   * (ENERGY_ASSETS_ALLOW_SIMULATED, owner decision D13). Default: false, so a
+   * (ENERGY_ASSETS_ALLOW_SIMULATED). Default: false, so a
    * simulated asset has no reading.
    */
   allowSimulatedEnergyAssets?: boolean;
@@ -485,14 +485,14 @@ export async function applyEnergyAssets(
           latitude: sites.latitude,
           longitude: sites.longitude,
           timezone: sites.timezone,
-          layoutSettings: sites.layoutSettings,
+          siteType: sites.siteType,
         })
         .from(sites)
         .where(eq(sites.id, siteId));
       latitudeDeg = coordinate(site?.latitude, 90);
       longitudeDeg = coordinate(site?.longitude, 180);
       timeZone = site?.timezone ?? null;
-      siteType = site?.layoutSettings?.siteType ?? null;
+      siteType = site?.siteType ?? null;
     } catch (err: unknown) {
       (options.log ?? logger).warn(
         { err, siteId },

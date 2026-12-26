@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
@@ -58,6 +58,8 @@ export function createGeminiAdapter(options: AiAdapterOptions): AiAdapter {
     apiKey: options.apiKey,
     // Explicit, so environment variables never switch to Vertex AI or another endpoint.
     vertexai: false,
+    // The preview models exist on v1beta only; the SDK's own default is v1 since its version 3.
+    apiVersion: 'v1beta',
     httpOptions: {
       baseUrl:
         options.baseUrl !== undefined && options.baseUrl !== ''

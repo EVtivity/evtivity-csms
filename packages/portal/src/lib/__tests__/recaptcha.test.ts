@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // reCAPTCHA v3 on the sign-in pages: the script is loaded once per page with
@@ -76,7 +76,7 @@ describe('executeRecaptcha', () => {
     const { executeRecaptcha } = await load();
     const failed = executeRecaptcha('site-key', 'login');
     finish(false);
-    await expect(failed).rejects.toThrow('Failed to load reCAPTCHA script');
+    await expect(failed).rejects.toMatchObject({ reason: 'unavailable' });
     expect(execute).not.toHaveBeenCalled();
     const retry = executeRecaptcha('site-key', 'login');
     expect(scripts()).toHaveLength(2);
@@ -89,6 +89,41 @@ describe('executeRecaptcha', () => {
     const { executeRecaptcha } = await load();
     const pending = executeRecaptcha('bad-key', 'login');
     finish(true);
-    await expect(pending).rejects.toThrow('invalid site key');
+    await expect(pending).rejects.toMatchObject({ reason: 'refused' });
+  });
+
+  it('uses a widget for another site key: Google loads its script once per page', async () => {
+    const render = vi.fn(() => 7);
+    Object.assign((window as unknown as { grecaptcha: object }).grecaptcha, { render });
+    const { executeRecaptcha } = await load();
+    const first = executeRecaptcha('site-key', 'login');
+    finish(true);
+    await first;
+    await expect(executeRecaptcha('typed-key', 'settings_check')).resolves.toBe('token-1');
+    await executeRecaptcha('typed-key', 'settings_check');
+    expect(scripts()).toHaveLength(1);
+    expect(render).toHaveBeenCalledTimes(1);
+    expect(render).toHaveBeenCalledWith(expect.any(HTMLElement), {
+      sitekey: 'typed-key',
+      badge: 'inline',
+      size: 'invisible',
+    });
+    expect(execute).toHaveBeenLastCalledWith(7, { action: 'settings_check' });
+  });
+
+  it('gives up when Google never answers', async () => {
+    vi.useFakeTimers();
+    try {
+      execute.mockReturnValue(new Promise(() => undefined));
+      const { executeRecaptcha, RECAPTCHA_TIMEOUT_MS } = await load();
+      const pending = expect(executeRecaptcha('site-key', 'login')).rejects.toMatchObject({
+        reason: 'unavailable',
+      });
+      finish(true);
+      await vi.advanceTimersByTimeAsync(RECAPTCHA_TIMEOUT_MS);
+      await pending;
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

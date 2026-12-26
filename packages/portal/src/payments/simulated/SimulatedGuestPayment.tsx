@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -7,8 +7,8 @@ import { Button } from '@/components/ui/button';
 import { getErrorMessage } from '@/lib/error-message';
 import { formatCents } from '@/lib/utils';
 import type { GuestPaymentProps } from '../types';
-import { readTestCards } from './cards';
-import { TestCardSelect, TestModeNotice } from './TestCardSelect';
+import { readTestCards, refusedMessage } from './cards';
+import { SimulatedCardFields, useCardForm } from './SimulatedCardFields';
 import { GuestAccountPrompt } from '@/components/GuestAccountPrompt';
 import { ButtonPendingLabel } from '@/components/ButtonPendingLabel';
 import { SaveError } from '@/components/ui/field-error';
@@ -24,20 +24,29 @@ export function SimulatedGuestPayment({
   currency,
   disabled,
   pay,
+  canPay,
 }: GuestPaymentProps): React.JSX.Element {
   const { t } = useTranslation();
   const cards = readTestCards(config);
-  const [testCard, setTestCard] = useState(cards[0]?.number ?? '');
+  const form = useCardForm(cards);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
   async function handleSubmit(e: React.SyntheticEvent): Promise<void> {
     e.preventDefault();
-    if (loading || disabled || testCard === '') return;
+    if (loading || disabled) return;
     setError('');
+    // Both checks run, so the page's fields and the card fields show their errors together.
+    const ready = canPay?.() ?? true;
+    const card = form.check();
+    if (!ready || card.status === 'invalid') return;
+    if (card.status === 'declined') {
+      setError(refusedMessage('card_declined', t));
+      return;
+    }
     setLoading(true);
     try {
-      await pay({ testCard });
+      await pay({ testCard: card.testCard });
     } catch (err: unknown) {
       setError(getErrorMessage(err, t, 'guest.paymentFailed'));
     } finally {
@@ -52,15 +61,8 @@ export function SimulatedGuestPayment({
 
   return (
     <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
-      <TestModeNotice />
       {error !== '' && <SaveError>{error}</SaveError>}
-      <TestCardSelect
-        id="simulated-guest-card"
-        cards={cards}
-        value={testCard}
-        disabled={loading}
-        onChange={setTestCard}
-      />
+      <SimulatedCardFields form={form} disabled={loading} />
       <p className="text-xs text-muted-foreground">
         {t('guest.preAuthHold', { amount: formatCents(amountCents, currency) })}
       </p>

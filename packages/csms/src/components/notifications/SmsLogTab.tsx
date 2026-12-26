@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState, useMemo, Fragment } from 'react';
@@ -26,6 +26,8 @@ import {
 import { StatusCell } from './StatusCell';
 import { LoadingLogo } from '@/components/loading-logo';
 import { useUserTimezone } from '@/lib/timezone';
+import { PlainName } from '@/components/ui/plain-name';
+import { eventName } from '@/lib/plain-names';
 import { EmptyState, TableStateRow } from '@/components/ui/content-state';
 
 const EVENT_CATEGORIES: Record<string, readonly string[]> = {
@@ -108,7 +110,7 @@ export function SmsLogTab(): React.JSX.Element {
                 <option value="">{t('notifications.allEvents')}</option>
                 {eventNames.map((et) => (
                   <option key={et} value={et}>
-                    {et}
+                    {eventName(t, et)}
                   </option>
                 ))}
               </Select>
@@ -122,8 +124,8 @@ export function SmsLogTab(): React.JSX.Element {
               className="w-auto"
             >
               <option value="">{t('notifications.allStatuses')}</option>
-              <option value="sent">Sent</option>
-              <option value="failed">Failed</option>
+              <option value="sent">{t('notifications.statusSent')}</option>
+              <option value="failed">{t('status.failed')}</option>
             </Select>
           </>
         }
@@ -169,7 +171,13 @@ export function SmsLogTab(): React.JSX.Element {
                     {formatTimestamp(msg.sentAt, msg.createdAt, timezone)}
                   </TableCell>
                   <TableCell>{formatRecipient(msg.recipient)}</TableCell>
-                  <TableCell>{msg.eventType ?? '-'}</TableCell>
+                  <TableCell>
+                    {msg.eventType != null ? (
+                      <PlainName name={eventName(t, msg.eventType)} code={msg.eventType} />
+                    ) : (
+                      '-'
+                    )}
+                  </TableCell>
                   <TableCell>
                     <StatusCell status={msg.status} metadata={msg.metadata} />
                   </TableCell>

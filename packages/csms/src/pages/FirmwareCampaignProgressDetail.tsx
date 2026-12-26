@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -93,6 +93,7 @@ export function FirmwareCampaignProgressDetail(): React.JSX.Element {
   const [cancelOpen, setCancelOpen] = useState(false);
 
   const cancelMutation = useMutation({
+    meta: { errorToast: true },
     mutationFn: () => api.post(`/v1/firmware-campaigns/${campaignId}/cancel`, {}),
     onSuccess: () => {
       // Invalidate by parent key so the campaigns list (queryKey
@@ -126,14 +127,15 @@ export function FirmwareCampaignProgressDetail(): React.JSX.Element {
   const totalStations = campaign.stationsTotal;
   const installedCount = campaign.installedCount;
   const failedCount = campaign.failedCount;
-  const completedStations = installedCount + failedCount;
+  // A failed station ended, but it did not complete the update.
+  const endedStations = installedCount + failedCount;
   const totalPages = pageCount(totalStations);
-  const pct = totalStations > 0 ? (completedStations / totalStations) * 100 : 0;
+  const pct = totalStations > 0 ? (endedStations / totalStations) * 100 : 0;
 
   return (
     <DetailPage
       backForceTo={`/firmware-campaigns/${campaignId}?tab=history`}
-      title={t('firmwareCampaigns.progress')}
+      title={`${campaign.name}: ${t('firmwareCampaigns.progress')}`}
       subtitle={
         <p className="text-sm text-muted-foreground">
           {formatDateTime(campaign.updatedAt, timezone)}
@@ -166,8 +168,8 @@ export function FirmwareCampaignProgressDetail(): React.JSX.Element {
             <DescriptionItem label={t('firmwareCampaigns.totalStations')}>
               {totalStations}
             </DescriptionItem>
-            <DescriptionItem label={t('firmwareCampaigns.completedStations')}>
-              {completedStations}
+            <DescriptionItem label={t('firmwareCampaigns.installedStations')}>
+              {installedCount}
             </DescriptionItem>
             {failedCount > 0 && (
               <DescriptionItem
@@ -177,6 +179,9 @@ export function FirmwareCampaignProgressDetail(): React.JSX.Element {
                 {failedCount}
               </DescriptionItem>
             )}
+            <DescriptionItem label={t('firmwareCampaigns.openStations')}>
+              {totalStations - endedStations}
+            </DescriptionItem>
           </DescriptionList>
 
           {totalStations > 0 && <Progress value={pct} className="mb-4" />}
@@ -212,7 +217,13 @@ export function FirmwareCampaignProgressDetail(): React.JSX.Element {
                             })}
                           </Badge>
                         </TableCell>
-                        <TableCell className="text-xs">{station.errorInfo ?? 'n/a'}</TableCell>
+                        <TableCell className="text-xs">
+                          {station.errorInfo != null
+                            ? t(`firmwareCampaigns.stationErrors.${station.errorInfo}`, {
+                                defaultValue: station.errorInfo,
+                              })
+                            : '--'}
+                        </TableCell>
                         <TableCell className="text-xs">
                           {formatDateTime(station.updatedAt, timezone)}
                         </TableCell>

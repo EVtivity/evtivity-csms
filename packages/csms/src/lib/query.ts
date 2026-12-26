@@ -1,8 +1,9 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { MutationCache, QueryCache, QueryClient } from '@tanstack/react-query';
 import { getApiErrorCode } from './api';
+import { requestSucceeded } from './unsaved-changes';
 
 /** The key of `GET /v1/portal/features` (`useFeatureFlags`). */
 const FEATURES_QUERY_KEY = ['settings', 'features'] as const;
@@ -20,14 +21,31 @@ function refreshFlagsOnFleetsOff(err: unknown): void {
     void import('./auth').then(({ useAuth }) => useAuth.getState().refreshAccess());
     return;
   }
+  if (code === 'FLEET_NOT_FOUND') {
+    // The fleet was taken from the signed-in fleet user: read its fleets again, so the page
+    // says No Access at once instead of failing tab by tab.
+    void import('./auth').then(({ useAuth }) => {
+      if (useAuth.getState().accessScope === 'fleets') return useAuth.getState().refreshAccess();
+      return undefined;
+    });
+    return;
+  }
   if (code !== 'FLEET_DISABLED') return;
   void queryClient.invalidateQueries({ queryKey: FEATURES_QUERY_KEY });
 }
 
 export const queryClient: QueryClient = new QueryClient({
   queryCache: new QueryCache({ onError: refreshFlagsOnFleetsOff }),
-  mutationCache: new MutationCache({ onError: refreshFlagsOnFleetsOff }),
+  mutationCache: new MutationCache({
+    onError: refreshFlagsOnFleetsOff,
+    // Before the `onSuccess` of the save itself: a page that leaves there has nothing unsaved,
+    // also after a second click on the button.
+    onSuccess: requestSucceeded,
+  }),
   defaultOptions: {
+    // Without a network the library would keep a write and send it later, unseen: it fails at
+    // once instead (query-client-guard.test.ts).
+    mutations: { networkMode: 'always', retry: false },
     queries: {
       staleTime: 30_000,
       retry: 1,

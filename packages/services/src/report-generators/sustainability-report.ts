@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { sql, and, eq, count, inArray, type SQL } from 'drizzle-orm';
@@ -15,6 +15,7 @@ import { buildCsv } from './csv-builder.js';
 import { buildXlsx } from './xlsx-builder.js';
 import { PdfReportBuilder } from './pdf-builder.js';
 import { loadPdfBranding } from '../pdf-branding.js';
+import { readNumberSetting } from '@evtivity/lib/number-settings';
 import type { UiLanguage } from '@evtivity/lib/languages';
 import type { ReportGeneratorResult } from '../report-registry.js';
 import type { ReportSiteScope } from '../report-scope.js';
@@ -26,12 +27,6 @@ import {
   sessionFilterConditions,
   type StationReportFilters,
 } from './station-filters.js';
-
-// EPA defaults
-const DEFAULT_GRID_EMISSION_FACTOR = 0.386; // kg CO2/kWh (US average)
-const DEFAULT_EV_EFFICIENCY = 3.3; // miles/kWh
-const DEFAULT_GASOLINE_EMISSION_FACTOR = 8.887; // kg CO2/gallon
-const DEFAULT_AVG_MPG = 25.4; // US average fuel economy
 
 interface SustainabilitySettings {
   gridEmissionFactor: number;
@@ -55,13 +50,12 @@ async function getSustainabilitySettings(): Promise<SustainabilitySettings> {
 
   const map = new Map(rows.map((r) => [r.key, r.value]));
 
+  const read = (key: string): number => readNumberSetting(key, map.get(key));
   return {
-    gridEmissionFactor:
-      Number(map.get('sustainability.gridEmissionFactor')) || DEFAULT_GRID_EMISSION_FACTOR,
-    evEfficiency: Number(map.get('sustainability.evEfficiency')) || DEFAULT_EV_EFFICIENCY,
-    gasolineEmissionFactor:
-      Number(map.get('sustainability.gasolineEmissionFactor')) || DEFAULT_GASOLINE_EMISSION_FACTOR,
-    avgMpg: Number(map.get('sustainability.avgMpg')) || DEFAULT_AVG_MPG,
+    gridEmissionFactor: read('sustainability.gridEmissionFactor'),
+    evEfficiency: read('sustainability.evEfficiency'),
+    gasolineEmissionFactor: read('sustainability.gasolineEmissionFactor'),
+    avgMpg: read('sustainability.avgMpg'),
   };
 }
 

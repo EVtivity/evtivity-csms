@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -23,10 +23,21 @@ vi.mock('@evtivity/lib', () => ({
 }));
 
 vi.mock('../lib/config.js', () => ({
-  config: { SETTINGS_ENCRYPTION_KEY: 'test-key' },
+  config: {
+    SETTINGS_ENCRYPTION_KEY: 'test-key',
+    CSMS_URL: 'https://csms.example.com',
+    RECAPTCHA_DISABLED: false,
+  },
 }));
 
-import { checkRecaptcha } from '../lib/recaptcha-check.js';
+import type { FastifyBaseLogger } from 'fastify';
+import { config } from '../lib/config.js';
+import {
+  checkRecaptcha,
+  checkRecaptchaSettings,
+  recaptchaInEffect,
+  warnRecaptchaDisabled,
+} from '../lib/recaptcha-check.js';
 
 function makeReply(): {
   reply: FastifyReply;
@@ -129,5 +140,74 @@ describe('checkRecaptcha', () => {
     );
     expect(decryptStringMock).not.toHaveBeenCalled();
     expect(verifyRecaptchaMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('RECAPTCHA_DISABLED', () => {
+  it('switches reCAPTCHA off for every sign-in, without a read of the settings', async () => {
+    getRecaptchaConfigMock.mockResolvedValue({ secretKeyEnc: 'enc', threshold: 0.5 });
+    config.RECAPTCHA_DISABLED = true;
+    try {
+      const { reply, status } = makeReply();
+      expect(await recaptchaInEffect()).toBeNull();
+      expect(await checkRecaptcha(undefined, reply, 'login')).toBe(true);
+      expect(status).not.toHaveBeenCalled();
+    } finally {
+      config.RECAPTCHA_DISABLED = false;
+    }
+    expect(await recaptchaInEffect()).not.toBeNull();
+  });
+});
+
+describe('checkRecaptchaSettings', () => {
+  const warn = vi.fn();
+  const log = { warn } as unknown as FastifyBaseLogger;
+  const passed = { success: true, score: 0.9, action: 'settings_check' };
+
+  it('passes a verified token of the settings check', async () => {
+    verifyRecaptchaMock.mockResolvedValue(passed);
+    expect(await checkRecaptchaSettings('token', 'secret', 0.5, log)).toBeNull();
+    expect(verifyRecaptchaMock).toHaveBeenCalledWith('token', 'secret', 0.5, {
+      action: 'settings_check',
+      hostnames: expect.arrayContaining(['csms.example.com']),
+    });
+  });
+
+  it.each([
+    [{ errorCodes: ['HTTP 503'] }, { reason: 'unreachable' }],
+    [{ errorCodes: ['missing-input-secret'] }, { reason: 'secret_key' }],
+    [{ errorCodes: ['timeout-or-duplicate'] }, { reason: 'keys' }],
+    [{ action: 'login', hostname: 'csms.example.com' }, { reason: 'keys' }],
+    [{ hostname: '10.0.0.5' }, { reason: 'web_address', hostname: '10.0.0.5' }],
+    [
+      { hostname: 'csms.example.com', score: 0.1 },
+      { reason: 'score', score: 0.1 },
+    ],
+  ])('names the reason of %j', async (answer, problem) => {
+    verifyRecaptchaMock.mockResolvedValue({ ...passed, success: false, ...answer });
+    expect(await checkRecaptchaSettings('token', 'secret', 0.5, log)).toEqual(problem);
+  });
+
+  it('says that Google is not reachable from the server', async () => {
+    verifyRecaptchaMock.mockRejectedValue(new TypeError('fetch failed'));
+    expect(await checkRecaptchaSettings('token', 'secret', 0.5, log)).toEqual({
+      reason: 'unreachable',
+    });
+    expect(warn).toHaveBeenCalled();
+  });
+});
+
+describe('warnRecaptchaDisabled', () => {
+  it('says at the start that reCAPTCHA is off, only while the variable is set', () => {
+    const warn = vi.fn();
+    warnRecaptchaDisabled({ warn });
+    expect(warn).not.toHaveBeenCalled();
+    config.RECAPTCHA_DISABLED = true;
+    try {
+      warnRecaptchaDisabled({ warn });
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('RECAPTCHA_DISABLED'));
+    } finally {
+      config.RECAPTCHA_DISABLED = false;
+    }
   });
 });

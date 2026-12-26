@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { Parser } from 'htmlparser2';
@@ -144,13 +144,8 @@ function allowedAttributes(name: string, attribs: Record<string, string>): strin
   return out;
 }
 
-/**
- * The legal text with only the allowed elements and attributes, rebuilt from
- * the parsed document with every text and attribute escaped. Hidden content
- * (the elements above, `hidden`, `display: none`, `visibility: hidden`) is
- * dropped with its children. Idempotent.
- */
-export function sanitizeLegalHtml(html: string): string {
+/** One pass of {@link sanitizeLegalHtml}. */
+function rebuildLegalHtml(html: string): string {
   let out = '';
   let dropDepth = 0;
   const stack: { emitted: boolean; dropped: boolean; name: string }[] = [];
@@ -178,6 +173,18 @@ export function sanitizeLegalHtml(html: string): string {
   parser.write(html);
   parser.end();
   return out;
+}
+
+/**
+ * The legal text with only the allowed elements and attributes, rebuilt from
+ * the parsed document with every text and attribute escaped. Hidden content
+ * (the elements above, `hidden`, `display: none`, `visibility: hidden`) is
+ * dropped with its children. Idempotent: a second pass closes what stands
+ * nested only because the element between the two was left out, such as a link
+ * in a form inside a link.
+ */
+export function sanitizeLegalHtml(html: string): string {
+  return rebuildLegalHtml(rebuildLegalHtml(html));
 }
 
 /** Every language of the texts sanitized; a text that becomes blank is left out. */

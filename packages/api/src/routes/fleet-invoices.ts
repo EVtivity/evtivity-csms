@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { randomUUID } from 'node:crypto';
@@ -15,6 +15,8 @@ import {
   getSystemTimezone,
   client,
   listMovableFleetSessions,
+  invoiceOutstandingCentsSql,
+  invoicePaymentStateSql,
 } from '@evtivity/database';
 import type { AccountInvoiceRecipient } from '@evtivity/database';
 import {
@@ -79,11 +81,23 @@ const unbilledQuery = z.object({
     ),
 });
 
-const createBody = z.object({ period: periodField });
+const expectedTotalField = z
+  .number()
+  .int()
+  .min(0)
+  .optional()
+  .describe(
+    'The total in cents the user was shown. When the invoice would be issued over another one, nothing is issued: 409 INVOICE_TOTAL_CHANGED with the new totalCents and currency in details',
+  );
+
+const createBody = z.object({ period: periodField, expectedTotalCents: expectedTotalField });
+
+const batchBody = z.object({ period: periodField });
 
 const memberCreateBody = z.object({
   period: periodField,
   driverId: ID_PARAMS.driverId.describe('Driver the member invoice is issued to'),
+  expectedTotalCents: expectedTotalField,
 });
 
 /** Most drivers one billing recipient move takes (the preview lists one row per driver). */
@@ -215,6 +229,11 @@ const memberTotal = z
     netCents: z.number().int().describe('Net amount in cents'),
     taxCents: z.number().int().describe('Tax in cents'),
     totalCents: z.number().int().describe('Gross amount in cents'),
+    issueTotalCents: z
+      .number()
+      .int()
+      .optional()
+      .describe('The total the member invoice is issued over: after the fleet discount, in cents'),
     existingInvoice: periodInvoice
       .nullable()
       .describe(
@@ -241,6 +260,15 @@ const unbilledResponse = z
     netCents: z.number().int().describe('Net amount in cents'),
     taxCents: z.number().int().describe('Tax in cents'),
     totalCents: z.number().int().describe('Gross amount in cents'),
+    earlier: z
+      .object({
+        sessionCount: z.number().int(),
+        totalCents: z.number().int().describe('Gross amount in cents'),
+      })
+      .optional()
+      .describe(
+        'The part of the totals from sessions that ended before the period, on no invoice yet',
+      ),
     drivers: z.array(driverTotal).describe('Totals per driver, ordered by name'),
     excluded: z
       .array(excludedSession)
@@ -264,6 +292,17 @@ const unbilledResponse = z
       .describe(
         'True when the fleet has a line discount rule: the totals are before the discount, which the invoice applies when issued',
       ),
+    issueTotalCents: z
+      .number()
+      .int()
+      .optional()
+      .describe(
+        'The total the invoice is issued over: after the fleet discount, tax included, in cents',
+      ),
+    recipientAddressMissing: z
+      .boolean()
+      .optional()
+      .describe('True when the billing profile of the fleet has no street or no city'),
     reverseCharge: z
       .boolean()
       .optional()
@@ -402,9 +441,10 @@ export function fleetInvoiceRoutes(app: FastifyInstance): void {
             ERROR_CODES.INVOICE_CREATION_FAILED,
           ]),
           404: errorWith('Fleet not found', [ERROR_CODES.FLEET_NOT_FOUND]),
-          409: errorWith('Period already invoiced or nothing to bill', [
+          409: errorWith('Period already invoiced, nothing to bill or another total', [
             ERROR_CODES.FLEET_INVOICE_PERIOD_EXISTS,
             ERROR_CODES.FLEET_INVOICE_NOTHING_TO_BILL,
+            ERROR_CODES.INVOICE_TOTAL_CHANGED,
           ]),
         },
       },
@@ -412,10 +452,10 @@ export function fleetInvoiceRoutes(app: FastifyInstance): void {
     async (request, reply) => {
       if (await refuseSiteRestrictedFleetBilling(request, reply)) return;
       const { id } = request.params as z.infer<typeof fleetParams>;
-      const { period } = request.body as z.infer<typeof createBody>;
+      const { period, expectedTotalCents } = request.body as z.infer<typeof createBody>;
 
       // The refusals are AppErrors the error handler sends.
-      const result = await createFleetInvoice(id, period);
+      const result = await createFleetInvoice(id, period, new Date(), { expectedTotalCents });
       const { invoice } = result;
       await auditGenerated(result, period, getAuditActor(request), request.log);
 
@@ -475,9 +515,10 @@ export function fleetInvoiceRoutes(app: FastifyInstance): void {
             ERROR_CODES.FLEET_NOT_FOUND,
             ERROR_CODES.DRIVER_NOT_FOUND,
           ]),
-          409: errorWith('Period already invoiced or nothing to bill', [
+          409: errorWith('Period already invoiced, nothing to bill or another total', [
             ERROR_CODES.FLEET_INVOICE_PERIOD_EXISTS,
             ERROR_CODES.FLEET_INVOICE_NOTHING_TO_BILL,
+            ERROR_CODES.INVOICE_TOTAL_CHANGED,
           ]),
         },
       },
@@ -485,10 +526,14 @@ export function fleetInvoiceRoutes(app: FastifyInstance): void {
     async (request, reply) => {
       if (await refuseSiteRestrictedFleetBilling(request, reply)) return;
       const { id } = request.params as z.infer<typeof fleetParams>;
-      const { period, driverId } = request.body as z.infer<typeof memberCreateBody>;
+      const { period, driverId, expectedTotalCents } = request.body as z.infer<
+        typeof memberCreateBody
+      >;
 
       // The refusals are AppErrors the error handler sends.
-      const result = await createMemberInvoice(id, driverId, period);
+      const result = await createMemberInvoice(id, driverId, period, new Date(), {
+        expectedTotalCents,
+      });
       const { invoice } = result;
       const actor = getAuditActor(request);
       await auditGenerated(result, period, actor, request.log);
@@ -601,7 +646,7 @@ export function fleetInvoiceRoutes(app: FastifyInstance): void {
         operationId: 'createMemberInvoiceBatch',
         security: [{ bearerAuth: [] }],
         params: zodSchema(fleetParams),
-        body: zodSchema(createBody),
+        body: zodSchema(batchBody),
         response: {
           202: itemResponse(batchResponse),
           400: errorWith('Invalid period', [ERROR_CODES.VALIDATION_ERROR]),
@@ -613,7 +658,7 @@ export function fleetInvoiceRoutes(app: FastifyInstance): void {
     async (request, reply) => {
       if (await refuseSiteRestrictedFleetBilling(request, reply)) return;
       const { id } = request.params as z.infer<typeof fleetParams>;
-      const { period } = request.body as z.infer<typeof createBody>;
+      const { period } = request.body as z.infer<typeof batchBody>;
 
       // FLEET_NOT_FOUND and VALIDATION_ERROR are AppErrors the error handler sends.
       const driverIds = await listMemberInvoiceDrivers(id, period);
@@ -679,6 +724,8 @@ export function fleetInvoiceRoutes(app: FastifyInstance): void {
         db
           .select({
             ...invoiceListColumns,
+            outstandingCents: invoiceOutstandingCentsSql(),
+            paymentState: invoicePaymentStateSql(),
             driverName: sql<
               string | null
             >`nullif(trim(concat_ws(' ', ${drivers.firstName}, ${drivers.lastName})), '')`,

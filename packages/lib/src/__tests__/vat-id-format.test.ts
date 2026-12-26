@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it } from 'vitest';
@@ -37,7 +37,7 @@ describe('VAT ID format per country (OD-20, review I2)', () => {
     expect(vatIdFormatProblem(value, country)).toEqual({ country: expected });
   });
 
-  // Security review PP-L1: the prefix names the country the VAT ID belongs to.
+  // The prefix names the country the VAT ID belongs to.
   it.each([
     ['FR40303265045', 'DE', 'FR', 'DE'],
     ['DE123456789', 'France', 'DE', 'FR'],

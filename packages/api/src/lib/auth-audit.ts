@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyRequest } from 'fastify';
@@ -40,7 +40,7 @@ const UNKNOWN_ACCOUNT = 'unknown';
  * The request origin recorded on an auth row: the client IP and user agent,
  * never a password, code or token.
  */
-export function authRequestOrigin(request: FastifyRequest): {
+export function authRequestOrigin(request: Pick<FastifyRequest, 'ip' | 'headers'>): {
   ip: string;
   userAgent: string | null;
 } {

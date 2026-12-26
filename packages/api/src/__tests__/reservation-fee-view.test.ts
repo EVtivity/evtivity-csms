@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -6,7 +6,13 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 const mockFeeTerms = vi.fn();
 vi.mock('@evtivity/database', () => ({
   resolveReservationFeeTerms: (...args: unknown[]) => mockFeeTerms(...args),
+  getReservationSettings: () => Promise.resolve({ cancellationWindowMinutes: 60 }),
+  getCompanyCurrency: () => Promise.resolve('USD'),
+  db: {},
+  client: {},
+  reservations: {},
 }));
+vi.mock('@evtivity/payments', () => ({}));
 
 import { reservationFeesView } from '../lib/reservation-fee-view.js';
 
@@ -52,8 +58,13 @@ describe('reservationFeesView', () => {
           feeCancellationCents: 0,
         }),
         log,
+        true,
       ),
-    ).resolves.toEqual({ cancellationFee: null, noShowFee: null });
+    ).resolves.toEqual({
+      cancellationFee: null,
+      noShowFee: null,
+      cancellationFeeNow: { grossCents: 0, taxRate: 0, currency: 'USD' },
+    });
   });
 
   it('shows both fees, tax included, for a reservation with fee terms', async () => {
@@ -72,10 +83,47 @@ describe('reservationFeesView', () => {
         feeCancellationCents: 300,
       }),
       log,
+      true,
     );
 
     expect(view.cancellationFee).toEqual({ grossCents: 300, taxRate: 0.19 });
     // 30 minutes from the start to the expiry at 0.10 gross per minute.
     expect(view.noShowFee).toEqual({ grossCents: 300, taxRate: 0.19 });
+  });
+
+  it('leaves out what a cancel costs when the terms cannot be read, never calls it free', async () => {
+    mockFeeTerms.mockRejectedValue(new Error('db down'));
+    const view = await reservationFeesView(
+      row({ feeTaxBasis: null, feeTaxRate: null, feePerMinute: null, feeCancellationCents: null }),
+      log,
+      true,
+    );
+    expect(view).toEqual({ cancellationFee: null, noShowFee: null });
+  });
+
+  it('names no cancellation fee to a driver without a payment method, who pays none', async () => {
+    mockFeeTerms.mockResolvedValue({
+      basis: 'gross',
+      taxRate: '0.19',
+      feePerMinute: '0.10',
+      cancellationFeeCents: 300,
+    });
+    const late = {
+      ...row({
+        feeTaxBasis: 'gross',
+        feeTaxRate: '0.19',
+        feePerMinute: '0.10',
+        feeCancellationCents: 300,
+      }),
+      startsAt: new Date(),
+    };
+    await expect(reservationFeesView(late, log, true)).resolves.toMatchObject({
+      cancellationFee: { grossCents: 300 },
+      cancellationFeeNow: { grossCents: 300 },
+    });
+    await expect(reservationFeesView(late, log, false)).resolves.toMatchObject({
+      cancellationFee: null,
+      cancellationFeeNow: { grossCents: 0 },
+    });
   });
 });

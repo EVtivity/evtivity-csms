@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Contract test of AdyenPaymentProvider against a real Adyen TEST account
@@ -16,22 +16,11 @@
 // Modifications (capture, cancel, refund, adjustment) are asynchronous at
 // Adyen: the test asserts the synchronous `received` answer and its
 // pspReference. The outcome arrives by webhook, which needs the webhook route
-// and a public tunnel (plan P10 Part L). The last block runs the session and
-// refund services against Adyen with payment records in memory: the pending
-// capture, cancel and refund each carry Adyen's real modification reference,
-// which is what the webhook later matches.
+// and a public tunnel (plan P10 Part L). The session and refund services against
+// Adyen, with their real records, are in 275-payment-providers-live.integration.test.ts.
 
 import crypto from 'node:crypto';
-import { afterAll, describe, it, expect, vi } from 'vitest';
-
-vi.mock('@evtivity/database', async () => ({
-  ...(await import('./helpers/session-db.js')).databaseMock,
-  settings: {},
-  sitePaymentConfigs: {},
-}));
-vi.mock('../settings.js', async () => (await import('./helpers/session-db.js')).settingsMock);
-vi.mock('../payment-records.js', async () => (await import('./helpers/memory-records.js')).records);
-
+import { describe, it, expect } from 'vitest';
 import { AdyenPaymentProvider } from '../providers/adyen/index.js';
 import type { AdyenProviderOptions } from '../providers/adyen/index.js';
 import { AdyenApiError } from '../providers/adyen/client.js';
@@ -39,49 +28,15 @@ import {
   PaymentDeclinedError,
   PaymentMethodOwnershipError,
   PaymentOperationNotSupportedError,
+  PaymentResultMismatchError,
   PaymentValidationError,
 } from '../errors.js';
-import type { BrowserContext } from '../types.js';
-import { authorizeSessionHold, settleSessionPayment } from '../session-payments.js';
-import { refundPaymentRecord } from '../refunds.js';
-import type { PaymentContext } from '../context.js';
-import type { PaymentProviderRegistry } from '../registry.js';
-import { memoryRecords } from './helpers/memory-records.js';
-import { sessionDb } from './helpers/session-db.js';
+import { ADYEN_TEST_BROWSER as BROWSER, adyenTestCard as card } from '../testing/live-providers.js';
 
 const apiKey = process.env['ADYEN_TEST_API_KEY'] ?? '';
 const merchantAccount = process.env['ADYEN_TEST_MERCHANT_ACCOUNT'] ?? '';
 const clientKey = process.env['ADYEN_TEST_CLIENT_KEY'] ?? 'test_unused';
 const enabled = apiKey !== '' && merchantAccount !== '';
-
-const BROWSER: BrowserContext = {
-  origin: 'http://localhost:7101',
-  returnUrl: 'http://localhost:7101/payments/return',
-  info: {
-    userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
-    acceptHeader: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-    language: 'en-US',
-    colorDepth: 24,
-    screenHeight: 900,
-    screenWidth: 1440,
-    timeZoneOffset: 0,
-    javaEnabled: false,
-  },
-};
-
-/** Card component state.data with Adyen's test-encrypted values. */
-function card(number: string, holderName?: string): { paymentMethod: Record<string, string> } {
-  return {
-    paymentMethod: {
-      type: 'scheme',
-      encryptedCardNumber: `test_${number}`,
-      encryptedExpiryMonth: 'test_03',
-      encryptedExpiryYear: 'test_2030',
-      encryptedSecurityCode: 'test_737',
-      ...(holderName != null ? { holderName } : {}),
-    },
-  };
-}
 
 const VISA = '4111111111111111';
 /** 3DS2 test card (challenge). */
@@ -549,119 +504,108 @@ describe.skipIf(!enabled)('AdyenPaymentProvider against an Adyen TEST account', 
       ),
     ).toBeInstanceOf(PaymentValidationError);
   });
-});
 
-describe.skipIf(!enabled)('payment services against Adyen: async results (P10a)', () => {
-  const run = crypto.randomBytes(6).toString('hex');
-  const key = (name: string) => `async_${run}_${name}`;
-  const provider = new AdyenPaymentProvider({
-    apiKey,
-    merchantAccount,
-    clientKey,
-    environment: 'test',
-    liveUrlPrefix: null,
-    liveRegion: 'eu',
-    hmacKey: null,
-    hmacKeyPrevious: null,
-    webhookUsername: null,
-    webhookPassword: null,
-    authorisationAdjustment: false,
-  });
-  const ctx: PaymentContext = {
-    registry: {
-      getPaymentProvider: () => Promise.resolve(provider),
-      settings: () => Promise.resolve({ preAuthAmountCents: 2000 }),
-    } as unknown as PaymentProviderRegistry,
-    logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
-  };
-  const saved: Array<{ customerId: string; methodId: string }> = [];
-
-  // The stored cards are deleted again; the holds lapse or settle at Adyen.
-  afterAll(async () => {
-    for (const method of saved) await provider.detachMethod(method);
-  });
-
-  async function heldSession(name: string, finalCostCents: number): Promise<string> {
-    const customerId = `evt_${run}_${name}`;
-    const step = await provider.submitMethodSetup({
-      customerId,
-      payload: { ...card(VISA), currency: 'USD' },
-      browser: BROWSER,
-      idempotencyKey: key(`method_${name}`),
+  it('answers a capture, a top-up and a refund asked twice with the same key with the same reference', async () => {
+    const customerId = `evt_${run}_twice`;
+    const method = await saveCard(customerId, 'method_twice');
+    const hold = await provider.authorizeHold({
+      idempotencyKey: key('preauth_twice'),
+      method: { kind: 'saved', customerId, methodId: method.methodId },
+      initiator: 'merchant',
+      merchantReference: `sess_${run}_2`,
+      amountCents: 1500,
+      currency: 'USD',
+      payoutAccountId: null,
     });
-    if (step.status !== 'saved') throw new Error(`expected a saved method, got ${step.status}`);
-    saved.push({ customerId, methodId: step.method.methodId });
-    sessionDb.method = { id: 1, provider: 'adyen', customerId, methodId: step.method.methodId };
-    const sessionId = `s_${run}_${name}`;
-    sessionDb.current = { sessionId, finalCostCents, siteId: 'site_async' };
-    const hold = await authorizeSessionHold(
-      { sessionId, driverId: 'd1', methodRowId: null, siteId: null, trigger: 'projection_gate' },
-      ctx,
-    );
-    expect(hold).toMatchObject({ outcome: 'authorized', paymentId: expect.stringMatching(PSP) });
-    return sessionId;
-  }
-
-  it('records a pending capture, refuses a refund until it is confirmed, then lists a pending refund', async () => {
-    const sessionId = await heldSession('capture', 1200);
-    expect(await settleSessionPayment(sessionId, ctx)).toMatchObject({
-      mode: 'card',
-      status: 'captured',
-      capturedCents: 1200,
-      recorded: true,
-    });
-    const captured = memoryRecords.bySession(sessionId);
-    expect(captured).toMatchObject({ status: 'captured', pendingOperation: 'capture' });
-    // Adyen's modification reference, not the payment's: the webhook matches it.
-    expect(captured?.pendingOperationRef).toMatch(PSP);
-    expect(captured?.pendingOperationRef).not.toBe(captured?.providerPaymentId);
-
-    // O3: no refund before the capture is confirmed, and no Adyen call.
-    expect(await refundPaymentRecord({ sessionId, amountCents: 500 }, ctx)).toEqual({
-      status: 'operation_pending',
-      operation: 'capture',
-    });
-
-    // The CAPTURE webhook (Part L, through a tunnel) clears the pending capture.
-    memoryRecords.confirmPending(sessionId);
-    const refund = await refundPaymentRecord({ sessionId, amountCents: 500 }, ctx);
-    expect(refund).toMatchObject({
-      status: 'refunded',
-      refundStatus: 'pending',
-      refundedNowCents: 0,
-      pendingCents: 500,
-    });
-    const refunded = memoryRecords.bySession(sessionId);
-    expect(refunded).toMatchObject({ status: 'captured', refundedAmountCents: 0 });
-    expect(refunded?.providerRefunds).toEqual([
-      expect.objectContaining({
-        refundId: expect.stringMatching(PSP) as unknown,
-        paymentId: captured?.providerPaymentId,
-        amountCents: 500,
-        state: 'pending',
-      }),
-    ]);
-
-    // The pending refund counts as refunded: what is left is 1200 - 500.
-    expect(await refundPaymentRecord({ sessionId, amountCents: 800 }, ctx)).toMatchObject({
-      status: 'exceeds_remaining',
-      remainingCents: 700,
-    });
+    if (hold.status !== 'authorized') throw new Error('expected a hold');
+    const payment = {
+      paymentId: hold.paymentId,
+      currency: 'USD',
+      merchantReference: `sess_${run}_2`,
+    };
+    const requests = {
+      capture: () =>
+        provider.capture({
+          ...payment,
+          idempotencyKey: key('capture_twice'),
+          amountCents: 1500,
+          payoutAccountId: null,
+          feeTax: 0,
+          platformFeePercent: 0,
+        }),
+      topUp: () =>
+        provider.chargeShortfall({
+          idempotencyKey: key('topup_twice'),
+          originalPaymentId: hold.paymentId,
+          method: { customerId, methodId: method.methodId },
+          capturedCents: 1500,
+          finalCostCents: 2300,
+          currency: 'USD',
+          feeTax: 0,
+          platformFeePercent: 0,
+          description: 'Live test shortfall',
+        }),
+      refund: () =>
+        provider.refund({ ...payment, idempotencyKey: key('refund_twice'), amountCents: 500 }),
+    };
+    const references = new Set<string>();
+    for (const request of Object.values(requests)) {
+      const first = await request();
+      expect(await request()).toEqual(first);
+      const { operationRef, paymentId } = first as { operationRef?: string; paymentId?: string };
+      const reference = operationRef ?? paymentId;
+      expect(reference).toMatch(PSP);
+      references.add(String(reference));
+    }
+    expect(references.size).toBe(3);
+    await provider.detachMethod(method);
   }, 90_000);
 
-  it('records a pending cancel for a session that cost nothing', async () => {
-    const sessionId = await heldSession('cancel', 0);
-    expect(await settleSessionPayment(sessionId, ctx)).toMatchObject({
-      mode: 'card',
-      status: 'cancelled',
-      recorded: true,
-    });
-    const cancelled = memoryRecords.bySession(sessionId);
-    expect(cancelled).toMatchObject({
-      status: 'cancelled',
-      capturedAmountCents: 0,
-      pendingOperation: 'cancel',
-    });
-    expect(cancelled?.pendingOperationRef).toMatch(PSP);
+  it('refuses the 3D Secure result of payment A for payment B', async () => {
+    const answers: Array<Record<string, unknown>> = [];
+    const watching = new AdyenPaymentProvider(
+      options({
+        fetch: async (input, init) => {
+          const answer = await fetch(input, init);
+          answers.push((await answer.clone().json()) as Record<string, unknown>);
+          return answer;
+        },
+      }),
+    );
+    const start = (name: string, number: string) =>
+      watching.authorizeHold({
+        idempotencyKey: key(`result_${name}`),
+        method: { kind: 'one_time', payload: card(number), browser: BROWSER },
+        initiator: 'shopper',
+        merchantReference: `guest_${run}_${name}`,
+        amountCents: 2000,
+        currency: 'USD',
+        payoutAccountId: null,
+      });
+    // Adyen names our reference on an answer, which is what the check relies on.
+    expect(await start('named', VISA)).toMatchObject({ status: 'authorized' });
+    expect(answers.at(-1)).toMatchObject({ merchantReference: `guest_${run}_named` });
+
+    expect(await start('A', VISA_3DS2)).toMatchObject({ status: 'action_required' });
+    expect(await start('B', VISA_3DS2)).toMatchObject({ status: 'action_required' });
+    // The step itself needs a browser. To check it end to end: finish the 3D Secure page of any
+    // payment of this account and pass the `redirectResult` of the return address.
+    const redirectResult = process.env['ADYEN_TEST_REDIRECT_RESULT'] ?? '';
+    const sent = failure(
+      watching.continueHold({
+        paymentId: null,
+        merchantReference: `guest_${run}_B`,
+        currency: 'USD',
+        details: { details: { redirectResult: redirectResult || 'not-a-result' } },
+        idempotencyKey: key(`result_details_${redirectResult.slice(-12)}`),
+      }),
+    );
+    if (redirectResult === '') {
+      expect(await sent).toBeInstanceOf(AdyenApiError);
+      return;
+    }
+    // Adyen must name the reference here. "no reference" would refuse every guest with 3D Secure.
+    expect(((await sent) as Error).message).toContain('another reference');
+    expect(await sent).toBeInstanceOf(PaymentResultMismatchError);
   }, 90_000);
 });

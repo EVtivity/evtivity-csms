@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
@@ -15,7 +15,7 @@ type Chain = Record<string, ReturnType<typeof vi.fn>> & { then: unknown };
 const chains: { kind: string; chain: Chain }[] = [];
 function makeChain(kind: string): Chain {
   const chain = {} as Chain;
-  for (const m of ['from', 'where', 'orderBy', 'limit', 'returning']) {
+  for (const m of ['from', 'where', 'orderBy', 'limit', 'returning', 'for', 'set']) {
     chain[m] = vi.fn(() => chain);
   }
   chain.then = (resolve?: (v: unknown) => unknown, reject?: (r: unknown) => unknown) => {
@@ -31,9 +31,15 @@ vi.mock('@evtivity/database', () => ({
   db: {
     select: vi.fn(() => makeChain('select')),
     selectDistinct: vi.fn(() => makeChain('selectDistinct')),
+    update: vi.fn(() => makeChain('update')),
     delete: vi.fn(() => makeChain('delete')),
+    transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => {
+      const { db } = await import('@evtivity/database');
+      return fn(db);
+    }),
   },
   vehicles: {},
+  chargingSessions: {},
   vehicleEfficiencyLookup: {},
   vehicleAuditLog: {},
   writeAudit: vi.fn().mockResolvedValue(undefined),
@@ -95,6 +101,12 @@ describe('Portal vehicle routes, uncovered paths', () => {
         headers: auth,
       });
       expect(res.statusCode).toBe(204);
+      // Its past sessions keep the name.
+      const update = chains.find((c) => c.kind === 'update');
+      expect(update?.chain.set).toHaveBeenCalledWith({
+        deletedVehicleName: 'Tesla Model 3',
+        deletedVehicleDriverId: DRIVER_ID,
+      });
       expect(writeAudit).toHaveBeenCalledWith(
         expect.objectContaining({ idColumn: 'vehicle_id' }),
         expect.objectContaining({
@@ -113,7 +125,7 @@ describe('Portal vehicle routes, uncovered paths', () => {
 
     it('answers 404 and audits nothing when no own vehicle was deleted', async () => {
       // Another driver's vehicle, a missing one or a concurrent delete: the
-      // owner-guarded DELETE returns no row.
+      // owner-guarded read returns no row.
       setupDbResults([]);
       const res = await app.inject({
         method: 'DELETE',
@@ -122,7 +134,7 @@ describe('Portal vehicle routes, uncovered paths', () => {
       });
       expect(res.statusCode).toBe(404);
       expect(res.json().code).toBe('VEHICLE_NOT_FOUND');
-      expect(chains.some((c) => c.kind === 'delete')).toBe(true);
+      expect(chains.some((c) => c.kind === 'delete')).toBe(false);
       expect(writeAudit).not.toHaveBeenCalled();
     });
   });

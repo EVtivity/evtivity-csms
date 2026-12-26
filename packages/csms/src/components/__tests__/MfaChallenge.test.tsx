@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
@@ -187,6 +187,16 @@ describe('MfaChallenge', () => {
     expect(screen.queryByText('auth.mfaResend')).toBeNull();
   });
 
+  it('says so when the passkeys of an account without another method are switched off', () => {
+    state.mfaPending = pending({ mfaMethod: 'passkey', factors: ['recovery_code'] });
+    render(<MfaChallenge />);
+    expect(screen.getByText('auth.mfaMethodSwitchedOff')).toBeTruthy();
+    cleanup();
+    state.mfaPending = pending({ mfaMethod: 'passkey', factors: ['recovery_code', 'passkey'] });
+    render(<MfaChallenge />);
+    expect(screen.queryByText('auth.mfaMethodSwitchedOff')).toBeNull();
+  });
+
   it('keeps Verify enabled and explains an incomplete recovery code on submit', () => {
     state.mfaPending = pending({ factors: ['recovery_code'], mfaMethodDisabled: true });
     render(<MfaChallenge />);
@@ -361,5 +371,21 @@ describe('MfaChallenge', () => {
     expect(error.className).toContain('text-destructive');
     expect(error.getAttribute('role')).toBe('alert');
     expect(completeMfaLogin).not.toHaveBeenCalled();
+  });
+});
+
+describe('MfaChallenge code destination', () => {
+  it('says where the code was sent, and only when one was', () => {
+    state.mfaPending = pending({
+      mfaMethod: 'email',
+      challengeId: '1',
+      sentTo: 'o***@example.com',
+    });
+    const { unmount } = render(<MfaChallenge />);
+    expect(screen.getByText('auth.mfaCodeSent')).toBeTruthy();
+    unmount();
+    state.mfaPending = pending({ mfaMethod: 'totp' });
+    render(<MfaChallenge />);
+    expect(screen.queryByText('auth.mfaCodeSent')).toBeNull();
   });
 });

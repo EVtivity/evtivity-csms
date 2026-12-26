@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -262,5 +262,28 @@ describe('NewSupportCase subject and submit', () => {
         .defaultSubject;
       expect(value).toContain('{{station}}');
     }
+  });
+
+  it('opens one case for two clicks at the same moment, and lets a failed one be sent again', async () => {
+    features(false);
+    renderPage();
+    await screen.findByLabelText('supportCases.subject');
+    let fail: (err: Error) => void = () => undefined;
+    postMock.mockReturnValue(
+      new Promise((_resolve, reject) => {
+        fail = reject;
+      }),
+    );
+    fillAndSubmit();
+    const form = screen.getByLabelText('supportCases.subject').closest('form');
+    fireEvent.submit(form ?? document.body);
+    await waitFor(() => {
+      expect(postMock).toHaveBeenCalledTimes(1);
+    });
+    fail(new Error('offline'));
+    await waitFor(() => {
+      fireEvent.submit(form ?? document.body);
+      expect(postMock).toHaveBeenCalledTimes(2);
+    });
   });
 });

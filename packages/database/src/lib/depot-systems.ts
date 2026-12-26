@@ -1,6 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import type { SiteType } from '@evtivity/lib/site-layout';
 import { and, asc, eq, inArray, notInArray, sql } from 'drizzle-orm';
 import { db } from '../config.js';
 import {
@@ -148,14 +149,14 @@ export async function setDepotSystemSites(
     .onConflictDoNothing();
 }
 
-/** Sites by id with their layout settings, to check which are bus depots. */
+/** Sites by id with their site type, to check which are bus depots. */
 export async function depotSiteCandidates(
   siteIds: string[],
   tx: DepotSystemDb = db,
-): Promise<Array<{ id: string; name: string; layoutSettings: unknown }>> {
+): Promise<Array<{ id: string; name: string; siteType: SiteType }>> {
   if (siteIds.length === 0) return [];
   return tx
-    .select({ id: sites.id, name: sites.name, layoutSettings: sites.layoutSettings })
+    .select({ id: sites.id, name: sites.name, siteType: sites.siteType })
     .from(sites)
     .where(inArray(sites.id, siteIds));
 }

@@ -1,17 +1,17 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { randomUuidV4 } from '@evtivity/lib/uuid';
 import { centsToMajorInput, parseMajorInputToCents } from '@evtivity/lib/currency';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { DateTimeInput } from '@/components/ui/date-time-input';
+import { DateInput } from '@/components/ui/date-input';
 import { DecimalInput } from '@/components/ui/decimal-input';
 import { Input } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
-import { toDatetimeLocal } from '@/components/invoices/RecordPaymentDialog';
+import { useCompanyTimezone } from '@/hooks/use-company-timezone';
+import { paymentDayError, usePaymentDay, usePaymentSubmission } from '@/lib/payment-day';
 import { api } from '@/lib/api';
 import { getErrorMessage } from '@/lib/error-message';
 import { formatCents } from '@/lib/formatting';
@@ -21,6 +21,8 @@ import { FormField } from '@/components/ui/form-field';
 interface RecordRefundDialogProps {
   paymentId: string;
   currency: string;
+  /** When the payment arrived: a refund is never earlier. */
+  receivedAt: string;
   /** Money still to assign: the most that can be refunded. */
   remainderCents: number;
   onOpenChange: (open: boolean) => void;
@@ -30,18 +32,20 @@ interface RecordRefundDialogProps {
 export function RecordRefundDialog({
   paymentId,
   currency,
+  receivedAt,
   remainderCents,
   onOpenChange,
 }: RecordRefundDialogProps): React.JSX.Element {
   const { t } = useTranslation();
+  const timezone = useCompanyTimezone();
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [amount, setAmount] = useState(() => centsToMajorInput(remainderCents));
-  const [refundedAt, setRefundedAt] = useState(() => toDatetimeLocal(new Date()));
+  const [refundedAt, setRefundedAt] = usePaymentDay(timezone);
   const [reference, setReference] = useState('');
   const [hasSubmitted, setHasSubmitted] = useState(false);
   // One id per opened dialog: a retry after a lost reply repeats it, so nothing is recorded twice.
-  const [requestId] = useState(() => randomUuidV4());
+  const submission = usePaymentSubmission();
 
   const cents = parseMajorInputToCents(amount);
   const errors: Record<string, string> = {};
@@ -53,9 +57,11 @@ export function RecordRefundDialog({
       amount: formatCents(remainderCents, currency),
     });
   }
-  if (refundedAt === '' || Number.isNaN(new Date(refundedAt).getTime())) {
-    errors['refundedAt'] = t('validation.required');
-  }
+  const dayError = paymentDayError(refundedAt, timezone, t, {
+    at: receivedAt,
+    message: t('finance.payments.refundBeforePayment'),
+  });
+  if (dayError != null) errors['refundedAt'] = dayError;
   if (reference.trim().length > REFERENCE_MAX) {
     errors['reference'] = t('validation.maxLength', { max: REFERENCE_MAX });
   }
@@ -65,9 +71,9 @@ export function RecordRefundDialog({
     mutationFn: () => {
       const trimmed = reference.trim();
       return api.post(`/v1/received-payments/${encodeURIComponent(paymentId)}/refund`, {
-        requestId,
+        requestId: submission.requestId,
         amountCents: cents,
-        refundedAt: new Date(refundedAt).toISOString(),
+        refundedAt: submission.instantOf(refundedAt, timezone, receivedAt),
         ...(trimmed !== '' ? { reference: trimmed } : {}),
       });
     },
@@ -94,7 +100,10 @@ export function RecordRefundDialog({
       isPending={mutation.isPending}
       onConfirm={() => {
         setHasSubmitted(true);
-        if (Object.keys(errors).length === 0 && !mutation.isPending) mutation.mutate();
+        if (Object.keys(errors).length === 0 && !mutation.isPending) {
+          setRefundedAt(refundedAt);
+          mutation.mutate();
+        }
         return false;
       }}
     >
@@ -111,7 +120,7 @@ export function RecordRefundDialog({
           label={t('finance.payments.refundDate')}
           error={shown['refundedAt'] != null ? shown['refundedAt'] : undefined}
         >
-          <DateTimeInput
+          <DateInput
             id="refund-date"
             value={refundedAt}
             onChange={setRefundedAt}

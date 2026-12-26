@@ -1,10 +1,13 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { isControllerImageReference } from '@evtivity/lib/local-controller-update';
+import {
+  isControllerImageReference,
+  isControllerReleaseVersion,
+} from '@evtivity/lib/local-controller-update';
 import { TabPanel } from '@/components/ui/tab-panel';
 import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -20,16 +23,20 @@ import { LOCAL_CONTROLLERS_KEY, type LocalControllerDetail } from './local-contr
 type CommandDelivery = 'accepted' | 'rejected' | 'unreachable';
 
 interface UpdateForm {
-  imageReference: string;
+  /** The image by digest, or the release version of a controller installed from a package. */
+  target: string;
   installWhileCharging: boolean;
 }
 
 const EMPTY_FORM: UpdateForm = {
-  imageReference: '',
+  target: '',
   installWhileCharging: false,
 };
 
-/** The controller's own software and the Update Controller action (image by digest). */
+/**
+ * The controller's own software and the Update Controller action: an image by
+ * digest for a container, a release version for a package on the host.
+ */
 export function LocalControllerUpdatePanel({
   controller,
 }: {
@@ -41,12 +48,16 @@ export function LocalControllerUpdatePanel({
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState<UpdateForm>(EMPTY_FORM);
   const [hasSubmitted, setHasSubmitted] = useState(false);
+  const native = controller.installKind === 'native';
 
   const update = useMutation({
     mutationFn: (body: UpdateForm) =>
       api.post<{ delivery: CommandDelivery; requestId: number }>(
         `/v1/local-controllers/${controller.id}/firmware-update`,
-        body,
+        {
+          ...(native ? { releaseVersion: body.target } : { imageReference: body.target }),
+          installWhileCharging: body.installWhileCharging,
+        },
       ),
     onSuccess: (result) => {
       void queryClient.invalidateQueries({ queryKey: LOCAL_CONTROLLERS_KEY });
@@ -59,10 +70,12 @@ export function LocalControllerUpdatePanel({
   });
 
   const errors: Partial<Record<keyof UpdateForm, string>> = {};
-  const image = form.imageReference.trim();
-  if (image === '') errors.imageReference = t('validation.required');
-  else if (!isControllerImageReference(image)) {
-    errors.imageReference = t('localControllers.update.invalidImage');
+  const target = form.target.trim();
+  if (target === '') errors.target = t('validation.required');
+  else if (native && !isControllerReleaseVersion(target)) {
+    errors.target = t('localControllers.update.invalidRelease');
+  } else if (!native && !isControllerImageReference(target)) {
+    errors.target = t('localControllers.update.invalidImage');
   }
 
   const change = (next: Partial<UpdateForm>): void => {
@@ -74,7 +87,7 @@ export function LocalControllerUpdatePanel({
     <>
       <TabPanel
         title={t('localControllers.update.title')}
-        description={t('localControllers.update.description')}
+        description={t(`localControllers.update.${native ? 'descriptionRelease' : 'description'}`)}
         actions={
           <SendButton
             access={['stations:write', 'settings.firmware:write']}
@@ -82,7 +95,7 @@ export function LocalControllerUpdatePanel({
             label={t('localControllers.update.action')}
             onClick={() => {
               update.reset();
-              setForm(EMPTY_FORM);
+              setForm({ ...EMPTY_FORM, target: native ? controller.releaseVersion : '' });
               setHasSubmitted(false);
               setOpen(true);
             }}
@@ -100,32 +113,36 @@ export function LocalControllerUpdatePanel({
         open={open}
         onOpenChange={setOpen}
         title={t('localControllers.update.dialogTitle')}
-        description={t('localControllers.update.dialogDescription')}
+        description={t(
+          `localControllers.update.${native ? 'dialogDescriptionRelease' : 'dialogDescription'}`,
+        )}
         confirmLabel={t('localControllers.update.action')}
         variant="default"
         isPending={update.isPending}
         asForm
         onConfirm={() => {
           setHasSubmitted(true);
-          if (Object.keys(errors).length === 0) update.mutate({ ...form, imageReference: image });
+          if (Object.keys(errors).length === 0) update.mutate({ ...form, target });
           return false;
         }}
       >
         <div className="space-y-4">
           <FormField
             id="lc-update-image"
-            label={t('localControllers.update.imageReference')}
-            help={t('localControllers.update.imageReferenceHelp')}
-            error={hasSubmitted ? errors.imageReference : undefined}
+            label={t(`localControllers.update.${native ? 'releaseVersion' : 'imageReference'}`)}
+            help={t(
+              `localControllers.update.${native ? 'releaseVersionHelp' : 'imageReferenceHelp'}`,
+            )}
+            error={hasSubmitted ? errors.target : undefined}
           >
             <Input
               id="lc-update-image"
-              value={form.imageReference}
+              value={form.target}
               spellCheck={false}
               onChange={(e) => {
-                change({ imageReference: e.target.value });
+                change({ target: e.target.value });
               }}
-              invalid={hasSubmitted && errors.imageReference != null}
+              invalid={hasSubmitted && errors.target != null}
             />
           </FormField>
           <CheckboxField

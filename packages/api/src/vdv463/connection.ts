@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // One depot system connection of the bus depot interface (VDV 463 1.1.0):
@@ -278,8 +278,8 @@ export class Vdv463Connection {
     const list = (payload.data as { chargingRequestList: Vdv463ChargingRequest[] })
       .chargingRequestList;
     // A list is the depot system's whole state: one waiting while another
-    // applies is replaced by the newer one, so the queue never grows
-    // (security review M3). The replaced list is confirmed as received.
+    // applies is replaced by the newer one, so the queue never grows.
+    // The replaced list is confirmed as received.
     if (this.queued != null) this.sendConfirmation(this.queued.frame, {});
     this.queued = { frame, list };
     void this.drainLists();
@@ -338,7 +338,7 @@ export class Vdv463Connection {
       (row.passwordHash !== this.signedInHash || row.systemType !== this.signedInType)
     ) {
       // A new password or type closes the connection even when the change
-      // event was lost (security review L1): it signs in again.
+      // event was lost: it signs in again.
       this.deps.log.info(
         { depotSystemId: this.system.id },
         'Depot system password or type changed, connection closed',

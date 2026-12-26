@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Guard: list tables and link text never show an internal id as plain text
@@ -25,6 +25,7 @@ function files(): Array<[string, string]> {
 const ALLOWED = new Set([
   // OCPP station ids (the id the station connects with), the name operators use.
   'components/MatchingStationsCard.tsx:station.stationId',
+  'components/site/SiteDynamicQrPanel.tsx:s.stationId',
   'components/load-management/CircuitStationTable.tsx:station.stationId',
   'components/dashboard/LoadManagementWidget.tsx:station.stationId',
   'components/reports/NeviComplianceTab.tsx:station.stationId',
@@ -46,7 +47,7 @@ const ALLOWED = new Set([
   'pages/RoamingTariffs.tsx:mapping.ocpiTariffId',
   // OCTT conformance test case ids (TC_A_01_CSMS).
   'pages/ConformanceDetail.tsx:result.testId',
-  // Owner decision 2026-11-11: rows without a name show their ID first (the
+  // Rows without a name show their ID first (the
   // session ID, the reservation number).
   'components/SessionsTable.tsx:session.id',
   'components/ReservationsTable.tsx:r.reservationId',

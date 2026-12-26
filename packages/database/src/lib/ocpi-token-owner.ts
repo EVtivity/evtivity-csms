@@ -1,11 +1,11 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type postgres from 'postgres';
 import type { PubSubClient } from '@evtivity/lib';
 import { client } from '../config.js';
 import { isRoamingEnabled } from './roaming-setting.js';
-import { OCPI_START_CONTEXT_MINUTES } from './ocpi-token-startable.js';
+import { OCPI_START_CONTEXT_MINUTES, ocpiTokenMayApply } from './ocpi-token-startable.js';
 
 /** OCPI AuthMethod of our CPO session (OCPI 2.3.0 10.4.1). */
 export type OcpiCpoAuthMethod = 'COMMAND' | 'WHITELIST';
@@ -66,7 +66,8 @@ function embeddedValid(tokenData: unknown): boolean {
  *    are ambiguous (no owner); none valid returns the first row so the caller
  *    can answer Blocked.
  *
- * Partners that are not connected (suspended, disconnected, pending) never
+ * No partner owns a number of ours, and none owns any while roaming is off
+ * (`ocpiTokenMayApply`). Partners that are not connected (suspended, disconnected, pending) never
  * own a token.
  */
 export async function resolveOcpiTokenOwner(
@@ -86,6 +87,7 @@ export async function resolveOcpiTokenOwner(
       AND c.station_id = ${input.stationOcppId}
       AND lower(c.token_uid) = lower(${input.tokenUid})
       AND c.charging_session_id IS NULL
+      AND ${ocpiTokenMayApply(sql, input.tokenUid)}
       AND c.created_at > now() - make_interval(mins => ${OCPI_START_CONTEXT_MINUTES})
     ORDER BY (c.remote_start_id IS NOT DISTINCT FROM ${remoteStartId}::integer) DESC,
              (c.token_uid = ${input.tokenUid}) DESC, c.created_at DESC
@@ -116,6 +118,7 @@ export async function resolveOcpiTokenOwner(
     JOIN ocpi_partners p ON p.id = t.partner_id AND p.status = 'connected'
       AND p.approved_roles ?| array['EMSP', 'HUB']
     WHERE lower(t.uid) = lower(${input.tokenUid})
+      AND ${ocpiTokenMayApply(sql, input.tokenUid)}
     ORDER BY t.updated_at DESC
   `;
   if (matched.length === 0) return { owner: null, ambiguous: false };

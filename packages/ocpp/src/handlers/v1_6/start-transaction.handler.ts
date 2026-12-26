@@ -1,9 +1,10 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { CARD_CHARGE_SCOPE_REASON, USAGE_LIMIT_REASON } from '@evtivity/lib/fleet-usage-limits';
 import { sql as dsql } from 'drizzle-orm';
 import { client, db } from '@evtivity/database';
+import { transactionArrival } from '../../server/station-queue.js';
 import type { HandlerContext } from '../../server/middleware/pipeline.js';
 import type { StartTransaction } from '@evtivity/ocpp-protocol/generated/v1_6/types/messages/StartTransaction';
 import type { StartTransactionResponse } from '@evtivity/ocpp-protocol/generated/v1_6/types/messages/StartTransactionResponse';
@@ -70,6 +71,8 @@ export async function handleStartTransaction(
     },
     'StartTransaction received (1.6)',
   );
+
+  const arrived = transactionArrival(ctx, { stationAt: request.timestamp, ordered: true });
 
   let transactionId: number | null = null;
   const vehicleId = vehicleIdFromIdTag(request.idTag);
@@ -204,6 +207,7 @@ export async function handleStartTransaction(
         evseId: request.connectorId,
         connectorId: request.connectorId,
         meterStart: request.meterStart,
+        ...arrived,
         reservationId: request.reservationId,
         ...(vehicleId != null ? { vehicleId } : {}),
         // A start refused for no credit, a fleet card outside its charge scope
@@ -217,7 +221,7 @@ export async function handleStartTransaction(
   // A refused idTag in a StartTransaction a Local Controller answered for its
   // member while the CSMS was unreachable: the controller drops this late reply,
   // so the station never sees the refusal. The CSMS stops the transaction once,
-  // in the background, as for a 2.x TransactionEvent (controller review M2).
+  // in the background, as for a 2.x TransactionEvent.
   // Starts refused for credit, charge scope or usage limits stay with the
   // payment gate.
   if (

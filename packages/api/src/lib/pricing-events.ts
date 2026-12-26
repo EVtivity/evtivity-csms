@@ -1,10 +1,11 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { eq } from 'drizzle-orm';
 import { chargingStations, db } from '@evtivity/database';
 import { createLogger } from '@evtivity/lib';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
+import { publishOcpiLocationPush } from './ocpi-location-push.js';
 import { publishOcpiTariffPush } from './ocpi-tariff-push.js';
 import {
   requestStationMessageRepush,
@@ -16,8 +17,9 @@ const logger = createLogger('pricing-events');
 /**
  * Changes that alter what a published OCPI tariff contains: prices, tax,
  * restrictions, or holidays. Creating an empty group or changing assignments
- * does not. Deleting a group deletes its mappings (FK cascade); partners drop
- * those tariffs on their next GET /cpo/tariffs pull.
+ * does not (an assignment pushes the location instead). Deleting a group
+ * deletes its mappings (FK cascade); the OCPI server's sweep then removes
+ * those tariffs at the partners.
  */
 const OCPI_TARIFF_ACTIONS: ReadonlySet<PricingChangedAction> = new Set<PricingChangedAction>([
   'group.updated',
@@ -76,10 +78,10 @@ export async function publishPricingChanged(args: {
   driverId?: string | null;
   fleetId?: string | null;
 }): Promise<void> {
+  let siteId = args.siteId ?? null;
   try {
     // A station assignment carries the station's site, so the operator SSE
     // stream delivers it to operators of that site only.
-    let siteId = args.siteId ?? null;
     if (siteId == null && args.stationId != null) {
       const [station] = await db
         .select({ siteId: chargingStations.siteId })
@@ -108,6 +110,10 @@ export async function publishPricingChanged(args: {
   }
   const stationScope = stationMessageRepushScope(args);
   if (stationScope != null) await requestStationMessageRepush(logger, stationScope);
+  if (args.action === 'assignment.changed') {
+    // The connectors of the site name the tariff of another pricing group now.
+    if (siteId != null) await publishOcpiLocationPush(siteId, null);
+  }
   if (OCPI_TARIFF_ACTIONS.has(args.action)) {
     await publishOcpiTariffPush({
       tariffId: args.tariffId ?? null,

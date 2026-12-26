@@ -1,12 +1,12 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // docker-build.sh dev fixture (npm run db:seed:dev). Runs after `db:seed` and
-// adds 1 site + 5 stations (IOCHARGER-001 OCPP 1.6 / IOCHARGER-002 OCPP 2.1 real,
-// CS-0001 OCPP 1.6, CS-0002 OCPP 2.1 and CS-9001 OCPP 2.0.1 simulators) so a fresh Docker
-// stack has something to exercise without the full 2000-station demo dataset.
-// Idempotent; no-op when those station IDs already exist (e.g. when
-// SEED_DEMO=true already created them).
+// adds 1 site + 10 stations: real hardware (IOCHARGER-001 OCPP 1.6, IOCHARGER-002 and
+// evtivity-001 to evtivity-005 OCPP 2.1) and simulators (CS-0001 OCPP 1.6, CS-0002
+// OCPP 2.1, CS-9001 OCPP 2.0.1), so a fresh Docker stack has something to exercise
+// without the full 2000-station demo dataset. Idempotent; no-op when those station
+// IDs already exist (e.g. when SEED_DEMO=true already created them).
 
 import argon2 from 'argon2';
 import { eq } from 'drizzle-orm';
@@ -17,7 +17,7 @@ import {
   SIMULATOR_TEST_DRIVER_EMAIL,
 } from './seed-simulator-test-driver.js';
 import { ensureSiteElectricityRates } from './seed-electricity-rates.js';
-import { configTemplateVersion, devStationDefs } from './seed-station-defs.js';
+import { DEV_SITE_NAME, configTemplateVersion, devStationDefs } from './seed-station-defs.js';
 import {
   sites,
   vendors,
@@ -37,7 +37,7 @@ console.log('Seeding dev stations...');
 const [site] = await db
   .insert(sites)
   .values({
-    name: 'Dev Site',
+    name: DEV_SITE_NAME,
     address: '1 Main St',
     city: 'Saratoga Springs',
     state: 'NY',
@@ -50,7 +50,7 @@ const [site] = await db
 
 const siteId =
   site?.id ??
-  (await db.select({ id: sites.id }).from(sites).where(eq(sites.name, 'Dev Site')))[0]?.id;
+  (await db.select({ id: sites.id }).from(sites).where(eq(sites.name, DEV_SITE_NAME)))[0]?.id;
 if (siteId == null) throw new Error('Failed to upsert dev site');
 
 // The dev site gets the seeded electricity rates when it has none, so session

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 export * from './schema/index.js';
@@ -24,13 +24,20 @@ export {
   siteLiveDrawKwSql,
   SITE_LIVE_DRAW_WINDOW_SECONDS,
 } from './lib/site-live-draw.js';
+export { standingPaymentSql } from './lib/standing-payment.js';
 export { toDate, toDateOrNull, toIsoOrNull } from './lib/raw-timestamp.js';
+export {
+  latestSessionPowerW,
+  overallReadingsSql,
+  sessionPowerReadings,
+} from './lib/overall-readings.js';
 export type { RawTimestamp } from './lib/raw-timestamp.js';
 export { PgEventPersistence } from './event-persistence.js';
 export {
   pgErrorCode,
   pgConstraintName,
   pgConnectionErrorKind,
+  isPgUnreachable,
   PG_UNIQUE_VIOLATION,
   PG_FOREIGN_KEY_VIOLATION,
 } from './lib/pg-errors.js';
@@ -54,6 +61,7 @@ export {
   getElectricityRatePeriodsForSite,
   loadElectricityRatePeriodsForSite,
   clearElectricityRateCache,
+  sessionElectricityCost,
 } from './lib/electricity-rate.js';
 export {
   isReservationEnabled,
@@ -62,6 +70,8 @@ export {
 } from './lib/reservation-setting.js';
 export type { ReservationSettings } from './lib/reservation-setting.js';
 export {
+  currentReservationFeeTerms,
+  feeTermsSnapshot,
   snapshotReservationFeeTerms,
   resolveReservationFeeTerms,
 } from './lib/reservation-fee-terms.js';
@@ -176,6 +186,16 @@ export {
   negateOcpiPrice,
   supersedeCreditedSessionCdrs,
 } from './lib/ocpi-credit-cdr.js';
+export {
+  chargeAndCreditIds,
+  loadCdrChains,
+  lockCdrChain,
+  nextCdrStep,
+  settleCreditOutside,
+  type CdrStep,
+  type ChainCdr,
+  type SettleCreditResult,
+} from './lib/ocpi-cdr-chain.js';
 export type {
   CreditCdrResult,
   ReissueCdrResult,
@@ -188,8 +208,17 @@ export {
   OCPI_REGISTRATION_TOKEN_TTL_MS,
 } from './lib/ocpi-registration-token.js';
 export type { OcpiLocationAudience } from './lib/ocpi-location-audience.js';
+export {
+  endsRunningRegistration,
+  registrationRefusal,
+  type RegistrationRefusal,
+} from './lib/ocpi-registration-guard.js';
 export { resolveOcpiTokenOwner, publishOcpiSessionPush } from './lib/ocpi-token-owner.js';
-export { OCPI_START_CONTEXT_MINUTES, isStartableOcpiToken } from './lib/ocpi-token-startable.js';
+export {
+  OCPI_START_CONTEXT_MINUTES,
+  isOwnTokenNumber,
+  isStartableOcpiToken,
+} from './lib/ocpi-token-startable.js';
 export type {
   OcpiCpoAuthMethod,
   OcpiTokenOwner,
@@ -206,7 +235,8 @@ export {
   loadSessionPricing,
   sessionIdleMinutesAt,
   eventTimeAtMostNow,
-  reservationHoldingMinutes,
+  sessionHoldingMinutes,
+  withBookedReservationFee,
   priceSession,
   priceSessionAt,
   zeroCostBreakdown,
@@ -223,30 +253,42 @@ export {
 } from './lib/session-pricing.js';
 export type { SessionPricingRow, TariffPriceSnapshot } from './lib/session-pricing.js';
 export {
-  applyRegisterReading,
-  applySessionEnergyReading,
-  registerStateFromRow,
-} from './lib/session-energy.js';
+  decideStartAtGiveUp,
+  judgeSessionTime,
+  measureSession,
+  measureSessionEnd,
+  previewSession,
+  setRemoteStartClock,
+} from './lib/session-measurement.js';
+export type {
+  Implausible,
+  ImplausibleDetails,
+  MeasuredReading,
+  RegisterSample,
+  SessionMessage,
+} from './lib/session-measurement.js';
+export {
+  SESSION_STOP_REPEAT_SECONDS,
+  claimSessionStopRepeat,
+  recordSessionStopRequested,
+} from './lib/session-stop-request.js';
+export type { SessionStopRepeat } from './lib/session-stop-request.js';
 export { applySessionMeterSummary } from './lib/session-meter-summary.js';
 export type { SessionMeterSummaryReading } from './lib/session-meter-summary.js';
 export { recordReportedPhaseCount, recordSessionPhases } from './lib/session-phases.js';
-export type {
-  RegisterReadingKind,
-  RegisterReadingResult,
-  SessionEnergyUpdate,
-  SessionRegisterState,
-} from './lib/session-energy.js';
 export {
   SESSION_REBILL_LEASE_SECONDS,
   claimSessionRebill,
   releaseSessionRebill,
+  previewRebill,
   priceRebill,
   completeRebilledSession,
 } from './lib/session-rebill.js';
-export type { RebillPricing, SessionRebillOutcome } from './lib/session-rebill.js';
+export type { RebillPreview, RebillPricing, SessionRebillOutcome } from './lib/session-rebill.js';
 export {
   loadStationPricing,
   loadStationPricingChain,
+  loadStationPricingChains,
   loadGroupPricingAtStation,
   pickFromChain,
   hasPaidTariff,
@@ -308,16 +350,10 @@ export {
   loadFleetCreditExposure,
   checkFleetCreditLimit,
   readFleetCreditLimit,
-  fleetCreditRemaining,
   loadDriverAccountCredit,
   loadFleetCardAccountCredit,
   claimFleetCreditLimitNotice,
   loadFleetBillingContacts,
-  CEILING_EXTEND_HEADROOM_PERCENT,
-  sessionReservationCents,
-  ceilingExtensionDue,
-  extendedCeilingCents,
-  extendFleetSessionCeiling,
   fleetCreditNoticesClaimed,
 } from './lib/fleet-credit-limit.js';
 export {
@@ -334,16 +370,30 @@ export type {
   FleetBillingContacts,
   DriverAccountCredit,
   FleetCreditTransaction,
-  FleetCeilingExtension,
-  CeilingExtensionInput,
 } from './lib/fleet-credit-limit.js';
 export {
   readCardMonthlyLimit,
-  checkCardMonthlyLimit,
-  cardLimitBindsSession,
   cardsMonthSpend,
   claimCardMonthlyLimitNotice,
 } from './lib/card-monthly-limit.js';
+export {
+  applyLimitsToRunningSessions,
+  chargeUnderLimits,
+  lockCardFleets,
+  raiseUnderLimits,
+  readBillableCents,
+  readStartRefusal,
+  startUnderLimits,
+} from './lib/running-session-limits.js';
+export type {
+  ChangedLimit,
+  LimitedCharge,
+  LimitedStart,
+  SessionLimitPush,
+  StartRefusal,
+} from './lib/running-session-limits.js';
+export { CEILING_TOLERANCE_CENTS, NO_CEILING_CENTS } from './lib/limit-room.js';
+export type { MoneyLimitKind } from './lib/limit-room.js';
 export type {
   CardMonthlyLimitCheck,
   CardMonthlyLimitNoticeTarget,
@@ -351,10 +401,7 @@ export type {
 export {
   readUsageLimits,
   checkUsageLimits,
-  spendLeftCents,
   energyLeftWh,
-  sessionSpendLeftCents,
-  usageSpendBindsSession,
   energyLimitReached,
   claimFleetUsageLimitNotice,
 } from './lib/fleet-usage-limits.js';
@@ -400,7 +447,11 @@ export type {
   InvoiceNumberExecutor,
   InvoiceNumberOverlap,
 } from './lib/invoice-number.js';
-export { sessionFeeGrossCents, siteMaxSessionFeeGrossCents } from './lib/session-fee-floor.js';
+export {
+  sessionFeeGrossCents,
+  siteMaxSessionFeeGrossCents,
+  stationStartWorthCents,
+} from './lib/session-fee-floor.js';
 export type {
   PricingGroupSource,
   ResolvedPricingGroup,
@@ -474,7 +525,13 @@ export type {
   ConnectorStatusResult,
   StationLevelState,
 } from './lib/station-status.js';
-export type { AuditActor, AuditViaAi, WriteAuditArgs } from './lib/audit.js';
+export type {
+  AuditActor,
+  AuditChange,
+  AuditViaAi,
+  SameAuditFields,
+  WriteAuditArgs,
+} from './lib/audit.js';
 export {
   FIRMWARE_UPDATE_TERMINAL_STATUSES,
   FIRMWARE_UPDATE_REFUSED_RESPONSES,
@@ -484,6 +541,7 @@ export {
   completeFirmwareCampaignIfDone,
   rejectFirmwareUpdate,
   failCanceledFirmwareCampaignUpdates,
+  failBlockedStationFirmwareCampaigns,
   dropQueuedCampaignFirmwareUpdates,
   markFirmwareUpdateTimedOut,
   failTimedOutFirmwareUpdates,
@@ -781,6 +839,7 @@ export {
 export type { InvoicePaymentSettings } from './lib/system-settings.js';
 export {
   getRecaptchaConfig,
+  isRecaptchaComplete,
   getMfaConfig,
   readMfaConfig,
   getPasswordPolicy,
@@ -1002,6 +1061,8 @@ export {
   updateDepartureSchedule,
   updateScheduledDeparture,
   vehicleDayDepartureCounts,
+  vehicleDepartureMinutes,
+  departureMinute,
   writeSitePlan,
   setDeparturePreconditioning,
   getDeparturePreconditioning,
@@ -1138,30 +1199,48 @@ export {
 export type { DataPlanChange, DataPlanDb, StationDataPlanState } from './lib/station-data-plan.js';
 export {
   ChargerPlacementSiteTypeError,
-  LayoutGridTooSmallError,
-  LayoutSpotsOverlapError,
-  LayoutUnitNotFoundError,
-  moveStationLayout,
-  placeStationOnLayout,
+  markStationMoved,
   readLayoutPowerEquipment,
-  readSiteLayoutPositions,
-  readSiteLayoutSettings,
-  readSiteStationCounts,
-  readSiteUnitBoardPositions,
+  readSiteLayout,
   readStationLayoutKinds,
-  readStoredLayoutSettings,
-  refitStationRun,
-  saveSiteLayout,
-  setSiteLayoutType,
-  boardOf,
+  setSiteType,
 } from './lib/station-layout.js';
+export type { SiteLayout, SiteTypeChange } from './lib/station-layout.js';
+export { convertSiteLayout, convertSiteLayouts } from './lib/site-layout-conversion.js';
+export type { LayoutConversionReport } from './lib/site-layout-conversion.js';
+export {
+  SITE_LAYOUT_DESIGN_MAX_REVISION,
+  SITE_LAYOUT_FLOOR_PLAN_CAP,
+  SITE_LAYOUT_FLOOR_PLAN_GRACE_HOURS,
+  SiteLayoutDesignInvalidError,
+  SiteLayoutDesignStaleError,
+  SiteLayoutFloorPlanCapError,
+  confirmSiteLayoutFloorPlan,
+  countSiteLayoutFloorPlans,
+  designDrawing,
+  isSiteLayoutDesignRetry,
+  isSiteLayoutFloorPlanId,
+  readSiteLayoutDesign,
+  withoutPowerEquipment,
+  readSiteLayoutDesignType,
+  readSiteLayoutFloorPlan,
+  readSiteLayoutFloorPlanObjects,
+  recordSiteLayoutFloorPlan,
+  saveSiteLayoutDesign,
+  stationStyleFit,
+  stationStyleProblem,
+} from './lib/site-layout-design.js';
 export type {
-  LayoutPosition,
-  SavedSiteLayout,
-  StationRunRefit,
-  SiteTypeChange,
-  StationLayoutDb,
-} from './lib/station-layout.js';
+  DesignDrawing,
+  SavedSiteLayoutDesign,
+  SiteLayoutDesignDb,
+  SiteLayoutDesignRow,
+  SiteLayoutFloorPlanObject,
+  SiteLayoutFloorPlanRow,
+  SiteLayoutFloorPlanValues,
+  StationStyleFit,
+  StationStyleProblem,
+} from './lib/site-layout-design.js';
 export {
   STATION_UNITS_MAX,
   STATION_UNIT_NAME_MAX,

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { Textarea } from '@/components/ui/textarea';
@@ -16,7 +16,7 @@ import { StatTile } from '@/components/ui/stat-tile';
 import { EnergyChart } from '@/components/charts/EnergyChart';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { api } from '@/lib/api';
-import { formatEnergy, formatDurationMinutes } from '@/lib/formatting';
+import { formatEnergy, formatDurationMinutes, sessionSuccessText } from '@/lib/formatting';
 import { formatDateTime, useUserTimezone } from '@/lib/timezone';
 import { useSavedToast } from '@/components/saved-message';
 import { useHasAllSiteAccess, useHasPermission } from '@/lib/auth';
@@ -36,6 +36,7 @@ interface Fleet {
 interface FleetMetrics {
   totalSessions: number;
   completedSessions: number;
+  endedSessions: number;
   faultedSessions: number;
   sessionSuccessPercent: number;
   totalEnergyWh: number;
@@ -111,6 +112,7 @@ export function FleetDetailsTab({ fleetId, fleet }: FleetDetailsTabProps): React
     setName(fleet.name);
     setDescription(fleet.description ?? '');
     setHasSubmitted(false);
+    updateMutation.reset();
     setEditing(true);
   }
 
@@ -181,6 +183,7 @@ export function FleetDetailsTab({ fleetId, fleet }: FleetDetailsTabProps): React
                 }}
               />
             </FormField>
+            {updateMutation.isError && <SaveError error={updateMutation.error} />}
             <div className="flex justify-end gap-2">
               <CancelButton
                 onClick={() => {
@@ -219,8 +222,8 @@ export function FleetDetailsTab({ fleetId, fleet }: FleetDetailsTabProps): React
             <StatTile label={t('fleets.activeDrivers')} value={String(metrics.activeDrivers)} />
             <StatTile
               label={t('fleets.sessionSuccess')}
-              value={`${String(metrics.sessionSuccessPercent)}%`}
-              hint={`${String(metrics.completedSessions)}/${String(metrics.totalSessions)}`}
+              value={sessionSuccessText(metrics, t('common.na'))}
+              hint={`${String(metrics.completedSessions)}/${String(metrics.endedSessions)}`}
             />
             <StatTile label={t('fleets.totalVehicles')} value={String(metrics.totalVehicles)} />
           </div>

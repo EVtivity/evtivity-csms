@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it, vi } from 'vitest';
@@ -11,7 +11,7 @@ vi.mock('../middleware/rbac.js', () => ({
 }));
 
 import { AUDIT_TABLES } from '@evtivity/database';
-import { AUDIT_READ_PERMISSION, hideSiteRowDrivers } from '../lib/audit-read-permissions.js';
+import { AUDIT_READ_PERMISSION, hideSiteRowFields } from '../lib/audit-read-permissions.js';
 
 /**
  * Audited types whose history needs only audit:read and the site scope: their
@@ -75,14 +75,30 @@ describe('site rows of the site simulation (Z-I2 of beta.23)', () => {
 
   it('leaves the driver id out of site rows without drivers:read', async () => {
     held.permissions = new Set();
-    const out = await hideSiteRowDrivers(request, rows);
+    const out = await hideSiteRowFields(request, rows);
     expect(out[0]?.after).toEqual({ cars: 2, status: 'running' });
     expect(out[1]?.after).toEqual({ driverId: 'drv_1' });
   });
 
   it('keeps it with drivers:read', async () => {
     held.permissions = new Set(['drivers:read']);
-    const out = await hideSiteRowDrivers(request, rows);
+    const out = await hideSiteRowFields(request, rows);
     expect(out[0]?.after).toEqual({ cars: 2, driverId: 'drv_1', status: 'running' });
+  });
+
+  it('leaves the electricity cost totals out without payments:read', async () => {
+    const costs = [
+      {
+        entityType: 'site',
+        before: { electricityCostCents: 7 },
+        after: { electricityCostCents: 9 },
+      },
+    ];
+    held.permissions = new Set(['drivers:read']);
+    expect(await hideSiteRowFields(request, costs)).toEqual([
+      { entityType: 'site', before: {}, after: {} },
+    ]);
+    held.permissions = new Set(['payments:read']);
+    expect(await hideSiteRowFields(request, costs)).toEqual(costs);
   });
 });

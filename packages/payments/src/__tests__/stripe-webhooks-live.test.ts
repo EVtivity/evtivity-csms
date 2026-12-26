@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Webhook contract test of StripePaymentProvider against real Stripe test
@@ -314,17 +314,15 @@ describe.skipIf(!hasCli)('Stripe webhook delivery through stripe listen', () => 
     const { delivery, event } = await waitFor((d) => {
       if (d.via !== 'platform') return null;
       const [normalized] = platformOnly.verifyWebhook(d.rawBody, d.headers);
-      return normalized?.type === 'payment.refunded' && normalized.paymentId === intent.id
+      return normalized?.type === 'payment.refunds_changed' &&
+        normalized.providerType === 'charge.refunded' &&
+        normalized.paymentId === intent.id
         ? normalized
         : null;
     });
     expect(event).toMatchObject({
-      type: 'payment.refunded',
+      type: 'payment.refunds_changed',
       paymentId: intent.id,
-      refundId: null,
-      amountCents: null,
-      cumulativeRefundedCents: 200,
-      capturedCents: 500,
       providerType: 'charge.refunded',
     });
     expect(event.eventId).toMatch(/^evt_/);

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
@@ -50,6 +50,7 @@ function makeChain() {
 }
 
 vi.mock('@evtivity/database', async () => ({
+  stationWebPaymentChanges: {},
   ...(await import('./helpers/legal-acceptance-mocks.js')).legalAcceptanceMocks(),
   // AC and DC tariffs: the charging kind readers (tested in the database package).
   loadStationEvseKinds: vi.fn(() => Promise.resolve(new Map())),
@@ -95,7 +96,13 @@ vi.mock('@evtivity/database', async () => ({
   reservations: {},
   sites: { id: 'id', freeVendEnabled: 'freeVendEnabled' },
   client: {},
-  resolveStationTariff: vi.fn().mockResolvedValue(null),
+  resolveStationPricing: vi.fn().mockResolvedValue(null),
+  getIdlingGracePeriodMinutes: vi.fn(() => Promise.resolve(10)),
+  // The next price is tested in charge-prices.test.ts.
+  getPricingHolidays: vi.fn(() => Promise.resolve([])),
+  pickTariff: vi.fn(() => null),
+  isSplitBillingEnabled: vi.fn(() => Promise.resolve(true)),
+  remoteStartTimeoutDelayMs: vi.fn(() => Promise.resolve(180_000)),
   isStationChargingFree: vi.fn().mockResolvedValue(true),
 }));
 
@@ -143,6 +150,7 @@ vi.mock('../lib/remote-start-timeout.js', () => ({
   scheduleGuestStartTimeout: mockScheduleGuestStartTimeout,
 }));
 
+const mockOtherGuestStartOpen = vi.hoisted(() => vi.fn(() => Promise.resolve(false)));
 vi.mock('@evtivity/payments', () => ({
   authorizeGuestHold: mockAuthorizeGuestHold,
   claimGuestStart: mockClaimGuestStart,
@@ -150,6 +158,23 @@ vi.mock('@evtivity/payments', () => ({
   holdTerms: mockHoldTerms,
   guestHoldTerms: mockHoldTerms,
   rollbackGuestStart: mockRollbackGuestStart,
+  EvseTakenError: class EvseTakenError extends Error {},
+  closeExpiredRemoteStart: vi.fn(() => Promise.resolve(false)),
+  otherGuestStartOpen: mockOtherGuestStartOpen,
+  takeEvse: vi.fn(() => Promise.resolve()),
+  lockEvseStarts: vi.fn(() => Promise.resolve()),
+  // The start keys run against the database in 233-guest-start-key.
+  findGuestStart: vi.fn(() => Promise.resolve(null)),
+  isKeyOfGuestSession: vi.fn(() => Promise.resolve(true)),
+  refusedStartHoldReleased: vi.fn(() => Promise.resolve(null)),
+  receiveGuestStart: vi.fn(() => Promise.resolve(true)),
+  resumeGuestStart: vi.fn(() => Promise.resolve()),
+  settleGuestStart: vi.fn(() => Promise.resolve()),
+}));
+
+vi.mock('../lib/guest-session-link.js', () => ({
+  sendGuestSessionLink: vi.fn(() => Promise.resolve()),
+  hashGuestLinkToken: (token: string) => `hash-${token}`,
 }));
 
 vi.mock('../lib/payments.js', () => ({
@@ -195,22 +220,22 @@ vi.mock('@evtivity/services/maintenance.service', () => ({
 }));
 
 const {
-  mockStationHasDynamicQr,
+  mockEvseHeldByScan,
   mockCheckRecaptcha,
   mockCountGuestStart,
   mockCheckGuestDeclines,
   mockCountGuestDecline,
 } = vi.hoisted(() => ({
-  mockStationHasDynamicQr: vi.fn(),
+  mockEvseHeldByScan: vi.fn(),
   mockCheckRecaptcha: vi.fn(),
   mockCountGuestStart: vi.fn(),
   mockCheckGuestDeclines: vi.fn(),
   mockCountGuestDecline: vi.fn(),
 }));
 
-vi.mock('../services/web-payment.service.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../services/web-payment.service.js')>()),
-  stationHasDynamicQr: mockStationHasDynamicQr,
+vi.mock('../services/web-payment-hold.service.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../services/web-payment-hold.service.js')>()),
+  evseHeldByScan: mockEvseHeldByScan,
 }));
 
 vi.mock('../lib/recaptcha-check.js', () => ({ checkRecaptcha: mockCheckRecaptcha }));
@@ -224,7 +249,7 @@ vi.mock('../lib/guest-velocity.js', () => ({
 
 import { registerAuth } from '../plugins/auth.js';
 import { portalGuestRoutes } from '../routes/portal/guest.js';
-import { isStationChargingFree, resolveStationTariff } from '@evtivity/database';
+import { isStationChargingFree, resolveStationPricing } from '@evtivity/database';
 import { isEvseInReservationBuffer } from '../lib/reservation-buffer.js';
 import { sendOcppCommandAndWait } from '@evtivity/services/ocpp-command';
 import { triggerAndWaitForStatus } from '../lib/station-status-check.js';
@@ -290,11 +315,11 @@ describe('Portal guest routes - handler logic', () => {
       sitePaymentConfigId: null,
       payoutAccountId: null,
     });
-    mockRollbackGuestStart.mockResolvedValue(undefined);
+    mockRollbackGuestStart.mockResolvedValue(true);
     vi.mocked(isStationChargingFree).mockResolvedValue(true);
     vi.mocked(isEvseInReservationBuffer).mockResolvedValue(false);
     vi.mocked(getActiveMaintenanceForStation).mockResolvedValue(null);
-    mockStationHasDynamicQr.mockResolvedValue(false);
+    mockEvseHeldByScan.mockResolvedValue(false);
     mockCheckRecaptcha.mockResolvedValue(true);
     mockCountGuestStart.mockResolvedValue(null);
     mockCheckGuestDeclines.mockResolvedValue(null);
@@ -452,23 +477,26 @@ describe('Portal guest routes - handler logic', () => {
         [{ id: 'evs_000000000001' }],
       );
       vi.mocked(isStationChargingFree).mockResolvedValue(false);
-      vi.mocked(resolveStationTariff).mockResolvedValueOnce({
-        id: 'tar_001',
-        name: 'Standard',
-        pricePerKwh: '0.25',
-        pricePerMinute: null,
-        pricePerSession: null,
-        idleFeePricePerMinute: null,
-        reservationFeePerMinute: null,
-        taxRate: null,
-        maxCurrentA: null,
-        loadPriority: 5,
-        restrictions: null,
-        priority: 0,
-        isDefault: true,
-        chargingType: 'both',
-        pricingGroup: { id: 'pgr_1', name: 'Group', source: 'station' },
-        timezone: 'UTC',
+      vi.mocked(resolveStationPricing).mockResolvedValueOnce({
+        groupTariffs: [],
+        tariff: {
+          id: 'tar_001',
+          name: 'Standard',
+          pricePerKwh: '0.25',
+          pricePerMinute: null,
+          pricePerSession: null,
+          idleFeePricePerMinute: null,
+          reservationFeePerMinute: null,
+          taxRate: null,
+          maxCurrentA: null,
+          loadPriority: 5,
+          restrictions: null,
+          priority: 0,
+          isDefault: true,
+          chargingType: 'both',
+          pricingGroup: { id: 'pgr_1', name: 'Group', source: 'station' },
+          timezone: 'UTC',
+        },
       });
 
       const response = await app.inject({
@@ -631,6 +659,7 @@ describe('Portal guest routes - handler logic', () => {
       expect(response.json()).toEqual({
         error: 'Payment not configured for this station',
         code: 'PAYMENT_NOT_CONFIGURED',
+        details: { holdReleased: true },
       });
       expect(sendOcppCommandAndWait).not.toHaveBeenCalled();
     });
@@ -675,6 +704,7 @@ describe('Portal guest routes - handler logic', () => {
       expect(response.json()).toEqual({
         error: 'The payment setup of this charger changed. Reload the payment form',
         code: 'PAYMENT_SETUP_CHANGED',
+        details: { holdReleased: true },
       });
       expect(mockAuthorizeGuestHold).toHaveBeenCalledWith(
         expect.objectContaining({ expectedPayoutAccountId: 'acct_old' }),
@@ -717,6 +747,8 @@ describe('Portal guest routes - handler logic', () => {
       mockAuthorizeGuestHold.mockResolvedValueOnce({
         outcome: 'declined',
         reason: 'Card declined',
+        code: 'card_declined',
+        holdReleased: true,
       });
 
       const response = await app.inject({
@@ -725,7 +757,11 @@ describe('Portal guest routes - handler logic', () => {
         payload: { paymentMethodId: 'pm_test', guestEmail: 'guest@example.com' },
       });
       expect(response.statusCode).toBe(400);
-      expect(response.json()).toEqual({ error: 'Card declined', code: 'PAYMENT_FAILED' });
+      expect(response.json()).toEqual({
+        error: 'Card declined',
+        code: 'PAYMENT_FAILED',
+        details: { reason: 'card_declined', holdReleased: true },
+      });
       expect(sendOcppCommandAndWait).not.toHaveBeenCalled();
     });
 
@@ -806,6 +842,8 @@ describe('Portal guest routes - handler logic', () => {
         expect.objectContaining({
           idToken: { idToken: sessionToken, type: 'DirectPayment' },
         }),
+        undefined,
+        { noQueue: true },
       );
       expect(mockRollbackGuestStart).not.toHaveBeenCalled();
     });
@@ -838,6 +876,8 @@ describe('Portal guest routes - handler logic', () => {
         'CS-001',
         'RequestStartTransaction',
         expect.objectContaining({ idToken: { idToken: sessionToken, type: 'Central' } }),
+        undefined,
+        { noQueue: true },
       );
     });
 
@@ -971,6 +1011,8 @@ describe('Portal guest routes - handler logic', () => {
         expect.objectContaining({
           idToken: { idToken: response.json().sessionToken as string, type: 'Central' },
         }),
+        undefined,
+        { noQueue: true },
       );
     });
 
@@ -1156,6 +1198,7 @@ describe('Portal guest routes - handler logic', () => {
       expect(response.json()).toEqual({
         error: 'Station rejected start: Rejected',
         code: 'STATION_REJECTED',
+        details: { holdReleased: true },
       });
       const [hold] = mockAuthorizeGuestHold.mock.calls[0] as [{ sessionToken: string }];
       expect(mockRollbackGuestStart).toHaveBeenCalledWith(
@@ -1174,7 +1217,7 @@ describe('Portal guest routes - handler logic', () => {
       mockCountGuestStart.mockClear();
       mockCountGuestDecline.mockClear();
       mockCheckRecaptcha.mockClear();
-      mockStationHasDynamicQr.mockClear();
+      mockEvseHeldByScan.mockReset().mockResolvedValue(false);
     });
 
     const FREE_START_ROWS = (): void => {
@@ -1188,9 +1231,9 @@ describe('Portal guest routes - handler logic', () => {
       );
     };
 
-    it('refuses a start without a scan token at a station with dynamic QR codes', async () => {
+    it('refuses a start by the printed link while the scan of another driver holds the EVSE', async () => {
       FREE_START_ROWS();
-      mockStationHasDynamicQr.mockResolvedValueOnce(true);
+      mockEvseHeldByScan.mockResolvedValueOnce(true);
       const response = await app.inject({
         method: 'POST',
         url: '/portal/guest/start/CS-001/1',
@@ -1198,13 +1241,41 @@ describe('Portal guest routes - handler logic', () => {
       });
       expect(response.statusCode).toBe(403);
       expect(response.json().code).toBe('QR_SCAN_REQUIRED');
-      expect(mockStationHasDynamicQr).toHaveBeenCalledWith('sta_000000000001');
+      expect(mockEvseHeldByScan).toHaveBeenCalledWith('sta_000000000001', {
+        id: 'evs_000000000001',
+        evseId: 1,
+      });
       expect(sendOcppCommandAndWait).not.toHaveBeenCalled();
     });
 
-    it('refuses a scan token issued for another EVSE', async () => {
+    it('refuses a paid start before any card hold during a scan hold or an open start', async () => {
+      vi.mocked(isStationChargingFree).mockResolvedValue(false);
+      const paid = () =>
+        app.inject({
+          method: 'POST',
+          url: '/portal/guest/start/CS-001/1',
+          payload: { paymentMethodId: 'pm_test', guestEmail: 'guest@example.com' },
+        });
       FREE_START_ROWS();
-      mockStationHasDynamicQr.mockResolvedValueOnce(true);
+      mockEvseHeldByScan.mockResolvedValueOnce(true);
+      const held = await paid();
+      expect(held.statusCode).toBe(403);
+      expect(held.json().code).toBe('QR_SCAN_REQUIRED');
+
+      FREE_START_ROWS();
+      mockOtherGuestStartOpen.mockResolvedValueOnce(true);
+      const open = await paid();
+      expect(open.statusCode).toBe(409);
+      expect(open.json().code).toBe('EVSE_IN_USE');
+      // Neither text names a screen or a dynamic code.
+      for (const res of [held, open]) expect(res.json().error).not.toMatch(/screen|QR|scan/i);
+      expect(mockAuthorizeGuestHold).not.toHaveBeenCalled();
+      expect(sendOcppCommandAndWait).not.toHaveBeenCalled();
+    });
+
+    it('refuses a scan token issued for another EVSE during a hold', async () => {
+      FREE_START_ROWS();
+      mockEvseHeldByScan.mockResolvedValueOnce(true);
       const { signGuestQrToken } = await import('../lib/guest-qr-token.js');
       const { token } = signGuestQrToken({ stationId: 'CS-001', evseId: 2 });
       const response = await app.inject({
@@ -1216,9 +1287,9 @@ describe('Portal guest routes - handler logic', () => {
       expect(response.json().code).toBe('QR_SCAN_REQUIRED');
     });
 
-    it('starts at a dynamic QR station with the scan token of this EVSE', async () => {
+    it('starts the driver who scanned while the scan holds the EVSE', async () => {
       FREE_START_ROWS();
-      mockStationHasDynamicQr.mockResolvedValueOnce(true);
+      mockEvseHeldByScan.mockResolvedValueOnce(true);
       const { signGuestQrToken } = await import('../lib/guest-qr-token.js');
       const { token } = signGuestQrToken({ stationId: 'CS-001', evseId: 1 });
       const response = await app.inject({
@@ -1228,6 +1299,20 @@ describe('Portal guest routes - handler logic', () => {
       });
       expect(response.statusCode).toBe(200);
       expect(response.json().status).toBe('started');
+    });
+
+    it('starts by the printed link while nobody holds the EVSE, also with an old token', async () => {
+      const { signGuestQrToken } = await import('../lib/guest-qr-token.js');
+      const expired = signGuestQrToken({ stationId: 'CS-001', evseId: 1 }, Date.now() - 3_600_000);
+      for (const payload of [{}, { qrToken: expired.token }, { qrToken: 'not-a-token' }]) {
+        FREE_START_ROWS();
+        const response = await app.inject({
+          method: 'POST',
+          url: '/portal/guest/start/CS-001/1',
+          payload,
+        });
+        expect(response.statusCode).toBe(200);
+      }
     });
 
     it('stops at the reCAPTCHA check before any lookup', async () => {
@@ -1291,7 +1376,12 @@ describe('Portal guest routes - handler logic', () => {
     it('counts a declined hold against the address', async () => {
       vi.mocked(isStationChargingFree).mockResolvedValue(false);
       setupStartRows();
-      mockAuthorizeGuestHold.mockResolvedValueOnce({ outcome: 'declined', reason: 'Declined' });
+      mockAuthorizeGuestHold.mockResolvedValueOnce({
+        outcome: 'declined',
+        reason: 'Declined',
+        code: null,
+        holdReleased: true,
+      });
       const response = await app.inject({
         method: 'POST',
         url: '/portal/guest/start/CS-001/1',
@@ -1332,7 +1422,12 @@ describe('Portal guest routes - handler logic', () => {
     it('passes the language to the guest hold', async () => {
       vi.mocked(isStationChargingFree).mockResolvedValue(false);
       setupStartRows();
-      mockAuthorizeGuestHold.mockResolvedValueOnce({ outcome: 'declined', reason: 'Declined' });
+      mockAuthorizeGuestHold.mockResolvedValueOnce({
+        outcome: 'declined',
+        reason: 'Declined',
+        code: null,
+        holdReleased: true,
+      });
       await app.inject({
         method: 'POST',
         url: '/portal/guest/start/CS-001/1',
@@ -1480,6 +1575,8 @@ describe('Portal guest routes - handler logic', () => {
           evseId: 2,
           idToken: { idToken: TOKEN, type: 'DirectPayment' },
         }),
+        undefined,
+        { noQueue: true },
       );
       expect(mockScheduleGuestStartTimeout).toHaveBeenCalledWith(TOKEN, expect.anything());
     });
@@ -1505,6 +1602,8 @@ describe('Portal guest routes - handler logic', () => {
         'CS-201',
         'RequestStartTransaction',
         expect.objectContaining({ idToken: { idToken: TOKEN, type: 'Central' } }),
+        undefined,
+        { noQueue: true },
       );
     });
 
@@ -1542,12 +1641,21 @@ describe('Portal guest routes - handler logic', () => {
     });
 
     it('answers 400 PAYMENT_FAILED with the reason when the card is refused', async () => {
-      mockContinueGuestHold.mockResolvedValueOnce({ outcome: 'declined', reason: 'Refused' });
+      mockContinueGuestHold.mockResolvedValueOnce({
+        outcome: 'declined',
+        reason: 'Refused',
+        code: null,
+        holdReleased: true,
+      });
 
       const response = await post();
 
       expect(response.statusCode).toBe(400);
-      expect(response.json()).toEqual({ error: 'Refused', code: 'PAYMENT_FAILED' });
+      expect(response.json()).toEqual({
+        error: 'Refused',
+        code: 'PAYMENT_FAILED',
+        details: { holdReleased: true },
+      });
       expect(mockClaimGuestStart).not.toHaveBeenCalled();
     });
 
@@ -1613,7 +1721,15 @@ describe('Portal guest routes - handler logic', () => {
 
     it('names the unit (charger box) of the EVSE', async () => {
       setupDbResults(
-        [{ status: 'charging', stationOcppId: 'EM4-MASTER', evseId: 6, chargingSessionId: null }],
+        [
+          {
+            status: 'charging',
+            stationOcppId: 'EM4-MASTER',
+            guestEmail: '',
+            evseId: 6,
+            chargingSessionId: null,
+          },
+        ],
         [{ isSimulator: false }],
         [{ unitName: 'Box 3' }],
       );
@@ -1630,6 +1746,7 @@ describe('Portal guest routes - handler logic', () => {
         {
           status: 'payment_authorized',
           stationOcppId: 'CS-001',
+          guestEmail: '',
           evseId: 1,
           chargingSessionId: null,
         },
@@ -1651,6 +1768,7 @@ describe('Portal guest routes - handler logic', () => {
           {
             status: 'charging',
             stationOcppId: 'CS-001',
+            guestEmail: '',
             evseId: 1,
             chargingSessionId: 'ses_000000000001',
           },
@@ -1692,6 +1810,7 @@ describe('Portal guest routes - handler logic', () => {
           {
             status: 'charging',
             stationOcppId: 'CS-001',
+            guestEmail: '',
             evseId: 1,
             chargingSessionId: 'ses_000000000001',
           },
@@ -1729,6 +1848,7 @@ describe('Portal guest routes - handler logic', () => {
           {
             status: 'completed',
             stationOcppId: 'CS-001',
+            guestEmail: '',
             evseId: 1,
             chargingSessionId: 'ses_000000000001',
           },
@@ -1842,6 +1962,28 @@ describe('Portal guest routes - handler logic', () => {
       expect(mockPublish.mock.calls.find((c) => c[0] === 'ocpp_commands')).toBeUndefined();
     });
 
+    it('refuses a stop the offline station would never get', async () => {
+      setupDbResults(
+        [
+          {
+            status: 'charging',
+            chargingSessionId: 'ses_000000000001',
+            stationOcppId: 'CS-001',
+            evseId: 1,
+          },
+        ],
+        [{ transactionId: 'tx-456', status: 'active' }],
+        [{ isOnline: false }],
+      );
+      const response = await app.inject({
+        method: 'POST',
+        url: '/portal/guest/stop/abc123def456abc12345',
+      });
+      expect(response.statusCode).toBe(400);
+      expect(response.json().code).toBe('STATION_OFFLINE');
+      expect(mockPublish).not.toHaveBeenCalled();
+    });
+
     it('stops a charging guest session', async () => {
       setupDbResults(
         [
@@ -1853,6 +1995,7 @@ describe('Portal guest routes - handler logic', () => {
           },
         ],
         [{ transactionId: 'tx-456', status: 'active' }],
+        [{ isOnline: true }],
         [{ id: 'sta_000000000001' }], // station lookup of the audit row
       );
       vi.mocked(writeAudit).mockClear();

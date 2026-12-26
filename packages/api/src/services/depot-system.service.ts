@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Bus depot systems of the VDV 463 interface (features/vdv-463.md): create,
@@ -29,7 +29,6 @@ import {
 import { DEPOT_SYSTEM_CHANGED_CHANNEL } from '../lib/depot-system-channel.js';
 import { AppError, type PubSubClient, type ServiceLogger } from '@evtivity/lib';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
-import { usesDepotSpots } from '@evtivity/lib/site-layout';
 import {
   VDV463_INFO_INTERVAL_SECONDS,
   VDV463_KEEPALIVE_TIMEOUT_SECONDS,
@@ -45,6 +44,7 @@ import {
   hashDepotSystemPassword,
 } from '../lib/depot-system-password.js';
 import { sendSecurityNotice } from '../lib/security-notice.js';
+import type { SameAuditFields } from '@evtivity/database';
 
 export class DepotSystemNotFoundError extends AppError {
   constructor() {
@@ -127,32 +127,28 @@ async function checkSites(siteIds: string[]): Promise<string[]> {
   const rows = await depotSiteCandidates(unique);
   if (rows.length !== unique.length) throw new DepotSystemSiteNotDepotError();
   for (const row of rows) {
-    const settings =
-      row.layoutSettings != null && typeof row.layoutSettings === 'object'
-        ? (row.layoutSettings as { siteType?: never })
-        : {};
-    if (!usesDepotSpots(settings)) throw new DepotSystemSiteNotDepotError();
+    if (row.siteType !== 'depot') throw new DepotSystemSiteNotDepotError();
   }
   return unique;
 }
 
-async function audit(
+async function audit<B, A>(
   id: string,
   action: 'created' | 'updated' | 'deleted' | 'password_rotated',
-  before: unknown,
-  after: unknown,
+  before: B,
+  after: A & SameAuditFields<B, A>,
   ctx: DepotSystemCtx,
   options: { entityGone?: boolean; notes?: string } = {},
 ): Promise<void> {
-  await writeAudit(
+  await writeAudit<unknown, unknown>(
     { table: depotSystemAuditLog, idColumn: 'depot_system_id' },
     {
       entityId: options.entityGone === true ? null : id,
       entityIdSnapshot: id,
       action,
       ...ctx.actor,
-      before,
-      after,
+      before: before,
+      after: after,
       notes: options.notes ?? null,
     },
     db,
@@ -283,7 +279,7 @@ export async function createDepotSystem(
 
 /**
  * `requireProof` runs when the update turns the system on or changes its
- * depots, decided on the locked row (security review AUTH-L1): a request that
+ * depots, decided on the locked row: a request that
  * read the row before an admin turned the system off cannot turn it back on
  * without the proof. It answers false (and the caller replies) to refuse.
  */

@@ -1,10 +1,14 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it } from 'vitest';
 import { ACCESSIBLE_SPACE, STANDARD_DIMENSIONS } from '@evtivity/lib/site-layout';
 import { chargerBehindStallHead, lotOf } from '../site-layout-grid';
-import { accessibleSpaceBoxes, lotPairPartner, stationStalls } from '../site-layout-stalls';
+import {
+  accessibleSpaceBoxes,
+  lotPairPartner,
+  stationStalls,
+} from '@evtivity/lib/site-layout-generate';
 
 const W = STANDARD_DIMENSIONS.spotWidthM;
 

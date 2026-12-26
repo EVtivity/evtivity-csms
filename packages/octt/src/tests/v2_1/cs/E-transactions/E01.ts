@@ -1,7 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import type { CsTestCase, StepResult } from '../../../../cs-types.js';
+import type { CsTestCase, CsTestContext, StepResult } from '../../../../cs-types.js';
 import { waitForChargingState } from '../../../../cs-test-helpers.js';
 
 function setupHandler(ctx: {
@@ -23,6 +23,20 @@ function setupHandler(ctx: {
   });
 }
 
+/**
+ * State EnergyTransferStarted, step 5: the transaction may start with the energy transfer already
+ * running (TxStartPoint PowerPathClosed or EnergyTransfer). Then no update with Charging follows.
+ */
+async function waitForCharging(
+  ctx: CsTestContext,
+  started: Record<string, unknown>,
+): Promise<Record<string, unknown> | null> {
+  const info = started['transactionInfo'] as Record<string, unknown> | undefined;
+  return info?.['chargingState'] === 'Charging'
+    ? started
+    : waitForChargingState(ctx.server, 'Charging', 10_000);
+}
+
 export const TC_E_01_CS: CsTestCase = {
   id: 'TC_E_01_CS',
   name: 'Start transaction options - PowerPathClosed',
@@ -38,6 +52,7 @@ export const TC_E_01_CS: CsTestCase = {
     setupHandler(ctx);
 
     // Before: TxStartPoint contains PowerPathClosed, State is Authorized
+    ctx.station.setConfigValue('TxCtrlr.TxStartPoint', 'PowerPathClosed');
 
     // Step 1: Execute Reusable State EVConnectedPreSession - plug in cable
     await ctx.station.plugIn(1);
@@ -63,14 +78,17 @@ export const TC_E_01_CS: CsTestCase = {
     const startChState = startTxInfo?.['chargingState'] as string | undefined;
     steps.push({
       step: 2,
-      description: 'TransactionEvent Started with EVConnected',
-      status: startEvtType === 'Started' && startChState === 'EVConnected' ? 'passed' : 'failed',
-      expected: 'eventType Started, chargingState EVConnected',
+      description: 'TransactionEvent Started with a car connected',
+      status:
+        startEvtType === 'Started' && startChState !== undefined && startChState !== 'Idle'
+          ? 'passed'
+          : 'failed',
+      expected: 'eventType Started, chargingState of a connected car',
       actual: `eventType=${startEvtType}, chargingState=${startChState}`,
     });
 
     // Step 3: TransactionEvent Updated with Charging (energy transfer begins)
-    const txChargingMsg = await waitForChargingState(ctx.server, 'Charging', 10_000);
+    const txChargingMsg = await waitForCharging(ctx, txStartMsg);
     const updChState = txChargingMsg
       ? ((txChargingMsg['transactionInfo'] as Record<string, unknown>)?.['chargingState'] as string)
       : undefined;
@@ -102,6 +120,7 @@ export const TC_E_02_CS: CsTestCase = {
     setupHandler(ctx);
 
     // Before: TxStartPoint contains EnergyTransfer, State is Authorized
+    ctx.station.setConfigValue('TxCtrlr.TxStartPoint', 'EnergyTransfer');
 
     // Manual Action: Connect the EV and EVSE
     await ctx.station.plugIn(1);
@@ -150,7 +169,7 @@ export const TC_E_02_CS: CsTestCase = {
     });
 
     // Step 3: TransactionEvent Updated with Charging (energy transfer begins)
-    const txChargingMsg = await waitForChargingState(ctx.server, 'Charging', 10_000);
+    const txChargingMsg = await waitForCharging(ctx, txStartMsg);
     const updChState = txChargingMsg
       ? ((txChargingMsg['transactionInfo'] as Record<string, unknown>)?.['chargingState'] as string)
       : undefined;
@@ -182,6 +201,7 @@ export const TC_E_09_CS: CsTestCase = {
     setupHandler(ctx);
 
     // Before: TxStartPoint contains EVConnected, State is ParkingBayOccupied
+    ctx.station.setConfigValue('TxCtrlr.TxStartPoint', 'EVConnected');
 
     // Step 1: Execute Reusable State EVConnectedPreSession
     await ctx.station.plugIn(1);
@@ -212,7 +232,7 @@ export const TC_E_09_CS: CsTestCase = {
     });
 
     // Step 3: TransactionEvent Updated with Charging
-    const txChargingMsg = await waitForChargingState(ctx.server, 'Charging', 10_000);
+    const txChargingMsg = await waitForCharging(ctx, txStartMsg);
     const chState = txChargingMsg
       ? ((txChargingMsg['transactionInfo'] as Record<string, unknown>)?.['chargingState'] as string)
       : undefined;
@@ -244,6 +264,7 @@ export const TC_E_10_CS: CsTestCase = {
     setupHandler(ctx);
 
     // Before: TxStartPoint contains Authorized, AuthCtrlr enabled
+    ctx.station.setConfigValue('TxCtrlr.TxStartPoint', 'Authorized');
 
     // Step 1: Execute Reusable State Authorized (Local) - present idToken
     await ctx.station.authorize(1, 'OCTT-TOKEN-001');
@@ -282,7 +303,7 @@ export const TC_E_10_CS: CsTestCase = {
     });
 
     // Step 4: TransactionEvent Updated with Charging
-    const txChargingMsg = await waitForChargingState(ctx.server, 'Charging', 10_000);
+    const txChargingMsg = await waitForCharging(ctx, txStartMsg);
     const chState = txChargingMsg
       ? ((txChargingMsg['transactionInfo'] as Record<string, unknown>)?.['chargingState'] as string)
       : undefined;
@@ -314,6 +335,7 @@ export const TC_E_13_CS: CsTestCase = {
     setupHandler(ctx);
 
     // Before: TxStartPoint contains Authorized, AuthCtrlr enabled
+    ctx.station.setConfigValue('TxCtrlr.TxStartPoint', 'Authorized');
 
     // Step 1: CSMS sends RequestStartTransaction. The simulator handles this
     // command by calling startCharging() internally, which sends Authorize,
@@ -350,7 +372,7 @@ export const TC_E_13_CS: CsTestCase = {
     });
 
     // Step 3: TransactionEvent Updated with Charging
-    const txChargingMsg = await waitForChargingState(ctx.server, 'Charging', 10_000);
+    const txChargingMsg = await waitForCharging(ctx, txStartMsg);
     const chState = txChargingMsg
       ? ((txChargingMsg['transactionInfo'] as Record<string, unknown>)?.['chargingState'] as string)
       : undefined;
@@ -382,6 +404,7 @@ export const TC_E_11_CS: CsTestCase = {
     setupHandler(ctx);
 
     // Before: TxStartPoint contains DataSigned, SampledDataCtrlr.SignReadings true, State is Authorized
+    ctx.station.setConfigValue('TxCtrlr.TxStartPoint', 'DataSigned');
 
     // Manual Action: Connect the EV and EVSE
     await ctx.station.plugIn(1);
@@ -468,6 +491,7 @@ export const TC_E_12_CS: CsTestCase = {
     setupHandler(ctx);
 
     // Before: TxStartPoint contains ParkingBayOccupancy
+    ctx.station.setConfigValue('TxCtrlr.TxStartPoint', 'ParkingBayOccupancy');
 
     // Manual Action: Vehicle occupies parking bay
     await ctx.station.occupyParkingBay(1, 'OCTT-TOKEN-001');

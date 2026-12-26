@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The reservation steps of the TransactionProjector: the link at Started
@@ -158,6 +158,7 @@ function start(
   ocppReservationId: number | null,
   idToken: string | null = null,
   attempt?: ProjectionAttempt,
+  awaitingToken = false,
 ) {
   return linkStartedReservation(deps, {
     sessionId: 'session-1',
@@ -165,6 +166,7 @@ function start(
     stationOcppId: 'CS-1',
     ocppReservationId,
     idToken,
+    awaitingToken,
     ...(attempt != null ? { attempt } : {}),
   });
 }

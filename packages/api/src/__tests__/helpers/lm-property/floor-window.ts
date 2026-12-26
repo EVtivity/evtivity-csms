@@ -1,7 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-// The window of R9 (owner decision 2026-12-01): a circuit, panel, transformer
+// The window of R9: a circuit, panel, transformer
 // or unit box may be over its limit only while a limit, pause or stop is on its
 // way, for at most until the end of the next cycle, only by the 6 A of cars
 // that keep drawing under an accepted pause until R4 ends their session, with

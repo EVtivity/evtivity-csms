@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { Worker, type ConnectionOptions, type Queue } from 'bullmq';
@@ -149,8 +149,8 @@ export async function runSiteCycle(
  * - 'load-management-coordinator': fans out per-site jobs via enqueueLoadManagementJobs
  * - 'load-management': processes a single site
  *
- * `allowSimulatedEnergyAssets` is the worker's ENERGY_ASSETS_ALLOW_SIMULATED
- * (owner decision D13): only then does the cycle compute simulated battery
+ * `allowSimulatedEnergyAssets` is the worker's ENERGY_ASSETS_ALLOW_SIMULATED:
+ * only then does the cycle compute simulated battery
  * and solar readings.
  */
 export function createLoadManagementWorker(

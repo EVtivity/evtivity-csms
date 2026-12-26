@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
@@ -21,7 +21,7 @@ export const LANGUAGE_NAMES: Record<PromptLanguage, string> = {
 /**
  * Chinese terms the platform uses (the CSMS locale files); the model is told
  * to use them. Every AI surface adds this note: the chat, the insights, their
- * translations and the background workers. Chinese (owner decision 2026-11-04):
+ * translations and the background workers. Chinese:
  * a charging station is 充电桩 / 充電樁 and a site is 充电站 / 充電站, never
  * 站点 / 站點.
  */

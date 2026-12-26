@@ -1,24 +1,37 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { HierarchyNode, StationPowerInfo } from '@evtivity/load-rules/load-management-model';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type {
+  HierarchyNode,
+  StationPowerInfo,
+  ZoneLoad,
+} from '@evtivity/load-rules/load-management-model';
 import { allocateZone } from '@evtivity/load-rules/load-management-allocate';
+import type { ZoneStatus } from '@evtivity/load-rules/load-management-zone';
+import type { DelegatedZone } from '../local-controller-zone.js';
 import type { AppliedAllocation } from '@evtivity/load-rules/load-limit-records';
+import { acceptedLimit } from '@evtivity/load-rules/load-limit-state';
 import { withSendRateUnits } from '@evtivity/load-rules/load-management-rules';
+import { evenLoad } from '@evtivity/load-rules/load-management-zone';
 
-const state = vi.hoisted(() => ({ queries: [] as string[] }));
+const state = vi.hoisted(() => ({ queries: [] as string[], rows: [] as unknown[] }));
 
 vi.mock('@evtivity/database', () => ({
   client: (strings: TemplateStringsArray) => {
     state.queries.push(strings.join('?'));
-    return Promise.resolve([]);
+    return Promise.resolve(state.rows);
   },
   toDateOrNull: (v: unknown) => (v == null ? null : new Date(v as string)),
 }));
 
-const { withDelegatedZones, zoneConfigOf, sendZoneConfig, zoneBudgetUnconfirmed } =
-  await import('../local-controller-zone.js');
+const {
+  readDelegatedZones,
+  withDelegatedZones,
+  zoneConfigOf,
+  sendZoneConfig,
+  zoneBudgetUnconfirmed,
+} = await import('../local-controller-zone.js');
 
 function station(id: string, over: Partial<StationPowerInfo> = {}): StationPowerInfo {
   return {
@@ -80,20 +93,21 @@ function node(over: Partial<HierarchyNode>): HierarchyNode {
   };
 }
 
-const zone = (over: Record<string, unknown> = {}) => ({
+const STATUS: ZoneStatus = {
+  schemaVersion: 2,
+  configHash: null,
+  budgetKw: 30,
+  counted: { most: evenLoad(20), least: evenLoad(0) },
+  members: [],
+};
+
+const zone = (over: Partial<DelegatedZone> = {}): DelegatedZone => ({
   panelId: 'sub',
   controllerDbId: 'lc-db',
   controllerOcppId: 'LC01',
   online: true,
-  zoneStatus: {
-    schemaVersion: 1,
-    configHash: null,
-    budgetKw: 30,
-    bounded: true,
-    countedKw: 20,
-    members: [],
-  },
-  zoneStatusAt: new Date(1_000),
+  status: STATUS,
+  statusAt: new Date(1_000),
   configHash: null,
   ...over,
 });
@@ -115,6 +129,29 @@ function tree(): HierarchyNode[] {
   return [node({ id: 'root', maxContinuousKw: 200, children: [sub] })];
 }
 
+describe('the unit of a DC-only member', () => {
+  it('goes to the controller as W, with no field the controller does not know', () => {
+    const dc = station('dc', {
+      rateUnit: 'W',
+      hasUntypedEvse: true,
+      stationEvses: [
+        { evseNumber: 1, unitId: null, kind: 'dc', typedKind: 'dc', ratingA: 125, ratingKw: 50 },
+      ],
+    });
+    const panel = {
+      type: 'panel',
+      id: 'p',
+      name: 'P',
+      maxContinuousKw: 100,
+      children: [],
+      stations: [dc],
+    } as unknown as HierarchyNode;
+    const member = zoneConfigOf(panel, 'equal_share').root.stations[0];
+    expect(member?.rateUnit).toBe('W');
+    expect(member).not.toHaveProperty('hasUntypedEvse');
+  });
+});
+
 describe('withDelegatedZones (safety spec 10.6)', () => {
   it('replaces the delegated panel by one controller station on a circuit', () => {
     const { roots, members, panels } = withDelegatedZones(tree(), [zone()], 1_000);
@@ -133,32 +170,32 @@ describe('withDelegatedZones (safety spec 10.6)', () => {
     expect(lc?.loadPriority).toBe(7);
     expect(lc?.currentDrawKw).toBe(10);
     expect(lc?.sessions?.map((s) => s.tariffLoadPriority)).toEqual([5, 5]);
-    expect(lc?.foreignProfile).toBeUndefined();
+    expect(lc?.zone?.status).not.toBeNull();
     expect(lc?.limitMethod).toBe('station_max');
     expect(lc?.rateUnit).toBe('A');
   });
 
-  it('counts the controller unbound without a fresh bounded status', () => {
+  it('counts the controller unbound without a fresh status that counts', () => {
     for (const z of [
-      zone({ zoneStatus: null }),
-      zone({ zoneStatus: { ...zone().zoneStatus, bounded: false } }),
-      zone({ zoneStatusAt: new Date(-120_000) }),
+      zone({ status: null }),
+      zone({ status: { ...STATUS, counted: null } }),
+      zone({ statusAt: new Date(-120_000) }),
     ]) {
       const { roots } = withDelegatedZones(tree(), [z], 1_000);
-      expect(roots[0]?.children[0]?.children[0]?.stations[0]?.foreignProfile).toBe(true);
+      expect(roots[0]?.children[0]?.children[0]?.stations[0]?.zone?.status).toBeNull();
     }
   });
 
   it('counts a status of another configuration unbound (CSMS review M1)', () => {
-    const z = zone({ zoneStatus: { ...zone().zoneStatus, configHash: 'old' } });
+    const z = zone({ status: { ...STATUS, configHash: 'old' } });
     const unbound = withDelegatedZones(tree(), [z], 1_000, () => 'current');
-    expect(unbound.roots[0]?.children[0]?.children[0]?.stations[0]?.foreignProfile).toBe(true);
+    expect(unbound.roots[0]?.children[0]?.children[0]?.stations[0]?.zone?.status).toBeNull();
     const same = zone({
       configHash: 'current',
-      zoneStatus: { ...zone().zoneStatus, configHash: 'current' },
+      status: { ...STATUS, configHash: 'current' },
     });
     const bounded = withDelegatedZones(tree(), [same], 1_000, () => 'current');
-    expect(bounded.roots[0]?.children[0]?.children[0]?.stations[0]?.foreignProfile).toBeUndefined();
+    expect(bounded.roots[0]?.children[0]?.children[0]?.stations[0]?.zone?.status).not.toBeNull();
   });
 
   it('gives the controller no credit profile (CSMS review H1)', () => {
@@ -194,11 +231,78 @@ describe('withDelegatedZones (safety spec 10.6)', () => {
   });
 });
 
+describe('what a controller reports, held to what the CSMS knows (LCD-84 Z4)', () => {
+  const log = { warn: vi.fn() };
+  afterEach(() => {
+    state.rows = [];
+    log.warn.mockClear();
+  });
+  const read = async (most: ZoneLoad, least = evenLoad(0), version = '0.1.57') => {
+    state.rows = [
+      {
+        panel_id: 'sub',
+        controller_id: 'lc-db',
+        controller_ocpp_id: 'LC01',
+        firmware_version: version,
+        is_online: true,
+        zone_status: { ...STATUS, counted: { most, least } },
+        zone_status_at: new Date(1_000),
+        zone_config_hash: null,
+      },
+    ];
+    const [z] = await readDelegatedZones('site', tree(), log);
+    if (z == null) throw new Error('no zone');
+    return z;
+  };
+
+  it('counts a report above what its stations and its panel can draw at that bound', async () => {
+    // Two 22 kW stations behind a panel with 45 kW for them.
+    const z = await read(evenLoad(1_000_000), evenLoad(1_000_000));
+    expect(z.status?.counted?.most.kw).toBe(45);
+    expect(z.status?.counted?.least).toEqual(z.status?.counted?.most);
+    expect(log.warn).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a report within it as it is, a phase included', async () => {
+    const most = { kw: 22, L1: 12, L2: 5, L3: 5 };
+    const z = await read(most);
+    expect(z.status?.counted?.most).toEqual(most);
+    expect(log.warn).not.toHaveBeenCalled();
+  });
+
+  it('holds a single-phase station to its rating on its phase, past the panel there', async () => {
+    const roots = tree();
+    const circuit = roots[0]?.children[0]?.children[0] as HierarchyNode;
+    circuit.phaseConnections = 'L1';
+    circuit.stations = ['a', 'b', 'c'].map((id) => station(id, { maxPowerKw: 7.4 }));
+    await read({ kw: 30, L1: 30, L2: 0, L3: 0 });
+    const [z] = await readDelegatedZones('site', roots);
+    expect(z?.status?.counted?.most).toEqual({ kw: 30, L1: expect.closeTo(22.2, 6), L2: 0, L3: 0 });
+  });
+
+  it('counts a report whose numbers do not fit together as none', async () => {
+    for (const counted of [
+      { most: evenLoad(10), least: evenLoad(12) },
+      { most: { kw: 10, L1: 12, L2: 0, L3: 0 }, least: evenLoad(0) },
+      { most: { kw: 10, L1: 1, L2: 1, L3: 1 }, least: evenLoad(0) },
+      { most: { kw: 10, L1: Number.NaN, L2: 5, L3: 5 }, least: evenLoad(0) },
+      { most: { kw: -1, L1: 0, L2: 0, L3: 0 }, least: evenLoad(0) },
+    ]) {
+      expect((await read(counted.most, counted.least)).status).toBeNull();
+    }
+  });
+
+  it('takes a controller outside the compatible versions for one that is offline', async () => {
+    expect((await read(evenLoad(5))).online).toBe(true);
+    expect((await read(evenLoad(5), evenLoad(0), '0.1.56')).online).toBe(false);
+  });
+});
+
 describe('zoneConfigOf', () => {
   it('carries the static tree, forces station limits and drops the live values', () => {
     const sub = tree()[0]?.children[0] as HierarchyNode;
     const config = zoneConfigOf(sub, 'priority_based');
-    expect(config.schemaVersion).toBe(1);
+    expect(config.schemaVersion).toBe(2);
     expect(config.strategy).toBe('priority_based');
     const st = config.root.children[0]?.stations[0];
     expect(st?.['limitMethod']).toBe('station_max');
@@ -208,6 +312,60 @@ describe('zoneConfigOf', () => {
     expect(st?.['isOnline']).toBeUndefined();
     expect(zoneConfigOf(sub, 'departure_aware').strategy).toBe('equal_share');
     expect(zoneConfigOf(sub, 'priority_based').hash).toBe(config.hash);
+  });
+
+  it('is the same configuration in whatever order the database lists stations and EVSEs', () => {
+    const evse = (evseNumber: number) => ({ evseNumber, unitId: null, kind: 'ac', ratingA: 32 });
+    const listed = (stations: string[], evses: number[]) => {
+      const sub = tree()[0]?.children[0] as HierarchyNode;
+      const circuit = sub.children[0] as HierarchyNode;
+      circuit.stations = stations.map((id) =>
+        station(id, {
+          stationEvses: evses.map(evse) as unknown as NonNullable<StationPowerInfo['stationEvses']>,
+        }),
+      );
+      return zoneConfigOf(sub, 'equal_share');
+    };
+    const config = listed(['a', 'b'], [1, 2]);
+    expect(listed(['b', 'a'], [2, 1])).toEqual(config);
+    expect(listed(['a', 'c'], [1, 2]).hash).not.toBe(config.hash);
+  });
+
+  it('is the same configuration whatever charges at a station with AC and DC', () => {
+    const withMinimum = (minPowerKw: number, configuredMinPowerKw = 20) => {
+      const sub = tree()[0]?.children[0] as HierarchyNode;
+      (sub.children[0] as HierarchyNode).stations = [
+        // The live value: 0 while only AC charges, else the stored minimum.
+        station('a', { hasDcEvse: true, configuredMinPowerKw, minPowerKw }),
+        station('b', { hasDcEvse: false, configuredMinPowerKw: 5, minPowerKw: 0 }),
+      ];
+      return zoneConfigOf(sub, 'equal_share');
+    };
+    const config = withMinimum(20);
+    expect(withMinimum(0)).toEqual(config);
+    const members = config.root.children[0]?.stations ?? [];
+    expect(members.map((s) => s['configuredMinPowerKw'])).toEqual([20, 5]);
+    expect(members.every((s) => s['minPowerKw'] === undefined)).toBe(true);
+    expect(withMinimum(0, 30).hash).not.toBe(config.hash);
+  });
+
+  it('is the same configuration in whatever order loads are added up', () => {
+    const summed = (loads: number[]) => {
+      const sub = tree()[0]?.children[0] as HierarchyNode;
+      const sum = loads.reduce((a, b) => a + b, 0);
+      sub.unmanagedLoadKw = sum;
+      sub.fallbackSupplyLoadKw = sum;
+      return zoneConfigOf(sub, 'equal_share');
+    };
+    // 0.1 + 0.2 + 0.3 and 0.3 + 0.2 + 0.1 differ in the last digit.
+    expect(summed([0.1, 0.2, 0.3])).toEqual(summed([0.3, 0.2, 0.1]));
+  });
+
+  it('keeps the circuits in the order of the panel schedule, which the rules read', () => {
+    const sub = tree()[0]?.children[0] as HierarchyNode;
+    sub.children = ['c2', 'c1'].map((id) => node({ type: 'circuit', id }));
+    const config = zoneConfigOf(sub, 'equal_share');
+    expect(config.root.children.map((c) => c.id)).toEqual(['c2', 'c1']);
   });
 });
 
@@ -280,7 +438,7 @@ describe('zoneBudgetUnconfirmed (CSMS review M1)', () => {
       limit: { state, sentKw, mightKw: sentKw },
     },
   ];
-  const withBudget = (budgetKw: number) => zone({ zoneStatus: { ...zone().zoneStatus, budgetKw } });
+  const withBudget = (budgetKw: number) => zone({ status: { ...STATUS, budgetKw } });
 
   it('holds while the status still names a higher budget than the accepted one', () => {
     expect(zoneBudgetUnconfirmed(withBudget(40), entry(20))).toBe(true);
@@ -295,52 +453,67 @@ describe('zoneBudgetUnconfirmed (CSMS review M1)', () => {
   it('leaves records not accepted and unparsable statuses to the counting rules', () => {
     expect(zoneBudgetUnconfirmed(withBudget(40), entry(20, 'awaiting'))).toBe(false);
     expect(zoneBudgetUnconfirmed(withBudget(40), null)).toBe(false);
-    expect(zoneBudgetUnconfirmed(zone({ zoneStatus: null }), entry(20))).toBe(false);
+    expect(zoneBudgetUnconfirmed(zone({ status: null }), entry(20))).toBe(false);
   });
 });
 
-describe('budget only after the zone configuration is accepted (owner decision 2026-12-16)', () => {
-  const status = (hash: string) => ({ ...zone().zoneStatus, configHash: hash });
-  const sentTo = async (z: ReturnType<typeof zone>, current: string) => {
+describe('budgets while a zone configuration is on its way (LCD-84 Z3)', () => {
+  const status = (hash: string): ZoneStatus => ({ ...STATUS, configHash: hash });
+  const budgetOf = (kw: number): AppliedAllocation => ({
+    stationId: 'LC01',
+    stationDbId: 'lc-db',
+    allocatedKw: kw,
+    limit: acceptedLimit(kw),
+  });
+  const sentTo = async (z: ReturnType<typeof zone>, current: string, heldKw = 20) => {
     const { roots } = withDelegatedZones(tree(), [z], 1_000, () => current);
     const lc = roots[0]?.children[0]?.children[0]?.stations[0];
     const result = await allocateZone({
       strategy: 'equal_share',
       hierarchy: roots,
-      previous: null,
+      previous: [budgetOf(heldKw)],
       storedLimits: new Map(),
       nowMs: 1_000,
     });
-    const sent = [...result.allocations, ...result.retries].some((a) => a.stationDbId === 'lc-db');
-    return { lc, sent, reservedKw: result.reservedKw.get('lc-db') };
+    const budget = [...result.allocations, ...result.retries].find(
+      (a) => a.stationDbId === 'lc-db',
+    );
+    const sent = budget != null;
+    return { lc, sent, kw: budget?.allocatedKw, reservedKw: result.reservedKw.get('lc-db') };
   };
 
-  it('sends no budget before the controller accepted its zone configuration', async () => {
-    const before = await sentTo(zone({ configHash: null, zoneStatus: status('h1') }), 'h1');
-    expect(before.lc?.isOnline).toBe(false);
-    expect(before.lc?.foreignProfile).toBe(true);
-    expect(before.sent).toBe(false);
-    // Counted at the full zone capacity meanwhile (fail closed).
-    expect(before.reservedKw).toBe(45);
+  it('sends no budget to a controller that runs no zone configuration', async () => {
+    for (const reported of [null, { ...status('h1'), configHash: null }]) {
+      const before = await sentTo(zone({ configHash: null, status: reported }), 'h1');
+      expect(before.lc?.isOnline).toBe(false);
+      expect(before.lc?.zone?.status).toBeNull();
+      expect(before.sent).toBe(false);
+      // Counted at the full zone capacity meanwhile (fail closed).
+      expect(before.reservedKw).toBe(45);
+    }
+  });
+
+  it('gives one that runs an earlier configuration a budget that fits beside its full capacity', async () => {
+    for (const configHash of [null, 'h1']) {
+      const changed = await sentTo(zone({ configHash, status: status('h1') }), 'h2');
+      expect(changed.lc?.zone?.status).toBeNull();
+      expect(changed.reservedKw).toBe(45);
+      // Its sessions may take 43 of the 45 kW the site counts for it already.
+      expect(changed.kw).toBeCloseTo(43, 6);
+    }
+    const accepted = await sentTo(zone({ configHash: 'h2', status: status('h2') }), 'h2');
+    expect(accepted.kw).toBeGreaterThan(20);
   });
 
   it('sends the budget once the controller accepted the current configuration', async () => {
-    const after = await sentTo(zone({ configHash: 'h1', zoneStatus: status('h1') }), 'h1');
+    const after = await sentTo(zone({ configHash: 'h1', status: status('h1') }), 'h1');
     expect(after.lc?.isOnline).toBe(true);
     expect(after.sent).toBe(true);
   });
 
-  it('holds the next budget after a configuration change until it is accepted', async () => {
-    const changed = await sentTo(zone({ configHash: 'h1', zoneStatus: status('h1') }), 'h2');
-    expect(changed.sent).toBe(false);
-    expect(changed.reservedKw).toBe(45);
-    const accepted = await sentTo(zone({ configHash: 'h2', zoneStatus: status('h2') }), 'h2');
-    expect(accepted.sent).toBe(true);
-  });
-
   it('never counts an offline controller online once its configuration is accepted', async () => {
     const offline = await sentTo(
-      zone({ online: false, configHash: 'h1', zoneStatus: status('h1') }),
+      zone({ online: false, configHash: 'h1', status: status('h1') }),
       'h1',
     );
     expect(offline.lc?.isOnline).toBe(false);
@@ -348,7 +521,7 @@ describe('budget only after the zone configuration is accepted (owner decision 2
   });
 
   it('allocates an offline controller the same with the zone configuration send skipped', async () => {
-    const offline = zone({ online: false, configHash: null, zoneStatus: status('h1') });
+    const offline = zone({ online: false, configHash: null, status: status('h1') });
     const before = await sentTo(offline, 'h1');
     const snapshot = structuredClone(offline);
     const send = vi.fn();

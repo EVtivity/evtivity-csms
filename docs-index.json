@@ -1,13 +1,93 @@
 [
   {
+    "path": "/docs/basics/charging-site-connection-setups",
+    "title": "Charging Site Connection Setups",
+    "description": "The five ways a charging site connects to EVtivity over OCPP, what the CSMS sees in each, and when station units apply."
+  },
+  {
+    "path": "/docs/basics/ev-behaviors-by-brand",
+    "title": "Charging Behaviors by Car Brand",
+    "description": "How Tesla, Hyundai, Kia, Nissan, Ford, VW, Audi and Porsche cars behave while they charge, and what the station reports."
+  },
+  {
+    "path": "/docs/basics/ev-charging-behaviors",
+    "title": "EV Charging Behaviors",
+    "description": "Vehicle-specific quirks that surface in OCPP states. When a station reports SuspendedEV, prolonged EVConnected, or unusual stop reasons, the cause is usually on the vehicle side."
+  },
+  {
+    "path": "/docs/basics/evses-and-connectors",
+    "title": "EVSEs and Connectors",
+    "description": "How OCPP 1.6, 2.0.1 and 2.1 describe EVSEs and connectors, how EVtivity stores them, and what operators and drivers see."
+  },
+  {
+    "path": "/docs/basics/evtivity-station-screens",
+    "title": "How EVtivity Updates Station Screens",
+    "description": "Which screen slots EVtivity manages, what triggers an update, and what OCPP 1.6 stations show."
+  },
+  {
+    "path": "/docs/basics/how-drivers-start-and-pay",
+    "title": "How Drivers Start and Pay",
+    "description": "The five ways a driver starts a charging session and how each one is paid, from the portal and app to RFID cards, guest QR checkout and payment terminals."
+  },
+  {
+    "path": "/docs/basics/how-reservations-end",
+    "title": "How Reservations End",
+    "description": "What cancels, uses or expires a reservation, which reason EVtivity records, and when a fee applies."
+  },
+  {
+    "path": "/docs/basics/reservations",
+    "title": "How Reservations Work",
+    "description": "How EV charger reservations work across the industry, what OCPP standardizes, and how EVtivity implements scheduled and immediate reservations."
+  },
+  {
+    "path": "/docs/basics/reservations-in-evtivity",
+    "title": "How EVtivity Handles Reservations",
+    "description": "How EVtivity stores a reservation, holds the station at the start time, and exposes both in the API."
+  },
+  {
+    "path": "/docs/basics/start-at-payment-terminal",
+    "title": "Start at a Payment Terminal",
+    "description": "How a driver pays with a credit card at the station, without an account or an app."
+  },
+  {
+    "path": "/docs/basics/start-in-app-or-browser",
+    "title": "Start in the App or Browser",
+    "description": "How a driver starts and pays in the driver portal, the mobile app or the guest checkout."
+  },
+  {
+    "path": "/docs/basics/start-with-rfid-card",
+    "title": "Start with an RFID Card",
+    "description": "How an RFID card starts a session, and whether a prepaid balance, a fleet or a credit card pays for it."
+  },
+  {
+    "path": "/docs/basics/station-display-messages",
+    "title": "How Station Screens Work",
+    "description": "How EV chargers display messages today, what the OCPP 2.x spec defines, and how EVtivity drives the on-charger screen."
+  },
+  {
+    "path": "/docs/basics/station-lifecycle",
+    "title": "Charging Session Lifecycle",
+    "description": "How OCPP 1.6 and OCPP 2.1 stations move through their connector states from plug-in to unplug."
+  },
+  {
     "path": "/docs/configuration/authentication",
     "title": "Authentication",
-    "description": "Operator and driver authentication, API keys, RBAC, MFA, and security features."
+    "description": "Operator and driver authentication, API keys, RBAC, two-factor authentication, and security features."
+  },
+  {
+    "path": "/docs/configuration/cellular-setup",
+    "title": "Set Up Cellular Stations",
+    "description": "Pick the Cellular data plan for a site or a station and push its configuration template."
   },
   {
     "path": "/docs/configuration/cellular-stations",
     "title": "Cellular Stations",
     "description": "The recommended OCPP configuration for charging stations on cellular data plans, why each value was chosen, and how to apply it."
+  },
+  {
+    "path": "/docs/configuration/cellular-values",
+    "title": "Why the Cellular Values",
+    "description": "The reason for each value of the Cellular data plan, with the measurements and sources behind it."
   },
   {
     "path": "/docs/configuration/data-retention",
@@ -30,9 +110,54 @@
     "description": "All environment variables for EVtivity CSMS, organized by service."
   },
   {
+    "path": "/docs/configuration/mfa-method-off",
+    "title": "When a Two-Factor Method Is Off",
+    "description": "What happens to the accounts that use a sign-in method you switch off, and how to help somebody who is locked out."
+  },
+  {
+    "path": "/docs/configuration/mfa-security-changes",
+    "title": "Confirm Security Changes",
+    "description": "Which proof an account needs before it changes how it signs in, and how SSO accounts give it."
+  },
+  {
+    "path": "/docs/configuration/mfa-sign-in",
+    "title": "How Two-Factor Sign-In Works",
+    "description": "How the second factor is checked at sign-in, and when an account locks."
+  },
+  {
+    "path": "/docs/configuration/multi-factor-authentication",
+    "title": "Two-Factor Authentication",
+    "description": "Set up codes, passkeys and recovery codes, and require two-factor authentication for operators and drivers."
+  },
+  {
+    "path": "/docs/configuration/ocpp-server",
+    "title": "How the OCPP Server Works",
+    "description": "The path of messages and commands through the OCPP server, and how several servers share the stations."
+  },
+  {
     "path": "/docs/configuration/ocpp-settings",
     "title": "OCPP Settings",
     "description": "OCPP protocol configuration, security profiles, TLS, and horizontal scaling."
+  },
+  {
+    "path": "/docs/configuration/ocpp-tls",
+    "title": "OCPP TLS",
+    "description": "The TLS listener of the OCPP server, its certificate files, and the TLS versions and cipher suites it accepts."
+  },
+  {
+    "path": "/docs/configuration/passkeys",
+    "title": "Passkeys and Security Keys",
+    "description": "How passkeys and security keys work for operators and drivers, and which domain they belong to."
+  },
+  {
+    "path": "/docs/configuration/passwords-and-sessions",
+    "title": "Passwords and Sessions",
+    "description": "What a password must contain, how long a session lasts and what ends it."
+  },
+  {
+    "path": "/docs/configuration/recaptcha",
+    "title": "Set Up reCAPTCHA",
+    "description": "Protect sign-in, sign-up and guest charging from bots with Google reCAPTCHA, and get back in when it locks everyone out."
   },
   {
     "path": "/docs/conformance/charging-station-ocpp16",
@@ -135,6 +260,11 @@
     "description": "How EVtivity tests the CSMS and the Charging Station Simulator against the OCTT test cases for OCPP 1.6, 2.0.1 and 2.1."
   },
   {
+    "path": "/docs/conformance/run-tests",
+    "title": "Run the Conformance Tests",
+    "description": "Run the OCTT test cases against your own CSMS or the simulator, from the dashboard or the command line."
+  },
+  {
     "path": "/docs/csms/access-logs",
     "title": "Access Logs",
     "description": "View the audit trail of CSMS user, driver portal, API client, and background worker activity."
@@ -145,9 +275,64 @@
     "description": "Ask questions about your charging network, review proposed changes, and draft support replies with the built-in AI assistant."
   },
   {
+    "path": "/docs/csms/ai-assistant-ask",
+    "title": "Ask the AI Assistant",
+    "description": "Ask a question, attach files, read the answer, and confirm or reject a change the assistant proposes."
+  },
+  {
+    "path": "/docs/csms/ai-assistant-explain",
+    "title": "Explain a Record with AI",
+    "description": "Open the assistant about one station, session, refused authorization or reservation."
+  },
+  {
+    "path": "/docs/csms/ai-assistant-personal",
+    "title": "Use Your Own AI Provider Key",
+    "description": "Set your own provider, API key and model for the assistant on your profile."
+  },
+  {
+    "path": "/docs/csms/ai-insight-actions",
+    "title": "Act on an Insight",
+    "description": "Resolve or dismiss an insight, give feedback, and confirm or reject its actions."
+  },
+  {
+    "path": "/docs/csms/ai-insight-confirm",
+    "title": "Confirm or Reject an Insight Action",
+    "description": "Decide on an action that a background AI worker suggests, such as stopping a stuck session."
+  },
+  {
     "path": "/docs/csms/ai-insights",
     "title": "Automatic Insights",
     "description": "Short root-cause notes with suggested fixes for offline or faulted stations, failed sessions, refused authorizations, and reservation problems, and background worker suggestions with an action you confirm."
+  },
+  {
+    "path": "/docs/csms/ai-insights-how-it-works",
+    "title": "How Automatic Insights Work",
+    "description": "What starts an insight, when EVtivity waits or skips one, and what it sends to the AI provider."
+  },
+  {
+    "path": "/docs/csms/ai-insights-list",
+    "title": "Where to Find Insights",
+    "description": "The pages that show insights, the AI Insights list with its filters, and the insight page."
+  },
+  {
+    "path": "/docs/csms/ai-insights-read",
+    "title": "Insight Card and Statuses",
+    "description": "Every part of an insight card and what each insight status means."
+  },
+  {
+    "path": "/docs/csms/ai-insights-reservations",
+    "title": "Reservation Insights",
+    "description": "The insights about reservations that went wrong, and which of them need the AI."
+  },
+  {
+    "path": "/docs/csms/ai-insights-turn-on",
+    "title": "Turn On Automatic Insights",
+    "description": "Turn on automatic insights and choose the sites and stations they cover."
+  },
+  {
+    "path": "/docs/csms/ai-support-draft",
+    "title": "Draft a Support Reply with AI",
+    "description": "Let the AI draft a reply or an internal note for a support case, then review and send it yourself."
   },
   {
     "path": "/docs/csms/ai-usage",
@@ -160,9 +345,29 @@
     "description": "Optional scheduled jobs that summarize your network, find stuck sessions, and check tariffs. Their suggestions are insights with an action that runs only when you confirm it."
   },
   {
+    "path": "/docs/csms/ai-workers-turn-on",
+    "title": "Turn On a Background AI Worker",
+    "description": "Choose which background AI workers run and how long a suggested action stays open."
+  },
+  {
+    "path": "/docs/csms/audit-logs",
+    "title": "Audit Logs",
+    "description": "Per-entity history of every operator-initiated change across sites, stations, drivers, fleets, users, support cases, certificates, settings, and more."
+  },
+  {
     "path": "/docs/csms/autocharge",
     "title": "Autocharge",
     "description": "Start charging when a driver plugs in, identified by the vehicle id the charger reads from the EV."
+  },
+  {
+    "path": "/docs/csms/carbon-footprint",
+    "title": "How CO₂ Avoided Is Calculated",
+    "description": "The formula behind the CO₂ avoided figures, and where they appear in the CSMS."
+  },
+  {
+    "path": "/docs/csms/certificate-messages",
+    "title": "OCPP Certificate Messages",
+    "description": "The OCPP messages that request, install, check and delete certificates, for each OCPP version."
   },
   {
     "path": "/docs/csms/certificates",
@@ -170,9 +375,19 @@
     "description": "Manage ISO 15118 Plug and Charge certificates, Mutual TLS station certificates, and PKI provider integration."
   },
   {
+    "path": "/docs/csms/conformance-modules",
+    "title": "Conformance Test Modules",
+    "description": "The OCPP functional modules of the conformance tests and the messages each one covers."
+  },
+  {
     "path": "/docs/csms/conformance-testing",
     "title": "Conformance Testing",
     "description": "Run OCPP conformance tests against your CSMS to validate protocol compliance."
+  },
+  {
+    "path": "/docs/csms/connector-status",
+    "title": "Connector Status",
+    "description": "Every status a connector can have, for OCPP 1.6 and OCPP 2.1."
   },
   {
     "path": "/docs/csms/dashboard",
@@ -180,9 +395,64 @@
     "description": "Monitor your charging network with real-time stats, historical snapshots, and trend analysis."
   },
   {
+    "path": "/docs/csms/dashboard-cards",
+    "title": "Dashboard Cards",
+    "description": "What the insight, security event, load management and site layout cards show, and who sees them."
+  },
+  {
+    "path": "/docs/csms/dashboard-customize",
+    "title": "Customize the Live Dashboard",
+    "description": "Move and hide the panels of your Live dashboard, and go back to the default layout."
+  },
+  {
+    "path": "/docs/csms/dashboard-figures",
+    "title": "Dashboard Figures and Charts",
+    "description": "What each stat card and chart on the Dashboard shows and how it is worked out."
+  },
+  {
+    "path": "/docs/csms/dashboard-fleet-finance",
+    "title": "Fleet and Finance Dashboards",
+    "description": "What a fleet user and a Finance Manager see on the Live dashboard."
+  },
+  {
+    "path": "/docs/csms/dashboard-optional-charts",
+    "title": "Local Controller, SIM and Worker Charts",
+    "description": "The Dashboard charts for Local Controllers, SIMs and worker jobs, which are hidden by default."
+  },
+  {
     "path": "/docs/csms/display-messages",
     "title": "Display Messages",
     "description": "Push pricing info and custom text to station screens via OCPP 2.x."
+  },
+  {
+    "path": "/docs/csms/driver-create",
+    "title": "Create a Driver",
+    "description": "Add a driver account in the CSMS, and see how email addresses and timezones are checked."
+  },
+  {
+    "path": "/docs/csms/driver-invoice-setup",
+    "title": "Set the Billing Address and Invoice Template",
+    "description": "Set the address and the template a driver&#39;s invoices use."
+  },
+  {
+    "path": "/docs/csms/driver-invoices",
+    "title": "Driver Invoices",
+    "description": "How EVtivity bills the sessions of a driver, corrects an invoice and states amounts and tax."
+  },
+  {
+    "path": "/docs/csms/driver-page",
+    "title": "Driver Page",
+    "description": "Every tab and card of the driver page, what it shows and which permission it needs."
+  },
+  {
+    "path": "/docs/csms/driver-portal-access",
+    "title": "Give a Driver Portal Access",
+    "description": "Invite a driver you created in the CSMS to sign in to the driver portal."
+  },
+  {
+    "path": "/docs/csms/driver-remove",
+    "title": "Deactivate or Erase a Driver",
+    "description": "Block a driver from charging, or erase the driver&#39;s personal data for good."
   },
   {
     "path": "/docs/csms/drivers",
@@ -195,14 +465,124 @@
     "description": "Structured EN 16931 e-invoices (ZUGFeRD, Factur-X, XRechnung, Peppol BIS, PINT) in one default format, made from issued invoices, sent by email and offered for download."
   },
   {
+    "path": "/docs/csms/e-invoicing-countries",
+    "title": "E-Invoice Obligations by Country",
+    "description": "The countries that require e-invoices for domestic business invoices, the format and the date."
+  },
+  {
+    "path": "/docs/csms/e-invoicing-reverse-charge",
+    "title": "Reverse Charge for a Fleet",
+    "description": "What changes on the invoices of a fleet that owes the VAT itself."
+  },
+  {
+    "path": "/docs/csms/e-invoicing-setup",
+    "title": "Set Up E-Invoicing",
+    "description": "Choose the default e-invoice format and enter the data of the seller and the fleets."
+  },
+  {
+    "path": "/docs/csms/e-invoicing-troubleshooting",
+    "title": "E-Invoice Data and Troubleshooting",
+    "description": "The data each format needs, and how to fix an e-invoice that could not be made."
+  },
+  {
     "path": "/docs/csms/finance",
     "title": "Finance",
     "description": "Track invoices and payments in the CSMS, see the financial position on the Dashboard, and give accounting staff the Finance Manager role."
   },
   {
+    "path": "/docs/csms/finance-cards",
+    "title": "Finance Cards on the Dashboard",
+    "description": "What each finance card and revenue card on the Dashboard counts, and who sees it."
+  },
+  {
+    "path": "/docs/csms/finance-manager",
+    "title": "Finance Manager",
+    "description": "Give a user access to invoices, payments and finance reports."
+  },
+  {
     "path": "/docs/csms/firmware-updates",
     "title": "Firmware Updates",
     "description": "Create firmware update campaigns to roll out new firmware versions to groups of charging stations, and send signed firmware updates."
+  },
+  {
+    "path": "/docs/csms/fleet-billing",
+    "title": "Charge on Account",
+    "description": "Bill the charging of a fleet to the fleet instead of to each driver."
+  },
+  {
+    "path": "/docs/csms/fleet-billing-setup",
+    "title": "Turn On Charge on Account",
+    "description": "Turn on charge on account for a fleet, exclude members, and fill in the billing profile."
+  },
+  {
+    "path": "/docs/csms/fleet-bulk-reservations",
+    "title": "Bulk Reservations",
+    "description": "Reserve connectors at several stations for a fleet in one step."
+  },
+  {
+    "path": "/docs/csms/fleet-create",
+    "title": "Create a Fleet and Add Drivers",
+    "description": "Create a fleet, add its drivers, and invite drivers who join with their own consent."
+  },
+  {
+    "path": "/docs/csms/fleet-invoice-template",
+    "title": "Fleet Invoice Template and Discount",
+    "description": "Choose the look of a fleet&#39;s invoices and give the fleet a discount."
+  },
+  {
+    "path": "/docs/csms/fleet-invoices",
+    "title": "Fleet Invoices",
+    "description": "Create fleet and member invoices, by hand or in the monthly run."
+  },
+  {
+    "path": "/docs/csms/fleet-limits",
+    "title": "Fleet Credit Limit",
+    "description": "Limit how much a fleet can owe on account, and see what happens when it reaches the limit."
+  },
+  {
+    "path": "/docs/csms/fleet-member-invoices",
+    "title": "Member Invoices",
+    "description": "Invoice each fleet member for their own sessions instead of the fleet."
+  },
+  {
+    "path": "/docs/csms/fleet-money-limits",
+    "title": "How Fleet Money Limits Work",
+    "description": "What counts toward a money limit of a fleet or RFID card, when a start is refused, and when running cars stop."
+  },
+  {
+    "path": "/docs/csms/fleet-monthly-run",
+    "title": "Monthly Invoice Run",
+    "description": "How the CSMS issues fleet and member invoices every month, retries failures and sends reminders."
+  },
+  {
+    "path": "/docs/csms/fleet-page",
+    "title": "Fleet Page",
+    "description": "Every tab of the fleet page, what it shows and which permission it needs."
+  },
+  {
+    "path": "/docs/csms/fleet-rfid-card-limits",
+    "title": "Fleet RFID Card Limits",
+    "description": "The spending, session, energy and location limits of a fleet RFID card."
+  },
+  {
+    "path": "/docs/csms/fleet-rfid-cards",
+    "title": "Fleet RFID Cards",
+    "description": "Add, assign, limit and block the RFID cards of a fleet."
+  },
+  {
+    "path": "/docs/csms/fleet-usage-limits",
+    "title": "Fleet Usage Limits",
+    "description": "Limit how many sessions, how much energy and how much money a fleet uses."
+  },
+  {
+    "path": "/docs/csms/fleet-user-create",
+    "title": "Create a Fleet User",
+    "description": "Create a CSMS user who sees only the fleets you assign."
+  },
+  {
+    "path": "/docs/csms/fleet-users",
+    "title": "Fleet Users",
+    "description": "Give a fleet customer access to its own fleet only."
   },
   {
     "path": "/docs/csms/fleets",
@@ -215,6 +595,16 @@
     "description": "Enable free charging at a site without driver identification or payment."
   },
   {
+    "path": "/docs/csms/invoice-column-format",
+    "title": "Line Table Column Format",
+    "description": "Every format setting of a line table column, and how the column widths are worked out."
+  },
+  {
+    "path": "/docs/csms/invoice-credit-note",
+    "title": "Issue a Credit Note",
+    "description": "Cancel an issued invoice with a credit note, and see what happens to its payments."
+  },
+  {
     "path": "/docs/csms/invoice-line-table",
     "title": "Invoice Line Table",
     "description": "Choose the columns of the invoice line table, their order, widths, alignment, text style and number formats, what the Description column prints, and up to five custom text columns."
@@ -225,9 +615,34 @@
     "description": "Set the invoice and credit note number patterns of a template, with date tokens, a counter, counter resets, and a start number."
   },
   {
+    "path": "/docs/csms/invoice-payment",
+    "title": "Record the Payment of an Invoice",
+    "description": "Record a full or partial payment on an invoice, or mark the invoice paid."
+  },
+  {
     "path": "/docs/csms/invoice-rules",
     "title": "Invoice Rules",
     "description": "The per-country invoice rules profiles that check every invoice template and every issued invoice for the content the law requires."
+  },
+  {
+    "path": "/docs/csms/invoice-rules-profiles",
+    "title": "Invoice Rules Profiles",
+    "description": "The legal basis and the required and recommended items of each invoice rules profile."
+  },
+  {
+    "path": "/docs/csms/invoice-template-edit",
+    "title": "Create and Edit an Invoice Template",
+    "description": "Create a template, write its texts in each language, check it in the preview, and save it."
+  },
+  {
+    "path": "/docs/csms/invoice-template-letterhead",
+    "title": "Add a Letterhead",
+    "description": "Print your own PDF letterhead under the invoices of a template."
+  },
+  {
+    "path": "/docs/csms/invoice-template-settings",
+    "title": "Invoice Template Settings",
+    "description": "Every style, block, seller, recipient and page number setting of an invoice template."
   },
   {
     "path": "/docs/csms/invoice-templates",
@@ -240,6 +655,21 @@
     "description": "Find every invoice and credit note, see what each still owes, record payments, and correct invoices with credit notes."
   },
   {
+    "path": "/docs/csms/legal-document-add",
+    "title": "Add and Organize Legal Documents",
+    "description": "Add your own legal documents, rename, reorder and archive them."
+  },
+  {
+    "path": "/docs/csms/legal-document-publish",
+    "title": "Write and Publish a Version",
+    "description": "Edit the draft of a legal document, publish it, and choose whether drivers answer again."
+  },
+  {
+    "path": "/docs/csms/legal-document-requirement",
+    "title": "Set the Driver Requirement",
+    "description": "Choose whether drivers only see a legal document, acknowledge it, or accept it."
+  },
+  {
     "path": "/docs/csms/legal-documents",
     "title": "Legal Documents",
     "description": "Publish versions of the Terms of Service, the Privacy Policy and the legal documents you add, choose what drivers must do with each, and see who accepted which version."
@@ -250,19 +680,104 @@
     "description": "Distribute available power across charging stations within the limits of the site's transformers, panels and circuits, with battery and solar supply and an automatic 10-second control loop."
   },
   {
+    "path": "/docs/csms/load-management-battery-setup",
+    "title": "Add a Battery or Solar Array",
+    "description": "Add a battery or solar array to a site and send its readings through the API."
+  },
+  {
+    "path": "/docs/csms/load-management-battery-solar",
+    "title": "Battery and Solar",
+    "description": "How a battery or solar array raises the power a site can share, and when its credit counts."
+  },
+  {
+    "path": "/docs/csms/load-management-capacity",
+    "title": "Capacity and Continuous Load",
+    "description": "Which share of a breaker or fuse rating load management uses, by country, and when to change it."
+  },
+  {
+    "path": "/docs/csms/load-management-control-loop",
+    "title": "Load Management Control Loop",
+    "description": "How load management works out the limit of each station every 10 seconds, and when it sends it."
+  },
+  {
+    "path": "/docs/csms/load-management-electrical",
+    "title": "Electrical Hierarchy",
+    "description": "How transformers, panels and circuits limit the power of a site."
+  },
+  {
     "path": "/docs/csms/load-management-how-it-works",
     "title": "How Load Management Works",
     "description": "A plain overview of load management, the tree of limits it protects, the 10-second loop it runs and the rules it follows."
   },
   {
+    "path": "/docs/csms/load-management-limit-check",
+    "title": "Test a Station with the Charging Limit Check",
+    "description": "Find out which limit method a station follows and apply it, or pick a method yourself."
+  },
+  {
     "path": "/docs/csms/load-management-limit-methods",
     "title": "Limit Methods",
-    "description": "Choose which OCPP charging profile carries a station's load management limit, and run the Charging Limit Check to see which methods the station follows."
+    "description": "Which OCPP charging profile carries the load management limit of a station, and what each method supports."
+  },
+  {
+    "path": "/docs/csms/load-management-monitor",
+    "title": "Monitor Load Management",
+    "description": "What each tab of the Load Management tab shows, from the tree and the live view to the allocation chart and the log."
+  },
+  {
+    "path": "/docs/csms/load-management-pausing",
+    "title": "Pausing and Resuming Cars",
+    "description": "Which car load management pauses when the power does not reach every car, and when it resumes."
+  },
+  {
+    "path": "/docs/csms/load-management-phases",
+    "title": "Single-Phase and Three-Phase Charging",
+    "description": "How load management counts the phases a car charges on."
+  },
+  {
+    "path": "/docs/csms/load-management-profiles",
+    "title": "Load Management Charging Profiles",
+    "description": "Which OCPP charging profiles carry the load management limit, and which other profiles the CSMS refuses."
+  },
+  {
+    "path": "/docs/csms/load-management-setup",
+    "title": "Set Up Load Management",
+    "description": "Create the electrical hierarchy of a site and turn load management on."
   },
   {
     "path": "/docs/csms/load-management-sharing",
     "title": "How Load Management Shares Power",
-    "description": "The rules load management follows to share power, pause and resume cars, hold idle charging points at 0 A and stay within every breaker, fuse and transformer limit."
+    "description": "How load management splits the power between the charging cars, and the floor no charging car goes below."
+  },
+  {
+    "path": "/docs/csms/load-management-station-status",
+    "title": "Station Limit Status",
+    "description": "Every limit status of a load-managed station, what it means and what ends it."
+  },
+  {
+    "path": "/docs/csms/load-management-stations",
+    "title": "Station Priority, Minimum Power and Balancing",
+    "description": "Set which stations keep their power longest, the least power of a DC session, and how a station shares its limit."
+  },
+  {
+    "path": "/docs/csms/load-management-tariffs",
+    "title": "Tariffs and Load Management",
+    "description": "How the max current and the priority of a tariff change the power a car gets."
+  },
+  {
+    "path": "/docs/csms/load-management-transformers",
+    "title": "Transformers",
+    "description": "Add the transformers of a site and link them to the panels they feed."
+  },
+  {
+    "path": "/docs/csms/load-management-unconfirmed",
+    "title": "When a Station Does Not Confirm Its Limit",
+    "description": "How load management counts a station whose limit is late, refused or not followed, and when it alerts you."
+  },
+  {
+    "path": "/docs/csms/load-management-unit-budgets",
+    "title": "Station Unit Budgets",
+    "description": "The fuse rating of each box of a station, its range, and how load management holds it."
   },
   {
     "path": "/docs/csms/local-auth-list",
@@ -270,9 +785,24 @@
     "description": "Manage offline authorization tokens stored on each charging station."
   },
   {
+    "path": "/docs/csms/local-controller-ca",
+    "title": "Set Up the Local Controller CA",
+    "description": "Set up the CA that signs controller server certificates, install it on the member stations, and change it later."
+  },
+  {
+    "path": "/docs/csms/local-controller-certificate-checks",
+    "title": "How the Controller Checks Station Certificates",
+    "description": "The rules a Local Controller follows for stations that sign in with a client certificate."
+  },
+  {
     "path": "/docs/csms/local-controller-certificates",
     "title": "Local Controller Certificates",
-    "description": "Set up the Local Controller CA and its domain suffix, sign controller server certificates automatically or by hand, and install the CA on member stations."
+    "description": "How the server certificates of Local Controllers get signed, automatically or by hand, and when they expire."
+  },
+  {
+    "path": "/docs/csms/local-controller-delegate-panel",
+    "title": "Delegate a Panel",
+    "description": "Hand a panel of a site to a Local Controller, and take it back."
   },
   {
     "path": "/docs/csms/local-controller-evtivity-mode",
@@ -282,7 +812,7 @@
   {
     "path": "/docs/csms/local-controller-firmware",
     "title": "Local Controller Firmware",
-    "description": "Serve station firmware from a Local Controller in a firmware campaign, and update or restart the controller itself."
+    "description": "Serve station firmware from a Local Controller in a firmware campaign."
   },
   {
     "path": "/docs/csms/local-controller-gateway",
@@ -295,9 +825,24 @@
     "description": "Pick the gateway the EVtivity Local Controller runs on, and place it so it keeps working at the site."
   },
   {
+    "path": "/docs/csms/local-controller-held-messages",
+    "title": "Held Transaction Messages",
+    "description": "Find out why the CSMS refused a transaction message a Local Controller holds, and have the controller send it again."
+  },
+  {
     "path": "/docs/csms/local-controller-how-it-works",
     "title": "How a Local Controller Works",
     "description": "A plain overview of what a Local Controller does online and offline, its two modes, and the safety rules it follows, station certificates included."
+  },
+  {
+    "path": "/docs/csms/local-controller-limit",
+    "title": "How the Controller Keeps Its Limit",
+    "description": "Which charging profiles a Local Controller sends to a station, and what it does with CSMS commands that could lift its limit."
+  },
+  {
+    "path": "/docs/csms/local-controller-manage",
+    "title": "Manage a Local Controller",
+    "description": "Set what a Local Controller does for its members, fill its Local Auth List, change its CSMS password, or delete it."
   },
   {
     "path": "/docs/csms/local-controller-members",
@@ -307,7 +852,7 @@
   {
     "path": "/docs/csms/local-controller-offline",
     "title": "Local Controller Offline Operation",
-    "description": "See what a site with a Local Controller does while the CSMS is unreachable, which alerts you get, and how to handle transaction messages the controller holds."
+    "description": "See what a site with a Local Controller does while the CSMS is unreachable, which alerts you get, and what happens when the site is back."
   },
   {
     "path": "/docs/csms/local-controller-other-vendors",
@@ -315,14 +860,39 @@
     "description": "Connect an OCA Local Controller from another vendor to the EVtivity CSMS, and see what works with it today."
   },
   {
+    "path": "/docs/csms/local-controller-page",
+    "title": "The Local Controller Page",
+    "description": "Every tab and field of a Local Controller page, with the permission each tab needs."
+  },
+  {
     "path": "/docs/csms/local-controller-power-sharing",
     "title": "Local Power Sharing",
-    "description": "Hand a panel to a Local Controller so it shares one power budget among its member stations, also while the CSMS is unreachable."
+    "description": "How a Local Controller shares one power budget among the stations of a panel, also while the CSMS is unreachable."
   },
   {
     "path": "/docs/csms/local-controller-register",
     "title": "Register a Local Controller",
-    "description": "Register a Local Controller before it connects, read its page and tabs, set its functions, and handle a station that reports itself as an unregistered controller."
+    "description": "Register a Local Controller before it connects, and handle a station that reports itself as an unregistered controller."
+  },
+  {
+    "path": "/docs/csms/local-controller-rules",
+    "title": "The Rules a Local Controller Follows",
+    "description": "The safety, offline, power sharing and update rules behind every decision of a Local Controller."
+  },
+  {
+    "path": "/docs/csms/local-controller-session-limits",
+    "title": "Session Limits From the CSMS",
+    "description": "How a Local Controller keeps the session limits the CSMS sets and applies them to each EVSE."
+  },
+  {
+    "path": "/docs/csms/local-controller-setup-code",
+    "title": "Set Up a Local Controller With a Setup Code",
+    "description": "Create a one-time setup code in the CSMS and enter it on the admin page of the Local Controller."
+  },
+  {
+    "path": "/docs/csms/local-controller-sign-certificate",
+    "title": "Sign or Replace a Controller Certificate",
+    "description": "Sign the certificate request of a Local Controller by hand, or have the controller request a new certificate now."
   },
   {
     "path": "/docs/csms/local-controller-site-security",
@@ -330,19 +900,79 @@
     "description": "\"Protect a Local Controller at the site: the network, the open ports, remote access, the cabinet and what to do when a gateway is stolen.\""
   },
   {
+    "path": "/docs/csms/local-controller-station-organization",
+    "title": "Station Certificate Organization",
+    "description": "Have a Local Controller check which company the client certificate of a station names."
+  },
+  {
+    "path": "/docs/csms/local-controller-storage",
+    "title": "When the Controller&#39;s Storage Fills Up",
+    "description": "How long a Local Controller can store messages during an outage, and what it drops when its storage is full."
+  },
+  {
+    "path": "/docs/csms/local-controller-troubleshooting",
+    "title": "Local Controller Troubleshooting",
+    "description": "Find the cause and the fix when a station, a session or a command behind a Local Controller does not work."
+  },
+  {
     "path": "/docs/csms/local-controller-try",
     "title": "Try It Without a Charger",
     "description": "Test the EVtivity Local Controller in both modes on one machine, with the CSMS from the Quick Start and simulated stations."
   },
   {
+    "path": "/docs/csms/local-controller-turn-on",
+    "title": "Turn On Local Controllers",
+    "description": "Turn the Local Controllers feature on in the settings, and see what the CSMS does while it is off."
+  },
+  {
+    "path": "/docs/csms/local-controller-universal-certificates",
+    "title": "Certificates in Universal Mode",
+    "description": "Sign stations in with client certificates on a controller in Universal mode."
+  },
+  {
+    "path": "/docs/csms/local-controller-universal-layout",
+    "title": "Panel Layout in Universal Mode",
+    "description": "Enter the panel, its circuits and its stations on the admin page, so the controller shares the power among them."
+  },
+  {
+    "path": "/docs/csms/local-controller-universal-limits",
+    "title": "Charging Limits From Your CSMS",
+    "description": "What your CSMS notices when it sets charging limits on a station behind a controller in Universal mode."
+  },
+  {
+    "path": "/docs/csms/local-controller-universal-manage",
+    "title": "Move or Recover a Universal Controller",
+    "description": "Move a controller in Universal mode to another CSMS, or reset the lost password of its admin page."
+  },
+  {
     "path": "/docs/csms/local-controller-universal-mode",
     "title": "Universal Mode",
-    "description": "Run the EVtivity Local Controller with any OCPP CSMS and set it up on its own admin page, with the CSMS address, the stations, the panel layout and certificate sign-in for stations."
+    "description": "Run the EVtivity Local Controller with any OCPP CSMS. You set the CSMS address, the stations, the panel layout and certificate sign-in for stations on its own admin page."
+  },
+  {
+    "path": "/docs/csms/local-controller-universal-rsa",
+    "title": "Add an RSA Server Certificate",
+    "description": "Add an RSA server certificate to a controller in Universal mode, for stations that support nothing else."
+  },
+  {
+    "path": "/docs/csms/local-controller-universal-start",
+    "title": "Start the Controller in Universal Mode",
+    "description": "Start the EVtivity Local Controller in Universal mode, set up its admin page and connect it to your CSMS."
+  },
+  {
+    "path": "/docs/csms/local-controller-universal-stations",
+    "title": "Connect Stations in Universal Mode",
+    "description": "Choose which stations the controller admits, set how RFID cards work offline, and point the stations at the controller."
+  },
+  {
+    "path": "/docs/csms/local-controller-update",
+    "title": "Update or Restart a Local Controller",
+    "description": "Update the software of a Local Controller from the CSMS or by hand, and restart the controller."
   },
   {
     "path": "/docs/csms/local-controllers",
     "title": "Local Controllers",
-    "description": "Learn what an OCPP Local Controller does, when a site needs one, and how to turn the feature on in the CSMS."
+    "description": "Learn what an OCPP Local Controller does, and when a site needs one."
   },
   {
     "path": "/docs/csms/maintenance",
@@ -350,9 +980,19 @@
     "description": "Schedule per-site maintenance windows that mark stations unavailable, stop sessions gracefully, and cancel overlapping reservations."
   },
   {
+    "path": "/docs/csms/maintenance-rollout",
+    "title": "Follow a Maintenance Window",
+    "description": "Check that every station went out of service and came back, and read the result of each command."
+  },
+  {
     "path": "/docs/csms/nevi-compliance",
     "title": "NEVI Compliance",
     "description": "Track station uptime against federal NEVI requirements for compliance reporting."
+  },
+  {
+    "path": "/docs/csms/notification-templates",
+    "title": "Notification Template Variables",
+    "description": "The languages, money and receipt variables you can use in notification templates."
   },
   {
     "path": "/docs/csms/notifications",
@@ -360,9 +1000,89 @@
     "description": "Configure notification templates, channels, and delivery settings for OCPP, driver, and system events."
   },
   {
+    "path": "/docs/csms/notifications-driver-choice",
+    "title": "Driver Choice of Notifications",
+    "description": "Set per channel whether drivers choose a notification or always get it, and see how the CSMS decides."
+  },
+  {
+    "path": "/docs/csms/notifications-driver-events",
+    "title": "Driver Events",
+    "description": "Every notification the CSMS sends to drivers, by group, and which ones are always on."
+  },
+  {
+    "path": "/docs/csms/notifications-edit-template",
+    "title": "Edit a Notification Template",
+    "description": "Change the text of a notification and the layout around every email, and see which template the CSMS uses."
+  },
+  {
+    "path": "/docs/csms/notifications-ocpp-events",
+    "title": "OCPP Events",
+    "description": "Get an email or a webhook call when a station sends a certain OCPP message."
+  },
+  {
+    "path": "/docs/csms/notifications-sent",
+    "title": "Sent Notifications",
+    "description": "The log of every notification the CSMS sent or could not send, with the reason of each failure."
+  },
+  {
+    "path": "/docs/csms/notifications-system-events",
+    "title": "System Events",
+    "description": "Every notification the CSMS sends to operators, billing contacts and site hosts, and who gets it."
+  },
+  {
+    "path": "/docs/csms/ocpp-command-list",
+    "title": "OCPP Command List",
+    "description": "The OCPP commands you can send to a station, and what each one does."
+  },
+  {
+    "path": "/docs/csms/ocpp-commands",
+    "title": "OCPP Commands",
+    "description": "Send OCPP commands to a station by hand or through the API, and read the result."
+  },
+  {
+    "path": "/docs/csms/payment-assign",
+    "title": "Assign or Release Money",
+    "description": "Assign the money of a payment to an invoice, or take it back from one."
+  },
+  {
+    "path": "/docs/csms/payment-list",
+    "title": "Payments List and Payment Page",
+    "description": "The columns, filters, statuses, methods and error codes of payments."
+  },
+  {
+    "path": "/docs/csms/payment-outcomes",
+    "title": "How Session Payments Are Settled",
+    "description": "What happens to the money when a session ends, who settles it, and what EVtivity does when the payment provider does not answer."
+  },
+  {
+    "path": "/docs/csms/payment-record",
+    "title": "Record a Payment",
+    "description": "Record money that arrived outside EVtivity and assign it to invoices."
+  },
+  {
+    "path": "/docs/csms/payment-refund",
+    "title": "Refund or Reverse a Payment",
+    "description": "Record money you paid back, or cancel a payment recorded by mistake."
+  },
+  {
+    "path": "/docs/csms/payment-request-answer",
+    "title": "Say Whether a Payment Was Taken",
+    "description": "Look up a payment the provider can no longer answer for, and tell EVtivity whether the amount was taken."
+  },
+  {
     "path": "/docs/csms/payments",
     "title": "Payments",
     "description": "See every payment in one list, record money that arrived outside EVtivity, assign it to invoices, and handle partial payments, overpayments, refunds and reversals."
+  },
+  {
+    "path": "/docs/csms/payments-need-attention",
+    "title": "Payments That Need Attention",
+    "description": "Find the credit card payments that wait for your decision, and collect, release or refund each one."
+  },
+  {
+    "path": "/docs/csms/plug-and-charge",
+    "title": "Set Up Plug and Charge",
+    "description": "Turn on ISO 15118 Plug and Charge, choose a PKI provider and issue contracts from your own CA."
   },
   {
     "path": "/docs/csms/pricing",
@@ -370,14 +1090,109 @@
     "description": "Configure tariffs with time-of-day restrictions, split billing, holidays, and multi-level assignment."
   },
   {
+    "path": "/docs/csms/pricing-assignment",
+    "title": "Which Pricing Group Prices a Session",
+    "description": "How the CSMS picks the pricing group of a session from the driver, fleet, station, site and default."
+  },
+  {
+    "path": "/docs/csms/pricing-availability",
+    "title": "Charging Type and Site Availability",
+    "description": "Set a tariff for AC or DC charging, for chosen sites, or with a current limit and a load priority."
+  },
+  {
+    "path": "/docs/csms/pricing-create",
+    "title": "Create Pricing Groups and Tariffs",
+    "description": "Create a pricing group, its default tariff, more tariffs, and the holiday dates."
+  },
+  {
+    "path": "/docs/csms/pricing-page",
+    "title": "Pricing Group Page",
+    "description": "The tabs of a pricing group, its audit log, and why a tariff cannot be deleted."
+  },
+  {
+    "path": "/docs/csms/pricing-split-billing",
+    "title": "Split Billing",
+    "description": "How a session is billed when its tariff changes while the car charges."
+  },
+  {
+    "path": "/docs/csms/pricing-tax",
+    "title": "Prices, Tax and Currency",
+    "description": "How tariff prices relate to tax, how the tax is rounded, and what drivers see."
+  },
+  {
     "path": "/docs/csms/profile",
     "title": "Profile",
     "description": "Manage your own operator account, password, two-factor authentication, passkeys, and recovery codes."
   },
   {
+    "path": "/docs/csms/profile-appearance",
+    "title": "Theme and Mode",
+    "description": "The themes and the light and dark mode of the CSMS, and where to pick them."
+  },
+  {
+    "path": "/docs/csms/profile-mfa",
+    "title": "Set Up Two-Factor Authentication",
+    "description": "Add a code method, a passkey or a security key to your account, and keep your recovery codes."
+  },
+  {
+    "path": "/docs/csms/profile-personal-info",
+    "title": "Change Your Personal Info and Password",
+    "description": "Change your avatar, name, mobile number, language, timezone and password."
+  },
+  {
+    "path": "/docs/csms/report-columns",
+    "title": "Report Columns",
+    "description": "The columns of the revenue, sessions, driver activity and tariff usage reports, and how each amount is counted."
+  },
+  {
+    "path": "/docs/csms/report-finance-exports",
+    "title": "Finance Exports",
+    "description": "The invoice, tax, payment and refund exports for your accounting software, with their permissions and filters."
+  },
+  {
+    "path": "/docs/csms/report-periods",
+    "title": "Report Periods and Filters",
+    "description": "Every report period and the site, station and driver filters of a report."
+  },
+  {
+    "path": "/docs/csms/report-schedule",
+    "title": "Schedule a Report",
+    "description": "Send a report by email every day, week or month, run a schedule right away, and see why nobody got an email."
+  },
+  {
     "path": "/docs/csms/reports",
     "title": "Reports",
     "description": "Generate financial, energy, and sustainability reports and finance exports of invoices and payments, with carbon footprint tracking and revenue split by tax."
+  },
+  {
+    "path": "/docs/csms/reservation-create",
+    "title": "Create a Reservation",
+    "description": "Reserve an EVSE for a driver, now or for a later time."
+  },
+  {
+    "path": "/docs/csms/reservation-fees",
+    "title": "Reservation Fees",
+    "description": "Charge drivers for late cancellations, no-shows and holding a connector."
+  },
+  {
+    "path": "/docs/csms/reservation-manage",
+    "title": "Cancel, Edit or Reassign a Reservation",
+    "description": "Cancel a reservation, change its time or EVSE, or move it to another station."
+  },
+  {
+    "path": "/docs/csms/reservation-no-show-fee",
+    "title": "No-Show Fee",
+    "description": "How a driver pays for the time a reservation held a connector, with or without charging."
+  },
+  {
+    "path": "/docs/csms/reservation-page",
+    "title": "Reservation Page, Statuses and Errors",
+    "description": "The tabs of the reservation page, every status, cancel reason, audit action and error code."
+  },
+  {
+    "path": "/docs/csms/reservation-settings",
+    "title": "Reservation Settings",
+    "description": "Turn reservations on or off for the network, a site or a station, and set their limits."
   },
   {
     "path": "/docs/csms/reservations",
@@ -390,9 +1205,59 @@
     "description": "Connect your charging network to roaming partners using OCPI 2.2.1 and 2.3.0 for cross-network EV charging."
   },
   {
+    "path": "/docs/csms/roaming-cdr-corrections",
+    "title": "Correct a CDR",
+    "description": "Credit a CDR, issue it again, send it again, or close a credit you settled with the partner another way."
+  },
+  {
+    "path": "/docs/csms/roaming-cdrs",
+    "title": "Roaming Sessions and CDRs",
+    "description": "How a roaming session is authorized and billed to the partner."
+  },
+  {
+    "path": "/docs/csms/roaming-locations",
+    "title": "Publish Sites to Partners",
+    "description": "Choose which sites roaming partners see, and what they receive about each EVSE."
+  },
+  {
+    "path": "/docs/csms/roaming-partners",
+    "title": "Connect a Roaming Partner",
+    "description": "Register a roaming partner, approve its roles, and suspend, resume or disconnect it."
+  },
+  {
+    "path": "/docs/csms/roaming-tariffs",
+    "title": "Publish Tariffs to Partners",
+    "description": "Publish your tariffs and pricing groups to roaming partners as OCPI tariffs."
+  },
+  {
     "path": "/docs/csms/route-aware-charging",
     "title": "Route Aware Charging",
     "description": "Charge every fleet vehicle at a Depot by its departure time with the energy its next route needs, within the site power limits and in the cheapest hours."
+  },
+  {
+    "path": "/docs/csms/route-aware-departures",
+    "title": "Enter Departures",
+    "description": "Enter weekly schedules and one-off departures, and see the departures a bus depot system sends."
+  },
+  {
+    "path": "/docs/csms/route-aware-import",
+    "title": "Departures CSV File",
+    "description": "The columns, limits and rules of the CSV file that imports departures."
+  },
+  {
+    "path": "/docs/csms/route-aware-plan",
+    "title": "How Departure Planning Works",
+    "description": "How the CSMS plans power for the vehicles of a Depot by departure, priority and price, and what the plan cannot do."
+  },
+  {
+    "path": "/docs/csms/route-aware-readiness",
+    "title": "Fleet Readiness",
+    "description": "The Fleet Readiness tab, the readiness states and reasons, and the alerts of a Depot."
+  },
+  {
+    "path": "/docs/csms/route-aware-setup",
+    "title": "Set Up Route Aware Charging",
+    "description": "Turn on Fleet Charging, enter the vehicle data and choose the Departure Aware strategy."
   },
   {
     "path": "/docs/csms/security-profile-change",
@@ -405,6 +1270,41 @@
     "description": "What the OCPP security profiles 0 to 3 are, what each one protects, and which one to use."
   },
   {
+    "path": "/docs/csms/session-check-billing",
+    "title": "Check the Billing of a Session",
+    "description": "Find the sessions marked Check Billing, understand the reason, and mark them as checked."
+  },
+  {
+    "path": "/docs/csms/session-energy-and-time",
+    "title": "How Energy and Time Are Billed",
+    "description": "Which energy and which times of a session count when a station sends a wrong meter reading, has a wrong clock or never sends the end."
+  },
+  {
+    "path": "/docs/csms/session-idle-time",
+    "title": "How Idle Time Is Detected",
+    "description": "When a connected car counts as idle, and which signals the CSMS uses to detect it."
+  },
+  {
+    "path": "/docs/csms/session-manual-billing",
+    "title": "Bill a Session the CSMS Could Not End",
+    "description": "Bill a faulted session by hand, and know when to collect the money outside the platform."
+  },
+  {
+    "path": "/docs/csms/session-page",
+    "title": "Session Page",
+    "description": "Every tab of the session page, the parts of the cost, and the actions you can take."
+  },
+  {
+    "path": "/docs/csms/session-refund",
+    "title": "Refund a Session Payment",
+    "description": "Pay all or part of a session back to the driver, and handle a refund that is pending, fails or gets no answer."
+  },
+  {
+    "path": "/docs/csms/session-station-reboot",
+    "title": "Sessions Lost When a Station Reboots",
+    "description": "How the CSMS ends and bills a session that a station lost in a reboot."
+  },
+  {
     "path": "/docs/csms/sessions",
     "title": "Sessions",
     "description": "Monitor charging sessions, review transaction details, and track energy delivery and costs."
@@ -415,9 +1315,199 @@
     "description": "Configure company info, marketing, legal documents, notifications, sustainability, payments, integrations, security, API keys, firmware, station configurations, smart charging, AI, data retention, and system."
   },
   {
+    "path": "/docs/csms/settings-ai",
+    "title": "AI Settings",
+    "description": "Choose the AI providers and set up the assistant, support, automatic insights, MCP, budgets and alerts."
+  },
+  {
+    "path": "/docs/csms/settings-ai-insights",
+    "title": "Automatic Insight Settings",
+    "description": "Set the model, the limits and the scope of automatic insights, and the background AI workers."
+  },
+  {
+    "path": "/docs/csms/settings-api-keys",
+    "title": "API Key Settings",
+    "description": "Create, limit and revoke the API keys for programmatic access to the REST API."
+  },
+  {
+    "path": "/docs/csms/settings-company",
+    "title": "Company Settings",
+    "description": "Set the company name, address, currency, tax calculation, price display and PDF branding."
+  },
+  {
+    "path": "/docs/csms/settings-google-analytics",
+    "title": "Google Analytics",
+    "description": "Connect Google Analytics to the driver portal and the CSMS, and see what Google receives."
+  },
+  {
+    "path": "/docs/csms/settings-integrations",
+    "title": "Integration and Feature Settings",
+    "description": "Set up OCPP, stations, reservations, RFID cards, fleets, guest charging, station messages and outside services."
+  },
+  {
+    "path": "/docs/csms/settings-invoices",
+    "title": "Invoice Settings",
+    "description": "Set the invoice options, the seller details and the bank details that invoices print."
+  },
+  {
+    "path": "/docs/csms/settings-notifications",
+    "title": "Notification Settings",
+    "description": "Set up email, SMS, webhooks and the email layout."
+  },
+  {
+    "path": "/docs/csms/settings-payments",
+    "title": "Payment Settings",
+    "description": "Set up the payment provider, holds, prepaid RFID cards, dynamic QR codes and site payouts."
+  },
+  {
+    "path": "/docs/csms/settings-plug-and-charge",
+    "title": "Plug & Charge Settings",
+    "description": "Set the PKI provider, the certificate renewal and the OCSP hosts of Plug & Charge."
+  },
+  {
+    "path": "/docs/csms/settings-security",
+    "title": "Security Settings",
+    "description": "Set up reCAPTCHA, two-factor authentication, single sign-on, password rules, and sessions."
+  },
+  {
+    "path": "/docs/csms/settings-station-messages",
+    "title": "Station Message Settings",
+    "description": "Set the messages on the station screens, their language, their templates and the maintenance message."
+  },
+  {
+    "path": "/docs/csms/settings-storage",
+    "title": "Storage Settings",
+    "description": "Connect Amazon S3, Cloudflare R2, Wasabi or MinIO for images, documents and reports."
+  },
+  {
+    "path": "/docs/csms/settings-system",
+    "title": "System Settings and Information",
+    "description": "See what the CSMS runs with, and set data retention, the list page size and the update check."
+  },
+  {
+    "path": "/docs/csms/signed-firmware-updates",
+    "title": "Signed Firmware Updates",
+    "description": "Send a firmware update with the manufacturer&#39;s certificate and signature, so the station can check it."
+  },
+  {
+    "path": "/docs/csms/sim-page",
+    "title": "SIM Page",
+    "description": "The details, provider data, attachments and history of one SIM."
+  },
+  {
     "path": "/docs/csms/sims",
     "title": "SIMs",
     "description": "Keep one record per SIM card, import and export SIMs as CSV, attach them to stations, and see each SIM&#39;s status, data sessions and attachment history."
+  },
+  {
+    "path": "/docs/csms/sims-attach",
+    "title": "Attach, Move or Retire a SIM",
+    "description": "Attach a SIM to a station, move it, deactivate it or delete it."
+  },
+  {
+    "path": "/docs/csms/sims-import",
+    "title": "Import and Export SIMs",
+    "description": "Add many SIMs from a CSV file, or download the SIM list."
+  },
+  {
+    "path": "/docs/csms/site-access",
+    "title": "Site Access Control",
+    "description": "Limit a user to chosen sites, and what that user then sees."
+  },
+  {
+    "path": "/docs/csms/site-carbon-region",
+    "title": "Assign a Carbon Region to a Site",
+    "description": "Pick the grid region of a site so that its sessions count the CO₂ they avoid."
+  },
+  {
+    "path": "/docs/csms/site-create",
+    "title": "Create or Import Sites",
+    "description": "Add a charging site by hand, or many sites with their stations from a CSV file."
+  },
+  {
+    "path": "/docs/csms/site-dynamic-qr-codes",
+    "title": "Dynamic QR Codes for a Site",
+    "description": "Turn dynamic QR codes on or off for one or many stations of a site, and read the result of each station."
+  },
+  {
+    "path": "/docs/csms/site-electricity-rates",
+    "title": "Electricity Rates",
+    "description": "Record what you pay for electricity at a site, so EVtivity can work out cost and profit."
+  },
+  {
+    "path": "/docs/csms/site-layout",
+    "title": "Site Layout",
+    "description": "See the live site in 3D or as a plan, and draw how the site looks."
+  },
+  {
+    "path": "/docs/csms/site-layout-2d",
+    "title": "2D Plan View",
+    "description": "The site from straight above, true to scale, and what each symbol shows."
+  },
+  {
+    "path": "/docs/csms/site-layout-automatic",
+    "title": "Automatic Layout",
+    "description": "Where stations stand before you draw a layout, how large the parking lot is, and where new stations go."
+  },
+  {
+    "path": "/docs/csms/site-layout-countries",
+    "title": "Layout by Country",
+    "description": "Spot sizes, signs, chargers and transformers in the United States, Germany and other countries."
+  },
+  {
+    "path": "/docs/csms/site-layout-draw",
+    "title": "Draw the Site",
+    "description": "Add parking, buildings, streets, signs and planting to the layout, and give the site floors."
+  },
+  {
+    "path": "/docs/csms/site-layout-edit",
+    "title": "Edit the Layout",
+    "description": "Move chargers and power equipment, set rows and bays, change the site type and save."
+  },
+  {
+    "path": "/docs/csms/site-layout-equipment",
+    "title": "Equipment in the Layout",
+    "description": "What the chargers, cables, readers, signs and vehicles in the 3D layout show."
+  },
+  {
+    "path": "/docs/csms/site-layout-floor-plan",
+    "title": "Use a Floor Plan",
+    "description": "Put a PDF or a picture of the site under the drawing and set its real scale."
+  },
+  {
+    "path": "/docs/csms/site-layout-live",
+    "title": "Use the Live Layout",
+    "description": "Move around the layout, open its windows and replay a past day."
+  },
+  {
+    "path": "/docs/csms/site-layout-power-equipment",
+    "title": "Power Equipment in the Layout",
+    "description": "What the transformers, batteries, solar canopies, switchboards and power links in the 3D layout show."
+  },
+  {
+    "path": "/docs/csms/site-layout-states",
+    "title": "Station States in the Layout",
+    "description": "The markers, legend, driver avatars, details popup and screen messages of the live layout."
+  },
+  {
+    "path": "/docs/csms/site-layout-styles",
+    "title": "Choose Charger Styles",
+    "description": "Pick how each station and Local Controller looks in the layout."
+  },
+  {
+    "path": "/docs/csms/site-layout-tools",
+    "title": "Layout Tools and Keys",
+    "description": "Every tool, key, touch gesture, warning and limit of the layout editor."
+  },
+  {
+    "path": "/docs/csms/site-layout-types",
+    "title": "Site Types in the Layout",
+    "description": "What each of the 14 site types of the layout draws, and where you pick the type."
+  },
+  {
+    "path": "/docs/csms/site-page",
+    "title": "Site Page",
+    "description": "Every tab of the site page, what it shows and which permission it needs."
   },
   {
     "path": "/docs/csms/sites",
@@ -430,9 +1520,49 @@
     "description": "Create charging profile templates with time-of-day power schedules and push them to multiple stations."
   },
   {
+    "path": "/docs/csms/smart-charging-grid-control",
+    "title": "Grid Control Commands",
+    "description": "The API routes that let an energy management system or grid operator steer OCPP 2.1 stations."
+  },
+  {
+    "path": "/docs/csms/smart-charging-needs",
+    "title": "Charging Needs and Monitors",
+    "description": "What EVs ask for over ISO 15118, how the CSMS answers, and the variable monitors of a station."
+  },
+  {
+    "path": "/docs/csms/smart-charging-profiles",
+    "title": "Charging Profile Concepts",
+    "description": "What the purposes, schedule kinds and stack levels of a charging profile mean, and how profiles combine on a station."
+  },
+  {
+    "path": "/docs/csms/smart-charging-schedules",
+    "title": "How Charging Schedules Take Effect",
+    "description": "Choose between scheduling in the car and a charging profile, and know what each does to a session."
+  },
+  {
+    "path": "/docs/csms/smart-charging-stations",
+    "title": "Charging Profiles of a Station",
+    "description": "See, push, clear and refresh the charging profiles of one station."
+  },
+  {
+    "path": "/docs/csms/smart-charging-templates",
+    "title": "Charging Profile Templates",
+    "description": "Create a charging profile template, push it to the matching stations and check the result."
+  },
+  {
+    "path": "/docs/csms/station-configuration-models",
+    "title": "Configuration in OCPP 1.6 and 2.1",
+    "description": "How OCPP 1.6 keys and OCPP 2.1 components and variables describe the settings of a station."
+  },
+  {
+    "path": "/docs/csms/station-configuration-templates",
+    "title": "Configuration Templates",
+    "description": "Create a template, push it to many stations and check the result of each one."
+  },
+  {
     "path": "/docs/csms/station-configurations",
     "title": "Station Configurations",
-    "description": "Industry standards for charger configuration, OCPP variable model differences, and how EVtivity CSMS pushes configuration to fleets."
+    "description": "What a station&#39;s configuration is, where you see it, and how to push it to many stations."
   },
   {
     "path": "/docs/csms/station-configurations-ocpp16",
@@ -450,9 +1580,74 @@
     "description": "See a cellular station's SIM status, data sessions, SIM alerts and modem signal, and reset its cellular connection."
   },
   {
+    "path": "/docs/csms/station-connectivity-timeline",
+    "title": "Connectivity Timeline",
+    "description": "Read the connects, disconnects and SIM events of a station, with the likely cause of each disconnect."
+  },
+  {
+    "path": "/docs/csms/station-create",
+    "title": "Create a Station",
+    "description": "Add a charging station to the CSMS, so it can connect over OCPP."
+  },
+  {
+    "path": "/docs/csms/station-disable",
+    "title": "Disable, Block or Delete a Station",
+    "description": "Take a station out of service, block it from the CSMS, or delete one that never connected."
+  },
+  {
+    "path": "/docs/csms/station-dynamic-qr-codes",
+    "title": "Dynamic QR Codes for a Station",
+    "description": "Check whether a station supports dynamic QR codes, turn them on, change their settings and turn them off."
+  },
+  {
+    "path": "/docs/csms/station-evses",
+    "title": "EVSEs and Connectors",
+    "description": "Add, edit, retire and delete the EVSEs and connectors of a station."
+  },
+  {
     "path": "/docs/csms/station-images",
     "title": "Station Images",
     "description": "Upload, tag, and manage photos for each charging station."
+  },
+  {
+    "path": "/docs/csms/station-message-templates",
+    "title": "Station Message Templates",
+    "description": "The template editor, variables, settings and tax note of the messages on station screens."
+  },
+  {
+    "path": "/docs/csms/station-page",
+    "title": "Station Page",
+    "description": "Every tab of the station page, what it shows and which permission it needs."
+  },
+  {
+    "path": "/docs/csms/station-passwords",
+    "title": "Station Passwords",
+    "description": "Change or rotate the Basic Auth password of a station, and what happens after wrong passwords."
+  },
+  {
+    "path": "/docs/csms/station-qr-codes",
+    "title": "Station QR Codes",
+    "description": "Print static QR codes for a station, and see how static and dynamic QR codes work side by side."
+  },
+  {
+    "path": "/docs/csms/station-sim",
+    "title": "Attach a SIM to a Station",
+    "description": "How the CSMS finds the SIM of a station, and how to confirm or detach it."
+  },
+  {
+    "path": "/docs/csms/station-status",
+    "title": "Station Status",
+    "description": "What the onboarding status and the station status mean, and how to approve or block a station."
+  },
+  {
+    "path": "/docs/csms/station-tariff",
+    "title": "Station Tariff (OCPP 2.1)",
+    "description": "Send the tariff to OCPP 2.1 stations, so the station shows prices and costs."
+  },
+  {
+    "path": "/docs/csms/station-units",
+    "title": "Station Units",
+    "description": "Split one OCPP station into the charger boxes that drivers see."
   },
   {
     "path": "/docs/csms/stations",
@@ -460,14 +1655,99 @@
     "description": "Register charging stations, manage connectors, and configure OCPP settings."
   },
   {
+    "path": "/docs/csms/storage-cloudflare-r2",
+    "title": "Set Up Cloudflare R2 Storage",
+    "description": "Create a Cloudflare R2 bucket with its token and CORS rule, and connect it to the CSMS."
+  },
+  {
+    "path": "/docs/csms/storage-minio-wasabi",
+    "title": "Set Up MinIO or Wasabi Storage",
+    "description": "Create the access key, its policy and the CORS rule in MinIO or Wasabi, and connect the bucket to the CSMS."
+  },
+  {
+    "path": "/docs/csms/support-case-create",
+    "title": "Create a Support Case",
+    "description": "Open a support case for a driver and link the charging sessions it is about."
+  },
+  {
+    "path": "/docs/csms/support-case-driver-ai",
+    "title": "Driver AI Support",
+    "description": "How the AI gives a driver a first answer, and when a case reaches your team."
+  },
+  {
+    "path": "/docs/csms/support-case-page",
+    "title": "Support Case Page and Statuses",
+    "description": "Messages, attachments, linked sessions and controls of a support case, with every status, category and priority."
+  },
+  {
+    "path": "/docs/csms/support-case-refund",
+    "title": "Refund a Session from a Support Case",
+    "description": "Refund all or part of a charging session that is linked to a support case."
+  },
+  {
     "path": "/docs/csms/support-cases",
     "title": "Support Cases",
     "description": "Handle driver support requests with threaded messages, attachments, linked sessions, and refunds."
   },
   {
+    "path": "/docs/csms/sustainability-report",
+    "title": "View the Sustainability Report",
+    "description": "See how much CO₂ your charging network avoided, filter the figures and export them."
+  },
+  {
+    "path": "/docs/csms/tariff-restrictions",
+    "title": "Tariff Restrictions",
+    "description": "Apply a tariff only at certain times, dates or energy amounts."
+  },
+  {
+    "path": "/docs/csms/token-authorization",
+    "title": "How a Token Is Authorized",
+    "description": "What the CSMS checks when a driver taps an RFID card, and where every attempt is logged."
+  },
+  {
+    "path": "/docs/csms/token-create",
+    "title": "Create, Import and Delete Tokens",
+    "description": "Add an RFID card or another token, import many from a CSV file, and delete a token."
+  },
+  {
+    "path": "/docs/csms/token-page",
+    "title": "Token Page and Statuses",
+    "description": "The tabs of the token page, the token statuses, and the notices drivers get."
+  },
+  {
+    "path": "/docs/csms/token-prepaid",
+    "title": "Prepaid RFID Cards",
+    "description": "Give an RFID card a balance that pays for its sessions."
+  },
+  {
+    "path": "/docs/csms/token-sessions-at-once",
+    "title": "Sessions at Once",
+    "description": "How many vehicles one RFID card can charge at the same time, and where to change it."
+  },
+  {
     "path": "/docs/csms/tokens",
     "title": "Tokens",
     "description": "Manage driver authentication tokens including RFID cards and app-based tokens."
+  },
+  {
+    "path": "/docs/csms/user-create",
+    "title": "Create a User",
+    "description": "Create an operator user with a role and an access, and send the invitation."
+  },
+  {
+    "path": "/docs/csms/user-permissions",
+    "title": "User Permissions",
+    "description": "The page and settings permissions, and how to change them for one user."
+  },
+  {
+    "path": "/docs/csms/user-permissions-edit",
+    "title": "Change the Permissions of a User",
+    "description": "Add or remove single permissions of one user."
+  },
+  {
+    "path": "/docs/csms/user-security",
+    "title": "User Security and Sign-In",
+    "description": "The Security tab of a user, and what ends a session or locks a sign-in."
   },
   {
     "path": "/docs/csms/users",
@@ -480,6 +1760,21 @@
     "description": "Deploy EVtivity to AWS using CDK (ECS Fargate)."
   },
   {
+    "path": "/docs/deployment/aws-config",
+    "title": "AWS Configuration",
+    "description": "The options of the CDK config file for sizing, settings, payments, sign-in and storage."
+  },
+  {
+    "path": "/docs/deployment/aws-deploy",
+    "title": "Deploy to AWS",
+    "description": "Deploy the CDK stacks to your AWS account, sign in and choose how stations connect."
+  },
+  {
+    "path": "/docs/deployment/aws-options",
+    "title": "AWS Options",
+    "description": "Every option of the CDK config file, with its default and its value in production."
+  },
+  {
     "path": "/docs/deployment/docker",
     "title": "Docker",
     "description": "Docker images for each EVtivity service, registry details, and resource recommendations."
@@ -487,17 +1782,82 @@
   {
     "path": "/docs/deployment/docker-compose",
     "title": "Docker Compose",
-    "description": "Run all EVtivity services locally with Docker Compose, including optional tools and monitoring."
+    "description": "Run all EVtivity services on one machine with Docker Compose, and find its secrets, volumes and settings."
+  },
+  {
+    "path": "/docs/deployment/docker-compose-mail",
+    "title": "Set Up the Mail Server",
+    "description": "Read the emails of a Docker Compose stack in Mailpit, or send real email through your mail server."
+  },
+  {
+    "path": "/docs/deployment/docker-compose-ports",
+    "title": "Docker Compose Ports",
+    "description": "Who can reach the ports of the stack, how to move them, and how to run a second stack."
+  },
+  {
+    "path": "/docs/deployment/docker-compose-profiles",
+    "title": "Docker Compose Profiles",
+    "description": "The optional services for tools, monitoring and OCPI, and how to start only the infrastructure."
   },
   {
     "path": "/docs/deployment/helm-chart",
     "title": "Helm Chart",
-    "description": "Deploy EVtivity CSMS on Kubernetes using the evtivity-csms Helm chart with Gateway API routing, OCPP TLS, and optional monitoring."
+    "description": "Install the EVtivity CSMS on Kubernetes with the Helm chart and its install script."
+  },
+  {
+    "path": "/docs/deployment/helm-networking",
+    "title": "Helm Networking and TLS",
+    "description": "Set up the gateway, DNS, the client address and OCPP TLS."
+  },
+  {
+    "path": "/docs/deployment/helm-operations",
+    "title": "Helm Operations",
+    "description": "Size the database storage, run migrations, scale the services and monitor them."
+  },
+  {
+    "path": "/docs/deployment/helm-options",
+    "title": "Helm Options",
+    "description": "Every option of the Helm chart, with its default."
+  },
+  {
+    "path": "/docs/deployment/helm-own-domain",
+    "title": "Use Your Own Domain with HTTPS",
+    "description": "Serve the dashboard, the driver portal, the API and the station connections of a Helm installation under your domain."
+  },
+  {
+    "path": "/docs/deployment/helm-secrets",
+    "title": "Helm Secrets",
+    "description": "Store the secrets of the chart and rotate the database and Redis credentials."
+  },
+  {
+    "path": "/docs/deployment/helm-traffic-protection",
+    "title": "Protect the Traffic Between the Services",
+    "description": "Encrypt or restrict the traffic between the pods of a Helm installation."
+  },
+  {
+    "path": "/docs/deployment/helm-upgrade",
+    "title": "Upgrade and Roll Back with Helm",
+    "description": "Move an installation to another chart version, or return to an earlier revision."
+  },
+  {
+    "path": "/docs/deployment/helm-values",
+    "title": "Helm Values",
+    "description": "The values of the chart and the environment variables they set."
   },
   {
     "path": "/docs/deployment/minikube",
     "title": "Minikube",
-    "description": "Run EVtivity CSMS on a local Kubernetes cluster using minikube for development and testing."
+    "description": "Run the EVtivity CSMS on a local Kubernetes cluster with minikube, for development and testing."
+  },
+  {
+    "path": "/docs/deployment/ocpp-tls-certificate",
+    "title": "Create an OCPP TLS Certificate",
+    "description": "Give the OCPP server of a Docker Compose stack a certificate with the name of your CSMS."
+  },
+  {
+    "path": "/docs/getting-started/agent-skills",
+    "title": "Agent Skills",
+    "description": "Install the EVtivity Agent Skills, so your coding agent can set up, operate and troubleshoot EVtivity."
   },
   {
     "path": "/docs/getting-started/demo-data",
@@ -525,109 +1885,39 @@
     "description": "Run the latest stable EVtivity CSMS release on one machine with Docker Compose."
   },
   {
-    "path": "/docs/guides/audit-logs",
-    "title": "Audit Logs",
-    "description": "Per-entity history of every operator-initiated change across sites, stations, drivers, fleets, users, support cases, certificates, settings, and more."
-  },
-  {
-    "path": "/docs/guides/charging-site-connection-setups",
-    "title": "Charging Site Connection Setups",
-    "description": "The five ways a charging site connects to EVtivity over OCPP, what the CSMS sees in each, and when station units apply."
-  },
-  {
-    "path": "/docs/guides/ev-charging-behaviors",
-    "title": "EV Charging Behaviors",
-    "description": "Vehicle-specific quirks that surface in OCPP states. When a station reports SuspendedEV, prolonged EVConnected, or unusual stop reasons, the cause is usually on the vehicle side."
-  },
-  {
-    "path": "/docs/guides/evses-and-connectors",
-    "title": "EVSEs and Connectors",
-    "description": "How OCPP 1.6, 2.0.1 and 2.1 describe EVSEs and connectors, how EVtivity stores them, and what operators and drivers see."
-  },
-  {
-    "path": "/docs/guides/fleet-manager-setup",
-    "title": "Set Up a Fleet Manager",
-    "description": "Give a fleet customer their own CSMS access, from creating the fleet manager to downloading the first fleet invoice."
-  },
-  {
-    "path": "/docs/guides/how-drivers-start-and-pay",
-    "title": "How Drivers Start and Pay",
-    "description": "The five ways a driver starts a charging session and how each one is paid, from the portal and app to RFID cards, guest QR checkout and payment terminals."
-  },
-  {
-    "path": "/docs/guides/notifications",
-    "title": "Notifications",
-    "description": "Event categories, delivery channels, templates, and configuration for EVtivity notifications."
-  },
-  {
-    "path": "/docs/guides/ocpp-testing",
-    "title": "OCPP Testing",
-    "description": "Run conformance tests, send OCPP commands, and verify station configurations from the CSMS."
-  },
-  {
-    "path": "/docs/guides/portal-setup",
-    "title": "Portal Setup",
-    "description": "Driver-facing portal features, QR code charging, guest flow, and account management."
-  },
-  {
-    "path": "/docs/guides/reservations",
-    "title": "Charging Reservations",
-    "description": "How EV charger reservations work across the industry, what OCPP standardizes, and how EVtivity implements scheduled and immediate reservations."
-  },
-  {
-    "path": "/docs/guides/session-monitoring",
-    "title": "Session Monitoring",
-    "description": "Session lifecycle, idle detection, cost calculation, and real-time dashboard in EVtivity CSMS."
-  },
-  {
-    "path": "/docs/guides/smart-charging",
-    "title": "Smart Charging",
-    "description": "Push power-limit profiles to stations in bulk or one at a time, and understand how OCPP charging schedules actually take effect."
-  },
-  {
-    "path": "/docs/guides/station-display-messages",
-    "title": "Station Display Messages",
-    "description": "How EV chargers display messages today, what the OCPP 2.x spec defines, and how EVtivity drives the on-charger screen."
-  },
-  {
-    "path": "/docs/guides/station-lifecycle",
-    "title": "Charging Session Lifecycle",
-    "description": "How OCPP 1.6 and OCPP 2.1 stations move through their connector states from plug-in to unplug."
-  },
-  {
-    "path": "/docs/guides/station-management",
-    "title": "Station Management",
-    "description": "How stations connect, report status, and are configured in EVtivity CSMS."
-  },
-  {
-    "path": "/docs/guides/station-onboarding",
-    "title": "Station Onboarding",
-    "description": "Register a new charging station in EVtivity CSMS and bring it online for the first time."
-  },
-  {
-    "path": "/docs/guides/troubleshooting",
-    "title": "Troubleshooting",
-    "description": "Common operator pain points encountered during day-to-day CSMS operation and how to resolve them."
-  },
-  {
-    "path": "/docs/guides/user-management",
-    "title": "User Management",
-    "description": "Roles, permissions, site access control, and API keys in EVtivity CSMS."
-  },
-  {
-    "path": "/docs/guides/using-rfid-tokens",
-    "title": "Using RFID Tokens",
-    "description": "Register manufacturer-supplied RFID cards in EVtivity and use them to start charging at your stations."
-  },
-  {
-    "path": "/docs/guides/white-labeling",
-    "title": "White Labeling",
-    "description": "Rebrand the EVtivity CSMS and driver portal with your network's identity - logo, colors, domain, content, and notifications."
+    "path": "/docs/integrations/1nce",
+    "title": "Connect 1NCE",
+    "description": "Connect your 1NCE account to the CSMS and learn which data it delivers."
   },
   {
     "path": "/docs/integrations/adyen",
     "title": "Adyen",
-    "description": "Set up and use Adyen step by step. Merchant account, API credential roles, client key and allowed origins, the Adyen settings, the webhook, Adyen Support enablements, local testing, selecting Adyen, 3D Secure, guest checkout, captures and refunds confirmed by webhook, the mobile app, and the Content Security Policy."
+    "description": "Set up Adyen as the payment provider, from the merchant account to the first live payment."
+  },
+  {
+    "path": "/docs/integrations/adyen-mobile-app",
+    "title": "Adyen in the Mobile App",
+    "description": "What your app builds need so drivers can add a card with Adyen and return from 3D Secure."
+  },
+  {
+    "path": "/docs/integrations/adyen-payments",
+    "title": "How Payments Work with Adyen",
+    "description": "How EVtivity saves cards, handles 3D Secure, and captures and refunds payments that Adyen confirms by webhook."
+  },
+  {
+    "path": "/docs/integrations/adyen-webhooks",
+    "title": "Adyen Webhook",
+    "description": "Create the Adyen webhook from EVtivity or by hand, and test it on your machine."
+  },
+  {
+    "path": "/docs/integrations/bus-depot-requests",
+    "title": "Bus Depot Charging Requests",
+    "description": "What a charging request of a bus depot system can hold, how EVtivity plans it and why it refuses one."
+  },
+  {
+    "path": "/docs/integrations/bus-depot-setup",
+    "title": "Set Up a Bus Depot System",
+    "description": "Prepare the depot, create the depot system in the CSMS and give your vendor the connection details."
   },
   {
     "path": "/docs/integrations/bus-depot-systems",
@@ -635,9 +1925,9 @@
     "description": "Connect a bus depot management system or ITCS to EVtivity. It sends the charging requests of its buses and gets the charging information of its depots back."
   },
   {
-    "path": "/docs/integrations/energy-management",
-    "title": "Energy Management",
-    "description": "Load management, smart charging profiles, and carbon footprint tracking."
+    "path": "/docs/integrations/hologram",
+    "title": "Connect Hologram",
+    "description": "Connect your Hologram account to the CSMS and learn which data it delivers."
   },
   {
     "path": "/docs/integrations/mcp-server",
@@ -645,9 +1935,14 @@
     "description": "Connect AI agents to EVtivity over the Model Context Protocol with an API key. Every call runs under the key's permissions and sites. Writes run only when you allow them."
   },
   {
+    "path": "/docs/integrations/mcp-server-tools",
+    "title": "MCP Tools and Limits",
+    "description": "The tools an MCP client can use, the call limits, the errors and the audit log."
+  },
+  {
     "path": "/docs/integrations/payment-providers",
     "title": "Payment Providers",
-    "description": "Overview of the payment providers. Stripe, Adyen, and the test provider, how the active provider is chosen, provider pinning, the payment lifecycle, webhooks, statuses, and reconciliation."
+    "description": "How EVtivity takes card payments, how you choose the provider, and what every payment status means."
   },
   {
     "path": "/docs/integrations/payment-terminals",
@@ -660,9 +1955,34 @@
     "description": "Connect the SIM provider of your cellular stations to see their SIM status, data sessions and SIM alerts."
   },
   {
+    "path": "/docs/integrations/station-signal",
+    "title": "Station Signal",
+    "description": "The settings that read the cellular signal from a station and report when it is low."
+  },
+  {
     "path": "/docs/integrations/stripe",
     "title": "Stripe",
-    "description": "Set up Stripe step by step. API keys, the two webhook endpoints created from the dashboard or by hand, local testing with the Stripe CLI, Stripe Connect payouts, and site host onboarding."
+    "description": "Set up Stripe as the payment provider, from the API keys to live mode."
+  },
+  {
+    "path": "/docs/integrations/stripe-connect",
+    "title": "Stripe Connect",
+    "description": "Pay out each site to the Stripe account of its site host and keep a platform fee."
+  },
+  {
+    "path": "/docs/integrations/stripe-payments",
+    "title": "How Payments Work with Stripe",
+    "description": "How EVtivity places holds, charges a cost above the hold, handles 3D Secure and refunds with Stripe."
+  },
+  {
+    "path": "/docs/integrations/stripe-wallets",
+    "title": "Apple Pay and Google Pay",
+    "description": "Register your portal domain in Stripe so guests can pay with Apple Pay and Google Pay."
+  },
+  {
+    "path": "/docs/integrations/stripe-webhooks",
+    "title": "Stripe Webhooks",
+    "description": "Create the two Stripe webhook endpoints from EVtivity or by hand, and test them on your machine."
   },
   {
     "path": "/docs/integrations/test-payment-provider",
@@ -722,7 +2042,7 @@
   {
     "path": "/docs/mobile-app/guide/getting-started",
     "title": "Getting Started",
-    "description": "Create an account, sign in, answer the legal documents, recover your password, and secure the app with MFA and biometrics."
+    "description": "Create an account, sign in, answer the legal documents, recover your password, and secure the app with two-factor authentication and an app lock."
   },
   {
     "path": "/docs/mobile-app/guide/overview",
@@ -737,7 +2057,7 @@
   {
     "path": "/docs/mobile-app/guide/reservations",
     "title": "Reservations",
-    "description": "Reserve a connector now or for later, view your reservations, and cancel one."
+    "description": "Reserve a station now or for later, view your reservations, and cancel one."
   },
   {
     "path": "/docs/mobile-app/guide/rfid-cards",
@@ -752,7 +2072,7 @@
   {
     "path": "/docs/mobile-app/guide/station-watch",
     "title": "Station Watch",
-    "description": "Get notified when a busy or offline station has a free connector."
+    "description": "Get notified when a busy station has a free connector."
   },
   {
     "path": "/docs/mobile-app/guide/support",
@@ -768,6 +2088,11 @@
     "path": "/docs/mobile-app/overview",
     "title": "Mobile App",
     "description": "The open-source EVtivity driver mobile app built with Expo and React Native on top of the EVtivity CSMS."
+  },
+  {
+    "path": "/docs/mobile-app/portal-links",
+    "title": "Open Portal Links in the App",
+    "description": "Set up your brand and the CSMS so a phone camera scan of a station QR code opens your app."
   },
   {
     "path": "/docs/mobile-app/push",
@@ -791,7 +2116,7 @@
   },
   {
     "path": "/docs/mobile-app/white-labeling",
-    "title": "White-labeling",
+    "title": "Brand the Mobile App",
     "description": "Run the EVtivity mobile app as your own branded driver app, and ship many brands from one codebase."
   },
   {
@@ -825,6 +2150,16 @@
     "description": "Charge without an account using a QR code, pay with a credit card through the operator's payment provider, and track your session."
   },
   {
+    "path": "/docs/portal/guest-checkout",
+    "title": "Pay as a Guest",
+    "description": "Pay with a credit card or a wallet at a charger, without an account."
+  },
+  {
+    "path": "/docs/portal/guest-session",
+    "title": "Guest Session Page",
+    "description": "What the tracking page of a guest session shows, when the session expires, and what the receipt contains."
+  },
+  {
     "path": "/docs/portal/invoices",
     "title": "Invoices",
     "description": "View your invoices and credit notes, including the monthly invoices your fleet addresses to you, and download each as a PDF."
@@ -840,14 +2175,34 @@
     "description": "View site information, hours, images, directions, and popular times for a charging location."
   },
   {
+    "path": "/docs/portal/mfa",
+    "title": "Two-Factor Authentication and Passkeys",
+    "description": "Protect your account with a second sign-in step, a passkey or a security key, and keep your recovery codes."
+  },
+  {
+    "path": "/docs/portal/notification-preferences",
+    "title": "Notification Preferences",
+    "description": "Choose which notifications you get by email and SMS, and read them in the Portal."
+  },
+  {
     "path": "/docs/portal/payment-methods",
     "title": "Payment Methods",
     "description": "Add, verify, manage, and remove credit or debit cards for EV charging payments, with Stripe, Adyen, or the test provider."
   },
   {
+    "path": "/docs/portal/personal-info",
+    "title": "Personal Info",
+    "description": "Change your avatar, your profile, your billing address and how the Portal looks and shows prices."
+  },
+  {
     "path": "/docs/portal/registration",
     "title": "Registration and Authentication",
-    "description": "Create a driver account, verify your email, log in, reset your password, and set up multi-factor authentication."
+    "description": "Create a driver account, verify your email, log in, reset your password, and set up two-factor authentication."
+  },
+  {
+    "path": "/docs/portal/reservations",
+    "title": "Reserve a Connector",
+    "description": "Hold a connector before you arrive, and see when a fee applies."
   },
   {
     "path": "/docs/portal/rfid-cards",
@@ -856,13 +2211,33 @@
   },
   {
     "path": "/docs/portal/sessions",
-    "title": "Activity and Sessions",
+    "title": "Sessions and Receipts",
     "description": "View your monthly charging dashboard, session history, monthly statements, and session detail receipts."
+  },
+  {
+    "path": "/docs/portal/sign-in",
+    "title": "Sign In",
+    "description": "Sign in to the Portal, and set a new password when you forgot yours."
+  },
+  {
+    "path": "/docs/portal/start-problems",
+    "title": "When Charging Does Not Start",
+    "description": "What each message at the start means, for drivers with an account and for guests, and what happens to the hold on your credit card."
+  },
+  {
+    "path": "/docs/portal/station-page",
+    "title": "Station Detail Page",
+    "description": "\"What the station page shows: the station, the price, the connectors and what each status color means.\""
   },
   {
     "path": "/docs/portal/station-watches",
     "title": "Station Watch",
-    "description": "Get notified when a busy or offline station has a free connector."
+    "description": "Get notified when a busy station has a free connector."
+  },
+  {
+    "path": "/docs/portal/support-ask-ai",
+    "title": "Ask AI First",
+    "description": "Get an automatic first answer to a support case, or send the case straight to the support team."
   },
   {
     "path": "/docs/portal/support-cases",
@@ -880,18 +2255,143 @@
     "description": "Download a copy of your data and delete your driver account in the portal."
   },
   {
+    "path": "/docs/setup/branding-company",
+    "title": "Set Up Your Company Branding",
+    "description": "Set your logo, name, colors, invoices, currency, tax display, legal documents and analytics IDs."
+  },
+  {
+    "path": "/docs/setup/branding-domain",
+    "title": "Set Up Your Domain and TLS",
+    "description": "Run the portal, the API and the OCPP endpoint under your own host names."
+  },
+  {
+    "path": "/docs/setup/branding-messages",
+    "title": "Brand Your Messages",
+    "description": "Send emails and SMS under your own name and show your own texts on station displays."
+  },
+  {
+    "path": "/docs/setup/fleet-manager-setup",
+    "title": "Set Up a Fleet Manager",
+    "description": "Give a fleet customer their own CSMS access, from creating the fleet manager to downloading the first fleet invoice."
+  },
+  {
+    "path": "/docs/setup/portal-setup",
+    "title": "Driver Portal Overview",
+    "description": "\"What drivers see in the portal: charging, QR codes, guest checkout and their account.\""
+  },
+  {
+    "path": "/docs/setup/station-approval",
+    "title": "Approve or Reject a Station",
+    "description": "Decide whether new stations need your approval, then approve or reject a pending station."
+  },
+  {
+    "path": "/docs/setup/station-bulk-onboarding",
+    "title": "Add Stations by API or CSV",
+    "description": "Create station records through the REST API, or import many stations at once from a CSV file."
+  },
+  {
+    "path": "/docs/setup/station-onboarding",
+    "title": "Station Onboarding",
+    "description": "Register a new charging station in EVtivity CSMS and bring it online for the first time."
+  },
+  {
+    "path": "/docs/setup/using-rfid-tokens",
+    "title": "Using RFID Tokens",
+    "description": "Register manufacturer-supplied RFID cards in EVtivity and use them to start charging at your stations."
+  },
+  {
+    "path": "/docs/setup/white-labeling",
+    "title": "Brand Your Network",
+    "description": "Rebrand the EVtivity CSMS and driver portal with your network's identity - logo, colors, domain, content, and notifications."
+  },
+  {
     "path": "/docs/simulator/actions",
     "title": "Simulator Actions",
-    "description": "Trigger physical actions on simulated stations including plug in, authorize, start and stop charging, inject faults, and power cycle."
+    "description": "Every simulator action with its OCPP messages, API body and connector status."
+  },
+  {
+    "path": "/docs/simulator/automatic-simulation",
+    "title": "Automatic Simulation",
+    "description": "Keep simulated cars charging on the simulated stations of one site."
+  },
+  {
+    "path": "/docs/simulator/configuration",
+    "title": "Simulator Configuration",
+    "description": "Environment variables, client certificates, health endpoint and reconnection times of the simulator."
+  },
+  {
+    "path": "/docs/simulator/meter-values",
+    "title": "Simulated Meter Values",
+    "description": "How the simulator works out the power, energy and other readings of a charging session."
+  },
+  {
+    "path": "/docs/simulator/operating-modes",
+    "title": "Standby and Chaos Mode",
+    "description": "What simulated stations do on their own in standby mode and in chaos mode."
   },
   {
     "path": "/docs/simulator/overview",
     "title": "Simulator Overview",
-    "description": "How the EVtivity charging station simulator works, its architecture, and configuration options."
+    "description": "How the EVtivity charging station simulator works and what you can test with it."
+  },
+  {
+    "path": "/docs/simulator/real-stations",
+    "title": "Real Stations Marked as Simulators",
+    "description": "Clear the simulator flag when a real station connects with the ID of a simulated one."
+  },
+  {
+    "path": "/docs/simulator/station-reference",
+    "title": "Simulated Station Reference",
+    "description": "OCPP version differences, stored state and API endpoints of simulated stations."
   },
   {
     "path": "/docs/simulator/stations",
     "title": "Managing Simulated Stations",
     "description": "Create, enable, and disable simulated charging stations through the CSMS dashboard."
+  },
+  {
+    "path": "/docs/troubleshooting/connector-status-stuck",
+    "title": "A Connector Shows the Wrong Status",
+    "description": "The status of a connector in the dashboard does not match the station."
+  },
+  {
+    "path": "/docs/troubleshooting/driver-ai-support",
+    "title": "Driver AI Support Problems",
+    "description": "Drivers do not see the AI option, or a case went straight to the support team."
+  },
+  {
+    "path": "/docs/troubleshooting/installation-and-startup",
+    "title": "Installation and Startup",
+    "description": "A service does not start, or the image build stops."
+  },
+  {
+    "path": "/docs/troubleshooting/overview",
+    "title": "Troubleshooting",
+    "description": "Symptoms, causes and fixes for common problems when you run the CSMS."
+  },
+  {
+    "path": "/docs/troubleshooting/session-does-not-end",
+    "title": "A Charging Session Does Not End",
+    "description": "The car is gone, but the session is still active and blocks the EVSE."
+  },
+  {
+    "path": "/docs/troubleshooting/session-not-billed",
+    "title": "A Session Was Not Billed",
+    "description": "The CSMS could not end a session, set it to faulted and charged nothing (EndRequestFailed)."
+  },
+  {
+    "path": "/docs/troubleshooting/session-without-power",
+    "title": "A Session Starts Without Power",
+    "description": "The session is active and the cable is in, but the car takes no energy (SuspendedEV)."
+  },
+  {
+    "path": "/docs/troubleshooting/sessions-and-connectors",
+    "title": "Charging Sessions and Connectors",
+    "description": "A session does not end, shows the wrong state, gives no power or was not billed."
+  },
+  {
+    "path": "/docs/troubleshooting/station-does-not-connect",
+    "title": "A Station Does Not Connect",
+    "description": "The station stays offline, stays pending, is refused or shows no connectors."
   }
 ]

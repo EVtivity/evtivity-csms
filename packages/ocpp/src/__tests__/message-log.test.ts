@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { readFileSync, readdirSync, statSync } from 'node:fs';
@@ -174,6 +174,19 @@ describe('OCPP message log credential masking', () => {
       errorCode: 'InternalError',
       errorDescription: 'boom',
     });
+  });
+
+  it('stores a message id without the characters PostgreSQL refuses', () => {
+    const { eventBus, events } = bus();
+    publishMessageLog(eventBus, {
+      stationId: 'CS-1',
+      direction: 'inbound',
+      messageType: 2,
+      messageId: 'm\u00001',
+      action: 'Heartbeat',
+      payload: {},
+    });
+    expect((events[0]?.payload as { messageId: string }).messageId).toBe('m1');
   });
 
   it('bounds a CALLERROR errorCode and errorDescription and stores a non-string as text', () => {

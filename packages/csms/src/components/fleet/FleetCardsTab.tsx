@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -74,6 +74,8 @@ import {
 } from '@/components/fleet/FleetCardChargeFields';
 import { CheckboxField } from '@/components/ui/checkbox-field';
 import { DescriptionItem, DescriptionList } from '@/components/ui/description-list';
+import { apiFieldErrors } from '@evtivity/lib/api-field-errors';
+import { ApiError } from '@/lib/api';
 import { CancelButton } from '@/components/cancel-button';
 import { SaveError } from '@/components/ui/field-error';
 import { FormField } from '@/components/ui/form-field';
@@ -100,6 +102,16 @@ export interface FleetCard {
   monthlyEnergyLimitKwh: number | null;
   createdAt: string;
   updatedAt: string;
+}
+
+/** What turning an RFID card off does not do: a fleet user cannot stop the session itself. */
+function runningSessionText(t: TFunction, isFleetUser: boolean): string {
+  const goesOn = t('fleets.cards.runningSessionGoesOn');
+  return isFleetUser ? `${goesOn} ${t('fleets.cards.askOperatorToStop')}` : goesOn;
+}
+
+function refusalBody(error: unknown): unknown {
+  return error instanceof ApiError ? error.body : null;
 }
 
 const EMPTY_USAGE_INPUTS: CardUsageLimitInputs = {
@@ -296,7 +308,11 @@ export function FleetCardsTab({ fleetId }: FleetCardsTabProps): React.JSX.Elemen
                 {rows.map((card) => (
                   <TableRow key={card.id} data-testid={`fleet-card-row-${card.id}`}>
                     <TableCell className="font-medium wrap-anywhere">{card.idToken}</TableCell>
-                    <TableCell>{fleetCardTypeLabel(card.tokenType, isFleetUser, t)}</TableCell>
+                    <TableCell className="whitespace-nowrap">
+                      {isFleetUser && isFleetUserCardType(card.tokenType)
+                        ? t(`fleets.cards.typesShort.${card.tokenType}`)
+                        : card.tokenType}
+                    </TableCell>
                     <TableCell className="wrap-anywhere">{card.label ?? ''}</TableCell>
                     <TableCell>
                       {card.driver != null ? (
@@ -393,9 +409,9 @@ export function FleetCardsTab({ fleetId }: FleetCardsTabProps): React.JSX.Elemen
           if (!open) setDeactivateCard(null);
         }}
         title={t('fleets.cards.deactivateTitle')}
-        description={t('fleets.cards.deactivateDescription', {
+        description={`${t('fleets.cards.deactivateDescription', {
           value: deactivateCard?.idToken ?? '',
-        })}
+        })} ${runningSessionText(t, isFleetUser)}`}
         confirmLabel={t('fleets.cards.deactivate')}
         isPending={deactivate.isPending}
         onConfirm={() => {
@@ -466,6 +482,9 @@ function FleetCardAddDialog({
     },
   });
 
+  // One answer for every value the operator's network refuses (in use, a vehicle id).
+  const valueRefused = 'idToken' in apiFieldErrors(refusalBody(mutation.error));
+
   const errors: Record<string, string> = {};
   if (idToken.trim() === '') errors['idToken'] = t('validation.required');
   if (limitCents === 'invalid') errors['limit'] = t('fleets.cards.monthlyLimit.invalid');
@@ -496,7 +515,10 @@ function FleetCardAddDialog({
             <FormField
               id="fleet-card-value"
               label={t('fleets.cards.value')}
-              error={hasSubmitted && errors['idToken']}
+              error={
+                (hasSubmitted && errors['idToken']) ||
+                (valueRefused ? t('fleets.cards.valueRefused') : undefined)
+              }
             >
               <Input
                 id="fleet-card-value"
@@ -588,7 +610,7 @@ function FleetCardAddDialog({
               invalid={hasSubmitted ? usageLimits.invalid : []}
             />
           </DialogBody>
-          {mutation.isError && <SaveError error={mutation.error} />}
+          {mutation.isError && !valueRefused && <SaveError error={mutation.error} />}
           <DialogFooter>
             <CancelButton onClick={onClose} />
             <CreateButton
@@ -728,7 +750,7 @@ function FleetCardEditDialog({
                     ? t('fleets.cards.lockedDeactivated')
                     : lock === 'blockedByOperator'
                       ? t('fleets.cards.lockedByOperator')
-                      : t('fleets.cards.activeHint')
+                      : `${t('fleets.cards.activeHint')} ${runningSessionText(t, isFleetUser)}`
                 }
                 helpId="fleet-card-edit-active-hint"
                 checked={isActive}

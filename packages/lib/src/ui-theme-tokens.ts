@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { DEFAULT_UI_THEME, UI_THEMES, type UiMode, type UiTheme } from './ui-theme.js';
@@ -12,7 +12,7 @@ import { DEFAULT_UI_THEME, UI_THEMES, type UiMode, type UiTheme } from './ui-the
  * Colors are HSL triplets without `hsl()` ("221.2 83.2% 53.3%"), as the apps'
  * Tailwind theme wraps them (`--color-primary: hsl(var(--primary))`). The
  * Default tokens are the values the apps used before themes, with the tone
- * colors and their foregrounds moved to WCAG AA (owner decision 2026-11-11).
+ * colors and their foregrounds moved to WCAG AA.
  */
 export const UI_COLOR_TOKENS = [
   'background',
@@ -101,7 +101,7 @@ const DEFAULT_LIGHT: UiTokenSet = {
   accent: '210 40% 96.1%',
   'accent-foreground': '222.2 47.4% 11.2%',
   // Tone colors serve as text on card and background and as fills under light
-  // text, so each sits at WCAG AA both ways (owner decision 2026-11-11): text on
+  // text, so each sits at WCAG AA both ways: text on
   // card 4.9:1 to 5:1, on background and light text on the fill 4.6:1 to 4.7:1.
   destructive: '0 84.2% 48%',
   'destructive-foreground': '210 40% 98%',
@@ -111,7 +111,7 @@ const DEFAULT_LIGHT: UiTokenSet = {
   success: '160 84% 27.5%',
   'success-foreground': '210 40% 98%',
   'success-text': '160 84% 25.5%',
-  // Warning splits into a fill and a text color (owner decision 2026-11-12):
+  // Warning splits into a fill and a text color:
   // the fill stays a bright amber under dark text (9.3:1), and warning text and
   // icons on card and background use the deep amber `warning-text` (5.5:1 on
   // card, 5.3:1 on background, 4.9:1 on the 10 percent warning tint of Alert).
@@ -152,7 +152,7 @@ const DEFAULT_DARK: UiTokenSet = {
   'accent-foreground': '210 40% 98%',
   // red-500: error text stays readable on the dark background (5.3:1).
   destructive: '0 84.2% 60.2%',
-  // Dark text on the tone fills (WCAG AA, owner decision 2026-11-11): 5.3:1 on
+  // Dark text on the tone fills (WCAG AA): 5.3:1 on
   // destructive and info, 10.3:1 on success, 9.3:1 on warning.
   'destructive-foreground': '222.2 84% 4.9%',
   // Alert text on the 10 percent tone tint, lighter than the tone: at least 4.5:1.

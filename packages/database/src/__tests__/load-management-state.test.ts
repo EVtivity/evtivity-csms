@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type postgres from 'postgres';
@@ -113,6 +113,12 @@ describe('stationEntryAfterEvent', () => {
       acceptedAtMs: expect.any(Number),
     });
     expect(ok['rejectedUnits']).toBeUndefined();
+    // The unit refused last stands last.
+    const again = stationEntryAfterEvent(
+      { ...base, rejectedUnits: ['W', 'A'] },
+      { type: 'reply', accepted: false, commandId: 'c2', unit: 'W' },
+    );
+    expect(again['rejectedUnits']).toEqual(['A', 'W']);
     // Every accepted reply records its unit: a station that accepted A stays on A limits.
     expect(ok['acceptedUnits']).toEqual(['W']);
     const both = stationEntryAfterEvent(
@@ -148,9 +154,24 @@ describe('stationEntryAfterEvent', () => {
     expect(out['rejectedUnits']).toEqual(['A']);
   });
 
+  it('forgets a refused W at a boot of a DC-only station that reports W', () => {
+    const boot = (rejectedUnits: string[], retryWatts?: boolean) =>
+      stationEntryAfterEvent(
+        { ...base, rejectedUnits },
+        { type: 'boot', ...(retryWatts != null ? { retryWatts } : {}) },
+      )['rejectedUnits'];
+    expect(boot(['W'], true)).toBeUndefined();
+    expect(boot(['W'])).toEqual(['W']);
+    expect(boot(['A'], true)).toEqual(['A']);
+    // Also when A was refused after it, or before.
+    expect(boot(['W', 'A'], true)).toEqual(['A']);
+    expect(boot(['A', 'W'], true)).toEqual(['A']);
+    expect(boot(['W', 'A'])).toEqual(['W', 'A']);
+  });
+
   it('loses an unanswered cut at what the station held, a raise at the raise, and leaves other commands', () => {
     // A cut the station never answered counts at the higher of sent and held
-    // (owner decision 2026-12-07, replacing no bound of seeds 1 and 13).
+    // (replacing no bound of seeds 1 and 13).
     const lost = stationEntryAfterEvent(base, {
       type: 'notSent',
       commandId: 'c2',
@@ -171,7 +192,7 @@ describe('stationEntryAfterEvent', () => {
     expect(other['limit']).toEqual(awaiting);
   });
 
-  // Issue 76, I6 (owner decision D2): a boot clears the pauses of the station's
+  // Issue 76, I6: a boot clears the pauses of the station's
   // sessions; a pause judged ignored stays, its session is being ended (R4, I7).
   it('clears the pauses on a boot, keeps an ignored one, and a clear keeps them all', () => {
     const followed = { sessionId: 's1', pausedAtMs: 1, rootSessionIds: [], verdict: 'followed' };
@@ -528,7 +549,7 @@ describe('stationEntryAfterEvent', () => {
         refusals: 1,
         retryAfterMs: 90_000,
       });
-      // The same refusal again, or an answer to another command, moves nothing (review L2).
+      // The same refusal again, or an answer to another command, moves nothing.
       expect(
         stationEntryAfterEvent(
           refused,

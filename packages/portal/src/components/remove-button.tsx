@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { Trash2 } from 'lucide-react';
@@ -15,7 +15,6 @@ interface RemoveButtonProps {
    * Both open a confirmation first.
    */
   variant?: 'destructive' | 'outline';
-  size?: 'default' | 'sm';
   'aria-describedby'?: string | undefined;
   /** Layout classes only (width, grow), never size or colors. */
   className?: string;
@@ -27,7 +26,6 @@ export function RemoveButton({
   onClick,
   disabled,
   variant = 'destructive',
-  size,
   'aria-describedby': describedBy,
   className,
 }: RemoveButtonProps): React.JSX.Element {
@@ -35,7 +33,6 @@ export function RemoveButton({
     <Button
       type="button"
       variant={variant}
-      size={size}
       className={cn('gap-2', className)}
       onClick={onClick}
       disabled={disabled}

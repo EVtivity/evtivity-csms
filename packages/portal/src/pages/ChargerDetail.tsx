@@ -1,10 +1,12 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useParams, useNavigate, useSearchParams, useLocation, Link } from 'react-router';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { formatCardBrand } from '@/lib/card-brand';
 import { useTranslation } from 'react-i18next';
+import { localTimeText } from '@/lib/local-time-text';
 import {
   AlertCircle,
   AlertTriangle,
@@ -18,13 +20,14 @@ import {
   User,
   Zap,
 } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { CreateButton } from '@/components/create-button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { RadioCard } from '@/components/ui/radio';
 import { Badge } from '@/components/ui/badge';
 import { DateTimeRangeControl } from '@/components/ui/date-time-range-control';
-import { endNotAfterStart } from '@/lib/date-time-range';
+import { fromZonedInput } from '@evtivity/lib/timezone';
+import { endNotAfterStart, inFiveMinutes, oneHourAfter } from '@/lib/date-time-range';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { InfoNote } from '@/components/ui/info-note';
@@ -35,17 +38,27 @@ import { isTariffFree } from '@evtivity/lib/payment-helpers';
 import { usePriceDisplay } from '@/hooks/use-price-display';
 import type { PricingInfo } from '@/components/PricingDisplay';
 import { EvPlugAnimation } from '@/components/EvPlugAnimation';
-import { api } from '@/lib/api';
+import { api, ApiError } from '@/lib/api';
+import { ErrorState } from '@/components/ui/content-state';
 import { ChargerHeadingLines } from '@/components/ChargerHeading';
+import { OpeningHours } from '@/components/OpeningHours';
 import { PageHeader } from '@/components/PageHeader';
 import { PortCard, PortGrid } from '@/components/PortCard';
 import { usePortalFeatures } from '@/hooks/use-portal-features';
+import {
+  DriverStartUncheckedError,
+  DriverStartUnknownError,
+  fetchActiveSessions,
+  findStartedSession,
+  startDriverSession,
+} from '@/lib/driver-start';
 import { getErrorMessage } from '@/lib/error-message';
 import { useAuth } from '@/lib/auth';
 import { accountBillingAt, useDriverBilling } from '@/lib/fleet-billing';
-import { formatDate } from '@/lib/utils';
-import { isEvseSelectable } from '@/lib/connector-status';
-import { noShowFeeEstimate, noShowFeeNote } from '@/lib/reservation-fee';
+import { cn, formatDate } from '@/lib/utils';
+import { isEvseSelectable, isFreeNow, portDisplayStatus } from '@/lib/connector-status';
+import { changedQuote, ReservationCosts, useReservationQuote } from '@/components/ReservationCosts';
+import { STATION_POLL_FALLBACK_MS } from '@/lib/live-refresh';
 import { useStationEvents } from '@/hooks/use-station-events';
 import { useCableCheck } from '@/hooks/use-cable-check';
 import { evseDisplayStatus } from '@evtivity/lib/evse-status';
@@ -86,6 +99,8 @@ interface StationDetail {
   siteAddress: string | null;
   siteCity: string | null;
   siteState: string | null;
+  hoursOfOperation?: string | null;
+  timezone?: string | null;
   siteContactName: string | null;
   siteContactEmail: string | null;
   siteContactPhone: string | null;
@@ -104,40 +119,14 @@ interface PaymentMethod {
   isDefault: boolean;
 }
 
-function formatDateTimeLocal(d: Date): string {
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${String(d.getFullYear())}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
-
-// The first instant at or after `d` (whole minutes) that a datetime-local
-// value names exactly: in the hour a fall-back DST change repeats, a
-// wall-clock value always means its first occurrence. Elapsed-time
-// arithmetic only, since a local setter rebuilds the instant from the wall
-// clock and lands in the first occurrence.
-function nextRepresentableLocal(d: Date): Date {
-  const t = new Date(Math.floor(d.getTime() / 60_000) * 60_000);
-  for (let i = 0; i < 4 * 60; i++) {
-    if (new Date(formatDateTimeLocal(t)).getTime() === t.getTime()) return t;
-    t.setTime(t.getTime() + 60_000);
-  }
-  return t;
-}
-
-// Now + 5 min, rounded up to the next 5-minute boundary.
-function getDefaultStartsAt(): string {
-  const minute = Math.floor((Date.now() + 5 * 60 * 1000) / 60_000) * 60_000;
-  const remainder = new Date(minute).getMinutes() % 5;
-  const d = new Date(minute + (remainder === 0 ? 0 : 5 - remainder) * 60_000);
-  return formatDateTimeLocal(nextRepresentableLocal(d));
-}
-
-// One hour of real elapsed time after the start, never a value that reads
-// back as the start across a fall-back DST change.
-function getDefaultExpiresAt(startsAtLocal: string): string {
-  const start = new Date(startsAtLocal);
-  if (!Number.isFinite(start.getTime())) return '';
-  return formatDateTimeLocal(nextRepresentableLocal(new Date(start.getTime() + 60 * 60 * 1000)));
-}
+/** The port has a session: it is in use, not broken. */
+const BUSY_STATUSES = new Set([
+  'charging',
+  'discharging',
+  'suspended_ev',
+  'suspended_evse',
+  'idle',
+]);
 
 interface ChargerDetailProps {
   /**
@@ -178,36 +167,48 @@ export function ChargerDetail({ mode = 'charge' }: ChargerDetailProps = {}): Rea
   const [selectedPm, setSelectedPm] = useState<number | null>(null);
   const [error, setError] = useState('');
   const [isStarting, setIsStarting] = useState(false);
+  // The reply to the start was lost: the page finds out what became of it.
+  const [checkingStart, setCheckingStart] = useState(false);
+  // Nobody could be asked: no start is offered until the server answers.
+  const [startUnchecked, setStartUnchecked] = useState(false);
+  const startController = useRef<AbortController | null>(null);
+  useEffect(
+    () => () => {
+      startController.current?.abort();
+    },
+    [],
+  );
   const { isCheckingStatus, showEvWarning, setShowEvWarning, runWithCableCheck } = useCableCheck();
 
-  // Reserve-mode defaults: startsAt = now + 5 min rounded up to the next
-  // 5-minute boundary (always future, even after a few seconds of form-fill);
-  // expiresAt = startsAt + 1 hour. Both stored as datetime-local strings so
-  // they round-trip through the input control without timezone surprises.
-  const [reserveStartsAt, setReserveStartsAt] = useState(getDefaultStartsAt);
-  const [reserveExpiresAt, setReserveExpiresAt] = useState(() =>
-    getDefaultExpiresAt(getDefaultStartsAt()),
-  );
+  // The reservation window as wall-clock values of the site, null until the driver changes
+  // one: then the start is in five minutes and the end an hour later.
+  const [openedAt] = useState(() => Date.now());
+  const [pickedStartsAt, setReserveStartsAt] = useState<string | null>(null);
+  const [pickedExpiresAt, setReserveExpiresAt] = useState<string | null>(null);
   const [isReserving, setIsReserving] = useState(false);
 
   const {
     data: station,
     isLoading,
     error: loadError,
+    refetch: refetchStation,
   } = useQuery({
     queryKey: ['station-detail', stationId, driverId],
     queryFn: () => api.get<StationDetail>(`/v1/portal/chargers/${stationId ?? ''}`),
     enabled: stationId != null,
-    // SSE via useStationEvents is the primary update path -- it invalidates
-    // this query within ~50ms of any 'station.status' event. Polling at 2s
-    // is a defensive fallback for transient SSE drops.
-    refetchInterval: 2000,
+    // The event stream of useStationEvents is the update path; the slow poll covers a
+    // stream that is down.
+    refetchInterval: STATION_POLL_FALLBACK_MS,
     // Override the global 30s staleTime so re-mount and focus always refetch
     // the live connector status instead of serving cached state.
     staleTime: 0,
   });
 
-  const { data: pricing } = useQuery({
+  const {
+    data: pricing,
+    error: pricingError,
+    refetch: refetchPricing,
+  } = useQuery({
     queryKey: ['charger-pricing', stationId],
     queryFn: () => api.get<PricingInfo>(`/v1/portal/chargers/${stationId ?? ''}/pricing`),
     enabled: stationId != null && isAuthenticated,
@@ -226,9 +227,16 @@ export function ChargerDetail({ mode = 'charge' }: ChargerDetailProps = {}): Rea
   const hasDefaultPaymentMethod =
     paymentMethods != null && paymentMethods.some((pm) => pm.isDefault);
 
+  // A reservation counts at the site, wherever the device is.
+  const siteTimezone =
+    station?.timezone ?? timezone ?? new Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const reserveStartsAt = pickedStartsAt ?? inFiveMinutes(openedAt, siteTimezone);
+  const reserveExpiresAt =
+    pickedExpiresAt ?? oneHourAfter(inFiveMinutes(openedAt, siteTimezone), siteTimezone);
+
   // Reservation policy (max hours) for the reserve-mode hint. Public endpoint.
-  const reservationPolicyQuery = usePortalFeatures({ enabled: mode === 'reserve' });
-  const reservationMaxHours = reservationPolicyQuery.data?.reservationMaxHours ?? 0;
+  const { data: features } = usePortalFeatures();
+  const reservationMaxHours = features?.reservationMaxHours ?? 0;
 
   const queryClient = useQueryClient();
   const { toast } = useToast();
@@ -261,12 +269,26 @@ export function ChargerDetail({ mode = 'charge' }: ChargerDetailProps = {}): Rea
     enabled: stationId != null && isAuthenticated,
   });
 
-  const { data: activeSessions } = useQuery({
-    queryKey: ['portal-active-sessions'],
-    queryFn: () =>
-      api.get<{ data: { id: string; stationId: string }[] }>('/v1/portal/chargers/sessions/active'),
+  // Asked again whenever the picked port changes its state, and while it is busy: a session
+  // that began or ended meanwhile (a plug-in start, a tap elsewhere) decides what is said.
+  const pickedEvse = station?.evses.find((evse) => evse.evseId === selectedEvseId);
+  const pickedStatus =
+    pickedEvse != null ? evseDisplayStatus(pickedEvse.connectors.map((c) => c.status)) : null;
+  const {
+    data: activeSessions,
+    isPlaceholderData: sessionsOutdated,
+    isError: sessionsUnknown,
+  } = useQuery({
+    queryKey: ['portal-active-sessions', stationId, pickedStatus],
+    queryFn: fetchActiveSessions,
     enabled: isAuthenticated,
+    placeholderData: keepPreviousData,
+    // A state the port was in before is asked about again, never answered from memory.
+    gcTime: 0,
+    refetchInterval:
+      pickedStatus != null && BUSY_STATUSES.has(pickedStatus) ? STATION_POLL_FALLBACK_MS : false,
   });
+  const sessionsKnown = !isAuthenticated || (activeSessions != null && !sessionsOutdated);
 
   const hasActiveSession =
     activeSessions != null &&
@@ -343,40 +365,70 @@ export function ChargerDetail({ mode = 'charge' }: ChargerDetailProps = {}): Rea
   const evseFree = pricing?.evseFree?.find((e) => e.evseId === selectedEvseId)?.free;
   const isFree =
     pricing != null && (evseFree ?? (isTariffFree(pricing) && pricing.paidTariffAhead !== true));
-  // The no-show fee of the chosen window, tax included, as the server charges
-  // it when the reservation expires unused; the generic note without a fee.
-  const noShowFee =
-    pricing != null && reserveExpiresAt !== ''
-      ? noShowFeeEstimate(pricing, {
-          startsAt: reserveStartsAt !== '' ? new Date(reserveStartsAt) : null,
-          expiresAt: new Date(reserveExpiresAt),
-        })
+  // The window as the API prices it; null while a field is empty or the end is not after the start.
+  const quoteQuery =
+    stationId != null &&
+    reserveStartsAt !== '' &&
+    reserveExpiresAt !== '' &&
+    !endNotAfterStart(reserveStartsAt, reserveExpiresAt, siteTimezone)
+      ? {
+          stationId,
+          evseId: selectedEvseId,
+          startsAt: fromZonedInput(reserveStartsAt, siteTimezone),
+          expiresAt: fromZonedInput(reserveExpiresAt, siteTimezone),
+        }
       : null;
-  const noShowText =
-    noShowFee != null && pricing != null
-      ? noShowFeeNote(t, noShowFee, pricing.currency)
-      : t('reservations.noShowFeeNote');
+  const reservationQuote = useReservationQuote(mode === 'reserve' ? quoteQuery : null);
   // Charge on account: the fleet pays, so no card is picked or sent.
   const accountBilling = mode === 'charge' ? accountBillingAt(pricing, driverBilling) : null;
   const fleetName = accountBilling?.fleetName ?? null;
 
   async function doStart(): Promise<void> {
-    if (selectedEvseId == null) return;
+    if (stationId == null || selectedEvseId == null) return;
+    await openStartedSession((signal) =>
+      startDriverSession(
+        stationId,
+        selectedEvseId,
+        selectedPm != null && fleetName == null ? { paymentMethodId: selectedPm } : {},
+        {
+          onChecking: () => {
+            setCheckingStart(true);
+          },
+          signal,
+        },
+      ),
+    );
+  }
+
+  async function askForStart(): Promise<void> {
+    if (stationId == null) return;
+    setCheckingStart(true);
+    await openStartedSession((signal) => findStartedSession(stationId, signal));
+  }
+
+  async function openStartedSession(find: (signal: AbortSignal) => Promise<string>): Promise<void> {
+    const controller = new AbortController();
+    startController.current = controller;
     setIsStarting(true);
+    setStartUnchecked(false);
     setError('');
     try {
-      const result = await api.post<{ chargingSessionId: string }>(
-        `/v1/portal/chargers/${stationId ?? ''}/evse/${String(selectedEvseId)}/start`,
-        selectedPm != null && fleetName == null ? { paymentMethodId: selectedPm } : {},
-      );
-      void navigate(`/sessions/${result.chargingSessionId}`, {
-        replace: true,
-        state: { fromCharge: true },
-      });
+      const sessionId = await find(controller.signal);
+      void navigate(`/sessions/${sessionId}`, { replace: true, state: { fromCharge: true } });
     } catch (err: unknown) {
-      setError(getErrorMessage(err, t, 'stationDetail.failedToStart'));
+      if (controller.signal.aborted) return;
+      if (err instanceof DriverStartUncheckedError) {
+        setStartUnchecked(true);
+        return;
+      }
+      setError(
+        err instanceof DriverStartUnknownError
+          ? t('stationDetail.startNotConfirmed')
+          : getErrorMessage(err, t, 'stationDetail.failedToStart'),
+      );
     } finally {
       setIsStarting(false);
+      setCheckingStart(false);
     }
   }
 
@@ -386,19 +438,21 @@ export function ChargerDetail({ mode = 'charge' }: ChargerDetailProps = {}): Rea
   // user lands on the new entry without an extra step).
   async function handleReserve(): Promise<void> {
     if (stationId == null || reserveStartsAt === '' || reserveExpiresAt === '') return;
-    if (endNotAfterStart(reserveStartsAt, reserveExpiresAt)) return;
+    if (selectedEvseId == null) {
+      setError(t('reservations.choosePort'));
+      return;
+    }
+    if (endNotAfterStart(reserveStartsAt, reserveExpiresAt, siteTimezone)) return;
     setError('');
-    // datetime-local strings without TZ parse as local time. Browsers vary on
-    // whether an unparsable value yields NaN or throws on toISOString -- guard
-    // explicitly so we never POST a malformed body.
-    const expiresDate = new Date(reserveExpiresAt);
+    // An unreadable value is refused here, so a malformed body is never sent.
+    const expiresDate = fromZonedInput(reserveExpiresAt, siteTimezone);
     if (!Number.isFinite(expiresDate.getTime())) {
       setError(t('reservations.createFailed'));
       return;
     }
     let startsIso: string | undefined;
     if (reserveStartsAt !== '') {
-      const startsDate = new Date(reserveStartsAt);
+      const startsDate = fromZonedInput(reserveStartsAt, siteTimezone);
       if (!Number.isFinite(startsDate.getTime())) {
         setError(t('reservations.createFailed'));
         return;
@@ -409,15 +463,19 @@ export function ChargerDetail({ mode = 'charge' }: ChargerDetailProps = {}): Rea
     try {
       const body: {
         stationId: string;
-        evseId?: number;
+        evseId: number;
         startsAt?: string;
         expiresAt: string;
+        agreedTermsKey?: string;
       } = {
         stationId,
+        evseId: selectedEvseId,
         expiresAt: expiresDate.toISOString(),
       };
-      if (selectedEvseId != null) body.evseId = selectedEvseId;
       if (startsIso != null) body.startsAt = startsIso;
+      // The server makes no reservation when the fees are others by now.
+      const termsKey = reservationQuote.quote?.termsKey;
+      if (termsKey != null) body.agreedTermsKey = termsKey;
       await api.post('/v1/portal/reservations', body);
       // Mark the list cache stale so Reservations.tsx refetches on mount.
       // Without this, navigating back to the list shows the cached page
@@ -425,6 +483,9 @@ export function ChargerDetail({ mode = 'charge' }: ChargerDetailProps = {}): Rea
       await queryClient.invalidateQueries({ queryKey: ['portal-reservations'] });
       void navigate('/reservations');
     } catch (err: unknown) {
+      // The form shows the new fees, and the driver reserves again or not.
+      const quote = changedQuote(err);
+      if (quote != null) reservationQuote.replace(quote);
       setError(getErrorMessage(err, t, 'reservations.createFailed'));
     } finally {
       setIsReserving(false);
@@ -452,7 +513,16 @@ export function ChargerDetail({ mode = 'charge' }: ChargerDetailProps = {}): Rea
     );
   }
 
-  if (loadError != null || station == null) {
+  // A failed refresh keeps the data already shown.
+  if (station == null) {
+    if (loadError instanceof ApiError && loadError.status !== 404) {
+      return (
+        <ErrorState
+          message={getErrorMessage(loadError, t, 'common.loadError')}
+          onRetry={() => void refetchStation()}
+        />
+      );
+    }
     return <PageHeader title={t('charger.notFound')} />;
   }
 
@@ -470,24 +540,55 @@ export function ChargerDetail({ mode = 'charge' }: ChargerDetailProps = {}): Rea
       : station.evses;
   const visibleEvses = focusedEvse != null ? [focusedEvse] : scopeEvses;
   const hiddenEvseCount = scopeEvses.length - visibleEvses.length;
+  const selectOptions = {
+    mode,
+    isOnline: station.isOnline,
+    maintenanceActive: station.maintenance?.active === true,
+    stationUnavailable: station.stationUnavailable,
+    startsAt:
+      reserveStartsAt === '' ? Number.NaN : fromZonedInput(reserveStartsAt, siteTimezone).getTime(),
+    busyCheckHours: features?.reservationBusyCheckHours ?? 0,
+  };
+  const stationReservable =
+    station.isOnline && !selectOptions.maintenanceActive && !station.stationUnavailable;
+  const selectedEvse = station.evses.find((evse) => evse.evseId === selectedEvseId);
+  // The start moved to a time at which the chosen port is still taken.
+  const selectedPortBusy =
+    mode === 'reserve' && selectedEvse != null && !isEvseSelectable(selectedEvse, selectOptions);
   if (selectedEvseId == null) {
-    const selectable = visibleEvses.filter((evse) =>
-      isEvseSelectable(evse, {
-        mode,
-        isOnline: station.isOnline,
-        maintenanceActive: station.maintenance?.active === true,
-        stationUnavailable: station.stationUnavailable,
-      }),
-    );
+    const selectable = visibleEvses.filter((evse) => isEvseSelectable(evse, selectOptions));
     if (selectable.length === 1 && selectable[0] != null) {
       setSelectedEvseId(selectable[0].evseId);
     }
   }
 
+  // A port named by its web address or QR code may be busy: no start is offered there. The
+  // port turns busy during the driver's own start too, which keeps its button.
+  const ownSessionId = (sessionsKnown ? activeSessions : undefined)?.data.find(
+    (s) => s.stationId === stationId,
+  )?.id;
+  const portRefusal =
+    mode === 'charge' &&
+    !isStarting &&
+    selectedEvse != null &&
+    !isEvseSelectable(selectedEvse, selectOptions)
+      ? selectedEvse.reserved && !selectedEvse.reservedByMe
+        ? 'charger.connectorReserved'
+        : BUSY_STATUSES.has(evseDisplayStatus(selectedEvse.connectors.map((c) => c.status)))
+          ? // Said only with a fresh answer: the port may be busy with the driver's own session.
+            sessionsKnown
+            ? 'errors.EVSE_IN_USE'
+            : sessionsUnknown
+              ? 'errors.CONNECTOR_NOT_AVAILABLE'
+              : 'charger.checkingStatus'
+          : 'errors.CONNECTOR_NOT_AVAILABLE'
+      : null;
+
   // Charge-mode payment + start gating only -- reserve mode never needs
   // payment-method selection or active-session checks.
   const showPaymentSection =
     mode === 'charge' &&
+    portRefusal == null &&
     selectedEvseId != null &&
     station.paymentEnabled &&
     !isFree &&
@@ -496,6 +597,7 @@ export function ChargerDetail({ mode = 'charge' }: ChargerDetailProps = {}): Rea
     !hasActiveSession;
   const showFleetBilling =
     mode === 'charge' &&
+    portRefusal == null &&
     selectedEvseId != null &&
     !isFree &&
     fleetName != null &&
@@ -503,6 +605,7 @@ export function ChargerDetail({ mode = 'charge' }: ChargerDetailProps = {}): Rea
     !hasActiveSession;
   const showStartButton =
     mode === 'charge' &&
+    portRefusal == null &&
     selectedEvseId != null &&
     (isFree || !station.paymentEnabled || fleetName != null || selectedPm != null) &&
     !hasActiveSession;
@@ -560,6 +663,19 @@ export function ChargerDetail({ mode = 'charge' }: ChargerDetailProps = {}): Rea
           </span>
         </div>
       ) : null}
+
+      <OpeningHours
+        hours={station.hoursOfOperation}
+        timezone={station.timezone}
+        beforeStart={mode === 'charge'}
+      />
+
+      {!station.isOnline && (
+        <Alert variant="warning" data-testid="station-offline-notice">
+          <AlertTriangle className="h-4 w-4" />
+          <AlertDescription>{t('charger.offlineNotice')}</AlertDescription>
+        </Alert>
+      )}
 
       {station.stationUnavailable && (
         <Alert variant="destructive">
@@ -627,16 +743,13 @@ export function ChargerDetail({ mode = 'charge' }: ChargerDetailProps = {}): Rea
         </Card>
       )}
 
-      {/* Pricing */}
-      {pricing != null && priceDisplay != null && (
-        <PricingDisplay pricing={pricing} priceDisplay={priceDisplay} />
-      )}
-
       {/* EVSE selection instruction */}
       {station.evses.length > 0 &&
         !hasActiveSession &&
         (focusedEvse == null || selectedEvseId == null) && (
-          <p className="text-sm text-muted-foreground">{t('stationDetail.selectConnector')}</p>
+          <p className="text-sm text-muted-foreground">
+            {t(mode === 'reserve' ? 'reservations.choosePort' : 'stationDetail.selectConnector')}
+          </p>
         )}
 
       {/* Active session overlay */}
@@ -652,18 +765,28 @@ export function ChargerDetail({ mode = 'charge' }: ChargerDetailProps = {}): Rea
         <PortGrid count={visibleEvses.length}>
           {visibleEvses.map((evse) => {
             const isSelected = selectedEvseId === evse.evseId;
+            const selectable = isEvseSelectable(evse, selectOptions);
+            const status = evseDisplayStatus(evse.connectors.map((c) => c.status));
             return (
               <PortCard
                 key={evse.evseId}
                 evseId={evse.evseId}
                 connectors={evse.connectors}
-                status={evseDisplayStatus(evse.connectors.map((c) => c.status))}
-                available={isEvseSelectable(evse, {
-                  mode,
-                  isOnline: station.isOnline,
-                  maintenanceActive: station.maintenance?.active === true,
-                  stationUnavailable: station.stationUnavailable,
-                })}
+                status={
+                  mode === 'reserve' && evse.reserved && status === 'available'
+                    ? 'reserved'
+                    : portDisplayStatus(status, selectable)
+                }
+                note={
+                  mode === 'reserve' && stationReservable && !isFreeNow(evse)
+                    ? t(
+                        selectable
+                          ? 'reservations.portBusyNow'
+                          : 'reservations.portNeedsLaterStart',
+                      )
+                    : null
+                }
+                available={selectable}
                 selected={isSelected}
                 reservationExpiresAt={evse.reservationExpiresAt}
                 timezone={timezone}
@@ -690,6 +813,27 @@ export function ChargerDetail({ mode = 'charge' }: ChargerDetailProps = {}): Rea
         </Button>
       )}
 
+      {/* The prices, after the port they are for and before how to pay */}
+      {pricing != null && priceDisplay != null ? (
+        <PricingDisplay
+          pricing={pricing}
+          evseId={selectedEvseId}
+          priceDisplay={priceDisplay}
+          showReservationFee={features?.reservationEnabled !== false}
+          holdCents={mode === 'charge' && !isFree ? (pricing.holdCents ?? null) : null}
+        />
+      ) : (
+        // A charger without any price answers 404 and charges nothing.
+        pricingError != null &&
+        !(pricingError instanceof ApiError && pricingError.status === 404) && (
+          <ErrorState
+            className="py-2"
+            message={t('charger.price.unavailable')}
+            onRetry={() => void refetchPricing()}
+          />
+        )
+      )}
+
       {/* Reservation time pickers + Reserve button (reserve mode) */}
       {showReserveSection && (
         <Card>
@@ -711,17 +855,28 @@ export function ChargerDetail({ mode = 'charge' }: ChargerDetailProps = {}): Rea
             <DateTimeRangeControl
               id="reserve"
               layout="fields"
+              timeZone={siteTimezone}
               from={reserveStartsAt}
               to={reserveExpiresAt}
-              onFromChange={setReserveStartsAt}
-              onToChange={setReserveExpiresAt}
+              onFromChange={(value) => {
+                setReserveStartsAt(value);
+                setError('');
+              }}
+              onToChange={(value) => {
+                setReserveExpiresAt(value);
+                setError('');
+              }}
               labels={{ from: t('reservations.startsAt'), to: t('reservations.expiresAt') }}
             />
-            <InfoNote>
-              {reservationMaxHours > 0
-                ? `${t('reservations.maxHoursHint', { hours: reservationMaxHours })} ${noShowText}`
-                : noShowText}
-            </InfoNote>
+            <p className="text-xs text-muted-foreground" data-testid="reserve-timezone">
+              {localTimeText(siteTimezone, t)}
+            </p>
+            {quoteQuery != null && priceDisplay != null && (
+              <ReservationCosts state={reservationQuote} priceDisplay={priceDisplay} />
+            )}
+            {reservationMaxHours > 0 && (
+              <InfoNote>{t('reservations.maxHoursHint', { hours: reservationMaxHours })}</InfoNote>
+            )}
             {error !== '' && <FieldError>{error}</FieldError>}
             <Button
               className="w-full gap-2"
@@ -730,7 +885,11 @@ export function ChargerDetail({ mode = 'charge' }: ChargerDetailProps = {}): Rea
                 isReserving ||
                 reserveStartsAt === '' ||
                 reserveExpiresAt === '' ||
-                endNotAfterStart(reserveStartsAt, reserveExpiresAt) ||
+                endNotAfterStart(reserveStartsAt, reserveExpiresAt, siteTimezone) ||
+                selectedPortBusy ||
+                // Never a booking whose costs the driver has not seen.
+                !reservationQuote.isCurrent ||
+                priceDisplay == null ||
                 !hasDefaultPaymentMethod
               }
               onClick={() => void handleReserve()}
@@ -776,7 +935,7 @@ export function ChargerDetail({ mode = 'charge' }: ChargerDetailProps = {}): Rea
                   <Zap className="h-4 w-4 text-muted-foreground" />
                   <span className="text-sm">
                     {t('payments.cardEnding', {
-                      brand: pm.cardBrand ?? 'Card',
+                      brand: formatCardBrand(pm.cardBrand),
                       last4: pm.cardLast4 ?? '****',
                     })}
                   </span>
@@ -809,14 +968,62 @@ export function ChargerDetail({ mode = 'charge' }: ChargerDetailProps = {}): Rea
         </Card>
       )}
 
+      {ownSessionId != null && portRefusal != null ? (
+        <Link
+          to={`/sessions/${ownSessionId}`}
+          className={cn(buttonVariants({ size: 'lg' }), 'w-full')}
+        >
+          {t('reservationDetail.viewSession')}
+        </Link>
+      ) : (
+        // An offline, disabled or closed station says so above.
+        portRefusal != null &&
+        stationReservable && (
+          <p
+            role="status"
+            className="text-center text-sm text-muted-foreground"
+            data-testid="port-refusal"
+          >
+            {t(portRefusal)}
+          </p>
+        )
+      )}
+
       {/* Start button */}
       {showStartButton && (
         <div className="space-y-2">
+          {checkingStart && (
+            <Alert variant="info" role="status" data-testid="driver-start-checking">
+              <Info className="h-4 w-4" />
+              <AlertDescription>{t('guest.startChecking')}</AlertDescription>
+            </Alert>
+          )}
           {error !== '' && <FieldError>{error}</FieldError>}
+          {startUnchecked && (
+            <Alert variant="warning" role="status" data-testid="driver-start-unchecked">
+              <AlertTriangle className="h-4 w-4" />
+              <AlertDescription>
+                <p>{t('stationDetail.startUnchecked')}</p>
+                <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
+                  <Link to="/activity" className="font-medium underline">
+                    {t('stationDetail.openActivity')}
+                  </Link>
+                  <Button
+                    type="button"
+                    variant="link"
+                    size="text"
+                    onClick={() => void askForStart()}
+                  >
+                    {t('guest.askAgain')}
+                  </Button>
+                </p>
+              </AlertDescription>
+            </Alert>
+          )}
           <Button
             className="w-full gap-2"
             size="lg"
-            disabled={isStarting || isCheckingStatus}
+            disabled={isStarting || isCheckingStatus || startUnchecked}
             onClick={() => void handleStart()}
           >
             <Zap className="h-5 w-5" />

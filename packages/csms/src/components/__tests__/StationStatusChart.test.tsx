@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach, beforeAll } from 'vitest';
@@ -8,8 +8,8 @@ import i18next from 'i18next';
 
 const captured: { options: ApexOptions | null } = { options: null };
 
-vi.mock('react-apexcharts', () => ({
-  default: (props: { options: ApexOptions }) => {
+vi.mock('@/components/ui/apex-chart', () => ({
+  ApexChart: (props: { options: ApexOptions }) => {
     captured.options = props.options;
     return null;
   },

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
@@ -7,7 +7,7 @@ import type { EvseLimitsSummaryValue } from './evse-limit-text';
 
 /**
  * The Total / Max summary of a unit box row: the box name on the left and one
- * line on the right, "Total 0 / Max 32 A / 0 % Used" (owner request 2026-12-02).
+ * line on the right, "Total 0 / Max 32 A / 0 % Used".
  */
 export function EvseLimitsSummary({
   summary,

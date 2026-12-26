@@ -1,5 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
+
+import { addDays, isIsoDay } from './calendar-date.js';
 
 /**
  * Locale-aware date and time formatting in a given time zone. Browser-safe (no
@@ -159,4 +161,125 @@ export function zonedMidnight(year: number, month: number, day: number, timeZone
   const first = guess - zoneOffsetMs(new Date(guess), timeZone);
   const second = guess - zoneOffsetMs(new Date(first), timeZone);
   return new Date(second);
+}
+
+/** The calendar day (`YYYY-MM-DD`) of an instant in a timezone. */
+export function zonedDay(at: Date, timeZone: string): string {
+  return new Date(at.getTime() + zoneOffsetMs(at, timeZone)).toISOString().slice(0, 10);
+}
+
+/**
+ * The value a date-time field shows for an instant: its wall clock in the
+ * timezone as `YYYY-MM-DDTHH:mm` (`:ss` with `seconds`). '' for no or an
+ * unreadable instant.
+ */
+export function toZonedInput(
+  instant: string | Date | null | undefined,
+  timeZone: string,
+  options: { seconds?: boolean } = {},
+): string {
+  if (instant == null) return '';
+  const at = typeof instant === 'string' ? new Date(instant) : instant;
+  if (Number.isNaN(at.getTime())) return '';
+  const wall = new Date(at.getTime() + zoneOffsetMs(at, timeZone)).toISOString();
+  return wall.slice(0, options.seconds === true ? 19 : 16);
+}
+
+const ZONED_INPUT = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/;
+
+/**
+ * The instant of a date-time field value, read as a wall clock in the
+ * timezone: the inverse of `toZonedInput`. An Invalid Date for a value that
+ * is not one.
+ *
+ * A time the clock skips (spring) moves forward by the skipped hour; a time
+ * the clock shows twice (autumn) is its first occurrence, as `new Date()`
+ * reads both. `original` is the instant the field was filled with: while the
+ * field still shows it, it is returned unchanged, so saving a form never
+ * drops the seconds of an untouched time nor moves one in a repeated hour.
+ */
+export function fromZonedInput(
+  value: string,
+  timeZone: string,
+  original?: string | Date | null,
+): Date {
+  const match = ZONED_INPUT.exec(value.trim());
+  if (match == null) return new Date(NaN);
+  if (original != null) {
+    const seconds = match[6] != null;
+    if (toZonedInput(original, timeZone, { seconds }) === value.trim()) return new Date(original);
+  }
+  const [year, month, day, hour, minute, second] = match
+    .slice(1)
+    .map((part: string | undefined) => Number(part ?? 0));
+  const wall = Date.UTC(year ?? 0, (month ?? 1) - 1, day, hour, minute, second ?? 0);
+  // The offsets on both sides of any change near this time.
+  const before = zoneOffsetMs(new Date(wall - 86_400_000), timeZone);
+  const after = zoneOffsetMs(new Date(wall + 86_400_000), timeZone);
+  const byBefore = new Date(wall - before);
+  if (zoneOffsetMs(byBefore, timeZone) === before) return byBefore;
+  const byAfter = new Date(wall - after);
+  return zoneOffsetMs(byAfter, timeZone) === after ? byAfter : byBefore;
+}
+
+/**
+ * The ISO instant of a date-time field value (`fromZonedInput`). Throws a
+ * RangeError for a value that is not a date-time: validate the field first.
+ */
+export function zonedInputToIso(
+  value: string,
+  timeZone: string,
+  original?: string | Date | null,
+): string {
+  return fromZonedInput(value, timeZone, original).toISOString();
+}
+
+/**
+ * An instant as ISO 8601, or null for an Invalid Date: what a field gives while
+ * it is empty, where `toISOString()` throws and takes the whole page down.
+ */
+export function isoOrNull(at: Date): string | null {
+  return Number.isNaN(at.getTime()) ? null : at.toISOString();
+}
+
+/** The first instant of a calendar day (`YYYY-MM-DD`) in a timezone. */
+export function zonedDayStart(day: string, timeZone: string): Date {
+  return fromZonedInput(`${day}T00:00`, timeZone);
+}
+
+/** The last millisecond of a calendar day (`YYYY-MM-DD`) in a timezone. */
+export function zonedDayEnd(day: string, timeZone: string): Date {
+  const noon = Date.parse(`${day}T12:00:00Z`);
+  if (Number.isNaN(noon)) return new Date(NaN);
+  const next = new Date(noon + 86_400_000).toISOString().slice(0, 10);
+  return new Date(zonedDayStart(next, timeZone).getTime() - 1);
+}
+
+/**
+ * The instants of whole calendar days in a timezone: midnight at the start of
+ * `firstDay` and the midnight after `lastDay` (exclusive end), both days
+ * `YYYY-MM-DD`. UTC for an unknown timezone.
+ */
+export function zonedDayRange(
+  firstDay: string,
+  lastDay: string,
+  timeZone: string,
+): { startsAt: Date; endsAt: Date } {
+  const zone = isValidTimezone(timeZone) ? timeZone : 'UTC';
+  const midnight = (day: string): Date => {
+    if (!isIsoDay(day)) throw new RangeError(`"${day}" is not a calendar day`);
+    return zonedDayStart(day, zone);
+  };
+  return { startsAt: midnight(firstDay), endsAt: midnight(addDays(lastDay, 1)) };
+}
+
+/**
+ * The same local time `days` calendar days later in a timezone. Plain 24 hour
+ * days lose the hour of a daylight saving change, so a term counted from just
+ * after midnight would end a day early.
+ */
+export function addZonedDays(at: Date, days: number, timeZone: string): Date {
+  const zone = isValidTimezone(timeZone) ? timeZone : 'UTC';
+  const plain = new Date(at.getTime() + days * 86_400_000);
+  return new Date(plain.getTime() + zoneOffsetMs(at, zone) - zoneOffsetMs(plain, zone));
 }

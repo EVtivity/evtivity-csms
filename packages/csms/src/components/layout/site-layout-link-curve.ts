@@ -1,9 +1,9 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // The tube of a load management cable run: its straight legs joined at each
 // turn by a short-radius bend of the same tube, the way conduit bends at a
-// corner (owner request 2026-11-02: no ball at a turn). Straight legs take
+// corner (no ball at a turn). Straight legs take
 // one tube segment each, bends several, so a long run costs few triangles.
 
 import * as THREE from 'three';

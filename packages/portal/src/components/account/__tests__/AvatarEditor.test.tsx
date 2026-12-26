@@ -1,8 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 const { getMock, putMock, postMock, deleteMock } = vi.hoisted(() => ({
@@ -40,7 +40,7 @@ vi.mock('react-i18next', () => ({
 
 import { ApiError } from '@/lib/api';
 import { AvatarEditor, AvatarField } from '../AvatarEditor';
-import { AVATAR_QUERY_KEY, type DriverAvatar as Avatar } from '@/lib/avatar';
+import { AVATAR_QUERY_KEY, useDriverAvatar, type DriverAvatar as Avatar } from '@/lib/avatar';
 
 const GENERATED = {
   kind: 'generated',
@@ -295,6 +295,64 @@ describe('AvatarEditor, deferred', () => {
 });
 
 describe('AvatarField', () => {
+  function Live(): React.JSX.Element {
+    const { data } = useDriverAvatar();
+    return <AvatarField avatar={data} firstName="Ana" lastName="Lee" mode="live" />;
+  }
+
+  function openBeforeAvatar(avatar: () => Promise<unknown>): void {
+    getMock.mockImplementation((path: string) =>
+      path === '/v1/portal/driver/avatar'
+        ? avatar()
+        : Promise.resolve({ avatarUploadEnabled: false }),
+    );
+    render(
+      <QueryClientProvider client={queryClient}>
+        <Live />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'account.editAvatar' }));
+  }
+
+  it('waits for the saved avatar instead of starting from a random one', async () => {
+    let answer: (value: unknown) => void = () => undefined;
+    openBeforeAvatar(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    // The avatar module is loaded by now, so only the saved avatar is missing.
+    await act(async () => {
+      await import('@evtivity/lib/account-avatar');
+    });
+    expect(screen.queryByLabelText('account.avatarOptions.topVariant')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'common.save' })).toBeNull();
+    act(() => {
+      answer({ avatar: GENERATED });
+    });
+    const top = await screen.findByLabelText('account.avatarOptions.topVariant');
+    expect((top as HTMLSelectElement).value).toBe('bob');
+  });
+
+  it('offers Retry when the saved avatar cannot be read, then starts from it', async () => {
+    let fail = true;
+    openBeforeAvatar(() =>
+      fail ? Promise.reject(new Error('down')) : Promise.resolve({ avatar: GENERATED }),
+    );
+    const retry = await screen.findByRole('button', { name: 'common.retry' });
+    expect(screen.queryByLabelText('account.avatarOptions.topVariant')).toBeNull();
+    fail = false;
+    fireEvent.click(retry);
+    const top = await screen.findByLabelText('account.avatarOptions.topVariant');
+    expect((top as HTMLSelectElement).value).toBe('bob');
+  });
+
+  it('starts from a random avatar when the driver has none', async () => {
+    openBeforeAvatar(() => Promise.resolve({ avatar: null }));
+    expect(await screen.findByLabelText('account.avatarOptions.topVariant')).toBeTruthy();
+  });
+
   it('shows the avatar and opens the editor in a dialog with Edit', async () => {
     mockFeatures(false);
     render(

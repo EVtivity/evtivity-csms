@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import {
@@ -151,6 +151,8 @@ export async function dispatchFleetCreditLimitNotices(
       return null;
     }
     const { currency } = check.exposure;
+    // The share really used, shown rounded down, so 100 % shows only at the limit.
+    const sharePercent = (check.exposure.totalCents * 100) / check.limitCents;
     const variables = {
       fleetName: check.fleetName,
       limitFormatted: notificationMoney(check.limitCents, currency),
@@ -158,6 +160,7 @@ export async function dispatchFleetCreditLimitNotices(
       limitCents: check.limitCents,
       exposureCents: check.exposure.totalCents,
       warningPercent: check.warningPercent,
+      usedPercent: Math.floor(sharePercent),
       currency,
     };
     const eventType =

@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 // Operator notices and live updates of depot departures (route-aware
@@ -15,7 +15,12 @@ import {
   type CompletedDeparture,
   type SitePlanWriteResult,
 } from '@evtivity/database';
-import { dispatchSystemNotification, type PubSubClient, type ServiceLogger } from '@evtivity/lib';
+import {
+  dispatchSystemNotification,
+  FINANCE_ROLE_NAME,
+  type PubSubClient,
+  type ServiceLogger,
+} from '@evtivity/lib';
 import { getPubSub } from '@evtivity/lib/pubsub-instance';
 import { ALL_TEMPLATES_DIRS } from './template-dirs.js';
 
@@ -67,6 +72,7 @@ interface NoticeRow {
   outcome: string | null;
   site_id: string;
   site_name: string;
+  site_timezone: string | null;
   license_plate: string | null;
   make: string | null;
   model: string | null;
@@ -92,12 +98,18 @@ function kwh(value: string | null): string {
   return Number.isFinite(n) ? n.toFixed(1) : '';
 }
 
+/** What is missing, '' when it rounds to nothing (a mail never says 0.0 kWh short). */
+function shortfall(value: string | null): string {
+  const text = kwh(value);
+  return Number(text) > 0 ? text : '';
+}
+
 async function loadNoticeRows(ids: string[]): Promise<NoticeRow[]> {
   if (ids.length === 0) return [];
   return client<NoticeRow[]>`
     SELECT d.id, d.status, d.departure_at, d.readiness, d.readiness_reason, d.shortfall_kwh,
       d.delivered_kwh, d.target_kind, d.target_energy_kwh, d.target_soc_percent, d.outcome,
-      d.site_id, si.name AS site_name, v.license_plate, v.make, v.model
+      d.site_id, si.name AS site_name, si.timezone AS site_timezone, v.license_plate, v.make, v.model
     FROM vehicle_departures d
     JOIN sites si ON si.id = d.site_id
     JOIN vehicles v ON v.id = d.vehicle_id
@@ -108,14 +120,18 @@ async function loadNoticeRows(ids: string[]): Promise<NoticeRow[]> {
 
 /**
  * Active users with fleets:read (or write) whose sites include the depot; for
- * a null site, the ones with access to every site.
+ * a null site, the ones with access to every site. Finance Managers read the
+ * fleets for their invoices and run no depot: they get none.
  */
+
 async function depotRecipients(siteId: string | null): Promise<Recipient[]> {
   if (siteId == null) {
     return client<Recipient[]>`
       SELECT u.id, u.email, u.phone, u.first_name, u.last_name, u.language, u.timezone
       FROM users u
       WHERE u.is_active AND u.has_all_site_access
+        AND NOT EXISTS (SELECT 1 FROM roles r
+          WHERE r.id = u.role_id AND r.name = ${FINANCE_ROLE_NAME})
         AND EXISTS (SELECT 1 FROM user_permissions p
           WHERE p.user_id = u.id AND p.permission IN ('fleets:read', 'fleets:write'))
       ORDER BY u.id
@@ -125,6 +141,8 @@ async function depotRecipients(siteId: string | null): Promise<Recipient[]> {
     SELECT u.id, u.email, u.phone, u.first_name, u.last_name, u.language, u.timezone
     FROM users u
     WHERE u.is_active
+      AND NOT EXISTS (SELECT 1 FROM roles r
+        WHERE r.id = u.role_id AND r.name = ${FINANCE_ROLE_NAME})
       AND EXISTS (SELECT 1 FROM user_permissions p
         WHERE p.user_id = u.id AND p.permission IN ('fleets:read', 'fleets:write'))
       AND (u.has_all_site_access
@@ -140,6 +158,7 @@ function baseVariables(row: NoticeRow, deps: DepartureNoticeDeps): Record<string
     vehicleName: name !== '' ? name : (row.license_plate ?? ''),
     licensePlate: row.license_plate ?? '',
     siteName: row.site_name,
+    siteTimezone: row.site_timezone,
     departureAt:
       row.departure_at instanceof Date ? row.departure_at.toISOString() : row.departure_at,
     readinessUrl: `${csmsBase(deps)}/sites/${encodeURIComponent(row.site_id)}?tab=fleet-readiness`,
@@ -252,7 +271,7 @@ export async function notifyDepartureAtRisk(
         const variables: Record<string, unknown> = {
           ...baseVariables(row, deps),
           cannotMeet: row.readiness === 'cannot_meet',
-          shortfallKwh: kwh(row.shortfall_kwh),
+          shortfallKwh: shortfall(row.shortfall_kwh),
         };
         const flag = row.readiness_reason != null ? REASON_FLAGS[row.readiness_reason] : undefined;
         if (flag != null) variables[flag] = true;
@@ -422,6 +441,7 @@ export interface DepartureCloseResult {
   met: number;
   short: number;
   noVehicle: number;
+  unknownSoc: number;
   notified: number;
 }
 
@@ -447,6 +467,7 @@ export async function closePassedDepartures(
     met: completed.filter((d) => d.outcome === 'met').length,
     short: completed.filter((d) => d.outcome === 'short').length,
     noVehicle: completed.filter((d) => d.outcome === 'no_vehicle').length,
+    unknownSoc: completed.filter((d) => d.outcome === 'unknown_soc').length,
     notified: 0,
   };
   if (completed.length > 0) {

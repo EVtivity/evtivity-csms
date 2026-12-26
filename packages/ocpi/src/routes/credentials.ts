@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -157,7 +157,11 @@ function registerCredentialRoutes(app: FastifyInstance, version: '2.2.1' | '2.3.
       }
 
       try {
-        const result = await handleCredentialUpdate(body, partner.partnerId, version);
+        const result = await handleCredentialUpdate(
+          body,
+          { tokenId: partner.tokenId, partnerId: partner.partnerId },
+          version,
+        );
         return ocpiSuccess(result);
       } catch (err) {
         await sendHandshakeError(app, request, reply, err, 'Credential update failed');

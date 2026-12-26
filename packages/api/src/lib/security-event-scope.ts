@@ -1,9 +1,9 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { sql } from 'drizzle-orm';
 import { db, operatorStationSql } from '@evtivity/database';
-import { readStationSiteWindows } from './site-layout-replay.js';
+import { readStationSiteWindows } from '@evtivity/services/station-site-windows';
 
 /** Station ids per `readStationSiteWindows` call. */
 export const SECURITY_EVENT_WINDOW_CHUNK = 500;

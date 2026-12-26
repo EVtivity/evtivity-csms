@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -7,25 +7,44 @@ import { useTranslation } from 'react-i18next';
 import { AlertTriangle } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { SaveError } from '@/components/ui/field-error';
+import { InfoNote } from '@/components/ui/info-note';
+import { Label } from '@/components/ui/label';
+import { DateRangeControl } from '@/components/DateRangeControl';
 import { useToast } from '@/components/ui/toast';
 import { RecalculateButton } from '@/components/recalculate-button';
 import { api, ApiError } from '@/lib/api';
 import { useHasPermission } from '@/lib/auth';
+import { useUserTimezone } from '@/lib/timezone';
+import { toZonedInput } from '@evtivity/lib/timezone';
+
+interface ReplaceResult {
+  replaced: number;
+  kept: number;
+  next: string | null;
+}
 
 interface RecalculateResult {
   updated: number;
   remaining: number;
+  next: string | null;
 }
 
-/** Requests at most per click: each fills up to 5000 costs (the route's limit). */
-const MAX_RECALCULATE_ROUNDS = 20;
+interface Totals {
+  updated: number;
+  remaining: number;
+  replaced: number;
+  kept: number;
+}
 
 /**
  * Recalculate electricity cost of one site (POST
  * /v1/sites/:id/electricity-cost/recalculate) behind a ConfirmDialog. Repeats
- * the request while it fills costs and some remain. Hidden from users who
- * cannot edit sites.
+ * the request until every session was read. A second choice, off by
+ * default, also replaces the stored costs of chosen days. Hidden from users
+ * who cannot edit sites.
  */
 export function RecalculateElectricityCostAction({
   siteId,
@@ -40,21 +59,46 @@ export function RecalculateElectricityCostAction({
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const canEditSites = useHasPermission('sites:write');
+  const today = toZonedInput(new Date(), useUserTimezone()).slice(0, 10);
   const [open, setOpen] = useState(false);
+  const [replace, setReplace] = useState(false);
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const daysValid = from !== '' && to !== '' && from <= to;
+  const days = new URLSearchParams({ from, to }).toString();
+  const stored = useQuery({
+    queryKey: ['sites', siteId, 'stored-electricity-costs', from, to],
+    queryFn: () =>
+      api.get<{ sessions: number }>(`/v1/sites/${siteId}/electricity-cost/stored?${days}`),
+    enabled: open && replace && daysValid,
+    staleTime: 0,
+  });
+  // The question names the number, so nothing is replaced before it is known.
+  const ready = !replace || (daysValid && stored.data != null && !stored.isFetching);
 
   const mutation = useMutation({
-    mutationFn: async (): Promise<RecalculateResult & { more: boolean }> => {
-      const total = { updated: 0, remaining: 0, more: false };
-      for (let round = 0; round < MAX_RECALCULATE_ROUNDS; round++) {
-        const result = await api.post<RecalculateResult>(
+    mutationFn: async (): Promise<Totals> => {
+      const total: Totals = { updated: 0, remaining: 0, replaced: 0, kept: 0 };
+      let after: string | null = null;
+      do {
+        const result: RecalculateResult = await api.post<RecalculateResult>(
           `/v1/sites/${siteId}/electricity-cost/recalculate`,
-          {},
+          after != null ? { after } : {},
         );
         total.updated += result.updated;
         total.remaining = result.remaining;
-        // Stopped by the round limit while costs were still being filled.
-        total.more = result.updated > 0 && result.remaining > 0;
-        if (!total.more) break;
+        after = result.next;
+      } while (after != null);
+      if (replace) {
+        do {
+          const result: ReplaceResult = await api.post<ReplaceResult>(
+            `/v1/sites/${siteId}/electricity-cost/replace`,
+            { from, to, ...(after != null ? { after } : {}) },
+          );
+          total.replaced += result.replaced;
+          total.kept += result.kept;
+          after = result.next;
+        } while (after != null);
       }
       return total;
     },
@@ -62,31 +106,35 @@ export function RecalculateElectricityCostAction({
       setOpen(false);
       const remaining =
         result.remaining > 0
-          ? t(
-              result.more
-                ? 'sites.electricityCostRecalculateMore'
-                : 'sites.electricityCostRecalculateRemaining',
-              { count: result.remaining },
-            )
+          ? t('sites.electricityCostRecalculateRemaining', { count: result.remaining })
           : undefined;
+      const replacedText = replace
+        ? t('sites.electricityCostReplaced', { replaced: result.replaced, kept: result.kept })
+        : undefined;
+      const description = [replacedText, remaining].filter((text) => text != null).join(' ');
       toast({
         title:
           result.updated > 0
             ? t('sites.electricityCostRecalculated', { count: result.updated })
-            : t('sites.electricityCostRecalculateNone'),
-        ...(remaining != null ? { description: remaining } : {}),
-        variant: result.updated > 0 ? 'success' : 'default',
+            : result.replaced > 0
+              ? t('sites.electricityCostReplacedTitle')
+              : t('sites.electricityCostRecalculateNone'),
+        ...(description !== '' ? { description } : {}),
+        variant: result.updated + result.replaced > 0 ? 'success' : 'default',
       });
-      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
-      void queryClient.invalidateQueries({ queryKey: ['sessions'] });
-      void queryClient.invalidateQueries({ queryKey: ['sites', siteId] });
-      void queryClient.invalidateQueries({ queryKey: ['stations'] });
     },
     onError: (err: unknown) => {
       toast({
         title: err instanceof ApiError ? err.message : t('common.error'),
         variant: 'destructive',
       });
+    },
+    // After an error too: earlier requests of the same click stored their part.
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      void queryClient.invalidateQueries({ queryKey: ['sessions'] });
+      void queryClient.invalidateQueries({ queryKey: ['sites', siteId] });
+      void queryClient.invalidateQueries({ queryKey: ['stations'] });
     },
   });
 
@@ -100,6 +148,10 @@ export function RecalculateElectricityCostAction({
         size={size}
         disabled={mutation.isPending}
         onClick={() => {
+          // Every opening starts without the second choice, on the current month.
+          setReplace(false);
+          setFrom(`${today.slice(0, 8)}01`);
+          setTo(today);
           setOpen(true);
         }}
       />
@@ -108,14 +160,48 @@ export function RecalculateElectricityCostAction({
         onOpenChange={setOpen}
         title={t('sites.electricityCostRecalculateTitle')}
         description={t('sites.electricityCostRecalculateConfirm', { site: siteName })}
-        confirmLabel={t('sites.electricityCostRecalculate')}
-        variant="default"
+        confirmLabel={
+          replace ? t('sites.electricityCostReplaceConfirm') : t('sites.electricityCostRecalculate')
+        }
+        variant={replace ? 'destructive' : 'default'}
         isPending={mutation.isPending}
         onConfirm={() => {
-          mutation.mutate();
+          if (ready) mutation.mutate();
           return false;
         }}
-      />
+      >
+        <div className="flex items-start gap-2">
+          <Checkbox
+            id="electricity-cost-replace"
+            checked={replace}
+            onChange={(e) => {
+              setReplace(e.target.checked);
+            }}
+          />
+          <Label htmlFor="electricity-cost-replace">{t('sites.electricityCostReplace')}</Label>
+        </div>
+        {replace && (
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 items-start">
+              <DateRangeControl
+                layout="fields"
+                id="electricity-cost-replace"
+                from={from}
+                to={to}
+                onFromChange={setFrom}
+                onToChange={setTo}
+                errors={{ to: daysValid ? undefined : t('sites.electricityCostReplaceDays') }}
+              />
+            </div>
+            {daysValid && stored.isError && <SaveError error={stored.error} />}
+            {daysValid && stored.data != null && (
+              <InfoNote tone="warning">
+                {t('sites.electricityCostReplaceQuestion', { count: stored.data.sessions })}
+              </InfoNote>
+            )}
+          </div>
+        )}
+      </ConfirmDialog>
     </>
   );
 }

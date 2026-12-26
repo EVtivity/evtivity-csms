@@ -1,9 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-// Default places of power equipment without a stored position (owner report
-// 2026-11-04: "the transformer by default not arranged by user should stay as
-// close to the site as possible"). A transformer stands next to the stations
+// Default places of power equipment without a stored position: as close to
+// the site as possible. A transformer stands next to the stations
 // it feeds, at the distance the site layout standards cite (2.5 m center from
 // the lot edge, level with its group), the rule the demo seed follows.
 

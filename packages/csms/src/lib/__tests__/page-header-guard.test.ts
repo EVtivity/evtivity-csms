@@ -1,10 +1,10 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect } from 'vitest';
 
 /**
- * Page headers come from the shared components (owner decision 2026-12-12):
+ * Page headers come from the shared components:
  * `DetailPage` for every detail, create and edit page (Back, title, subtitle,
  * badges, nav, actions) and `ListPageHeader` for list and overview pages. This
  * guard fails on:

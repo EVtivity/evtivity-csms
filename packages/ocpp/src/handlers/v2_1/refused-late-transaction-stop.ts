@@ -1,7 +1,8 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type postgres from 'postgres';
+import { recordSessionStopRequested } from '@evtivity/database';
 import type { Logger } from '@evtivity/lib';
 import { CARD_CHARGE_SCOPE_REASON, USAGE_LIMIT_REASON } from '@evtivity/lib/fleet-usage-limits';
 import type { AuthorizationStatusEnum } from '@evtivity/ocpp-protocol/generated/v2_1/enums/AuthorizationStatusEnum';
@@ -29,7 +30,7 @@ export const REFUSED_TOKEN_STOP_REASON = 'DeAuthorized';
  * the station never sees the refusal: an event the station queued while offline
  * (E04), or an event of a Local Controller member, whose controller answered it
  * while the CSMS was unreachable and drops the CSMS reply when it delivers it
- * late (controller review M2, LCD-46). Ended events need no stop, and a
+ * late. Ended events need no stop, and a
  * charge scope or usage limit refusal (`reason`) is left to the payment gate.
  */
 export async function mayNeedRefusedTokenStop(
@@ -41,7 +42,7 @@ export async function mayNeedRefusedTokenStop(
   if (request.eventType === 'Ended') return false;
   if (!REFUSED.has(status)) return false;
   // A fleet card outside its charge scope or past a usage limit stays with the
-  // payment gate, as on OCPP 1.6 (security review PP-I1).
+  // payment gate, as on OCPP 1.6.
   if (reason === CARD_CHARGE_SCOPE_REASON || reason === USAGE_LIMIT_REASON) return false;
   return request.offline === true || (await controllerMember());
 }
@@ -120,7 +121,7 @@ export async function stopRefusedLateTransaction(
       );
       return false;
     }
-    // Only an Accepted answer keeps the claim (security review PP-L1): a
+    // Only an Accepted answer keeps the claim: a
     // Rejected stop releases it, so the next event with the token tries again
     // and the ceiling stops can still claim the session.
     if (answer['status'] !== 'Accepted') {
@@ -131,6 +132,7 @@ export async function stopRefusedLateTransaction(
       );
       return false;
     }
+    await recordSessionStopRequested(sql, sessionId);
     logger.info(
       { stationId, transactionId, sessionId },
       'RequestStopTransaction sent for a late transaction with a refused token',

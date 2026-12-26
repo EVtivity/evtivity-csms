@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { desc } from 'drizzle-orm';
@@ -32,6 +32,7 @@ export const invoiceListSort = defineListSort(
   },
   {
     tieBreaker: invoices.id,
-    defaultOrder: [desc(invoices.createdAt), desc(invoices.id)],
+    // The date the list shows, drafts first.
+    defaultOrder: [desc(invoices.issuedAt), desc(invoices.createdAt), desc(invoices.id)],
   },
 );

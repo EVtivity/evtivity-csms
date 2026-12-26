@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -34,6 +34,7 @@ import { StationCommands } from '../StationCommands';
 
 // Every command is shown to a user who holds every permission.
 beforeEach(() => {
+  apiMock.get.mockResolvedValue({ action: 'ClearCache', version: 'ocpp2.1', fields: [] });
   useAuth.setState({ permissions: permissionCatalog.defaultsFor('admin') });
 });
 import { OcppLogTable } from '../OcppLogTable';
@@ -58,6 +59,13 @@ function renderCommands(): void {
 async function sendClearCache(): Promise<HTMLElement> {
   fireEvent.click(screen.getByRole('button', { name: 'commands.clearCache' }));
   const dialog = screen.getByRole('dialog');
+  // Send waits for the OCPP schema of the command.
+  await waitFor(() => {
+    expect(within(dialog).getByRole('button', { name: 'common.send' })).toHaveProperty(
+      'disabled',
+      false,
+    );
+  });
   fireEvent.click(within(dialog).getByRole('button', { name: 'common.send' }));
   // Clear Cache asks for a confirmation first.
   const confirms = await screen.findAllByRole('dialog');
@@ -77,7 +85,7 @@ describe('quick command to an offline station (ISSUES item 19)', () => {
     });
     renderCommands();
     const dialog = await sendClearCache();
-    expect(await within(dialog).findByText('commands.queued')).toBeTruthy();
+    expect(await within(dialog).findByText('commands.result.queued')).toBeTruthy();
     expect(apiMock.post).toHaveBeenCalledTimes(1);
     expect(within(dialog).queryByRole('button', { name: 'common.send' })).toBeNull();
     expect(within(dialog).getAllByRole('button', { name: 'common.close' }).length).toBeGreaterThan(
@@ -86,13 +94,13 @@ describe('quick command to an offline station (ISSUES item 19)', () => {
   });
 
   it('shows only Close after a command the station answered', async () => {
-    apiMock.post.mockResolvedValue({ status: 'Accepted' });
+    apiMock.post.mockResolvedValue({ status: 'accepted', response: {} });
     renderCommands();
     const dialog = await sendClearCache();
     await waitFor(() => {
       expect(apiMock.post).toHaveBeenCalledTimes(1);
     });
-    expect(await within(dialog).findByText('commands.response')).toBeTruthy();
+    expect(await within(dialog).findByText('commands.result.confirmed')).toBeTruthy();
     expect(within(dialog).queryByRole('button', { name: 'common.send' })).toBeNull();
     expect(within(dialog).getAllByRole('button', { name: 'common.close' }).length).toBeGreaterThan(
       0,
@@ -112,10 +120,10 @@ describe('quick command to an offline station (ISSUES item 19)', () => {
   });
 
   it('offers Send again when the command is opened again from its tile', async () => {
-    apiMock.post.mockResolvedValue({ status: 'Accepted' });
+    apiMock.post.mockResolvedValue({ status: 'accepted', response: {} });
     renderCommands();
     const dialog = await sendClearCache();
-    expect(await within(dialog).findByText('commands.response')).toBeTruthy();
+    expect(await within(dialog).findByText('commands.result.confirmed')).toBeTruthy();
     fireEvent.click(
       within(dialog).getAllByRole('button', { name: 'common.close' })[0] as HTMLElement,
     );

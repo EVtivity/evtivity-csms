@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach } from 'vitest';
@@ -166,6 +166,7 @@ vi.mock('@evtivity/database', () => {
     users: t('users', ['id', 'firstName', 'lastName']),
     chargingSessions: t('chargingSessions', ['id', 'stationId', 'transactionId']),
     chargingStations: t('chargingStations', ['id', 'siteId', 'stationId']),
+    sites: t('sites', ['id', 'timezone']),
   };
 });
 
@@ -231,6 +232,8 @@ vi.mock('../services/ai/attachments/support-attachments.js', () => ({
   requestSupportAttachmentUpload: mocks.requestSupportAttachmentUpload,
   confirmSupportAttachment: mocks.confirmSupportAttachment,
   supportAttachmentDownloadUrl: mocks.supportAttachmentDownloadUrl,
+  removeSupportUploads: vi.fn(() => Promise.resolve()),
+  discardSupportFiles: vi.fn(() => Promise.resolve()),
 }));
 
 vi.mock('@evtivity/payments', () => ({
@@ -694,7 +697,15 @@ describe('support case routes', () => {
           },
         ],
         [{ id: CASE_ID }],
-        [{ id: SESSION_ID, transactionId: 'tx-1', stationName: 'CS-1', driverName: 'Jane Doe' }],
+        [
+          {
+            id: SESSION_ID,
+            siteTimezone: null,
+            transactionId: 'tx-1',
+            stationName: 'CS-1',
+            driverName: 'Jane Doe',
+          },
+        ],
         // The messages read newest first; the reply lists them oldest first.
         [
           {

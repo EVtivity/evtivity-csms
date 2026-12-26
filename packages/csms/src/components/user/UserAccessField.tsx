@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useState } from 'react';
@@ -240,6 +240,7 @@ function FleetPicks({
       )}
       <FleetCombobox
         id={`${idPrefix}-fleet-search`}
+        aria-label={t('fleets.searchFleets')}
         value={null}
         excludeIds={fleetIds}
         onSelect={(fleet) => {

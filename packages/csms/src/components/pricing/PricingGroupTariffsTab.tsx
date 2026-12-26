@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { TariffSitesSummary, useChargingTypeLabel } from './TariffScopeFields';
@@ -180,7 +180,7 @@ export function PricingGroupTariffsTab({
                   <TableCell>{formatDecimal(tariff.reservationFeePerMinute)}</TableCell>
                   <TableCell>
                     {tariff.taxRate == null
-                      ? t('common.na')
+                      ? t('pricing.noTax')
                       : t('invoices.taxRateValue', { rate: formatTaxPercent(tariff.taxRate) })}
                   </TableCell>
                 </TableRow>

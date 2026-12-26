@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vitest';
@@ -17,7 +17,7 @@ const h = vi.hoisted(() => ({
 
 function makeSelectChain(): Record<string, unknown> {
   const chain: Record<string, unknown> = {};
-  for (const m of ['select', 'from', 'where', 'limit']) {
+  for (const m of ['select', 'from', 'where', 'orderBy', 'limit', 'for']) {
     chain[m] = vi.fn(() => chain);
   }
   chain['then'] = (resolve: (v: unknown) => unknown) =>
@@ -28,6 +28,10 @@ function makeSelectChain(): Record<string, unknown> {
 vi.mock('@evtivity/database', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@evtivity/database')>()),
   db: {
+    // The callback runs on the same fake.
+    transaction: vi.fn(async function (this: unknown, run: (tx: unknown) => unknown) {
+      return run(this);
+    }),
     select: vi.fn(() => makeSelectChain()),
     update: vi.fn(() => ({
       set: (values: Record<string, unknown>) => {
@@ -43,6 +47,7 @@ vi.mock('@evtivity/database', async (importOriginal) => ({
             h.conflictSets.push(config.set);
             return Promise.resolve(undefined);
           },
+          onConflictDoNothing: () => ({ returning: () => Promise.resolve([{ id: 42 }]) }),
         };
       },
     })),
@@ -240,15 +245,28 @@ describe('PUT emsp location', () => {
         locationData: payload,
       },
     ]);
-    // ON CONFLICT on (partner, country, party, location id) replaces the row.
-    expect(Object.keys(h.conflictSets[0] ?? {}).sort()).toEqual([
-      'evseCount',
-      'latitude',
-      'locationData',
-      'longitude',
-      'name',
-      'updatedAt',
-    ]);
+  });
+
+  it('replaces the stored location, but not with an older one', async () => {
+    h.selects = [[row()]];
+    const payload = { ...locationData(), name: 'Renamed', last_updated: '2026-09-02T00:00:00Z' };
+    await app.inject({ method: 'PUT', url: BASE, payload });
+    expect(h.updates).toEqual([expect.objectContaining({ name: 'Renamed', evseCount: '1' })]);
+    h.selects = [[row()]];
+    const res = await app.inject({
+      method: 'PUT',
+      url: BASE,
+      payload: { ...payload, last_updated: '2026-08-31T00:00:00Z' },
+    });
+    expect(res.json<Body>()).toMatchObject({ status_code: 1000 });
+    expect(h.updates).toHaveLength(1);
+  });
+
+  it('counts no EVSE that was removed', async () => {
+    const payload = locationData();
+    (payload['evses'] as Array<Record<string, unknown>>)[0]!['status'] = 'REMOVED';
+    await app.inject({ method: 'PUT', url: BASE, payload });
+    expect(h.inserts[0]).toMatchObject({ evseCount: '0' });
   });
 
   it('stores a null name and zero EVSEs', async () => {
@@ -509,7 +527,7 @@ describe('PATCH emsp location', () => {
     });
   });
 
-  it('leaves derived columns alone when the patch does not touch them', async () => {
+  it('keeps the derived columns when the patch does not touch them', async () => {
     h.selects = [[row()]];
     const res = await app.inject({
       method: 'PATCH',
@@ -518,10 +536,12 @@ describe('PATCH emsp location', () => {
     });
     expect(res.statusCode).toBe(200);
     const update = h.updates[0] as Record<string, unknown>;
-    expect(update).not.toHaveProperty('name');
-    expect(update).not.toHaveProperty('latitude');
-    expect(update).not.toHaveProperty('longitude');
-    expect(update).not.toHaveProperty('evseCount');
+    expect(update).toMatchObject({
+      name: 'Old Name',
+      latitude: '52.520008',
+      longitude: '13.404954',
+      evseCount: '1',
+    });
     expect(update['locationData']).toMatchObject({ city: 'Hamburg', name: 'Old Name' });
   });
 

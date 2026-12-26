@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -118,12 +118,19 @@ describe('notifyReservationDriver', () => {
 });
 
 describe('cancelReasonNoticeFlags', () => {
-  it('TC-RES-23: flags the station outage and no-response reasons only', () => {
-    expect(cancelReasonNoticeFlags('station_unavailable_during_hold')).toEqual({
-      stationUnavailable: true,
-    });
-    expect(cancelReasonNoticeFlags('station_no_response')).toEqual({ stationNoResponse: true });
-    expect(cancelReasonNoticeFlags('driver_initiated')).toEqual({});
-    expect(cancelReasonNoticeFlags('station_rejected_occupied')).toEqual({});
+  it.each([
+    ['station_unavailable_during_hold', { stationUnavailable: true }],
+    ['station_offline_at_activation', { stationUnavailable: true }],
+    ['station_faulted_at_activation', { stationUnavailable: true }],
+    ['station_no_response', { stationNoResponse: true }],
+    ['station_rejected_other', { stationNoResponse: true }],
+    // The driver plugged in before the start, or another car stood there.
+    ['evse_in_use_at_activation', { portInUse: true }],
+    ['station_rejected_occupied', { portInUse: true }],
+    ['driver_initiated', {}],
+    ['operator_manual', {}],
+    ['system_cleanup', { notAvailable: true }],
+  ])('TC-RES-23: explains %s', (reason, flags) => {
+    expect(cancelReasonNoticeFlags(reason)).toEqual(flags);
   });
 });

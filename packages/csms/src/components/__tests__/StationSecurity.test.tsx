@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
@@ -84,6 +84,34 @@ describe('StationSecurity', () => {
   it('lets an OCPP 1.6 station change its profile over OCPP (profiles 0-2)', () => {
     renderSecurity({ ocppProtocol: 'ocpp1.6' });
     expect(optionValues().map((o) => o.value)).toEqual(['0', '1', '2']);
+  });
+
+  it.each([
+    [
+      { event: 'auth_failed', metadata: { reason: 'Invalid password' } },
+      'stations.passwordRefused',
+    ],
+    [{ event: 'auth_failed', metadata: { reason: 'SP2 requires TLS' } }, 'stations.passwordSet'],
+    [{ event: 'password_changed', metadata: null }, 'stations.passwordSet'],
+  ])('tells an offline station whose password was refused: %j', async (row, badge) => {
+    getMock.mockImplementation((url: string) =>
+      Promise.resolve({
+        data: url.endsWith('?source=connection&limit=1')
+          ? [{ id: 'connection:1', source: 'connection', ...row }]
+          : [],
+        total: 0,
+      }),
+    );
+    renderSecurity({ isOnline: false });
+    await waitFor(() => {
+      expect(getMock).toHaveBeenCalledWith(
+        '/v1/stations/sta_1/security-logs?source=connection&limit=1',
+      );
+    });
+    expect(await screen.findByText(badge)).toBeTruthy();
+    expect(screen.queryByText('stations.passwordRefusedHint') != null).toBe(
+      badge === 'stations.passwordRefused',
+    );
   });
 
   it('disables lower profiles while the station is online', () => {

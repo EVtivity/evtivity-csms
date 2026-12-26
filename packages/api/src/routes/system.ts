@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import type { FastifyInstance } from 'fastify';
@@ -516,8 +516,8 @@ export function systemRoutes(app: FastifyInstance): void {
     },
   );
 
-  // The CSMS update notice reads the latest release the worker stored
-  // (security review case 385), so no browser contacts the EVtivity website.
+  // The CSMS update notice reads the latest release the worker stored,
+  // so no browser contacts the EVtivity website.
   app.get(
     '/system/update-check',
     {

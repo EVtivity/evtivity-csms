@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { useTranslation } from 'react-i18next';
@@ -39,6 +39,7 @@ const STATION_ICONS: Record<StationDisplayState, LucideIcon> = {
   offline: XCircle,
   reserved: Clock,
   charging: Zap,
+  ev_connected: Plug,
   available: Check,
   online: CheckCircle,
 };
@@ -97,7 +98,7 @@ export function StationStateIcon({
 /**
  * A status marker as the 3D view draws it: the state icon in its color on a
  * solid white round background in both themes, no border or ring. The 2D card, its EVSEs and the legend show this marker
- * (owner decision 2026-11-01: 2D and 3D use the same status markers).
+ * (2D and 3D use the same status markers).
  */
 export function StateBadge({
   state,
@@ -128,8 +129,8 @@ export function StateBadge({
  * name, the marker every station shows on the 3D layout and the 2D cards,
  * on the solid white round background of the 3D badges. Only the states the
  * site shows or can reach (`layoutLegend`). The virtual Reserved and
- * Maintenance signs carry their own text and are not in the legend (owner
- * decision 2026-11-01); their marker icons are, once each.
+ * Maintenance signs carry their own text and are not in the legend;
+ * their marker icons are, once each.
  */
 export function StationStateLegend({
   states = STATION_DISPLAY_STATES,

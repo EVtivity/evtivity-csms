@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -7,7 +7,7 @@ import type { FakeOcpiCommands } from './helpers/fake-ocpi-commands.js';
 
 const { safeFetchMock, partnerRows, commands } = vi.hoisted(() => ({
   safeFetchMock: vi.fn(),
-  partnerRows: [] as { allowPrivateNetwork: boolean }[],
+  partnerRows: [] as Record<string, unknown>[],
   commands: { fake: null as FakeOcpiCommands | null },
 }));
 
@@ -51,7 +51,7 @@ function pubsubWith(handlers: ((payload: string) => void)[]): PubSubClient {
 async function deliverResult(allowPrivateNetwork: boolean): Promise<void> {
   partnerRows.length = 0;
   commands.fake?.rows.clear();
-  partnerRows.push({ allowPrivateNetwork });
+  partnerRows.push({ allowPrivateNetwork, status: 'connected', approvedRoles: ['EMSP'] });
   const handlers: ((payload: string) => void)[] = [];
   const service = new OcpiCommandCallbackService(pubsubWith(handlers));
   await service.start();

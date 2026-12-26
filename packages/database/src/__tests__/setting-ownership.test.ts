@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, it } from 'vitest';
@@ -48,7 +48,6 @@ describe('setting ownership', () => {
     }
   });
 
-  // Security review AU-L2 (owner decision 2026-12-04).
   it('writes only the listed deployment secrets, never sso, server managed or unknown ones', () => {
     for (const key of [
       'sso.certEnc',

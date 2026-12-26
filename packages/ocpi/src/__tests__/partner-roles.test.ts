@@ -1,12 +1,15 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, it, expect } from 'vitest';
 import { roleNamesOf } from '@evtivity/lib/ocpi-roles';
 import {
   approvedRolesAfterHandshake,
   declaredRolesOf,
   moduleRouteAllows,
+  partnerMayUse,
   rolesForModuleRoute,
 } from '../lib/partner-roles.js';
 
@@ -99,5 +102,42 @@ describe('OCPI role lists', () => {
       approved: [],
       held: ['PTP'],
     });
+  });
+});
+
+describe('partnerMayUse (what we send to and read from a partner)', () => {
+  const partner = (approvedRoles: unknown, status = 'connected') => ({ status, approvedRoles });
+
+  it('needs an approved role of the interface', () => {
+    expect(partnerMayUse(partner(['CPO']), 'emsp/tokens')).toBe(true);
+    expect(partnerMayUse(partner(['EMSP']), 'emsp/tokens')).toBe(false);
+    expect(partnerMayUse(partner(['EMSP']), 'cpo/cdrs')).toBe(true);
+    expect(partnerMayUse(partner(['NAP']), 'cpo/locations')).toBe(true);
+    expect(partnerMayUse(partner(['NAP']), 'cpo/sessions')).toBe(false);
+    expect(partnerMayUse(partner([]), 'cpo/locations')).toBe(false);
+    expect(partnerMayUse(partner(null), 'cpo/locations')).toBe(false);
+  });
+
+  it.each(['pending', 'suspended', 'disconnected'])('sends a %s partner nothing', (status) => {
+    expect(partnerMayUse(partner(['HUB'], status), 'cpo/locations')).toBe(false);
+  });
+
+  // A request without the rule reached partners the operator approved for nothing.
+  it('is asked by every service that sends requests to a partner', () => {
+    const dir = join(import.meta.dirname, '../services');
+    const senders = readdirSync(dir).filter((f) =>
+      /new OcpiClient\(|await safeFetch\(/.test(readFileSync(join(dir, f), 'utf8')),
+    );
+    // The handshake runs before a partner has roles.
+    expect(senders.sort()).toEqual([
+      'cdr.service.ts',
+      'command-callback.service.ts',
+      'credentials.service.ts',
+      'pull.service.ts',
+      'push.service.ts',
+    ]);
+    for (const file of senders.filter((f) => f !== 'credentials.service.ts')) {
+      expect(readFileSync(join(dir, file), 'utf8'), file).toMatch(/partnerMayUse\(/);
+    }
   });
 });

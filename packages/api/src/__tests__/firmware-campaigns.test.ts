@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi, beforeEach } from 'vitest';
@@ -125,6 +125,7 @@ vi.mock('@evtivity/database', async () => ({
     vendorId: 'vendorId',
     model: 'model',
     firmwareVersion: 'firmwareVersion',
+    onboardingStatus: 'onboardingStatus',
   },
   firmwareUpdates: {},
   client: {},
@@ -158,6 +159,7 @@ vi.mock('@evtivity/database', async () => ({
 
 vi.mock('drizzle-orm', () => ({
   eq: vi.fn(),
+  ne: vi.fn(),
   and: vi.fn(),
   or: vi.fn(),
   ilike: vi.fn(),

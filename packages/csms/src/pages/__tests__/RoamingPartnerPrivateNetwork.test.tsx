@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -119,5 +119,142 @@ describe('Roaming partner private network flag', () => {
 
     const checkbox = await screen.findByLabelText('roaming.partners.allowPrivateNetwork');
     expect((checkbox as HTMLInputElement).disabled).toBe(true);
+  });
+});
+
+describe('registering with a partner', () => {
+  const failed = {
+    id: 9,
+    module: 'credentials',
+    action: 'register',
+    status: 'failed',
+    errorMessage: 'HTTP 401',
+  };
+
+  it('asks for the token of the partner, then shows why the registration failed', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let registered = false;
+    getMock.mockImplementation((url: string) =>
+      Promise.resolve(
+        url.startsWith('/v1/ocpi/sync-log')
+          ? { data: registered ? [failed] : [{ ...failed, id: 3 }] }
+          : { ...PARTNER, status: 'disconnected', hasPartnerRegistrationToken: false },
+      ),
+    );
+    patchMock.mockResolvedValue({});
+    postMock.mockImplementation(() => {
+      registered = true;
+      return Promise.resolve({ success: true });
+    });
+    renderAt('/p/opr_1', <RoamingPartnerDetail />, '/p/:id');
+    fireEvent.click(await screen.findByRole('button', { name: 'roaming.partners.register' }));
+    expect(postMock).not.toHaveBeenCalled();
+    // An empty field says that it is required.
+    fireEvent.submit(screen.getByLabelText('roaming.partners.partnerTokenLabel'));
+    expect(await screen.findByText('validation.required')).toBeTruthy();
+    expect(postMock).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText('roaming.partners.partnerTokenLabel'), {
+      target: { value: 'token-c' },
+    });
+    fireEvent.submit(screen.getByLabelText('roaming.partners.partnerTokenLabel'));
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(await screen.findByText('roaming.partners.registerFailed')).toBeTruthy();
+    expect(patchMock).toHaveBeenCalledWith('/v1/ocpi/partners/opr_1', {
+      partnerRegistrationToken: 'token-c',
+    });
+    expect(postMock).toHaveBeenCalledWith('/v1/ocpi/partners/opr_1/register', {});
+    vi.useRealTimers();
+  });
+});
+
+describe('blocked RFID cards the partner refuses', () => {
+  const show = async (refusedTokens: object) => {
+    getMock.mockResolvedValue({ ...PARTNER, status: 'connected', refusedTokens });
+    renderAt('/p/opr_000000000001', <RoamingPartnerDetail />, '/p/:id');
+    await screen.findAllByText('Peer');
+    return screen.queryByTestId('refused-tokens')?.textContent ?? null;
+  };
+
+  it('are listed with the answer of the partner', async () => {
+    const token = {
+      idToken: 'CARD-1',
+      reason: 'Partner answered 2001',
+      refusedAt: '2026-12-01T00:00:00Z',
+    };
+    const text = await show({ count: 1, tokens: [token] });
+    expect(text).toContain('roaming.partners.refusedTokensLine');
+    expect(text).toContain('CARD-1');
+    expect(text).toContain('Partner answered 2001');
+  });
+
+  it('are only counted without the numbers, and not shown when there are none', async () => {
+    expect(await show({ count: 3 })).toContain('roaming.partners.refusedTokensLine');
+    cleanup();
+    expect(await show({ count: 0, tokens: [] })).toBeNull();
+  });
+});
+
+describe('a connected partner without an approved role', () => {
+  const open = (partner: object) => {
+    getMock.mockResolvedValue({ ...PARTNER, status: 'connected', ...partner });
+    renderAt('/p/opr_000000000001', <RoamingPartnerDetail />, '/p/:id');
+  };
+
+  it('says that it gets no data', async () => {
+    open({});
+    expect(await screen.findByText('roaming.partners.noApprovedRole')).toBeTruthy();
+  });
+
+  it('says nothing once a role is approved', async () => {
+    open({ approvedRoles: ['EMSP'] });
+    await screen.findAllByText('Peer');
+    expect(screen.queryByText('roaming.partners.noApprovedRole')).toBeNull();
+  });
+});
+
+describe('suspending and resuming a partner', () => {
+  const button = (name: string): HTMLElement | null =>
+    screen.queryByRole('button', { name: `roaming.partners.${name}` });
+  async function show(status: string): Promise<void> {
+    getMock.mockResolvedValue({ ...PARTNER, status });
+    patchMock.mockResolvedValue({});
+    renderAt('/p/opr_1', <RoamingPartnerDetail />, '/p/:id');
+    await screen.findByText('Peer');
+  }
+
+  it.each([
+    ['connected', 'suspend', 'suspendDescription', 'suspended'],
+    ['suspended', 'resume', 'resumeDescription', 'connected'],
+  ])('a %s partner: %s asks first, then sends the status', async (status, action, text, sent) => {
+    await show(status);
+    fireEvent.click(button(action) as HTMLElement);
+    expect(await screen.findByText(`roaming.partners.${text}`)).toBeTruthy();
+    expect(patchMock).not.toHaveBeenCalled();
+    const [, confirm] = screen.getAllByRole('button', { name: `roaming.partners.${action}` });
+    fireEvent.click(confirm ?? (button(action) as HTMLElement));
+    await waitFor(() => {
+      expect(patchMock).toHaveBeenCalledExactlyOnceWith('/v1/ocpi/partners/opr_1', {
+        status: sent,
+      });
+    });
+  });
+
+  it.each(['pending', 'disconnected'])('offers neither for a %s partner', async (status) => {
+    await show(status);
+    expect(button('suspend')).toBeNull();
+    expect(button('resume')).toBeNull();
+    expect(button('register')).not.toBeNull();
+  });
+
+  it('a suspended partner is resumed, never registered', async () => {
+    await show('suspended');
+    expect(button('register')).toBeNull();
+    expect(button('newRegistrationToken')).toBeNull();
+  });
+
+  it('needs roaming:write', async () => {
+    canWrite.value = false;
+    await show('connected');
+    expect(button('suspend')).toBeNull();
   });
 });

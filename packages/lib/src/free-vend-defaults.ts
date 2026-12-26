@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 /**
@@ -25,7 +25,7 @@ export const FREE_VEND_OCPP_16_KEYS: { key: string; value: string }[] = [
 ];
 
 /**
- * Turning free vend off pushes authorization back (owner decision 2026-10-14).
+ * Turning free vend off pushes authorization back.
  * The restore values are captured from the site's reported station
  * configuration when free vend is turned on (`freeVendRestoreVariables21`,
  * `freeVendRestoreKeys16`). The variables that grant free charging always go

@@ -1,8 +1,9 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import type { CsmsStopReason } from '@evtivity/lib/session-end-reason';
 import type { client } from '@evtivity/database';
-import { writeCsmsSessionAudit } from '@evtivity/database';
+import { recordSessionStopRequested, writeCsmsSessionAudit } from '@evtivity/database';
 import { dispatchOneShotStationMessage, publishOcppCommand } from '@evtivity/lib';
 import type { PubSubClient, ServiceLogger, StationMessageState } from '@evtivity/lib';
 import { jobQueue } from '@evtivity/lib/job-queues';
@@ -31,7 +32,7 @@ export type RefusedStartMessage =
   | 'card_charge_scope'
   | 'usage_limit';
 
-const REFUSED_START_REASON: Record<RefusedStartMessage, string> = {
+const REFUSED_START_REASON: Record<RefusedStartMessage, CsmsStopReason> = {
   account_credit_limit: 'AccountCreditLimit',
   card_monthly_limit: 'CardMonthlyLimit',
   card_charge_scope: 'CardChargeScope',
@@ -103,6 +104,7 @@ export async function runRefusedStartStop(
     );
     return 'station_ended';
   }
+  await recordSessionStopRequested(sql, target.sessionId);
   await publishOcppCommand(pubsub, {
     stationId: target.ocppStationId,
     action: 'RequestStopTransaction',

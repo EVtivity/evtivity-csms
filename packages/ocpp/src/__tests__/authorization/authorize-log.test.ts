@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -48,7 +48,12 @@ const logger = pino({ level: 'silent' });
 beforeEach(() => {
   vi.clearAllMocks();
   mockValuesFn.mockResolvedValue(undefined);
-  mockInsertFn.mockReturnValue({ values: mockValuesFn });
+  mockInsertFn.mockReturnValue({
+    values: (row: unknown) => {
+      const stored = mockValuesFn(row) as Promise<unknown>;
+      return { returning: () => stored.then(() => [{ id: 7 }]) };
+    },
+  });
   stationRows.rows = [];
 });
 
@@ -237,7 +242,7 @@ describe('logAuthorizeAttempt', () => {
         },
         logger,
       ),
-    ).resolves.toBeUndefined();
+    ).resolves.toBeNull();
 
     expect(warnSpy).toHaveBeenCalledWith(
       expect.objectContaining({ err: insertError, idToken: 'TAG-ERR', outcome: 'accepted' }),
@@ -264,7 +269,7 @@ describe('logAuthorizeAttempt', () => {
         },
         logger,
       ),
-    ).resolves.toBeUndefined();
+    ).resolves.toBeNull();
 
     expect(warnSpy).toHaveBeenCalledWith(
       expect.objectContaining({ err: insertError }),
@@ -362,6 +367,6 @@ describe('logAuthorizeAttempt SSE notification', () => {
         },
         logger,
       ),
-    ).resolves.toBeUndefined();
+    ).resolves.toBe(7);
   });
 });

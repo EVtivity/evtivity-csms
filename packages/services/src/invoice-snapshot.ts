@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
 import { createHash } from 'node:crypto';
@@ -15,6 +15,7 @@ import {
   toIsoOrNull,
 } from '@evtivity/database';
 import {
+  settingText,
   COMPANY_BANK_ACCOUNT_HOLDER_KEY,
   COMPANY_BANK_NAME_KEY,
   COMPANY_BIC_KEY,
@@ -29,6 +30,9 @@ import {
   COMPANY_VAT_ID_KEY,
   COMPANY_VAT_ID_LABEL_KEY,
   DEFAULT_PDF_FOOTER,
+  DEFAULT_TIMEZONE,
+  SYSTEM_TIMEZONE_KEY,
+  isValidTimezone,
   INVOICE_EPC_QR_ENABLED_KEY,
   INVOICE_PAYMENT_QR_FALLBACK_KEY,
   PDF_FOOTER_KEY,
@@ -174,6 +178,11 @@ export interface InvoiceSnapshotData {
   reverseCharge: boolean;
   /** The e-invoice decided at issue; null for none (and on snapshots written before it). */
   einvoice: InvoiceSnapshotEInvoice | null;
+  /**
+   * The company timezone at issue: the issue, due and service dates print in it.
+   * Null on an invoice issued before v0.1.57, whose dates print in UTC.
+   */
+  timeZone: string | null;
 }
 
 /** A logo as stored in `pdf.logo`: the decoded file and its media type. */
@@ -191,6 +200,8 @@ export interface SnapshotSources {
   logo: LogoSource | null;
   /** The default e-invoice format (`invoice.einvoiceDefaultFormat`), null for none. */
   einvoiceDefaultFormat: EInvoiceFormat | null;
+  /** The company timezone (`system.timezone`). */
+  timeZone: string;
 }
 
 /** The per-invoice facts the issuing code knows. */
@@ -238,11 +249,12 @@ export const SNAPSHOT_SETTING_KEYS: readonly string[] = [
   INVOICE_EINVOICE_DEFAULT_FORMAT_KEY,
   PDF_LOGO_KEY,
   PDF_FOOTER_KEY,
+  SYSTEM_TIMEZONE_KEY,
 ];
 
 function text(values: Record<string, unknown>, key: string): string | null {
-  const value = values[key];
-  return typeof value === 'string' && value.trim() !== '' ? value.trim() : null;
+  const value = settingText(values[key])?.trim();
+  return value != null && value !== '' ? value : null;
 }
 
 /**
@@ -294,6 +306,10 @@ function sellerEndpoint(
     : {};
 }
 
+function companyTimezone(value: unknown): string {
+  return typeof value === 'string' && isValidTimezone(value) ? value : DEFAULT_TIMEZONE;
+}
+
 export function readSnapshotSourcesFromSettings(values: Record<string, unknown>): SnapshotSources {
   const bank = readInvoicePaymentSettings(values);
   const footer = Object.hasOwn(values, PDF_FOOTER_KEY)
@@ -329,6 +345,7 @@ export function readSnapshotSourcesFromSettings(values: Record<string, unknown>)
     footer: footer ?? '',
     logo: logoSourceFromSetting(values[PDF_LOGO_KEY]),
     einvoiceDefaultFormat: einvoiceDefaultFormat(values[INVOICE_EINVOICE_DEFAULT_FORMAT_KEY]),
+    timeZone: companyTimezone(values[SYSTEM_TIMEZONE_KEY]),
   };
 }
 
@@ -364,6 +381,7 @@ export function buildInvoiceSnapshot(
     templateRevisionId: ctx.templateRevisionId,
     reverseCharge: ctx.reverseCharge ?? false,
     einvoice: ctx.einvoice ?? null,
+    timeZone: sources.timeZone,
   };
 }
 
@@ -408,6 +426,7 @@ export async function writeInvoiceSnapshot(
       templateRevisionId: data.templateRevisionId,
       reverseCharge: data.reverseCharge,
       einvoice: data.einvoice,
+      timeZone: data.timeZone,
       source,
     })
     .onConflictDoNothing()
@@ -441,6 +460,7 @@ export function storedSnapshotFromRow(row: SnapshotRow): StoredInvoiceSnapshot {
     templateRevisionId: row.templateRevisionId,
     reverseCharge: row.reverseCharge,
     einvoice: (row.einvoice as InvoiceSnapshotEInvoice | null) ?? null,
+    timeZone: row.timeZone,
     source: row.source,
     renderedPdfBucket: row.renderedPdfBucket,
     renderedPdfKey: row.renderedPdfKey,
@@ -523,7 +543,7 @@ export interface IssueSnapshotInput {
   status: 'issued' | 'paid';
   paymentTermsDays: number;
   sessionIds: readonly string[];
-  /** Charge dates of the fee lines. */
+  /** When the fees of the fee lines were charged. */
   feeDates: readonly Date[];
   /** The template revision the issue resolved once, before it took the number. */
   revision: InvoiceTemplateRevision;
@@ -669,6 +689,8 @@ export async function writeCreditNoteSnapshot(
     reverseCharge: credited?.reverseCharge ?? false,
     einvoice: credited?.einvoice ?? null,
   });
+  // Its dates and those of its invoice are read together: the same time zone, null (UTC) too.
+  if (credited != null) data.timeZone = credited.timeZone;
   await writeInvoiceSnapshot(tx, creditNote.id, data, sources.logo, 'issue');
   return data;
 }
@@ -757,7 +779,8 @@ export async function buildFirstRenderSnapshot(
     paymentTermsDays: termsDays,
     templateRevisionId: revision.id,
   });
-  return { data, logo: sources.logo };
+  // Issued by a release that wrote its dates in UTC.
+  return { data: { ...data, timeZone: null }, logo: sources.logo };
 }
 
 /**

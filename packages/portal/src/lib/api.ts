@@ -1,7 +1,10 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
+import { apiFieldErrors } from '@evtivity/lib/api-field-errors';
+import { PAGE_ACCOUNT_HEADER, SESSION_ACCOUNT_CHANGED } from '@evtivity/lib/page-account';
 import { API_BASE_URL } from './config';
+import { pageAccount } from './page-account';
 import { queryClient } from './query';
 
 const BASE_URL = API_BASE_URL;
@@ -40,22 +43,10 @@ export function getApiErrorCode(err: unknown): string | null {
   return typeof code === 'string' ? code : null;
 }
 
-// Safely extract `details` (field -> message map) from an ApiError body. The
-// global API error handler attaches this on VALIDATION_ERROR responses so
-// portal forms can show server-rejected fields next to the offending input
-// instead of a generic banner. Returns an empty object when the error doesn't
-// carry field details.
+// The fields the API refused with its reason (`apiFieldErrors`). A form shows them under the
+// field until its value changes and never counts them as a check before a submit.
 export function getApiErrorFieldDetails(err: unknown): Record<string, string> {
-  if (!(err instanceof ApiError)) return {};
-  const body = err.body;
-  if (body == null || typeof body !== 'object' || Array.isArray(body)) return {};
-  const details = (body as Record<string, unknown>).details;
-  if (details == null || typeof details !== 'object' || Array.isArray(details)) return {};
-  const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(details as Record<string, unknown>)) {
-    if (typeof v === 'string') out[k] = v;
-  }
-  return out;
+  return err instanceof ApiError ? apiFieldErrors(err.body) : {};
 }
 
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
@@ -119,6 +110,50 @@ export function isSignInStep(path: string): boolean {
   );
 }
 
+/** Another person signed in on this browser: this page shows the wrong account. */
+function isAccountChanged(body: unknown): boolean {
+  return (body as { code?: unknown } | null)?.code === SESSION_ACCOUNT_CHANGED;
+}
+
+/**
+ * The headers every write with the session cookie carries: the CSRF token and the account
+ * this page was loaded for. The only place that sets them (page-write-headers-guard.test.ts).
+ */
+export function writeHeaders(): Record<string, string> {
+  const headers: Record<string, string> = {};
+  const csrf = getCsrfToken();
+  if (csrf != null) headers['X-CSRF-Token'] = csrf;
+  const account = pageAccount.id();
+  if (account != null) headers[PAGE_ACCOUNT_HEADER] = account;
+  return headers;
+}
+
+/** The error of a refused write; a page of another account loads again. */
+export async function refusedWrite(res: Response): Promise<ApiError> {
+  const body: unknown = await (res.json() as Promise<unknown>).catch(() => null);
+  if (isAccountChanged(body)) pageAccount.reload();
+  return new ApiError(res.status, body);
+}
+
+/** The reply body; a 204 (sign-out) has none. */
+function readBody<T>(res: Response): Promise<T> {
+  return res.status === 204 ? Promise.resolve(undefined as T) : (res.json() as Promise<T>);
+}
+
+/** A write the browser could not send, because it has no network: nothing was saved. */
+export const OFFLINE = 'OFFLINE';
+
+async function sendRequest(path: string, init: RequestInit, isWrite: boolean): Promise<Response> {
+  // Read before the request: a connection lost later says nothing about what was saved.
+  const offline = isWrite && !navigator.onLine;
+  try {
+    return await fetch(`${BASE_URL}${path}`, init);
+  } catch (err) {
+    if (offline) throw new ApiError(0, { code: OFFLINE });
+    throw err;
+  }
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const headers: Record<string, string> = {
     ...(init?.body != null ? { 'Content-Type': 'application/json' } : {}),
@@ -126,18 +161,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   };
 
   const method = init?.method ?? 'GET';
-  if (MUTATING_METHODS.has(method)) {
-    const csrf = getCsrfToken();
-    if (csrf != null) {
-      headers['X-CSRF-Token'] = csrf;
-    }
-  }
+  const isWrite = MUTATING_METHODS.has(method);
+  if (isWrite) Object.assign(headers, writeHeaders());
 
-  const res = await fetch(`${BASE_URL}${path}`, {
-    ...init,
-    headers,
-    credentials: 'include',
-  });
+  const res = await sendRequest(path, { ...init, headers, credentials: 'include' }, isWrite);
 
   if (res.status === 401 && !isSignInStep(path)) {
     // Deduplicate concurrent refresh attempts
@@ -157,13 +184,21 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
         credentials: 'include',
       });
       if (retryRes.ok) {
-        return retryRes.json() as Promise<T>;
+        return await readBody<T>(retryRes);
+      }
+      // The session was renewed and the retry got its own answer: report that one, not a
+      // lost session.
+      if (retryRes.status !== 401) {
+        const retryBody: unknown = await (retryRes.json() as Promise<unknown>).catch(() => null);
+        if (isAccountChanged(retryBody)) pageAccount.reload();
+        throw new ApiError(retryRes.status, retryBody);
       }
     }
 
     // Refresh failed - redirect to login with reason (unless on public page)
     if (!isPublicPage()) {
-      window.location.href = '/login?reason=session_expired';
+      // A first-time visitor had no session that could expire.
+      window.location.href = pageAccount.expired() ? '/login?reason=session_expired' : '/login';
     }
     throw new ApiError(401, null);
   }
@@ -178,10 +213,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     ) {
       void queryClient.invalidateQueries({ queryKey: ['portal-legal'] });
     }
+    if (isAccountChanged(body)) pageAccount.reload();
     throw new ApiError(res.status, body);
   }
 
-  return res.json() as Promise<T>;
+  return readBody<T>(res);
 }
 
 const METHOD_VERBS: Record<string, string> = {
@@ -222,7 +258,8 @@ function sanitizeBody(body: unknown): Record<string, unknown> | undefined {
 }
 
 function logAction(method: string, path: string, body?: unknown): void {
-  if (path.startsWith('/v1/portal/guest/')) return;
+  // The log takes entries of signed-in drivers only.
+  if (path.startsWith('/v1/portal/guest/') || pageAccount.id() == null) return;
   const action = deriveAction(method, path);
   if (action == null) return;
   const metadata: Record<string, unknown> = { path };

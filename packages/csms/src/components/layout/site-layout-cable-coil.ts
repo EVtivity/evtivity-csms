@@ -1,7 +1,7 @@
-// Copyright (c) 2024-2026 EVtivity. All rights reserved.
+// Copyright (c) 2024-2027 EVtivity. All rights reserved.
 // SPDX-License-Identifier: BUSL-1.1
 
-// An idle cable looped over its J hook (owner rules 2026-11-02, 2026-11-09): one piece from
+// An idle cable looped over its J hook: one piece from
 // its gland, up over the hook in whole hanging turns the way drivers
 // coil it, the handle's cable coming off the bottom of the last turn up into
 // the handle in its holster. The turns' drop is solved on the drawn points, so
@@ -12,8 +12,9 @@ import { routeLength } from './site-layout-charger-cables';
 import { solveIncreasing } from './site-layout-cable-rest';
 import { densify, onBootAxis } from './site-layout-cable-surface';
 import { directionOf, dubinsJoin, smoothJoin, tightestBend } from './site-layout-cable-relax';
-import { CABLE_MIN_BEND_RATIO } from './site-layout-model-cable-gland';
-import { CABLE_TURN_PITCH } from './site-layout-model-cable-hook';
+import { CABLE_MIN_BEND_RATIO } from './regions/generic/site-layout-model-cable-gland';
+import { CABLE_TURN_PITCH } from './regions/generic/site-layout-model-cable-hook';
+import { drawnSelfClearance } from './site-layout-cable-curve';
 import type { Vec3 } from './site-layout-model-kit';
 
 /**
@@ -97,7 +98,16 @@ function turnPoints(
       arc(c, 0, c.r1, from, 0, i === 0 ? entryA : a, a, 10).slice(pts.length === 0 ? 0 : 1),
       true,
     );
-    push(smoothJoin(at(c, c.r1, 0, a), down, at(c, r2, by, a), down, 9).slice(1), false);
+    // A last turn that leaves down its far side (`offAngle` pi, a plugged
+    // cable) moves out one and a half pitches on the way down, as a last turn's
+    // bottom does, so it leaves clear of the turn before it.
+    const offFar = i === turns - 1 && offAngle >= Math.PI - 1e-9;
+    push(
+      smoothJoin(at(c, c.r1, 0, a), down, at(c, r2, by, offFar ? a + 1.5 * dz : a), down, 9).slice(
+        1,
+      ),
+      false,
+    );
     // Round the bottom one whole pitch out, so the turn comes back up the
     // entry side in the next turn's plane: every leg on the entry side (the
     // gland run, each turn's way back up, the way off to the handle) keeps
@@ -200,35 +210,92 @@ export interface CoilCable {
  * floor), off the last turn's bottom into the handle (`handle`, the boot
  * along its axis). `floorY` is the lowest the cable's center may hang.
  */
-export function coilCable(o: {
+export function coilCable(o: CoilCableInput): CoilCable {
+  const run = coilEntry(o);
+  const { c, r2, dz, fromTop, entryA, rise, top, bendM } = run;
+  // The way into the boot: planned from the boot back down to the loop (out
+  // of the boot along its axis, then down), at the cable's bend.
+  const into = onBootAxis(o.handle.lead, o.handle.end, 0.06);
+  const t1 = directionOf(into, o.handle.lead);
+  const route = (turns: number, drop: number): Vec3[] => {
+    const coil = turnPoints(c, r2, turns, drop, dz, fromTop, o.offAngleRad ?? 0, entryA);
+    const last = coil.pts[coil.pts.length - 1] ?? top;
+    // A cable with others outside it on its hook first rises in its own
+    // plane to just under the boot, so it crosses out to its handle above
+    // their turns.
+    const under = o.offRiseUnderBootM != null ? into[1] - o.offRiseUnderBootM : -Infinity;
+    const rise2: Vec3 | null =
+      under > last[1] + 0.01 && (o.offAngleRad ?? 0) === 0 ? [last[0], under, last[2]] : null;
+    const leave: Vec3 = rise2 != null ? [0, 1, 0] : coil.offHeading;
+    const off = [
+      ...(rise2 != null ? [last] : []),
+      ...stiffJoin(
+        into,
+        [-t1[0], -t1[1], -t1[2]],
+        rise2 ?? last,
+        [-leave[0], -leave[1], -leave[2]],
+        bendM,
+        'vertical',
+      ).reverse(),
+    ];
+    const pts = [
+      ...o.entry.slice(0, -1),
+      ...rise,
+      ...coil.pts.slice(1),
+      ...off.slice(1),
+      o.handle.lead,
+      o.handle.end,
+    ];
+    return pts;
+  };
+  const minDrop = o.minDropM ?? 0.05;
+  // The drop that puts the turn's bottom at the floor.
+  const maxDrop = c.center[1] - r2 - o.floorY;
+  const ranges: CoilCable['ranges'] = [];
+  for (const turns of o.preferTurns ?? [3, 2, 4, 5, 6]) {
+    if (maxDrop < minDrop) break;
+    const shortest = routeLength(route(turns, minDrop));
+    const longest = routeLength(route(turns, maxDrop));
+    ranges.push({ turns, shortestM: shortest, longestM: longest });
+    if (shortest > o.lengthM || longest < o.lengthM) continue;
+    const drop = solveIncreasing((x) => routeLength(route(turns, x)), minDrop, maxDrop, o.lengthM);
+    return {
+      points: densify(route(turns, drop)),
+      turns,
+      bottomY: c.center[1] - drop - r2,
+      fits: true,
+      ranges,
+    };
+  }
+  // Nothing fits: the fewest turns at the shortest drop (a cable too short for its hook).
+  const turns = 1;
+  return {
+    points: densify(route(turns, minDrop)),
+    turns,
+    bottomY: c.center[1] - minDrop - r2,
+    fits: false,
+    ranges,
+  };
+}
+
+/** What a coil over a hook needs (`coilCable`, `coilRun`). */
+export interface CoilInput {
   entry: readonly Vec3[];
   place: CoilPlace;
   cableDiameterM: number;
-  handle: { lead: Vec3; end: Vec3 };
   floorY: number;
-  lengthM: number;
-  preferTurns?: readonly number[];
-  minDropM?: number;
   /** The turns' bottom radius (default: as open as the top bend, at least 0.12 m). */
   bottomRadiusM?: number;
   /** No free span bends tighter than this (default six cable diameters, the gland bend). */
   bendM?: number;
   /** The cable's heading where it leaves its gland run (default: along the run's last segment). */
   entryHeading?: Vec3;
-  /** Rise straight up from the last turn to this far under the boot before turning to it (a cable with others outside it on the hook). */
-  offRiseUnderBootM?: number;
   /**
    * How the cable comes onto the hook: down onto its top ('top') or up its
    * entry side ('side'); absent: onto the top when the gland run ends above
    * the hook's bend center, else up the side.
    */
   enterFrom?: 'top' | 'side';
-  /**
-   * How far before the entry side (radians round its bottom) the last turn
-   * leaves for the handle: the way off then rises inside the turns, clear of
-   * the gland run beside them (default 0: off the entry side).
-   */
-  offAngleRad?: number;
   /**
    * A gland behind the first turn's plane (nearer the body, an AC pedestal's
    * under its head): the way up the entry side never passes that plane
@@ -242,7 +309,35 @@ export function coilCable(o: {
    * that plane, beside the turns (default: spread over the whole way).
    */
   entryPlaneWithin?: number;
-}): CoilCable {
+}
+
+/** What `coilCable` needs: a coil and the handle in its holster. */
+export interface CoilCableInput extends CoilInput {
+  handle: { lead: Vec3; end: Vec3 };
+  lengthM: number;
+  preferTurns?: readonly number[];
+  minDropM?: number;
+  /** Rise straight up from the last turn to this far under the boot before turning to it (a cable with others outside it on the hook). */
+  offRiseUnderBootM?: number;
+  /**
+   * How far before the entry side (radians round its bottom) the last turn
+   * leaves for the handle: the way off then rises inside the turns, clear of
+   * the gland run beside them (default 0: off the entry side).
+   */
+  offAngleRad?: number;
+}
+
+/** The way from the gland run up onto the hook, and the coil's frame. */
+function coilEntry(o: CoilInput): {
+  c: CoilPlace;
+  r2: number;
+  dz: number;
+  fromTop: boolean;
+  entryA: number;
+  rise: Vec3[];
+  top: Vec3;
+  bendM: number;
+} {
   const d = o.cableDiameterM;
   // The loop hangs as a long U: its bottom as open as its top bend (at least
   // 0.12 m), so the legs run straight down from the hook.
@@ -314,69 +409,41 @@ export function coilCable(o: {
       rise[i] = add(p, c.axis, target - outOf(p));
     }
   }
-  // The way into the boot: planned from the boot back down to the loop (out
-  // of the boot along its axis, then down), at the cable's bend.
-  const into = onBootAxis(o.handle.lead, o.handle.end, 0.06);
-  const t1 = directionOf(into, o.handle.lead);
-  const route = (turns: number, drop: number): Vec3[] => {
-    const coil = turnPoints(c, r2, turns, drop, dz, fromTop, o.offAngleRad ?? 0, entryA);
-    const last = coil.pts[coil.pts.length - 1] ?? top;
-    // A cable with others outside it on its hook first rises in its own
-    // plane to just under the boot, so it crosses out to its handle above
-    // their turns.
-    const under = o.offRiseUnderBootM != null ? into[1] - o.offRiseUnderBootM : -Infinity;
-    const rise2: Vec3 | null =
-      under > last[1] + 0.01 && (o.offAngleRad ?? 0) === 0 ? [last[0], under, last[2]] : null;
-    const leave: Vec3 = rise2 != null ? [0, 1, 0] : coil.offHeading;
-    const off = [
-      ...(rise2 != null ? [last] : []),
-      ...stiffJoin(
-        into,
-        [-t1[0], -t1[1], -t1[2]],
-        rise2 ?? last,
-        [-leave[0], -leave[1], -leave[2]],
-        bendM,
-        'vertical',
-      ).reverse(),
-    ];
-    const pts = [
-      ...o.entry.slice(0, -1),
-      ...rise,
-      ...coil.pts.slice(1),
-      ...off.slice(1),
-      o.handle.lead,
-      o.handle.end,
-    ];
-    return pts;
-  };
-  const minDrop = o.minDropM ?? 0.05;
-  // The drop that puts the turn's bottom at the floor.
-  const maxDrop = c.center[1] - r2 - o.floorY;
-  const ranges: CoilCable['ranges'] = [];
-  for (const turns of o.preferTurns ?? [3, 2, 4, 5, 6]) {
-    if (maxDrop < minDrop) break;
-    const shortest = routeLength(route(turns, minDrop));
-    const longest = routeLength(route(turns, maxDrop));
-    ranges.push({ turns, shortestM: shortest, longestM: longest });
-    if (shortest > o.lengthM || longest < o.lengthM) continue;
-    const drop = solveIncreasing((x) => routeLength(route(turns, x)), minDrop, maxDrop, o.lengthM);
-    return {
-      points: densify(route(turns, drop)),
-      turns,
-      bottomY: c.center[1] - drop - r2,
-      fits: true,
-      ranges,
-    };
+  return { c, r2, dz, fromTop, entryA, rise, top, bendM };
+}
+
+/**
+ * The cable from its gland run up onto the hook and over it in `turns`
+ * hanging turns `dropM` deep, ending where the last turn leaves for the car
+ * (a plugged cable whose spare length stays on its hook): `offAngleRad` before the entry side
+ * round the last turn's
+ * bottom (pi: down the far side, pi / 2: the bottom, heading back toward
+ * the entry side). Also the drop range the turns may hang in: from
+ * `minDropM` (0.05 m) to the floor.
+ */
+export function coilRun(
+  o: CoilInput,
+  turns: number,
+  dropM: number,
+  offAngleRad: number,
+): { points: Vec3[]; offHeading: Vec3 } {
+  const { c, r2, dz, fromTop, entryA, rise } = coilEntry(o);
+  const coil = turnPoints(c, r2, turns, dropM, dz, fromTop, offAngleRad, entryA);
+  // Off the far side (pi) the last turn has no bottom arc: drop its repeated points.
+  const points: Vec3[] = [];
+  for (const p of [...o.entry.slice(0, -1), ...rise, ...coil.pts.slice(1)]) {
+    const last = points[points.length - 1];
+    if (last == null || Math.hypot(p[0] - last[0], p[1] - last[1], p[2] - last[2]) > 1e-6) {
+      points.push(p);
+    }
   }
-  // Nothing fits: the fewest turns at the shortest drop (a cable too short for its hook).
-  const turns = 1;
-  return {
-    points: densify(route(turns, minDrop)),
-    turns,
-    bottomY: c.center[1] - minDrop - r2,
-    fits: false,
-    ranges,
-  };
+  return { points, offHeading: coil.offHeading };
+}
+
+/** The drops a coil's turns may hang at: 0.05 m (or `minDropM`) to the turn's bottom at the floor. */
+export function coilDropRange(o: CoilInput, minDropM = 0.05): { minM: number; maxM: number } {
+  const r2 = o.bottomRadiusM ?? Math.max(0.12, o.place.r1);
+  return { minM: minDropM, maxM: o.place.center[1] - r2 - o.floorY };
 }
 
 /** The points of `points` subdivided to at most `stepM` apart. */
@@ -399,7 +466,7 @@ function subdivide(points: readonly Vec3[], stepM: number): Vec3[] {
 
 /**
  * The closest two parts of a cable come, center to center, more than six
- * diameters apart along it (owner decision 2026-11-10: no cable passes
+ * diameters apart along it (no cable passes
  * through itself; adjacent turns on a hook sit a pitch, 1.05 D, apart). On
  * the drawn polyline, subdivided to a quarter diameter.
  */
@@ -451,14 +518,16 @@ export const SELF_CLEARANCE_MIN_RATIO = 1.04;
  * Of the coils `coilCable` hangs at each of `bottomRadii` (and each of
  * `offAngles`), the first that keeps the cable's length (within 2 cm),
  * clears itself by `SELF_CLEARANCE_MIN_RATIO` diameters on the drawn points
- * and bends no tighter than `minBendRatio` diameters past its gland run;
- * else the one that comes closest. Derived.
+ * and bends no tighter than `minBendRatio` diameters past its gland run
+ * (with `drawn`, also a diameter on the smooth curve the scene draws,
+ * `drawnSelfClearance`); else the one that comes closest. Derived.
  */
 export function clearCoilCable(
   o: Parameters<typeof coilCable>[0],
   bottomRadii: readonly number[],
   offAngles: readonly number[] = [0],
   minBendRatio = 1.9,
+  drawn = false,
 ): CoilCable {
   const d = o.cableDiameterM;
   let best: { score: number; coil: CoilCable } | null = null;
@@ -468,7 +537,14 @@ export function clearCoilCable(
       const lengthOk = Math.abs(routeLength(coil.points) - o.lengthM) < 0.02;
       const clear = cableSelfClearance(coil.points, d) / (SELF_CLEARANCE_MIN_RATIO * d);
       const bend = tightestBend(coil.points, 4, coil.points.length - 4) / (minBendRatio * d);
-      if (lengthOk && clear >= 1 && bend >= 1) return coil;
+      if (
+        lengthOk &&
+        clear >= 1 &&
+        bend >= 1 &&
+        (!drawn || drawnSelfClearance(coil.points, d) >= d)
+      ) {
+        return coil;
+      }
       const score = (lengthOk ? 1 : 0) + Math.min(clear, bend, 1);
       if (best == null || score > best.score) best = { score, coil };
     }
