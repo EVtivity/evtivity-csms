@@ -49,6 +49,8 @@ export default defineConfig({
   },
   test: {
     provide: { coverageRun },
+    // Nothing else changes in a coverage run: the same tests, with the time the measuring takes.
+    ...(coverageRun ? { testTimeout: 120_000 } : {}),
     coverage: {
       provider: 'v8',
       reporter: ['text-summary', 'html', 'json-summary'],

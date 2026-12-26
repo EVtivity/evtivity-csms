@@ -71,7 +71,7 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci --ignore-scripts && npm rebuild argon2
-      - run: npm test -- --coverage
+      - run: npm test
       - run: npm run test:release
       - run: bash scripts/docker-build.test.sh
       - run: bash scripts/compose-ports.test.sh
@@ -90,6 +90,21 @@ jobs:
             'COPY . /ctx' \
             'RUN test ! -e /ctx/packages/database/seed.config.json && test ! -e /ctx/.env.local && test ! -e /ctx/packages/api/.env && test ! -e /ctx/packages/css/test-certs' \
             | docker build -q -f - .
+
+  # The figures of the coverage report. The Unit tests job decides: measuring slows the calculations
+  # several times over, so a slow test here says nothing.
+  coverage:
+    name: Coverage
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci --ignore-scripts && npm rebuild argon2
+      - run: npm test -- --coverage --coverage.reportOnFailure
       - name: Coverage summary
         if: always() && hashFiles('coverage/coverage-summary.json') != ''
         run: node scripts/coverage-summary.mjs coverage/coverage-summary.json >> "$GITHUB_STEP_SUMMARY"
@@ -103,7 +118,7 @@ jobs:
 
   coverage-badge:
     name: Coverage badge
-    needs: test
+    needs: [test, coverage]
     # The badge shows the coverage of the stable release on main, never a prerelease on next.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest

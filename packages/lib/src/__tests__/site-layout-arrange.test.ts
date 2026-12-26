@@ -4,7 +4,7 @@
 // Where the stations of a site stand before anybody moves them
 // (site-layout-generate/arrange.ts).
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, inject, it } from 'vitest';
 import {
   automaticLotSteps,
   bayInLayout,
@@ -26,6 +26,12 @@ import {
   type ArrangedStation,
   type StationPlace,
 } from '../site-layout-generate/index.js';
+
+declare module 'vitest' {
+  export interface ProvidedContext {
+    coverageRun: boolean;
+  }
+}
 
 const dims = siteDimensions('us');
 const REGIONS: readonly SiteRegion[] = ['us', 'de', 'eu'];
@@ -378,7 +384,10 @@ describe('arrangeStations', () => {
         const started = process.cpuUsage();
         arrangeStations(input({ siteType, chargerPlacement, stations }));
         const { user } = process.cpuUsage(started);
-        expect(user / 1000, `${String(count)} stations`).toBeLessThan(ms);
+        // Measuring coverage slows it several times over: seconds say nothing then.
+        if (!inject('coverageRun')) {
+          expect(user / 1000, `${String(count)} stations`).toBeLessThan(ms);
+        }
       }
     },
   );

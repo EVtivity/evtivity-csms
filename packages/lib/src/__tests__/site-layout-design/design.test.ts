@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, inject, it } from 'vitest';
 import {
   checkDesignForWrite,
   designToStored,
@@ -12,6 +12,12 @@ import {
 } from '../../site-layout-design/design.js';
 import { readDraft } from '../../site-layout-design/draft.js';
 import { CURRENT_VERSION, type UpgraderChains } from '../../site-layout-design/versions.js';
+
+declare module 'vitest' {
+  export interface ProvidedContext {
+    coverageRun: boolean;
+  }
+}
 
 const stored = JSON.parse(
   readFileSync(new URL('../fixtures/site-layout-design/elements-v1.json', import.meta.url), 'utf8'),
@@ -321,8 +327,8 @@ describe('checkDesignForWrite: shape point cap', () => {
     const full = checkMs(count);
     // Twice the shapes take about twice as long, on every machine: four times would be quadratic.
     expect(full / checkMs(count / 2)).toBeLessThan(3);
-    // A CI runner is slow and measures coverage too: seconds say nothing about the check there.
-    if (process.env['CI'] == null) expect(full).toBeLessThan(TIME_BUDGET_MS);
+    // Measuring coverage slows the check many times over: seconds say nothing then.
+    if (!inject('coverageRun')) expect(full).toBeLessThan(TIME_BUDGET_MS);
   }, 60_000);
 });
 
