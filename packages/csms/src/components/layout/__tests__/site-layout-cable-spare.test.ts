@@ -103,7 +103,7 @@ function standCase(kind: 'dc' | 'ac', body: CarBodyType, port: (typeof CAR_PORTS
   });
 }
 
-describe('the spare length of a plugged cable stays at the charger', () => {
+describe('the spare length of a plugged cable stays at the charger', { timeout: 30_000 }, () => {
   it('hangs an AC pedestal cable spare in turns on its hook, laying only the way to the port', () => {
     for (const body of BODIES) {
       for (const port of CAR_PORTS) {

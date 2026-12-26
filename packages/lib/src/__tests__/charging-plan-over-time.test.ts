@@ -157,5 +157,7 @@ describe('a depot day', () => {
       expect(shortSum).toBeLessThanOrEqual(short);
       expect(switchSum).toBeLessThanOrEqual(switches);
     },
+    // 150 simulated days: seconds on a machine that also measures coverage.
+    30_000,
   );
 });

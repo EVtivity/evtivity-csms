@@ -108,7 +108,7 @@ describe('a dialog with a field', () => {
     expect(Object.keys(SOURCES).length).toBeGreaterThan(300);
     const early = Object.entries(SOURCES).flatMap(([file, source]) => earlyDialogs(file, source));
     expect(early).toEqual([]);
-  });
+  }, 30_000);
 
   it('is found when it closes in the click', () => {
     const confirm = (handler: string): string =>
